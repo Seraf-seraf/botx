@@ -48,6 +48,52 @@ afterEach(() => {
 });
 
 describe('DemoDataSource', () => {
+  it('starts with a damaged transfer record without trusting or unpacking it', async () => {
+    const storage = memory();
+    const source = makeSource(storage);
+    expect(await source.buy(order)).toMatchObject({ok: true});
+    const account = readAccount(storage);
+    if (!account) throw new Error('Expected a saved account');
+    writeAccount(storage, {...account, extras: {...account.extras, transferRecords: [null]}});
+
+    const restored = new DemoDataSource({storage, initial: createDemoFixtures, now: Date.now, random: seededRandom(), schedule: () => () => {}});
+    expect(restored.getSnapshot().walletHistory).toEqual([]);
+    expect(await restored.getTransfer('missing-transfer')).toMatchObject({status: 'rejected', reason: 'storage'});
+    expect(readAccount(storage)?.extras?.transferRecords).toEqual([null]);
+  });
+
+  it('does not expose transfer history with incomplete receipt input or quote fields', async () => {
+    const storage = memory();
+    const source = makeSource(storage);
+    const input = {recipientId: 'maria', amountMinor: 1_000, message: 'Награда'};
+    const preview = await source.previewTransfer(input);
+    if (!preview.ok) throw new Error('Expected a valid transfer quote');
+    const requestId = 'transfer-nested-shape';
+    expect(await source.sendTransfer({...input, requestId, expectedFeeBps: preview.quote.feeBps, expectedQuoteRevision: preview.quote.quoteRevision})).toMatchObject({status: 'confirmed'});
+    const account = readAccount(storage);
+    if (!account) throw new Error('Expected a saved account');
+    const validRecord = (account.extras?.transferRecords as unknown[] | undefined)?.[0];
+    if (!validRecord) throw new Error('Expected a saved transfer record');
+
+    const corruptions: readonly ((receipt: Record<string, unknown>) => void)[] = [
+      (receipt) => { receipt.input = {}; },
+      (receipt) => { receipt.quote = {quoteRevision: 'x'}; },
+      (receipt) => { receipt.createdAt = Number.MAX_SAFE_INTEGER; },
+    ];
+    for (const corruptReceipt of corruptions) {
+      const malformed = JSON.parse(JSON.stringify(validRecord)) as Record<string, unknown>;
+      const result = malformed.result as Record<string, unknown>;
+      const receipt = result.receipt as Record<string, unknown>;
+      corruptReceipt(receipt);
+      writeAccount(storage, {...account, extras: {...account.extras, transferRecords: [malformed]}});
+      const restored = new DemoDataSource({storage, initial: createDemoFixtures, now: Date.now, random: seededRandom(), schedule: () => () => {}});
+      expect(restored.getSnapshot().walletHistory).toEqual([]);
+      expect(await restored.getTransfer(requestId)).toMatchObject({status: 'rejected', reason: 'storage'});
+      const storedRecords = readAccount(storage)?.extras?.transferRecords;
+      expect(Array.isArray(storedRecords) ? storedRecords[0] : undefined).toEqual(malformed);
+    }
+  });
+
   it('identifies an earlier unknown trade before accepting a new payment', async () => {
     const storage = memory();
     const source = new DemoDataSource({storage, initial: createDemoFixtures, now: Date.now,

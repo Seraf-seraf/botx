@@ -110,6 +110,38 @@ function savedPayment(account: Account): PaymentRequest | undefined {
   return payment as PaymentRequest;
 }
 
+function isTransferRecord(value: unknown): value is TransferRecord {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Partial<TransferRecord>;
+  const command = record.command;
+  const result = record.result;
+  const validQuote = (value: unknown): value is import('./wallet-contracts').TransferQuote => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const quote = value as Record<string, unknown>;
+    return Number.isSafeInteger(quote.feeBps) && Number(quote.feeBps) >= 0 && Number(quote.feeBps) <= MAX_FEE_BPS &&
+      Number.isSafeInteger(quote.feeMinor) && Number(quote.feeMinor) >= 0 && Number.isSafeInteger(quote.debitMinor) && Number(quote.debitMinor) > 0 &&
+      Number.isSafeInteger(quote.balanceAfterMinor) && Number(quote.balanceAfterMinor) >= 0 && typeof quote.quoteRevision === 'string' && Boolean(quote.quoteRevision);
+  };
+  if (!command || typeof command !== 'object' || typeof command.requestId !== 'string' || !command.requestId ||
+    typeof command.recipientId !== 'string' || !command.recipientId || !Number.isSafeInteger(command.amountMinor) || command.amountMinor <= 0 ||
+    typeof command.message !== 'string' || !Number.isSafeInteger(command.expectedFeeBps) || command.expectedFeeBps < 0 || command.expectedFeeBps > MAX_FEE_BPS ||
+    typeof command.expectedQuoteRevision !== 'string' || !command.expectedQuoteRevision || !result || typeof result !== 'object') return false;
+  if ((result.status === 'confirmed' || result.status === 'unknown')) {
+    const receipt = result.receipt;
+    if (!receipt || typeof receipt !== 'object' || receipt.requestId !== command.requestId || typeof receipt.number !== 'string' || !receipt.number ||
+      !Number.isSafeInteger(receipt.createdAt) || !Number.isFinite(new Date(receipt.createdAt).getTime()) || !Number.isSafeInteger(receipt.debitMinor) || !Number.isSafeInteger(receipt.balanceAfterMinor) ||
+      !receipt.input || typeof receipt.input !== 'object' || Array.isArray(receipt.input) || !validQuote(receipt.quote)) return false;
+    const expectedFeeMinor = Number((BigInt(command.amountMinor) * BigInt(receipt.quote.feeBps) + 5_000n) / 10_000n);
+    return receipt.input.recipientId === command.recipientId && receipt.input.amountMinor === command.amountMinor && receipt.input.message === command.message &&
+      receipt.quote.feeBps === command.expectedFeeBps && receipt.quote.feeMinor === expectedFeeMinor &&
+      receipt.debitMinor === receipt.quote.debitMinor && receipt.balanceAfterMinor === receipt.quote.balanceAfterMinor &&
+      receipt.quote.debitMinor === command.amountMinor + receipt.quote.feeMinor;
+  }
+  return (result.status === 'terms-changed' && result.requestId === command.requestId && validQuote(result.quote)) ||
+    (result.status === 'rejected' && result.requestId === command.requestId && ['invalid', 'recipient', 'denied', 'funds', 'storage'].includes(result.reason)) ||
+    (result.status === 'blocked' && result.requestId === command.requestId && Boolean(result.blocker && typeof result.blocker === 'object'));
+}
+
 function savedPublicProjection(value: unknown, fallback: import('./news-contracts').NewsState): Pick<import('./news-contracts').NewsState, 'publications' | 'revisions'> {
   const data = value as {publicProjection?: {publications?: import('./news-contracts').NewsPublication[]; revisions?: import('./news-contracts').PublicationRevision[]}} | undefined;
   const projection = data?.publicProjection;
@@ -210,7 +242,7 @@ function withAccount(quoteSnapshot: AppSnapshot, account: Account, now: number):
     (unknownTrade ? (unknownTrade.kind === 'buy' ? unknownTrade.amount : -unknownTrade.amount) : 0) + (unknownPayment?.amount ?? 0);
   const records = Array.isArray(account.extras?.rewardRecords) ? account.extras.rewardRecords.filter(validRewardRecord) : [];
   const rewardHistory = [...[...records].reverse().filter((item) => item.result.status === 'confirmed' || item.result.status === 'unknown').map((item) => ({status: item.result.status as 'confirmed' | 'unknown', number: item.result.status === 'confirmed' || item.result.status === 'unknown' ? item.result.receipt.number : '', id: item.command.requestId, botId: item.command.botId, recipientId: item.command.recipientId, recipientLabel: item.result.status === 'confirmed' || item.result.status === 'unknown' ? item.result.receipt.recipientLabel : '', amountMinor: item.command.amountMinor, reason: item.command.reason, createdAt: item.result.status === 'confirmed' || item.result.status === 'unknown' ? item.result.receipt.createdAt : 0})), ...quoteSnapshot.reward.history.filter((item) => !records.some((record) => record.command.requestId === item.id))];
-  const transferRecords = Array.isArray(account.extras?.transferRecords) ? account.extras.transferRecords as TransferRecord[] : [];
+  const transferRecords = Array.isArray(account.extras?.transferRecords) ? account.extras.transferRecords.filter(isTransferRecord) : [];
   const walletHistory: WalletHistoryItem[] = [
     ...transferRecords.flatMap(({command, result}) => result.status === 'confirmed' || result.status === 'unknown' ? [{id: command.requestId, kind: 'transfer' as const, status: result.status, number: result.receipt.number, amountMinor: result.status === 'confirmed' ? result.receipt.debitMinor : command.amountMinor, createdAt: result.receipt.createdAt, label: owner.bots.find((bot) => bot.botId === command.recipientId)?.name ?? command.recipientId, ...(owner.bots.some((bot) => bot.botId === command.recipientId) ? {recipientKind: 'bot' as const} : {}), description: command.message}] : []),
     ...records.flatMap(({command, result}) => (result.status === 'confirmed' || result.status === 'unknown') && command.recipientId === 'seraf' ? [{id: command.requestId, kind: 'reward' as const, status: result.status, number: result.receipt.number, amountMinor: command.amountMinor, createdAt: result.receipt.createdAt, label: result.receipt.botLabel, description: command.reason}] : []),
@@ -812,7 +844,7 @@ export class DemoDataSource implements AppDataSource {
   private transferRecords(): readonly TransferRecord[] {
     const value = this.account.extras?.transferRecords;
     if (value === undefined) return [];
-    if (!Array.isArray(value) || !value.every((item) => item && typeof item === 'object' && item.command && item.result && typeof item.command.requestId === 'string' && typeof item.result.status === 'string')) throw new Error('Invalid transfer records');
+    if (!Array.isArray(value) || !value.every(isTransferRecord)) throw new Error('Invalid transfer records');
     return value as TransferRecord[];
   }
 
