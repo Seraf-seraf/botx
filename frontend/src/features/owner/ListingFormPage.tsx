@@ -1,0 +1,76 @@
+import {useEffect, useRef, useState} from 'react';
+import type {MutableRefObject, ReactElement} from 'react';
+import {useBlocker, useNavigate} from 'react-router-dom';
+import type {AppDataSource, ListingApplication} from '../../shared/data/contracts';
+import {validateListingDraft} from '../../shared/data/demo-owner';
+import type {ListingDraftErrors, ListingDraftInput, ListingDraftResult} from '../../shared/data/owner-contracts';
+import {Button} from '../../shared/ui/Button';
+import {EmptyState} from '../../shared/ui/EmptyState';
+import {ListingFields} from './ListingFields';
+import styles from './ListingForm.module.css';
+
+const empty: ListingDraftInput = {username: '', name: '', description: '', category: '', links: '', contact: ''};
+type View = 'form' | 'unsaved' | 'error' | 'saved' | 'duplicate';
+
+export function ListingFormPage({source, application, applicationId, initialDraft, backRef, onHeaderChange}: {source: AppDataSource; initialDraft?: ListingDraftInput | undefined; application?: ListingApplication | undefined; applicationId?: string | undefined; backRef: MutableRefObject<(() => void) | undefined>; onHeaderChange: (title: string) => void}): ReactElement {
+  const navigate = useNavigate();
+  const initial = application?.draft ?? initialDraft ?? empty;
+  const [input, setInput] = useState<ListingDraftInput>(initial);
+  const [persisted, setPersisted] = useState<ListingDraftInput>(application?.draft ?? empty);
+  const [id, setId] = useState<string | null>(applicationId ?? null);
+  const [errors, setErrors] = useState<ListingDraftErrors>(initialDraft ? validateListingDraft(initialDraft) : {});
+  const [view, setView] = useState<View>('form');
+  const [duplicate, setDuplicate] = useState<Extract<ListingDraftResult, {reason: 'duplicate'}>>();
+  const [busy, setBusy] = useState(false);
+  const requestId = useRef<string | undefined>(undefined);
+  const pending = useRef(false);
+  const allowExit = useRef(false);
+  const changed = JSON.stringify(input) !== JSON.stringify(persisted);
+  const blocker = useBlocker(() => !allowExit.current && (pending.current || changed));
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    if (!pending.current) setView('unsaved');
+    blocker.reset();
+  }, [blocker]);
+  const goList = (): void => {
+    if (pending.current) return;
+    allowExit.current = true;
+    void navigate('/owner/bots');
+  };
+  const back = (): void => {
+    if (pending.current) return;
+    if (view === 'form') { if (changed) setView('unsaved'); else goList(); }
+    else if (view === 'saved') goList();
+    else setView('form');
+  };
+  useEffect(() => { backRef.current = back; return () => { backRef.current = undefined; }; });
+  useEffect(() => { onHeaderChange(view === 'form' ? 'Мои боты' : 'BOTX'); }, [view, onHeaderChange]);
+  const save = async (continueToVerification = false): Promise<void> => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    requestId.current ??= crypto.randomUUID();
+    let result: ListingDraftResult;
+    try { result = await source.saveListingDraft(id, input, requestId.current); }
+    catch { result = {ok: false, reason: 'storage'}; }
+    pending.current = false;
+    setBusy(false);
+    if (result.ok) { setId(result.application.id); setPersisted(input); requestId.current = undefined; if (continueToVerification) { allowExit.current = true; void navigate(`/owner/applications/${encodeURIComponent(result.application.id)}/${result.application.managementVerification === 'verified' ? 'review' : 'verification'}`); } else setView('saved'); }
+    else if (result.reason === 'duplicate') { setDuplicate(result); requestId.current = undefined; setView('duplicate'); }
+    else if (result.reason === 'invalid') { setErrors(result.errors); requestId.current = undefined; setView('form'); }
+    else setView('error');
+  };
+  const change = (field: keyof ListingDraftInput, value: string): void => {
+    if (pending.current) return;
+    const next = {...input, [field]: value};
+    setInput(next); requestId.current = undefined;
+    setErrors((previous) => { const updated = {...previous}; if (!validateListingDraft(next)[field]) delete updated[field]; return updated; });
+  };
+  const blur = (field: keyof ListingDraftInput): void => { const error = validateListingDraft(input)[field]; setErrors((previous) => error ? {...previous, [field]: error} : previous); };
+  if (applicationId && !application) return <section className={styles.page}><h1>Заявка не найдена</h1><Button onClick={goList}>К моим ботам</Button></section>;
+  if (view === 'form') return <section className={styles.page}><h1>{id || input.name ? 'Заявка на листинг' : 'Добавить бота'}</h1><ListingFields disabled={busy} input={input} errors={errors} onChange={change} onBlur={blur} /><div className={styles.actions}><Button busy={busy} disabled={Object.keys(validateListingDraft(input)).length > 0} onClick={() => { void save(true); }}>Продолжить</Button><Button variant="secondary" busy={busy} onClick={() => { void save(); }}>Сохранить черновик</Button></div></section>;
+  if (view === 'unsaved') return <section className={styles.page}><h1>Сохранить изменения?</h1><EmptyState icon="help-circle" title="Есть изменения" description="Сохрани заявку, чтобы продолжить позже."><Button busy={busy} onClick={() => { void save(); }}>Сохранить и выйти</Button><Button disabled={busy} variant="secondary" onClick={() => setView('form')}>Продолжить</Button><Button disabled={busy} variant="secondary" onClick={goList}>Выйти без сохранения</Button></EmptyState></section>;
+  if (view === 'error') return <section className={styles.page}><h1>Не удалось сохранить</h1><EmptyState icon="x" tone="negative" title="Проверь соединение" description="Введённые данные остались в форме."><Button busy={busy} onClick={() => { void save(); }}>Повторить</Button><Button disabled={busy} variant="secondary" onClick={() => setView('form')}>Вернуться к заявке</Button></EmptyState></section>;
+  if (view === 'duplicate' && duplicate) return <section className={styles.page}><h1>Бот уже размещён</h1><EmptyState icon="help-circle" title="Заявка не создана" description="Для этого бота уже есть действующий листинг."><div className={styles.details}><strong>{duplicate.bot.name}</strong><p>Username <span>{duplicate.bot.username}</span></p><p>Telegram ID <span>{duplicate.telegramId}</span></p><p>Тикер <span>{duplicate.bot.symbol}</span></p></div><p className={styles.duplicateHint}>Смена username не создаёт новый листинг.</p><Button disabled>Открыть своего бота</Button><Button disabled={busy} variant="secondary" onClick={() => setView('form')}>Вернуться к заявке</Button></EmptyState></section>;
+  return <section className={`${styles.page} ${styles.saved}`}><h1>Черновик сохранён</h1><EmptyState icon="check" title="Можно продолжить позже" description={`${input.name || 'Бот'} появится в твоём кабинете как черновик заявки.`}><Button onClick={goList}>К моим ботам</Button><Button variant="secondary" onClick={() => setView('form')}>Продолжить заполнение</Button></EmptyState></section>;
+}

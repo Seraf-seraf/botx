@@ -1,0 +1,31 @@
+import type {ReactElement} from 'react';
+import {useNavigate} from 'react-router-dom';
+import type {AppSnapshot} from '../../shared/data/contracts';
+import {Button} from '../../shared/ui/Button';
+import {Card} from '../../shared/ui/Card';
+import {Icon} from '../../shared/ui/Icon';
+import {formatBc} from '../../shared/ui/market';
+import styles from './OwnerBotProfile.module.css';
+
+export function OwnerBotPage({snapshot, botId}: {snapshot: AppSnapshot; botId: string}): ReactElement {
+  const navigate = useNavigate();
+  const bot = snapshot.owner.bots.find((item) => item.botId === botId);
+  const application = snapshot.owner.applications.find((item) => item.id === bot?.applicationId);
+  if (!bot || !application) return <section className={styles.page}><h1>Бот не найден</h1><Button onClick={() => void navigate('/owner/bots')}>К моим ботам</Button></section>;
+  const path = `/owner/bots/${encodeURIComponent(bot.botId)}`;
+  const paused = application.status === 'suspended';
+  const archived = application.status === 'delisted';
+  const row = (title: string, detail: string, action?: () => void): ReactElement => <button className={styles.row} type="button" onClick={action} disabled={!action}><span>{title}<Icon name="chevron-right" /></span><small>{detail}</small></button>;
+  if (archived) return <section className={styles.page}><h1>Архив бота</h1><p>{bot.name} · {bot.username}</p><div className={styles.warning}><strong>Исключён из листинга</strong><p>Новые сделки недоступны.</p></div><Card><div className={styles.details}><strong>Сведения</strong><p>Тикер <b>{bot.ticker}</b></p><p>Статус изменён <b>{application.decisionAt ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'}).format(application.decisionAt) : '—'}</b></p></div></Card>{row('История операций', 'Посмотреть прошлые операции')}<Button onClick={() => void navigate('/owner/bots')}>К моим ботам</Button></section>;
+  return <section className={styles.page}><h1>{bot.name}</h1><p className={styles.muted}>{bot.username} · {bot.ticker ?? bot.symbol}</p>
+    <div className={paused ? styles.warning : styles.success}><strong>{paused ? 'Торги приостановлены' : 'Торги открыты'}</strong><p>{paused ? 'Проверяем стабильность бота. Новые сделки временно недоступны.' : 'Бот размещён на BOTX.'}</p></div>
+    {paused && <><p className={styles.muted}>Акции и история операций сохранены.</p><Card><div className={styles.details}><strong>Состояние</strong><p>Изменено <b>{bot.updatedAt ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'}).format(bot.updatedAt) : '—'}</b></p><p>Кошелёк бота <b>{formatBc(bot.balanceMinor ?? 0)}</b></p></div></Card></>}
+    {bot.metadataReview && <div className={styles.info}><strong>Сведения на проверке</strong><p>До проверки пользователи видят прежнее описание {bot.name}.</p></div>}
+    {!paused && <Card><div className={styles.wallet}><small>Кошелёк бота</small><strong>{formatBc(bot.balanceMinor ?? 0)}</strong><small>Доступно для разрешённых операций</small></div></Card>}
+    {row('Публикации', paused ? 'Сообщить пользователям о работах' : `${bot.publicationCount ?? 0} материала · 1 черновик`, () => void navigate(`${path}/publications`))}
+    {!paused && row('Награды', 'Бюджет, получатели и история', () => void navigate(`${path}/rewards`))}
+    {!paused && row('Подключения', 'HTTP API и MCP', () => void navigate(`${path}/connections`))}
+    {row(paused ? 'История выпуска' : 'Параметры листинга', paused ? 'Параметры листинга' : 'Выпуск и начальная цена', () => void navigate(`${path}/listing`))}
+    {paused ? <Button onClick={() => void navigate('/owner/bots')}>К моим ботам</Button> : <Button variant="secondary" onClick={() => void navigate(`${path}/edit`, {state: {transition: 'back'}})}>{bot.metadataReview ? 'Статус изменений' : 'Изменить сведения'}</Button>}
+  </section>;
+}

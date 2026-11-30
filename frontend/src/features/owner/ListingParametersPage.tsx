@@ -1,0 +1,10 @@
+import type {ReactElement} from 'react';
+import type {OwnerBot} from '../../shared/data/owner-contracts';
+import {Card} from '../../shared/ui/Card';
+import {formatBc} from '../../shared/ui/market';
+import styles from './OwnerBotProfile.module.css';
+
+export function ListingParametersPage({bot}: {bot?: OwnerBot | undefined}): ReactElement {
+  const parameters = bot?.listingParameters;
+  return <section className={styles.page}><h1>Листинг {bot?.name}</h1>{parameters && <Card><div className={styles.details}><strong>Начальные параметры</strong><p>Тикер <b>{bot?.ticker ?? bot?.symbol}</b></p><p>Цена при размещении <b>{formatBc(parameters.initialPriceMinor)}</b></p><p>Выпущено <b>{parameters.issuedQuantity.toLocaleString('ru-RU')} акций</b></p><p>Капитализация <b>{formatBc(parameters.initialPriceMinor * parameters.issuedQuantity)}</b></p></div></Card>}<h2>История выпуска</h2>{bot?.listingHistory?.map((event) => <Card key={`${event.at}-${event.event}`}><div className={styles.details}><strong>{new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'}).format(event.at)}</strong><p>Событие <b>{event.event}</b></p><p>Выпуск <b>{event.quantity.toLocaleString('ru-RU')} акций</b></p><p>Администратор <b>{event.administrator}</b></p></div></Card>)}</section>;
+}
