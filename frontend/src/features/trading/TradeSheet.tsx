@@ -2,6 +2,7 @@ import {useEffect, useId, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {MAX_TRADE_QUANTITY} from '../../shared/data/contracts';
 import type {FeeSettings, Operation, OperationResult, PaymentResult, PendingFinancialOperation, Quote, TradeSide} from '../../shared/data/contracts';
+import type {WalletResult} from '../../shared/data/wallet-contracts';
 import {tradePreview} from '../../shared/data/trade-preview';
 import {Button} from '../../shared/ui/Button';
 import {Feedback} from '../../shared/ui/Feedback';
@@ -35,6 +36,7 @@ interface TradeProps {
   initialQuantity?: number;
   onCheckTrade: (id: string) => Promise<OperationResult>;
   onCheckPayment: (id: string) => Promise<PaymentResult>;
+  onCheckWallet: (id: string) => Promise<WalletResult>;
   onClose: () => void;
   onUnknownClose?: () => void;
   onPendingChange?: (pending: boolean) => void;
@@ -42,7 +44,7 @@ interface TradeProps {
   onSuccess: (operation: Operation) => void;
 }
 
-export function TradeSheet({quote, side, balance, held, fees, unknownTradeId, unknownOperation, initialQuantity, onCheckTrade, onCheckPayment, onClose, onUnknownClose, onConfirm, onSuccess, onPendingChange}: TradeProps): ReactElement {
+export function TradeSheet({quote, side, balance, held, fees, unknownTradeId, unknownOperation, initialQuantity, onCheckTrade, onCheckPayment, onCheckWallet, onClose, onUnknownClose, onConfirm, onSuccess, onPendingChange}: TradeProps): ReactElement {
   const headingId = useId();
   const errorId = useId();
   const buying = side === 'buy';
@@ -109,7 +111,7 @@ export function TradeSheet({quote, side, balance, held, fees, unknownTradeId, un
     setPreview({price, balance: available, held: availableShares, feeBps});
     onPendingChange?.(true);
     try {
-      const result = blocker.kind === 'payment' ? await onCheckPayment(blocker.id) : await onCheckTrade(blocker.id);
+      const result = blocker.kind === 'payment' ? await onCheckPayment(blocker.id) : blocker.kind === 'trade' ? await onCheckTrade(blocker.id) : await onCheckWallet(blocker.id);
       if (job.current !== request) return;
       if (result.ok) setBlocker(undefined);
       else setError('Не удалось проверить предыдущую операцию. Попробуйте ещё раз.');

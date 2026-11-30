@@ -2,6 +2,7 @@ import {useEffect, useId, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {MAX_FEE_BPS} from '../../shared/data/contracts';
 import type {AppSnapshot, OperationResult, PaymentRequest, PaymentResult, PendingFinancialOperation} from '../../shared/data/contracts';
+import type {WalletResult} from '../../shared/data/wallet-contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Feedback} from '../../shared/ui/Feedback';
@@ -19,12 +20,13 @@ interface PaymentProps {
   onCancel(id: string): Promise<PaymentResult>;
   onCheck(requestId: string): Promise<PaymentResult>;
   onCheckTrade(id: string): Promise<OperationResult>;
+  onCheckWallet(id: string): Promise<WalletResult>;
   onDone(): void;
   onPendingChange(pending: boolean): void;
   onConfirmationChange?(open: boolean): void;
 }
 
-export function PaymentPage({request, snapshot, onPay, onCancel, onCheck, onCheckTrade, onDone, onPendingChange, onConfirmationChange}: PaymentProps): ReactElement {
+export function PaymentPage({request, snapshot, onPay, onCancel, onCheck, onCheckTrade, onCheckWallet, onDone, onPendingChange, onConfirmationChange}: PaymentProps): ReactElement {
   const headingId = useId();
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
@@ -73,7 +75,7 @@ export function PaymentPage({request, snapshot, onPay, onCancel, onCheck, onChec
     onPendingChange(true);
     setError('');
     try {
-      const result = blocker.kind === 'trade' ? await onCheckTrade(blocker.id) : await onCheck(blocker.id);
+      const result = blocker.kind === 'trade' ? await onCheckTrade(blocker.id) : blocker.kind === 'payment' ? await onCheck(blocker.id) : await onCheckWallet(blocker.id);
       if (result.ok) setBlocker(undefined);
       else setError('Не удалось проверить предыдущую операцию. Попробуйте ещё раз.');
     } catch {

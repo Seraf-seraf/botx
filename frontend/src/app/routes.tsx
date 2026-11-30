@@ -307,7 +307,7 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
   const assetPage = asset && receipt
     ? <TradeReceipt operation={receipt} quote={asset} balance={snapshot.balance} held={snapshot.holdings[asset.symbol]?.quantity ?? 0} />
     : asset && (!side || tradeSide)
-      ? <AssetPage key={asset.symbol} quote={asset} snapshot={snapshot} {...(tradeSide && !paused ? {side: tradeSide} : {})} onBack={back} onTrade={trade} onCheckTrade={(id) => source.checkTrade(id)} onCheckPayment={checkPayment} />
+      ? <AssetPage key={asset.symbol} quote={asset} snapshot={snapshot} {...(tradeSide && !paused ? {side: tradeSide} : {})} onBack={back} onTrade={trade} onCheckTrade={(id) => source.checkTrade(id)} onCheckPayment={checkPayment} onCheckWallet={(id) => source.checkWalletOperation(id)} />
       : <Navigate to="/" replace />;
 
   const title = receipt ? (receipt.kind === 'buy' ? 'Покупка' : 'Продажа') : tradeSide && !paused ? asset?.name : 'Акция';
@@ -324,7 +324,7 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
         <Route path="/transfers/:requestId" element={<TransferResultPage source={source} backRef={transferBack} onBackDisabled={setTransferBackDisabled} />} />
         <Route path="/transfers/new" element={<TransferFormPage snapshot={snapshot} source={source} backRef={transferBack} onPendingChange={setTransferPending} />} />
         <Route path="/balance" element={<BalancePage snapshot={snapshot} onBonus={claimBonus} />} />
-        <Route path="/payments/:requestId" element={<PaymentPage request={source.getPaymentRequest(paymentMatch?.params.requestId ?? '')} snapshot={snapshot} onPay={payService} onCancel={cancelPayment} onCheck={checkPayment} onCheckTrade={(id) => source.checkTrade(id)} onDone={back} onPendingChange={setPaymentPending} onConfirmationChange={setPaymentConfirmation} />} />
+        <Route path="/payments/:requestId" element={<PaymentPage request={source.getPaymentRequest(paymentMatch?.params.requestId ?? '')} snapshot={snapshot} onPay={payService} onCancel={cancelPayment} onCheck={checkPayment} onCheckTrade={(id) => source.checkTrade(id)} onCheckWallet={(id) => source.checkWalletOperation(id)} onDone={back} onPendingChange={setPaymentPending} onConfirmationChange={setPaymentConfirmation} />} />
         <Route path="/news" element={<NewsFeedPage snapshot={snapshot} source={source} />} />
         <Route path="/news/posts/:publicationId" element={<PublicationPage snapshot={snapshot} source={source} />} />
         <Route path="/news/posts/:publicationId/history" element={<PublicationHistoryPage snapshot={snapshot} />} />

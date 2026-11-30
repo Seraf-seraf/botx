@@ -4,6 +4,7 @@ import {useBlocker, useLocation, useNavigate} from 'react-router-dom';
 import {historySince, PriceChart} from '../features/market/PriceChart';
 import {TradeSheet} from '../features/trading/TradeSheet';
 import type {AppSnapshot, OperationResult, PaymentResult, Quote, TradeOrder, TradeSide} from '../shared/data/contracts';
+import type {WalletResult} from '../shared/data/wallet-contracts';
 import {Badge} from '../shared/ui/Badge';
 import {Button} from '../shared/ui/Button';
 import {Card} from '../shared/ui/Card';
@@ -34,9 +35,10 @@ interface AssetProps {
   onTrade: (side: TradeSide, order: TradeOrder) => Promise<OperationResult>;
   onCheckTrade: (id: string) => Promise<OperationResult>;
   onCheckPayment: (id: string) => Promise<PaymentResult>;
+  onCheckWallet: (id: string) => Promise<WalletResult>;
 }
 
-export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade, onCheckPayment}: AssetProps): ReactElement {
+export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade, onCheckPayment, onCheckWallet}: AssetProps): ReactElement {
   const [range, setRange] = useState<Range>('week');
   const pendingTrade = useRef(false);
   const shouldBlock = useCallback((): boolean => pendingTrade.current, []);
@@ -145,6 +147,7 @@ export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade,
           {...(snapshot.unknownTrade ? {unknownOperation: snapshot.unknownTrade} : {})}
           onCheckTrade={onCheckTrade}
           onCheckPayment={onCheckPayment}
+          onCheckWallet={onCheckWallet}
           onUnknownClose={() => void navigate('/', {replace: true})}
           onClose={onBack}
           onPendingChange={setTradePending}

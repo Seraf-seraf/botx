@@ -19,7 +19,7 @@ describe('PaymentPage', () => {
   it('requires confirmation, blocks duplicate submission and preserves the request after a storage error', async () => {
     let resolve!: (result: PaymentResult) => void;
     const onPay = vi.fn(() => new Promise<PaymentResult>((done) => { resolve = done; }));
-    render(<PaymentPage onCheckTrade={vi.fn()} request={request} snapshot={snapshot} onPay={onPay} onCancel={vi.fn()} onCheck={vi.fn()} onDone={vi.fn()} onPendingChange={vi.fn()} />);
+    render(<PaymentPage onCheckWallet={vi.fn()} onCheckTrade={vi.fn()} request={request} snapshot={snapshot} onPay={onPay} onCancel={vi.fn()} onCheck={vi.fn()} onDone={vi.fn()} onPendingChange={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', {name: 'Оплатить 100,50 BC'}));
     expect(onPay).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', {name: 'Подтвердить 100,50 BC'}));
@@ -33,11 +33,25 @@ describe('PaymentPage', () => {
   it('checks the original unknown request and never resubmits payment', async () => {
     const onPay = vi.fn();
     const onCheck = vi.fn(async (): Promise<PaymentResult> => ({ok: false, reason: 'storage'}));
-    render(<PaymentPage onCheckTrade={vi.fn()} request={{...request, status: 'unknown', requestId: 'original', total: 10_050}} snapshot={snapshot}
+    render(<PaymentPage onCheckWallet={vi.fn()} onCheckTrade={vi.fn()} request={{...request, status: 'unknown', requestId: 'original', total: 10_050}} snapshot={snapshot}
       onPay={onPay} onCancel={vi.fn()} onCheck={onCheck} onDone={vi.fn()} onPendingChange={vi.fn()} />);
     await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Проверить статус'})); });
     expect(onCheck).toHaveBeenCalledWith('original');
     expect(onPay).not.toHaveBeenCalled();
     expect(screen.getByText('Не удалось сохранить платёж. Попробуйте ещё раз.')).toBeVisible();
+  });
+
+  it('checks wallet operations through the wallet status handler when blocked', async () => {
+    const walletOperation = {id: 'transfer-pending', kind: 'transfer' as const, date: 1, amount: 100, status: 'confirmed' as const, result: 'confirmed' as const};
+    const onPay = vi.fn(async (): Promise<PaymentResult> => ({ok: false, reason: 'blocked', blocker: {kind: 'transfer', id: walletOperation.id}}));
+    const onCheckWallet = vi.fn(async () => ({ok: true as const, operation: walletOperation}));
+    render(<PaymentPage onCheckWallet={onCheckWallet} onCheckTrade={vi.fn()} request={request} snapshot={snapshot} onPay={onPay} onCancel={vi.fn()} onCheck={vi.fn()} onDone={vi.fn()} onPendingChange={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', {name: 'Оплатить 100,50 BC'}));
+    await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Подтвердить 100,50 BC'})); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Проверить предыдущую операцию'})); });
+    expect(onCheckWallet).toHaveBeenCalledOnce();
+    expect(onCheckWallet).toHaveBeenCalledWith(walletOperation.id);
+    expect(screen.queryByRole('button', {name: 'Проверить предыдущую операцию'})).toBeNull();
   });
 });
