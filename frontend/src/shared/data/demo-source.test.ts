@@ -207,7 +207,7 @@ describe('DemoDataSource', () => {
     const before = source.getSnapshot();
     expect(before.quotes.some(({symbol}) => symbol === 'STUDY')).toBe(false);
     const result = await source.approveListing('study-bot', {price: 10_000, quantity: 10_000}, 'listing-1');
-    expect(result).toMatchObject({ok: true, application: {status: 'approved'}});
+    expect(result).toMatchObject({ok: true, application: {status: 'listed'}});
     expect(await source.approveListing('study-bot', {price: 10_000, quantity: 10_000}, 'listing-1')).toEqual(result);
     const restored = makeSource(storage).getSnapshot();
     expect(restored.quotes.filter(({symbol}) => symbol === 'STUDY')).toHaveLength(1);
@@ -216,24 +216,17 @@ describe('DemoDataSource', () => {
     expect(restored.operations).toEqual(before.operations);
   });
 
-  it('rejects once with a nonempty reason and preserves other account data', async () => {
+  it('denies a legacy account without administrative rights and preserves its data', async () => {
     const storage = memory();
     const initial = createDemoFixtures(Date.now());
     writeAccount(storage, {revision: 2, balance: initial.balance, holdings: initial.holdings, operations: initial.operations,
       claimedOn: null, extras: {future: {value: 42}, fees: initial.fees}});
+    const original = readAccount(storage);
     const source = makeSource(storage);
-    expect(await source.rejectListing('study-bot', '  ', 'reject-1')).toEqual({ok: false, reason: 'invalid'});
-    const result = await source.rejectListing('study-bot', '  Недостаточно данных  ', 'reject-1');
-    expect(result).toMatchObject({ok: true, application: {status: 'rejected', reason: 'Недостаточно данных'}});
-    expect(await source.rejectListing('study-bot', 'Недостаточно данных', 'reject-1')).toEqual(result);
-    expect(await source.approveListing('study-bot', {price: 10_000, quantity: 10_000}, 'another')).toEqual({ok: false, reason: 'invalid'});
-    const restored = makeSource(storage).getSnapshot();
-    expect(restored.listings[0]).toMatchObject({status: 'rejected', reason: 'Недостаточно данных'});
-    expect(restored.quotes.some(({symbol}) => symbol === 'STUDY')).toBe(false);
-    expect(restored.balance).toBe(initial.balance);
-    expect(restored.holdings).toEqual(initial.holdings);
-    expect(restored.operations).toEqual(initial.operations);
-    expect(readAccount(storage)?.extras?.future).toEqual({value: 42});
+    expect(await source.rejectListing('study-bot', 'Недостаточно данных', 'reject-1')).toEqual({ok: false, reason: 'denied'});
+    expect(readAccount(storage)).toEqual(original);
+    expect(source.getSnapshot().listings.find((item) => item.id === 'study-bot')?.status).toBe('pending');
+    expect(source.getSnapshot().quotes.some(({symbol}) => symbol === 'STUDY')).toBe(false);
   });
 
   it('retains the request identity when the response is lost after approval', async () => {
@@ -242,7 +235,7 @@ describe('DemoDataSource', () => {
       schedule: () => () => {}, waitForTrade: async () => { throw new Error('response lost'); }});
     expect(await source.approveListing('study-bot', {price: 10_000, quantity: 10_000}, 'original')).toEqual({ok: false, reason: 'unknown'});
     const restored = makeSource(storage);
-    expect(restored.getListingApplications().find(({requestId}) => requestId === 'original')).toMatchObject({status: 'approved'});
+    expect(restored.getListingApplications().find(({requestId}) => requestId === 'original')).toMatchObject({status: 'listed'});
     expect(await restored.approveListing('study-bot', {price: 10_000, quantity: 10_000}, 'another')).toEqual({ok: false, reason: 'invalid'});
     expect(restored.getSnapshot().quotes.filter(({symbol}) => symbol === 'STUDY')).toHaveLength(1);
   });

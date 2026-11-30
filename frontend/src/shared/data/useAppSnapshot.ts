@@ -18,8 +18,8 @@ export interface DemoData {
   cancelPayment(id: string): Promise<PaymentResult>;
   checkPayment(requestId: string): Promise<PaymentResult>;
   getListingApplications(): readonly ListingApplication[];
-  approveListing(id: string, input: ListingInput, requestId: string): Promise<ListingResult>;
-  rejectListing(id: string, reason: string, requestId: string): Promise<ListingResult>;
+  approveListing(id: string, input: ListingInput, requestId: string, expectedRevision?: number): Promise<ListingResult>;
+  rejectListing(id: string, reason: string, requestId: string, expectedRevision?: number): Promise<ListingResult>;
 }
 
 export function useAppSnapshot(source: AppDataSource): DemoData {

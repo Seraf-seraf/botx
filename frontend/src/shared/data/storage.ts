@@ -1,4 +1,8 @@
+import {validAdminData} from './demo-admin';
+import {validWalletOperation, validWallets, walletPending} from './wallet-operations';
+import type {Wallets} from './wallet-contracts';
 import {MAX_FEE_BPS} from './contracts';
+import {validOwnerRegistry} from './demo-owner';
 import type {AppSnapshot, FeeSettings, Holding, Operation, Symbol} from './contracts';
 
 export const STORAGE_KEY = 'botx.demo.v2';
@@ -13,7 +17,7 @@ export interface Account {
   readonly holdings: AppSnapshot['holdings'];
   readonly operations: AppSnapshot['operations'];
   readonly claimedOn: string | null;
-  readonly extras?: Readonly<Record<string, unknown>> & {readonly fees?: FeeSettings};
+  readonly extras?: Readonly<Record<string, unknown>> & {readonly fees?: FeeSettings; readonly wallets?: Wallets};
 }
 
 export type AccountStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -39,6 +43,7 @@ function isOperation(value: unknown): value is Operation {
     !whole(value.date) || !Number.isFinite(new Date(value.date).getTime()) || !whole(value.amount)) {
     return false;
   }
+  if (['transfer', 'reward', 'emission', 'adjustment'].includes(String(value.kind))) return validWalletOperation(value);
   if (value.kind === 'bonus') return whole(value.amount, 1) && value.symbol === undefined && value.quantity === undefined;
   if (value.kind === 'payment') return whole(value.amount, 1) && value.symbol === undefined && value.quantity === undefined && value.breakdown === undefined;
   if (value.breakdown !== undefined) {
@@ -64,10 +69,18 @@ function parseAccount(raw: string | null, version: number): Account | undefined 
     !object(value.holdings) || !Array.isArray(value.operations) ||
     !value.operations.every(isOperation) ||
     new Set(value.operations.map(({id}) => id)).size !== value.operations.length ||
+    object(value.extras) && value.extras.wallets !== undefined && !validWallets(value.extras.wallets) ||
+    object(value.extras) && value.extras.admin !== undefined && !validAdminData(value.extras.admin) ||
+    object(value.extras) && value.extras.owner !== undefined && !validOwnerRegistry(value.extras.owner) ||
     !(value.claimedOn === null || typeof value.claimedOn === 'string' &&
       /^\d{4}-\d{2}-\d{2}$/.test(value.claimedOn) && Number.isFinite(Date.parse(value.claimedOn)))) {
     return undefined;
   }
+
+  const savedWallets = object(value.extras) && validWallets(value.extras.wallets) ? value.extras.wallets : undefined;
+  const operations = value.operations as Operation[];
+  if (savedWallets && walletPending(savedWallets).some((pending) => !operations.some((operation) => operation.id === pending.requestId &&
+    validWalletOperation(operation) && operation.fingerprint === pending.fingerprint))) return undefined;
 
   const holdings: Partial<Record<Symbol, Holding>> = {};
   for (const [symbol, holding] of Object.entries(value.holdings)) {
@@ -90,8 +103,15 @@ export function readAccount(storage: AccountStorage | undefined): Account | unde
   return parseAccount(storage.getItem(LEGACY_STORAGE_KEY), 1);
 }
 
+export function readAccountForActivity(storage: AccountStorage): Account | undefined {
+  const account = readAccount(storage);
+  if (!account && storage.getItem(STORAGE_KEY) === null && storage.getItem(LEGACY_STORAGE_KEY) !== null) throw new Error('Invalid legacy account');
+  return account;
+}
+
 export function writeAccount(storage: AccountStorage | undefined, account: Account): void {
   if (!storage) throw new Error('BOTX account storage is unavailable');
+  if (!whole(account.revision)) throw new Error('Invalid account revision');
   const raw = JSON.stringify({version: STORAGE_VERSION, ...account});
   if (raw.length > MAX_STORAGE_LENGTH) throw new Error('BOTX account storage is full');
   storage.setItem(STORAGE_KEY, raw);

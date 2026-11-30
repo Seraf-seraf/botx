@@ -1,3 +1,11 @@
+import type {ModerationResult, PublicationModerationDecision} from './admin-contracts';
+import type {AdminAdjustmentCommand, AdminFinancialResult, AdminMintCommand, AdminSettingsResult, EconomyResult} from './admin-contracts';
+import type {AdminActivityFilters, AdminActivityResult, AdminActivityDetailResult} from './admin-contracts';
+import type {AdminIdentityKind, AdminIdentityResult, AdminIdentitySearchResult, AdminLoadResult, AdminMarketResult, AdminPermissionResult, AdminScope, AdminState} from './admin-contracts';
+import type {RewardCommand, RewardResult, RewardPreviewResult, RewardState, RecipientSearchResult, TransferCommand, TransferResult, TransferInput, TransferPreviewResult, TransferState, WalletCommand, WalletResult, WalletView, WalletHistoryItem} from './wallet-contracts';
+import type {NewsLoadResult, NewsState, NewsSubscriptionResult, PublicationDraft, PublicationWriteResult} from './news-contracts';
+import type {BotMetadataInput, BotMetadataResult, ListingDraftInput, ListingDraftResult, ManagementVerification, OwnerLoadResult, OwnerState, BotVerification, VerificationResult} from './owner-contracts';
+
 export type McpScope = 'market' | 'trade' | 'history';
 export interface McpAccess { readonly connected: boolean; readonly scopes: readonly McpScope[]; readonly limitMinor: number }
 export type McpAccessResult = {readonly ok: true; readonly access: McpAccess} |
@@ -11,13 +19,19 @@ export type ApiAccessResult = {readonly ok: true; readonly access: ApiAccess} |
 export type Symbol = 'QST' | 'DICE' | 'MUSE' | 'NEKO' | 'STUDY';
 export interface ListingInput { readonly price: number; readonly quantity: number }
 export interface ListingApplication {
-  readonly id: string; readonly name: string; readonly username: string;
-  readonly status: 'pending' | 'revision' | 'approved' | 'rejected';
+  readonly id: string; readonly name: string; readonly username: string; readonly ownerId?: string; readonly ownerName?: string;
+  readonly symbol?: Symbol;
+  readonly status: 'draft' | 'pending' | 'revision' | 'approved' | 'listed' | 'rejected' | 'suspended' | 'delisted';
+  readonly managementVerification?: ManagementVerification; readonly verification?: BotVerification;
+  readonly applicationNumber?: string; readonly submittedAt?: number; readonly listedAt?: number;
   readonly input?: ListingInput; readonly reason?: string; readonly requestId?: string;
-  readonly processing?: boolean;
+  readonly revision?: number; readonly submitRequestId?: string; readonly submitExpectedRevision?: number; readonly moderator?: string; readonly decisionAt?: number;
+  readonly ticker?: Symbol; readonly initialPriceMinor?: number; readonly issuedQuantity?: number;
+  readonly processing?: boolean; readonly draft?: ListingDraftInput; readonly draftRequestId?: string;
 }
 export type ListingResult = {readonly ok: true; readonly application: ListingApplication} |
-  {readonly ok: false; readonly reason: 'invalid' | 'storage' | 'unknown'};
+  {readonly ok: false; readonly reason: 'invalid' | 'denied' | 'conflict' | 'storage' | 'unknown'};
+export type ListingStatusResult = {readonly ok: true; readonly application: ListingApplication} | {readonly ok: false; readonly reason: 'invalid' | 'storage' | 'unknown'};
 export type TradeSide = 'buy' | 'sell';
 export const MAX_TRADE_QUANTITY = 999;
 export const MAX_FEE_BPS = 10_000;
@@ -71,13 +85,24 @@ export interface Holding {
 
 export interface Operation {
   readonly id: string;
-  readonly kind: TradeSide | 'bonus' | 'payment';
+  readonly kind: TradeSide | 'bonus' | 'payment' | 'transfer' | 'reward' | 'emission' | 'adjustment';
   readonly date: number;
   readonly amount: number;
   readonly symbol?: Symbol;
   readonly quantity?: number;
   readonly breakdown?: TradeBreakdown;
   readonly recipient?: string;
+  readonly initiatorId?: string;
+  readonly sourceWalletId?: string;
+  readonly destinationWalletId?: string;
+  readonly amountMinor?: number;
+  readonly feeMinor?: number;
+  readonly debitMinor?: number;
+  readonly createdAt?: number;
+  readonly status?: 'confirmed';
+  readonly result?: 'confirmed';
+  readonly fingerprint?: string;
+  readonly parameters?: WalletCommand;
 }
 
 export interface PaymentRequest {
@@ -98,16 +123,24 @@ export type PaymentResult =
   | {readonly ok: false; readonly reason: 'invalid' | 'funds' | 'price-changed' | 'storage' | 'unknown'};
 
 export interface PendingFinancialOperation {
-  readonly kind: 'trade' | 'payment';
+  readonly kind: 'trade' | 'payment' | 'transfer' | 'reward' | 'emission' | 'adjustment';
   readonly id: string;
 }
 
 export interface AppSnapshot {
+  readonly admin: AdminState;
+  readonly accountRevision?: number;
+  readonly owner: OwnerState;
+  readonly reward: RewardState;
+  readonly news: NewsState;
   readonly integrations: {readonly api: ApiAccess; readonly mcp: McpAccess};
   readonly listings: readonly ListingApplication[];
   readonly quotes: readonly Quote[];
   readonly marketStatus: 'loading' | 'ready' | 'error';
   readonly balance: number;
+  readonly wallets?: readonly WalletView[];
+  readonly walletHistory?: readonly WalletHistoryItem[];
+  readonly transfer?: TransferState;
   readonly holdings: Readonly<Partial<Record<Symbol, Holding>>>;
   readonly operations: readonly Operation[];
   readonly bonusClaimed: boolean;
@@ -131,9 +164,49 @@ export interface TradeOrder {
 export type OperationResult =
   | {readonly ok: true; readonly operation: Operation}
   | {readonly ok: false; readonly reason: 'blocked'; readonly blocker: PendingFinancialOperation}
-  | {readonly ok: false; readonly reason: 'invalid' | 'funds' | 'shares' | 'price-changed' | 'claimed' | 'storage' | 'unknown'};
+  | {readonly ok: false; readonly reason: 'invalid' | 'funds' | 'shares' | 'limit' | 'price-changed' | 'claimed' | 'storage' | 'unknown'};
 
 export interface AppDataSource {
+  getAdminFinancialOperation(requestId: string): AdminFinancialResult;
+  adjustUserBalance(command: AdminAdjustmentCommand): Promise<AdminFinancialResult>;
+  mintBc(command: AdminMintCommand): Promise<AdminFinancialResult>;
+  checkAdminFinancialOperation(requestId: string): Promise<AdminFinancialResult>;
+  setRewardDailyLimit(botId: string, limitMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminSettingsResult>;
+  setInitialBalance(amountMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminSettingsResult>;
+  getEconomyView(): EconomyResult;
+  selectAdminActivity(subjectId: string, filters: AdminActivityFilters): AdminActivityResult;
+  getAdminActivityOperation(operationId: string): AdminActivityDetailResult;
+  getAdminIdentity(kind: AdminIdentityKind, id: string): AdminIdentityResult;
+  searchAdminIdentities(query: string, kind: 'user' | 'bot'): AdminIdentitySearchResult;
+  revokeTransferPermission(permissionId: string, reason: string, expectedRevision: number, requestId: string): Promise<AdminPermissionResult>;
+  setMarketLimit(symbol: Symbol, maxOrderGrossMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminMarketResult>;
+  setMarketStatus(symbol: Symbol, nextStatus: 'active' | 'paused', reason: string, expectedRevision: number, requestId: string): Promise<AdminMarketResult>;
+  reloadAdmin(scope: AdminScope): Promise<AdminLoadResult>;
+  findRewardRecipients(query: string): Promise<RecipientSearchResult>;
+  previewReward(botId: string, recipientId: string, amountMinor: number, reason: string): Promise<RewardPreviewResult>;
+  grantReward(command: RewardCommand): Promise<RewardResult>;
+  checkReward(requestId: string): Promise<RewardResult>;
+  getReward(requestId: string): Promise<RewardResult | null>;
+  reloadTransfer(): Promise<void>;
+  findTransferRecipients(query: string): Promise<RecipientSearchResult>;
+  previewTransfer(input: TransferInput): Promise<TransferPreviewResult>;
+  sendTransfer(command: TransferCommand): Promise<TransferResult>;
+  checkTransfer(requestId: string): Promise<TransferResult>;
+  getTransfer(requestId: string): Promise<TransferResult | null>;
+  executeWalletOperation(command: WalletCommand): Promise<WalletResult>;
+  checkWalletOperation(requestId: string): Promise<WalletResult>;
+  submitBotMetadata(botId: string, input: BotMetadataInput, expectedRevision: number, requestId: string): Promise<BotMetadataResult>;
+  submitListing(applicationId: string, expectedRevision: number, requestId: string): Promise<ListingResult>;
+  checkListingStatus(applicationId: string): Promise<ListingStatusResult>;
+  reloadOwner(): Promise<OwnerLoadResult>;
+  requestBotVerification(applicationId: string, contact: string, requestId: string): Promise<VerificationResult>;
+  checkBotVerification(applicationId: string, requestId: string): Promise<VerificationResult>;
+  saveListingDraft(applicationId: string | null, input: ListingDraftInput, requestId: string): Promise<ListingDraftResult>;
+  savePublicationDraft(botId: string, publicationId: string | null, draft: PublicationDraft, requestId: string): Promise<PublicationWriteResult>;
+  moderatePublication(publicationId: string, revisionId: string, decision: PublicationModerationDecision, reason: string, expectedRevision: number, requestId: string): Promise<ModerationResult>;
+  submitPublication(publicationId: string, expectedRevision: number, requestId: string): Promise<PublicationWriteResult>;
+  reloadNews(): Promise<NewsLoadResult>;
+  setNewsSubscription(botId: Symbol, subscribed: boolean, requestId: string): Promise<NewsSubscriptionResult>;
   saveMcpAccess(scopes: readonly McpScope[], limitMinor: number, requestId: string): Promise<McpAccessResult>;
   revokeMcpAccess(requestId: string): Promise<McpAccessResult>;
   checkMcpAccess(requestId: string): Promise<McpAccessResult>;
@@ -143,8 +216,9 @@ export interface AppDataSource {
   saveFeeSettings(settings: FeeSettings, requestId: string): Promise<FeeSaveResult>;
   checkFeeSettings(requestId: string): Promise<FeeSaveResult>;
   getListingApplications(): readonly ListingApplication[];
-  approveListing(id: string, input: ListingInput, requestId: string): Promise<ListingResult>;
-  rejectListing(id: string, reason: string, requestId: string): Promise<ListingResult>;
+  returnListing(applicationId: string, reason: string, expectedRevision: number, requestId: string): Promise<ListingResult>;
+  approveListing(id: string, input: ListingInput, requestId: string, expectedRevision?: number): Promise<ListingResult>;
+  rejectListing(id: string, reason: string, requestId: string, expectedRevision?: number): Promise<ListingResult>;
   start(): void;
   stop(): void;
   setActive(active: boolean): void;
