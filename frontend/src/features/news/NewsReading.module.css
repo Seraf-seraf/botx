@@ -1,0 +1,31 @@
+.page { display: flex; flex-direction: column; gap: var(--botx-space-16); }
+.page h1, .page h2, .page p { margin: 0; }
+.page h1 { font: var(--botx-font-heading); }
+.meta, .muted { font: var(--botx-font-caption); color: var(--botx-muted); }
+.meta { color: var(--botx-accent); }
+.article { display: flex; flex-direction: column; gap: var(--botx-space-16); font: var(--botx-font-body); }
+.article ul { margin: 0; padding-left: 20px; }
+.row { display: flex; flex-direction: column; gap: var(--botx-space-8); width: 100%; padding: var(--botx-space-16); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); background: var(--botx-surface); color: var(--botx-text); text-align: left; font: var(--botx-font-body); }
+.row > span { display: flex; align-items: center; justify-content: space-between; }
+.row small { font: var(--botx-font-caption); color: var(--botx-muted); }
+.details { display: flex; flex-direction: column; gap: var(--botx-space-12); padding: var(--botx-space-16); font: var(--botx-font-caption); }
+.details div { display: flex; justify-content: space-between; gap: var(--botx-space-8); }
+.details div span { color: var(--botx-muted); }
+.notice { padding: var(--botx-space-16); border-radius: var(--botx-radius-12); background: var(--botx-greenbg); font: var(--botx-font-caption); }
+.notice strong { color: var(--botx-green); }
+.cardLink { display: block; color: inherit; text-decoration: none; }
+.cardLink:focus-visible, .row:focus-visible { outline: 2px solid var(--botx-accent); outline-offset: 2px; }
+
+.article > div { display: flex; flex-direction: column; gap: var(--botx-space-16); }
+.unavailable { display: flex; flex-direction: column; gap: var(--botx-space-24); }
+.unavailable h1 { margin: 0; font: var(--botx-font-heading); }
+.unavailable section > span { width: 64px; height: 64px; background: var(--botx-surface); color: var(--botx-text); }
+.unavailable section h2 { font: var(--botx-font-heading); }
+.unavailable section p { font: var(--botx-font-caption); }
+.unavailable section button { width: 100%; max-width: none; margin-top: var(--botx-space-24); }
+.notice p { margin-top: var(--botx-space-8); color: var(--botx-text); }
+.info { background: var(--botx-bluebg); }
+.info strong { color: var(--botx-accent); }
+:global([data-app-shell]):has(.page, .unavailable) :global(header button > span) { --icon-size: 24px !important; }
+.unavailable h1 { max-width: 230px; }
+.unavailable section { width: 100%; }

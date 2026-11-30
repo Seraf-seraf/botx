@@ -1,0 +1,62 @@
+import {useState} from 'react';
+import type {ReactElement} from 'react';
+import {useLocation, useNavigate, useParams} from 'react-router-dom';
+import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
+import {readPublication} from '../../shared/data/demo-news';
+import {Button} from '../../shared/ui/Button';
+import {EmptyState} from '../../shared/ui/EmptyState';
+import {Icon} from '../../shared/ui/Icon';
+import styles from './NewsReading.module.css';
+
+const categories = {patchnote: 'Патчноут', integration: 'Интеграция', maintenance: 'Технические работы', incident: 'Инцидент', announcement: 'Анонс'};
+const dateTime = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'});
+const time = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'});
+
+export function PublicationPage({snapshot, source}: {snapshot: AppSnapshot; source: AppDataSource}): ReactElement {
+  const {publicationId = ''} = useParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const params = new URLSearchParams(location.search);
+  const publication = snapshot.news.publications.find((item) => item.publicationId === publicationId);
+  const revisionId = params.get('revision') ?? publication?.revisionId ?? '';
+  const result = readPublication(snapshot.news, publicationId, revisionId);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  const origin = params.get('origin');
+  const back = origin && /^\/news(?:[/?]|$)/.test(origin) ? origin : '/news';
+  if (result.status === 'loading') return <div role="status">Загружаем публикацию…</div>;
+  if (result.status === 'error') return <EmptyState icon="x" title="Не удалось загрузить публикацию" description="Попробуй ещё раз." tone="negative"><Button onClick={() => void source.reloadNews()}>Повторить</Button></EmptyState>;
+  if (result.status === 'unavailable') return <div className={styles.unavailable}><h1>Публикация недоступна</h1><EmptyState icon="briefcase" title="Материал недоступен" description="Автор или модератор снял его с публикации."><Button onClick={() => void navigate(back)}>К новостям</Button></EmptyState></div>;
+  const {revision, history} = result;
+  const post = result.publication;
+  const bot = snapshot.news.bots.find((item) => item.id === post.botId);
+  const subscribed = bot ? snapshot.news.subscribedBotIds.includes(bot.id) : false;
+  async function toggle(): Promise<void> {
+    if (!bot || pending) return;
+    setPending(true); setError(false);
+    try {
+      const response = await source.setNewsSubscription(bot.id, !subscribed, crypto.randomUUID());
+      if (!response.ok) setError(true);
+      else if (!subscribed) {
+        const readingParams = new URLSearchParams(location.search);
+        readingParams.set('revision', revisionId);
+        const destination = new URLSearchParams({subscribed: '1', origin: `${location.pathname}?${readingParams}`});
+        void navigate(`/news/bots/${bot.id}?${destination}`);
+      }
+    }
+    catch { setError(true); } finally { setPending(false); }
+  }
+  return <div className={styles.page}>
+    <h1>{post.title}</h1>
+    {post.publicationId === 'botx-history' ? <p className={styles.meta}>{post.authorName} · {dateTime.format(post.publishedAt).replace(' г.', '').replace(' в ', ', ')}</p> : <>
+      <p className={styles.meta}>{[bot?.name ?? (post.source === 'system' ? 'BOTX' : ''), categories[post.category], post.version ? `Версия ${post.version}` : ''].filter(Boolean).join(' · ')}</p>
+      <div className={styles.muted}>{post.category === 'patchnote' || post.source === 'system' ? <p>{post.authorName}</p> : null}<p>{post.category !== 'patchnote' && post.source !== 'system' ? `${post.authorName} · ` : ''}{dateTime.format(post.publishedAt).replace(' г.', '').replace(' в ', ', ')}{post.updatedAt > post.publishedAt ? ` · Обновлено ${post.source === 'system' ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(post.updatedAt).replace(' в ', ', ') : `в ${time.format(post.updatedAt)}`}` : ''}</p></div>
+    </>}
+    {revision.notice && <div className={`${styles.notice} ${post.category === 'maintenance' && post.source === 'bot' ? styles.info : ''}`}><strong>{revision.notice}</strong>{revision.paragraphs[0] && <p>{revision.paragraphs[0]}</p>}</div>}
+    <div className={styles.article}>{(revision.notice ? revision.paragraphs.slice(1) : revision.paragraphs).map((paragraph, index) => <div key={paragraph}><p>{paragraph}</p>{index === 0 && revision.heading && <><p>{revision.heading}</p><ul>{revision.bullets?.map((bullet) => <li key={bullet}>{bullet}</li>)}</ul></>}</div>)}</div>
+    {history.length > 1 && <button type="button" className={styles.row} onClick={() => void navigate(`${location.pathname}/history?${new URLSearchParams({revision: revisionId, origin: back})}`, {state: {newsBack: true}})}><span>История изменений <Icon name="chevron-right" /></span><small>{history.length} версии публикации</small></button>}
+    {bot && post.category === 'patchnote' && <><button type="button" className={styles.row} onClick={() => void navigate(`/asset/${bot.id}`, {state: {from: 'news'}})}><span>{bot.name} <Icon name="chevron-right" /></span><small>Открыть страницу бота</small></button><Button variant={subscribed ? 'secondary' : 'primary'} busy={pending} onClick={() => void toggle()}>{subscribed ? `Отписаться от ${bot.name}` : `Подписаться на ${bot.name}`}</Button></>}
+    {post.publicationId === 'botx-history' && <button type="button" className={styles.row} disabled><span>Открыть историю <Icon name="chevron-right" /></span><small>Все операции кошелька</small></button>}
+    {error && <p role="alert">Не удалось сохранить подписку. Попробуй ещё раз.</p>}
+  </div>;
+}
