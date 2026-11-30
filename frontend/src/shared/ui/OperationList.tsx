@@ -1,5 +1,6 @@
 import type {ReactElement} from 'react';
 import type {Operation} from '../data/contracts';
+import {USER_WALLET_ID} from '../data/wallet-operations';
 import {Icon} from './Icon';
 import {formatBc} from './market';
 import styles from './OperationList.module.css';
@@ -19,15 +20,19 @@ function formatDate(timestamp: number, now?: number): string {
 }
 
 export function OperationList({operations, now}: {operations: readonly Operation[]; now?: number}): ReactElement {
-  if (!operations.length) return <p className={styles.empty}>История пока пуста.</p>;
+  const visible = operations.filter((operation) => !['transfer', 'reward', 'emission', 'adjustment'].includes(operation.kind) ||
+    operation.sourceWalletId === USER_WALLET_ID || operation.destinationWalletId === USER_WALLET_ID);
+  if (!visible.length) return <p className={styles.empty}>История пока пуста.</p>;
   return (
     <ul className={styles.list}>
-      {operations.map((operation) => {
-        const outflow = operation.kind === 'buy' || operation.kind === 'payment';
-        const label = operation.kind === 'bonus'
-          ? 'Ежедневный бонус'
+      {visible.map((operation) => {
+        const outflow = operation.kind === 'buy' || operation.kind === 'payment' || operation.sourceWalletId === USER_WALLET_ID;
+        const labels = {transfer: 'Перевод', reward: 'Награда', emission: 'Эмиссия', adjustment: 'Корректировка'} as const;
+        const label = operation.kind === 'bonus' ? 'Ежедневный бонус'
           : operation.kind === 'payment' ? typeof operation.recipient === 'string' && operation.recipient ? `Оплата ${operation.recipient}` : 'Оплата услуги'
-            : `${operation.kind === 'buy' ? 'Покупка' : 'Продажа'} ${operation.symbol}`;
+            : operation.kind === 'buy' ? `Покупка ${operation.symbol}`
+              : operation.kind === 'sell' ? `Продажа ${operation.symbol}` : labels[operation.kind];
+        const amount = outflow ? operation.debitMinor ?? operation.amount : operation.amount;
         return (
           <li className={styles.row} key={operation.id}>
             <span className={`${styles.icon} ${outflow ? styles.out : styles.in}`}>
@@ -38,7 +43,7 @@ export function OperationList({operations, now}: {operations: readonly Operation
               <time dateTime={new Date(operation.date).toISOString()}>{formatDate(operation.date, now)}</time>
             </div>
             <span className={outflow ? styles.minus : styles.plus}>
-              {outflow ? '−' : '+'}{operation.kind === 'payment' ? formatBc(operation.amount).replace(/,(\d) BC$/, ',$10 BC') : formatBc(operation.amount)}
+              {outflow ? '−' : '+'}{operation.kind === 'payment' ? formatBc(amount).replace(/,(\d) BC$/, ',$10 BC') : formatBc(amount)}
             </span>
           </li>
         );

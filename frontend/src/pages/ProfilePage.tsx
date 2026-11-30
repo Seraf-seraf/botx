@@ -1,10 +1,13 @@
 import {memo, useId, useState} from 'react';
 import type {ReactElement} from 'react';
+import {Link, useLocation} from 'react-router-dom';
 import {useTelegram} from '../shared/telegram/useTelegram';
 import {Sheet, SheetClose} from '../shared/ui/Sheet';
 import {Card} from '../shared/ui/Card';
 import {Icon} from '../shared/ui/Icon';
 import styles from './Pages.module.css';
+import newsStyles from '../features/news/NewsFeed.module.css';
+import ownerStyles from '../features/owner/OwnerDashboard.module.css';
 
 const achievements = [
   {title: 'Первая акция', icon: 'star', text: 'Купите первую акцию на бирже BOTX.'},
@@ -20,13 +23,14 @@ const menu = [
 
 export const ProfilePage = memo(function ProfilePage(): ReactElement {
   const {state: {profile}} = useTelegram();
+  const location = useLocation();
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [info, setInfo] = useState<{title: string; text: string} | null>(null);
   const headingId = useId();
   const name = profile.name ?? '@username';
 
   return (
-    <div className={`${styles.page} ${styles.profile}`}>
+    <div className={`${styles.page} ${styles.profile} ${location.state?.ownerReturn === true ? ownerStyles.profileReturn : ''}`}>
       <h1>Профиль</h1>
       <div className={styles.profileIdentity}>
         <span className={styles.avatar}>
@@ -65,6 +69,9 @@ export const ProfilePage = memo(function ProfilePage(): ReactElement {
         </ul>
       </section>
       <ul className={styles.profileMenu}>
+        <li><Link className={newsStyles.profileLink} to="/owner/bots" state={{ownerBack: true}}><Icon name="briefcase" size={20} />Мои боты<Icon name="chevron-right" size={18} /></Link></li>
+        <li><Link className={newsStyles.profileLink} to="/admin"><Icon name="settings" size={20} />Администрирование<Icon name="chevron-right" size={18} /></Link></li>
+        <li><Link className={newsStyles.profileLink} to="/news"><Icon name="receipt" size={20} />Новости<Icon name="chevron-right" size={18} /></Link></li>
         {menu.map(({title, icon, text}) => (
           <li key={icon}>
             <button type="button" onClick={() => setInfo({title, text})}>

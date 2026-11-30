@@ -15,6 +15,7 @@ function money(amount: number): string { return formatBc(amount).replace(/,(\d) 
 
 const errorMessages = {
   funds: 'Недостаточно BC. Уменьшите количество акций.',
+  limit: 'Превышен лимит стоимости сделки. Уменьшите количество акций.',
   shares: 'Недостаточно акций для продажи.',
   'price-changed': 'Курс обновился. Проверьте сумму и подтвердите сделку.',
   invalid: 'Проверьте количество акций.',

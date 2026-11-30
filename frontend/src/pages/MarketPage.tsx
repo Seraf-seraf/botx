@@ -1,4 +1,4 @@
-import {useRef, useState} from 'react';
+import {useLayoutEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link, useLocation, useNavigationType, useSearchParams} from 'react-router-dom';
 import {historySince, PriceChart} from '../features/market/PriceChart';
@@ -55,26 +55,29 @@ export function MarketPage({snapshot, onRetry}: {snapshot: AppSnapshot; onRetry:
   const input = useRef<HTMLInputElement>(null);
   const [query, setQueryState] = useState(() => params.get('q') ?? '');
   const [lastPopKey, setLastPopKey] = useState(locationKey);
+  const latestParams = useRef(new URLSearchParams(params));
   const filter = filters.find(({value}) => value === params.get('filter'))?.value ?? 'all';
   if (navigationType === 'POP' && locationKey !== lastPopKey) {
     setLastPopKey(locationKey);
     setQueryState(params.get('q') ?? '');
   }
+  useLayoutEffect(() => {
+    if (navigationType === 'POP') latestParams.current = new URLSearchParams(params);
+  }, [locationKey, navigationType, params]);
   function updateParams(changes: Record<string, string>): void {
-    setParams((current) => {
-      const next = new URLSearchParams(current);
-      for (const [key, value] of Object.entries(changes)) {
-        if (value) next.set(key, value);
-        else next.delete(key);
-      }
-      return next;
-    }, {replace: true});
+    const next = new URLSearchParams(latestParams.current);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    latestParams.current = next;
+    setParams(next, {replace: true});
   }
   const setQuery = (value: string): void => {
     setQueryState(value);
     updateParams({q: value});
   };
-  const setFilter = (value: Filter): void => updateParams({q: query, filter: value === 'all' ? '' : value});
+  const setFilter = (value: Filter): void => updateParams({filter: value === 'all' ? '' : value});
   const search = query.trim().toLocaleLowerCase('ru-RU');
   const quotes = snapshot.quotes.filter((quote) => matchesFilter(quote, filter) &&
     `${quote.name} ${quote.symbol}`.toLocaleLowerCase('ru-RU').includes(search));

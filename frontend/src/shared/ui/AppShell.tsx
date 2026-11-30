@@ -11,18 +11,21 @@ interface AppShellProps {
   title?: string;
   onBack?: () => void;
   backInDialog?: boolean;
+  backDisabled?: boolean;
+  backHidden?: boolean;
+  backIconSize?: 20 | 24;
   pausedAsset?: boolean;
   brand?: string;
   compactHeader?: boolean;
 }
 
-export function AppShell({children, title = 'BOTX', onBack, backInDialog = false, pausedAsset = false, brand = 'BOTX', compactHeader = false}: AppShellProps): ReactElement {
-  const {pathname} = useLocation();
+export function AppShell({children, title = 'BOTX', onBack, backInDialog = false, backDisabled = false, backHidden = false, backIconSize = 20, pausedAsset = false, brand = 'BOTX', compactHeader = false}: AppShellProps): ReactElement {
+  const {pathname, state: routeState} = useLocation();
   const main = useRef<HTMLElement>(null);
   const previousPath = useRef(pathname);
   const navigationType = useNavigationType();
   const {state, visibleHeight} = useTelegram();
-  useTelegramBack(backInDialog ? undefined : onBack);
+  useTelegramBack(backInDialog || backDisabled || backHidden ? undefined : onBack);
   const {insets, stableHeight} = state;
   const height = Math.min(stableHeight ?? Infinity, visibleHeight ?? Infinity);
   const viewportStyle = {
@@ -43,7 +46,7 @@ export function AppShell({children, title = 'BOTX', onBack, backInDialog = false
     const screen = (path: string): string => path.replace(/\/(buy|sell)$/, '');
     if (screen(previous) === screen(pathname)) return;
     const tabPaths: readonly string[] = tabs.map(({path}) => path);
-    const back = navigationType === 'POP' ||
+    const back = routeState?.transition === 'back' || navigationType === 'POP' ||
       navigationType === 'REPLACE' && (previous.startsWith('/asset/') && tabPaths.includes(pathname) ||
         previous.startsWith('/payments/') && pathname === '/balance' ||
         (previous.startsWith('/admin/listings/') || previous === '/admin/fees') && pathname === '/admin/listings');
@@ -52,14 +55,14 @@ export function AppShell({children, title = 'BOTX', onBack, backInDialog = false
     delete element.dataset.transition;
     void element.offsetWidth;
     element.dataset.transition = transition;
-  }, [pathname, navigationType]);
+  }, [pathname, navigationType, routeState]);
 
   return (
     <div className={styles.shell} style={viewportStyle} data-app-shell="" data-telegram-theme={state.theme}>
       <header className={`${styles.header} ${pausedAsset ? styles.pausedHeader : ''} ${compactHeader ? styles.compactHeader : ''}`} aria-hidden={backInDialog || undefined}>
-        {onBack && !backInDialog && (
-          <button type="button" className={styles.back} aria-label="Назад" onClick={onBack}>
-            <Icon name="arrow-left" size={20} />
+        {onBack && !backInDialog && !backHidden && (
+          <button type="button" className={styles.back} aria-label="Назад" disabled={backDisabled} onClick={onBack}>
+            <Icon name="arrow-left" size={backIconSize} />
           </button>
         )}
         <span>{title}</span>

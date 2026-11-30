@@ -150,3 +150,38 @@ test('paused screen fits narrow and wide viewports and supports keyboard navigat
     await expect(page.getByRole('heading', {name: 'Биржа'})).toBeVisible();
   }
 });
+
+test('rapid filter reset and search keep the selected filter', async ({page}) => {
+  await page.goto('/#/');
+  const chips = page.getByRole('group', {name: 'Фильтр котировок'});
+  await chips.getByRole('button', {name: 'Новые'}).click();
+  await expect(chips.getByRole('button', {name: 'Новые'})).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => {
+    const all = [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Все');
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]');
+    if (!all || !search) throw new Error('Market controls unavailable');
+    all.click();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'QS');
+    search.dispatchEvent(new Event('input', {bubbles: true}));
+  });
+  await expect(page.getByRole('searchbox')).toHaveValue('QS');
+  await expect(page.getByRole('link', {name: /QuestBot/})).toBeVisible();
+  await expect(chips.getByRole('button', {name: 'Все'})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/#\/\?q=QS$/);
+  await page.getByRole('link', {name: /QuestBot/}).click();
+  await page.getByRole('button', {name: 'Назад'}).click();
+  await expect(page.getByRole('searchbox')).toHaveValue('QS');
+  await expect(page.getByRole('link', {name: /QuestBot/})).toBeVisible();
+  await page.evaluate(() => {
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]');
+    const newest = [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Новые');
+    if (!search || !newest) throw new Error('Market controls unavailable');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Muse');
+    search.dispatchEvent(new Event('input', {bubbles: true}));
+    newest.click();
+  });
+  await expect(page.getByRole('searchbox')).toHaveValue('Muse');
+  await expect(page.getByRole('link', {name: /Muse AI/})).toBeVisible();
+  await expect(chips.getByRole('button', {name: 'Новые'})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/q=Muse&filter=new/);
+});

@@ -2,8 +2,22 @@ const money = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2});
 const decimal = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 1, maximumFractionDigits: 1});
 const plurals = new Intl.PluralRules('ru-RU');
 
+const MINOR_PER_BC = 100n;
+
+export function formatBcInput(amount: number): string {
+  const value = BigInt(amount);
+  const negative = value < 0n;
+  const absolute = negative ? -value : value;
+  const whole = absolute / MINOR_PER_BC;
+  const fraction = (absolute % MINOR_PER_BC).toString().padStart(2, '0').replace(/0+$/, '');
+  return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
+}
+
 export function formatBc(amount: number): string {
-  return `${money.format(amount / 100)} BC`;
+  if (!Number.isSafeInteger(amount)) return `${money.format(amount / 100)} BC`;
+  const [whole = '', fraction] = formatBcInput(amount).split('.');
+  const negativeZero = whole === '-0' ? '-' : '';
+  return `${negativeZero}${money.format(BigInt(whole))}${fraction ? `,${fraction}` : ''} BC`;
 }
 
 export function formatNumber(value: number): string {

@@ -50,6 +50,7 @@ export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade,
   const sellButton = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
+  const publishedMetadata = snapshot.owner.bots.find((bot) => bot.symbol === quote.symbol)?.publishedMetadata;
   const held = snapshot.holdings[quote.symbol]?.quantity ?? 0;
   const duration = ranges.find(({value}) => value === range)?.ms ?? 7 * DAY_MS;
   const points = historySince(quote.history, duration);
@@ -123,6 +124,8 @@ export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade,
             <p>Ваши акции</p>
             <div><strong>{held} шт.</strong><strong>{formatBc(held * quote.price)}</strong></div>
           </Card>
+          {publishedMetadata && <Card><strong>О боте</strong><p>{publishedMetadata.description}</p></Card>}
+          {snapshot.news.bots.some((bot) => bot.id === quote.symbol) && <Button variant="secondary" onClick={() => void navigate(`/news/bots/${quote.symbol}?${new URLSearchParams({fromAsset: quote.symbol})}`)}>Новости {quote.name}</Button>}
           <div className={styles.actions}>
             <Button ref={buyButton} onClick={() => openTrade('buy')}>Купить</Button>
             <Button ref={sellButton} variant="secondary" onClick={() => openTrade('sell')}>Продать</Button>
