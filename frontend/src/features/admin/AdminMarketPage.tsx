@@ -1,0 +1,76 @@
+import {useEffect, useRef, useState} from 'react';
+import type {MutableRefObject, ReactElement} from 'react';
+import {Link, useNavigate, useParams} from 'react-router-dom';
+import type {AuditEvent} from '../../shared/data/admin-contracts';
+import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
+import {Button} from '../../shared/ui/Button';
+import {Card} from '../../shared/ui/Card';
+import {Icon} from '../../shared/ui/Icon';
+import {formatBc} from '../../shared/ui/market';
+import styles from './AdminMarketPage.module.css';
+
+interface Props { snapshot: AppSnapshot; source: AppDataSource; backRef: MutableRefObject<(() => void) | undefined>; onPendingChange: (pending: boolean) => void }
+type Step = 'detail' | 'reason' | 'confirm' | 'pending' | 'result';
+
+function Pair({label, value}: {label: string; value: string}): ReactElement {
+  return <div className={styles.pair}><span>{label}</span><strong>{value}</strong></div>;
+}
+
+export function AdminMarketPage({snapshot, source, backRef, onPendingChange}: Props): ReactElement {
+  const {symbol} = useParams();
+  const navigate = useNavigate();
+  const [query, setQuery] = useState('');
+  const [step, setStep] = useState<Step>('detail');
+  const [direction, setDirection] = useState<'forward' | 'back'>('forward');
+  const move = (next: Step, backwards = false): void => { setDirection(backwards ? 'back' : 'forward'); setStep(next); };
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [event, setEvent] = useState<AuditEvent>();
+  const request = useRef<string | undefined>(undefined);
+  const busy = useRef(false);
+  const quote = snapshot.quotes.find((item) => item.symbol === symbol);
+  const market = snapshot.admin.markets.find((item) => item.symbol === symbol);
+  const paused = market?.status === 'paused';
+  const back = (): void => {
+    if (busy.current) return;
+    if (!symbol) void navigate('/admin', {state: {transition: 'back'}});
+    else if (step === 'confirm') move('reason', true);
+    else if (step === 'reason') { setError(''); move('detail', true); }
+    else if (step === 'result') void navigate('/admin', {state: {transition: 'back'}});
+    else void navigate('/admin/markets', {state: {transition: 'back'}});
+  };
+  useEffect(() => { backRef.current = back; return () => { backRef.current = undefined; }; });
+  if (!snapshot.admin.context.permissions.includes('economy')) return <section className={styles.page}><h1>Недостаточно прав</h1><p>Доступ ограничен</p><Button onClick={() => void navigate('/admin')}>К администрированию</Button></section>;
+  if (!symbol) return <section className={styles.page}><h1>Рынки</h1><label className={styles.label}>Поиск<input value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+    {snapshot.quotes.filter((item) => `${item.name} ${item.symbol}`.toLowerCase().includes(query.trim().toLowerCase())).map((item) => <Link className={styles.row} key={item.symbol} to={`/admin/markets/${item.symbol}`}><span>{item.name} · {item.symbol}<Icon name="chevron-right" /></span><small>{item.tradingStatus === 'paused' ? 'Приостановлен' : 'Активен'} · {formatBc(item.price)}</small></Link>)}
+  </section>;
+  if (!quote || !market) return <section className={styles.page}><h1>Рынок не найден</h1><Button onClick={back}>К рынкам</Button></section>;
+  const identity = `${quote.name} · ${quote.symbol}`;
+  const action = paused ? 'Возобновить торги' : 'Приостановить торги';
+  const begin = (): void => { setReason(''); setError(''); request.current = undefined; move('reason'); };
+  const proceed = (): void => { if (!reason.trim()) { setError(paused ? 'Укажи причину возобновления' : 'Укажи причину приостановки'); return; } setError(''); move('confirm'); };
+  const submit = async (): Promise<void> => {
+    if (busy.current) return;
+    busy.current = true;
+    onPendingChange(true);
+    move('pending');
+    request.current ??= crypto.randomUUID();
+    await new Promise<void>((resolve) => { window.setTimeout(resolve, 0); });
+    const result = await source.setMarketStatus(quote.symbol, paused ? 'active' : 'paused', reason, market.revision, request.current);
+    busy.current = false;
+    onPendingChange(false);
+    if (result.ok) { setEvent(result.event); move('result'); }
+    else { setError(result.reason === 'denied' ? 'Недостаточно прав для изменения рынка' : result.reason === 'conflict' ? 'Состояние рынка изменилось. Проверь данные и попробуй снова.' : result.reason === 'invalid' ? 'Проверь причину и повтори' : 'Не удалось сохранить изменение. Попробуй снова.'); if (result.reason === 'conflict') request.current = undefined; move('reason'); }
+  };
+  const resultPaused = event?.after.status === 'paused';
+  const issued = snapshot.owner.bots.find((item) => item.symbol === quote.symbol)?.listingParameters?.issuedQuantity;
+  return <section key={step} className={`${styles.page} ${direction === 'back' ? styles.back : styles.forward}`}>
+    {step === 'detail' && <><h1>{identity}</h1><Card className={styles.card ?? ''}><strong>Рынок</strong><Pair label="Статус" value={paused ? 'Приостановлен' : 'Активен'} /><Pair label="Цена" value={formatBc(quote.price)} />{paused ? <Pair label="Причина" value={market.reason || '—'} /> : <>{issued !== undefined && <><Pair label="Выпуск" value={`${issued.toLocaleString('ru-RU')} ${quote.symbol}`} /><Pair label="Капитализация" value={formatBc(issued * quote.price)} /></>}<Pair label="Максимум сделки" value={market.maxOrderGrossMinor === undefined ? 'Не установлен' : formatBc(market.maxOrderGrossMinor)} /></>}</Card>
+      {paused ? <p className={styles.caption}>Активы и история держателей сохранены.</p> : <><div className={styles.row}><span>Резервы<Icon name="chevron-right" /></span><small>BC и акции</small></div><Link className={styles.row} to={`/admin/markets/${encodeURIComponent(symbol)}/limits`}><span>Торговые ограничения<Icon name="chevron-right" /></span><small>Максимум сделки</small></Link></>}
+      <Button className={styles.action} onClick={begin}>{action}</Button></>}
+    {step === 'reason' && <><h1>{action}</h1>{!paused && (error && !reason.trim() ? <Card className={styles.card ?? ''}><strong>Рынок</strong><Pair label="Бот" value={quote.name} /><Pair label="Тикер" value={quote.symbol} /><Pair label="Статус" value="Активен" /></Card> : <div className={styles.notice}><strong>Новые сделки</strong><span>После приостановки новые сделки не исполняются.</span></div>)}<label className={styles.label}>Причина<textarea className={error && !reason.trim() ? styles.short : undefined} value={reason} onChange={(e) => { setReason(e.target.value); setError(''); }} aria-invalid={Boolean(error)} aria-describedby={error ? 'market-error' : undefined} /></label>{error && <p role="alert" id="market-error" className={styles.error}>{error}</p>}<Button className={styles.action} disabled={Boolean(error && !reason.trim())} onClick={proceed}>Продолжить</Button></>}
+    {step === 'confirm' && <><h1>Подтвердите {paused ? 'возобновление' : 'приостановку'}</h1><Card className={styles.card ?? ''}><strong>{identity}</strong><Pair label="Действие" value={action} /><Pair label="Причина" value={reason} /></Card><div className={styles.actions}><Button onClick={() => { void submit(); }}>{paused ? 'Возобновить' : 'Приостановить'}</Button>{!paused && <Button variant="secondary" onClick={() => move('reason', true)}>Назад</Button>}</div></>}
+    {step === 'pending' && <><h1>{paused ? 'Возобновляем торги' : 'Приостанавливаем торги'}</h1><div className={styles.state} role="status"><span className={styles.symbol}><Icon name="history" /></span><h2>{paused ? 'Возобновляем торги' : 'Приостанавливаем торги'}</h2><p>{identity}</p></div></>}
+    {step === 'result' && event && <><h1>Торги {resultPaused ? 'приостановлены' : 'возобновлены'}</h1><div className={styles.state}><span className={`${styles.symbol} ${styles.success}`}><Icon name="check" /></span><h2>{resultPaused ? 'Готово' : 'Рынок активен'}</h2><p>Новые сделки {quote.name} {resultPaused ? 'недоступны' : 'снова доступны'}.</p></div>{resultPaused && <button className={styles.row} onClick={() => { move('detail'); setReason(''); }}><span>{identity}<Icon name="chevron-right" /></span><small>Торги приостановлены</small></button>}<Card className={styles.card ?? ''}><strong>{resultPaused ? 'Решение' : `Событие ${event.id}`}</strong><Pair label="Администратор" value={event.actorName} />{!resultPaused && <Pair label="Причина" value={event.reason} />}<Pair label="Время" value={new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(event.time)} />{resultPaused && <Pair label="Причина" value={event.reason} />}{resultPaused && <Pair label="Событие" value={event.id} />}</Card><Button className={styles.action} onClick={() => void navigate('/admin')}>К администрированию</Button></>}
+  </section>;
+}

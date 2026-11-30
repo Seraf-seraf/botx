@@ -1,0 +1,14 @@
+.page { display: grid; gap: 16px; padding-top: 2px; }
+.page h1 { margin: 0; font: var(--botx-font-heading); overflow-wrap: anywhere; }
+.label { display: grid; gap: 8px; color: var(--botx-sub); font: var(--botx-font-caption-bold); }
+.label input { width: 100%; min-height: 48px; padding: 12px; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-10); font: var(--botx-font-body); }
+.row { display: grid; gap: 8px; width: 100%; padding: 16px; text-align: left; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); font: var(--botx-font-body); text-decoration: none; }
+.row span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.row small, .empty { margin: 0; color: var(--botx-muted); font: var(--botx-font-caption); }
+.row:disabled { opacity: 1; cursor: default; }
+.card { display: grid; gap: 12px; padding: 16px; font: var(--botx-font-caption); }
+.card > strong, .pair strong { font: var(--botx-font-caption-bold); }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.pair span { color: var(--botx-muted); }
+.pair strong { text-align: right; }
+.action { width: 100%; margin-top: 8px; }

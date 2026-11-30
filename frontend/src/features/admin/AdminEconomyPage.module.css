@@ -1,0 +1,15 @@
+.page { display: grid; gap: 16px; padding-top: 2px; }
+.page h1, .page h2 { margin: 0; font: var(--botx-font-heading); }
+.card, .metric { display: grid; gap: 12px; padding: 16px; font: var(--botx-font-caption); }
+.card > strong, .pair strong { font: var(--botx-font-caption-bold); }
+.metric span, .metric small { color: var(--botx-muted); font: var(--botx-font-caption); }
+.metric strong { font: var(--botx-font-heading); }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.pair span { color: var(--botx-muted); }
+.pair strong { text-align: right; }
+.row { display: grid; gap: 8px; width: 100%; padding: 16px; text-align: left; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); font: var(--botx-font-body); text-decoration: none; }
+.row span { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.row small { color: var(--botx-muted); font: var(--botx-font-caption); }
+.row:disabled { cursor: default; }
+.state { display: grid; justify-items: center; gap: 16px; padding: 24px 0; text-align: center; }
+.state p { margin: 0; color: var(--botx-muted); font: var(--botx-font-caption); }

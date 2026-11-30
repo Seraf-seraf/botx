@@ -1,0 +1,25 @@
+.page { display: grid; gap: 16px; padding: 2px 0 0; }
+.page h1, .page h2 { margin: 0; font: var(--botx-font-heading); }
+.page p { margin: 0; }
+.row { display: grid; gap: 8px; width: 100%; padding: 16px; text-align: left; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); font: var(--botx-font-body); cursor: pointer; }
+.row span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.row small, .caption { color: var(--botx-muted); font: var(--botx-font-caption); }
+.card { display: grid; gap: 12px; padding: 16px; font: var(--botx-font-caption); }
+.pair { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+.pair span { color: var(--botx-muted); flex: 1; }
+.pair strong { flex: 1; text-align: right; overflow-wrap: anywhere; }
+.body { white-space: pre-wrap; font: var(--botx-font-body); }
+.info, .notice { display: grid; gap: 8px; padding: 16px; border-radius: 12px; background: #1d3154; font: var(--botx-font-caption); }
+.info strong { color: var(--botx-accent); }
+.notice { background: var(--botx-surface); }
+.notice strong { color: #ffbf47; }
+.actions { display: grid; gap: 8px; padding-top: 8px; }
+.label { display: grid; gap: 8px; color: var(--botx-muted); font: var(--botx-font-caption); }
+.label textarea { box-sizing: border-box; width: 100%; min-height: 112px; resize: vertical; padding: 16px; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: 10px; font: var(--botx-font-body); }
+.error { color: #ff8181; font: var(--botx-font-caption); }
+.success { display: grid; justify-items: center; gap: 16px; padding: 24px 0; text-align: center; }
+.success > span { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: #123e38; }
+.success p { color: var(--botx-muted); font: var(--botx-font-caption); }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tabs button { height: 32px; border: 1px solid var(--botx-border); border-radius: 8px; background: var(--botx-surface); color: var(--botx-muted); cursor: pointer; }
+.tabs button[aria-pressed='true'] { background: var(--botx-accent); border-color: var(--botx-accent); color: white; }

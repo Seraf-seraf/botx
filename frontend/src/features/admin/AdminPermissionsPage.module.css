@@ -1,0 +1,25 @@
+.page { display: grid; gap: 16px; padding-top: 2px; }
+.page h1, .page h2 { margin: 0; font: var(--botx-font-heading); overflow-wrap: anywhere; }
+.row { display: grid; gap: 8px; padding: 16px; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); text-decoration: none; font: var(--botx-font-body); }
+.row > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.row small, .caption { margin: 0; color: var(--botx-muted); font: var(--botx-font-caption); }
+.card { display: grid; gap: 12px; padding: 16px; font: var(--botx-font-caption); }
+.card > strong, .pair strong { font: var(--botx-font-caption-bold); }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.pair span { color: var(--botx-muted); }
+.pair strong { text-align: right; }
+.label { display: grid; gap: 8px; color: var(--botx-muted); font: var(--botx-font-caption); }
+.label textarea { width: 100%; min-height: 112px; resize: vertical; padding: 16px; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-10); font: var(--botx-font-body); }
+.notice { display: grid; gap: 8px; padding: 16px; border-radius: var(--botx-radius-12); background: var(--botx-bluebg); font: var(--botx-font-caption); }
+.notice strong { color: var(--botx-accent); font: var(--botx-font-caption-bold); }
+.error { margin: 0; color: var(--botx-red); font: var(--botx-font-caption); }
+.action { width: 100%; margin-top: 8px; }
+.success { display: grid; justify-items: center; gap: 16px; padding: 24px 0; text-align: center; }
+.success p { margin: 0; color: var(--botx-muted); font: var(--botx-font-caption); }
+.symbol { display: grid; place-items: center; width: 64px; height: 64px; border-radius: var(--botx-radius-999); background: var(--botx-greenbg); }
+
+.forward { animation: permission-forward var(--botx-motion-forward) ease both; }
+.back { animation: permission-back var(--botx-motion-back) ease both; }
+@keyframes permission-forward { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes permission-back { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .forward, .back { animation: none; } }

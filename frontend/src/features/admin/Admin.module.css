@@ -46,3 +46,5 @@
 .feeMessage strong { color: var(--botx-muted); font: var(--botx-font-caption-bold); }
 .feeMessage strong.warning { color: #ffc55b; }
 .feeResult p { font: var(--botx-font-body); }
+
+.applicationLink { color: inherit; text-decoration: none; }

@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import type {ReactElement, RefObject} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {useLocation, useNavigate} from 'react-router-dom';
 import type {AppDataSource, AppSnapshot, FeeSettings} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
 import {Icon} from '../../shared/ui/Icon';
@@ -39,6 +39,7 @@ export function FeesPage({snapshot, source, backRef, onHeaderChange}: {
   onHeaderChange: (header: {title: string; brand: string}) => void;
 }): ReactElement {
   const navigate = useNavigate();
+  const location = useLocation();
   const pending = snapshot.feeSave?.status === 'unknown' ? snapshot.feeSave : undefined;
   const [draft, setDraft] = useState<Draft>(() => toDraft(pending?.settings ?? snapshot.fees));
   const [stage, setStage] = useState<Stage>(() => pending ? 'error' : 'edit');
@@ -62,10 +63,10 @@ export function FeesPage({snapshot, source, backRef, onHeaderChange}: {
     backRef.current = (): void => {
       if (stage === 'saving' || stage === 'error' && unknown) return;
       if (stage === 'confirm' || stage === 'error' || stage === 'saved') setStage('edit');
-      else void navigate('/admin/listings', {replace: true});
+      else void navigate(location.state?.adminHome ? '/admin' : '/admin/listings', {replace: true, state: {transition: 'back'}});
     };
     return () => { backRef.current = undefined; };
-  }, [stage, unknown, backRef, navigate]);
+  }, [stage, unknown, backRef, navigate, location.state]);
   async function save(): Promise<void> {
     if (!valid || inFlight.current) return;
     inFlight.current = true;
