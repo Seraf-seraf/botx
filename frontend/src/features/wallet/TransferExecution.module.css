@@ -1,0 +1,15 @@
+.page { display: grid; gap: 16px; align-content: start; }
+.page h1, .center h2 { font: var(--botx-font-heading); }
+.card { display: grid; gap: 12px; border-radius: 12px; font: var(--botx-font-caption); }
+.pair { display: flex; justify-content: space-between; gap: 8px; font: var(--botx-font-caption); }
+.pair span, .caption { color: var(--botx-muted); font: var(--botx-font-caption); }
+.pair strong { text-align: right; overflow-wrap: anywhere; }
+.center { display: grid; justify-items: center; gap: 16px; text-align: center; padding: 24px 0; }
+.symbol { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: var(--botx-bluebg); color: var(--botx-accent); }
+.success { background: var(--botx-greenbg); color: var(--botx-green); }
+.negative { background: var(--botx-redbg); color: var(--botx-red); }
+.notice { padding: 16px; border-radius: 12px; background: var(--botx-bluebg); color: var(--botx-accent); font: var(--botx-font-caption-bold); }
+
+.neutral { background: var(--botx-surface); color: var(--botx-text); }
+.termsNotice { display: grid; gap: 8px; padding: 16px; border-radius: 12px; background: var(--botx-surface); font: var(--botx-font-caption); }
+.termsNotice strong { color: var(--botx-orange, #ffc65c); }
