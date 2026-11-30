@@ -107,6 +107,27 @@ it('preserves existing owner balance and isolates unknown outcome until its orig
   expect(again.getEconomyView()).toMatchObject({ok: true, view: {systemWalletMinor: 24_985_000, totalSupplyMinor: 200_000_000}});
 });
 
+it('blocks a correction to the active user wallet while a trade or payment result is unknown', async () => {
+  const tradeFixture = fixture('trade-unknown');
+  const pendingTrade = {id: 'unknown-purchase', symbol: 'QST' as const, quantity: 3, unitPrice: 24_800, feeBps: 500};
+  expect(await tradeFixture.source.buy(pendingTrade)).toMatchObject({ok: false, reason: 'unknown'});
+  const tradeRevision = tradeFixture.source.getSnapshot().accountRevision!;
+  expect(await tradeFixture.source.adjustUserBalance({...command, requestId: 'after-unknown-trade', expectedRevision: tradeRevision})).toMatchObject({
+    status: 'blocked', blocker: {kind: 'trade', id: pendingTrade.id},
+  });
+  expect(tradeFixture.source.getSnapshot().balance).toBe(328_000);
+  expect(tradeFixture.source.getSnapshot().admin.auditEvents.some((event) => event.requestId === 'after-unknown-trade')).toBe(false);
+
+  const paymentFixture = fixture('payment-unknown');
+  expect(await paymentFixture.source.payService('study-bot', 'unknown-payment', 10_050)).toMatchObject({ok: false, reason: 'unknown'});
+  const paymentRevision = paymentFixture.source.getSnapshot().accountRevision!;
+  expect(await paymentFixture.source.adjustUserBalance({...command, requestId: 'after-unknown-payment', expectedRevision: paymentRevision})).toMatchObject({
+    status: 'blocked', blocker: {kind: 'payment', id: 'unknown-payment'},
+  });
+  expect(paymentFixture.source.getSnapshot().balance).toBe(328_000);
+  expect(paymentFixture.source.getSnapshot().admin.auditEvents.some((event) => event.requestId === 'after-unknown-payment')).toBe(false);
+});
+
 it('rejects inconsistent audit fields and ledger metadata without changing stored data', async () => {
   const {source, values, options} = fixture();
   await source.adjustUserBalance(command);

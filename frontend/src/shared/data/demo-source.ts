@@ -1607,6 +1607,12 @@ export class DemoDataSource implements AppDataSource {
     if (this.snapshot.admin.auditEvents.some((event) => event.requestId === command.requestId) || this.account.operations.some((operation) => operation.id === command.requestId)) return reject('conflict');
     const blocker = getWalletBlocker(this.account, 'system') ?? getWalletBlocker(this.account, destinationWalletId);
     if (blocker) return {status: 'blocked', requestId: command.requestId, blocker};
+    if (destinationWalletId === USER_WALLET_ID) {
+      const unknownTradeId = this.account.extras?.unknownTradeId;
+      if (typeof unknownTradeId === 'string') return {status: 'blocked', requestId: command.requestId, blocker: {kind: 'trade', id: unknownTradeId}};
+      const payment = savedPayment(this.account);
+      if (payment?.status === 'unknown' && payment.requestId) return {status: 'blocked', requestId: command.requestId, blocker: {kind: 'payment', id: payment.requestId}};
+    }
     const walletBeforeMinor = getWalletView(this.account, 'system')?.balanceMinor;
     const recipientBeforeMinor = getWalletView(this.account, destinationWalletId)?.balanceMinor ?? (destinationWalletId === USER_WALLET_ID ? undefined : 0);
     const supplyBeforeMinor = this.account.extras?.wallets?.totalSupply;
