@@ -1,5 +1,23 @@
 import {expect, test} from '@playwright/test';
 
+test('aligns listing chevrons to the right card padding regardless of the status width', async ({page}) => {
+  await page.goto('/?scenario=payment-open#/admin/listings');
+  for (const width of [320, 390]) {
+    await page.setViewportSize({width, height: 844});
+    for (const name of ['Study Bot', 'Music Bot']) {
+      const card = page.getByRole('link', {name: new RegExp(name)});
+      const icon = card.locator('[aria-hidden="true"]');
+      const rightInset = await icon.evaluate((element) => {
+        const row = element.closest('a')!;
+        const styles = getComputedStyle(row);
+        const rightPadding = parseFloat(styles.paddingRight) + parseFloat(styles.borderRightWidth);
+        return row.getBoundingClientRect().right - element.getBoundingClientRect().right - rightPadding;
+      });
+      expect(rightInset).toBeCloseTo(0);
+    }
+  }
+});
+
 test('approves a listing once, restores it and publishes Study without adding money or shares', async ({page}) => {
   await page.goto('/?scenario=payment-open#/admin/listings');
   await page.getByRole('link', {name: 'Открыть заявку'}).click();
