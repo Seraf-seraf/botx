@@ -94,7 +94,7 @@ it('останавливает сделки QST и возобновляет их
   expect(source.getSnapshot().holdings).toEqual(before.holdings);
   expect(source.getSnapshot().operations).toEqual(before.operations);
   expect((await source.setMarketStatus('QST', 'active', 'Готово', 1, 'resume')).ok).toBe(true);
-  expect((await source.buy(order)).ok).toBe(true);
+  expect((await source.buy({...order, quoteRevision: source.getSnapshot().quotes.find(({symbol}) => symbol === 'QST')!.execution!.buyRevision})).ok).toBe(true);
 });
 
 it('применяет новый лимит к следующей награде и сохраняет прежнюю квитанцию', async () => {

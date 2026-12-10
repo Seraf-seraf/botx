@@ -50,7 +50,7 @@ export function createAppDataSource(): AppDataSource {
       ...(scenario === 'portfolio-empty' ? {holdings: {}} : {}),
       quotes: scenario === 'market-empty' ? [] : snapshot.quotes.map((quote, index) => ({
         ...quote,
-        tradingStatus: (scenario === 'market-paused' || scenario === 'trade-paused') && index === 0 ? 'paused' : 'active',
+        tradingStatus: index === 0 && scenario === 'market-sell-only' ? 'sell-only' : index === 0 && scenario === 'market-delisted' ? 'delisted' : (scenario === 'market-paused' || scenario === 'trade-paused') && index === 0 ? 'paused' : 'active',
       })),
     };
   };

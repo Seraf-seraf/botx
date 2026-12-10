@@ -28,3 +28,5 @@
 @keyframes market-forward { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes market-back { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: translateX(0); } }
 @media (prefers-reduced-motion: reduce) { .forward, .back { animation: none; } }
+
+.delistActions { display: grid; gap: 8px; }

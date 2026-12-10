@@ -1,9 +1,15 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {createDemoFixtures} from './demo-fixtures';
+import {createDemoFixtures as createCurrentDemoFixtures} from './demo-fixtures';
 import {DAILY_BONUS, DemoDataSource, QUOTE_INTERVAL_MS} from './demo-source';
 import type {OperationResult, TradeOrder} from './contracts';
 import {readAccount, writeAccount} from './storage';
 import type {AccountStorage} from './storage';
+
+// Existing trade cases exercise legacy 5% settings; new-account defaults are covered separately.
+function createDemoFixtures(now: number): ReturnType<typeof createCurrentDemoFixtures> {
+  const fixture = createCurrentDemoFixtures(now);
+  return {...fixture, fees: {...fixture.fees, buyBps: 500, sellBps: 500}};
+}
 
 function seededRandom(): () => number {
   let seed = 731;
@@ -192,7 +198,7 @@ describe('DemoDataSource', () => {
     const settings = {buyBps: 100, sellBps: 0, transferBps: 10_000, serviceBps: 100};
     expect(await source.saveFeeSettings(settings, 'fee-save-1')).toMatchObject({ok: true, settings});
     expect(source.getSnapshot().operations).toEqual(before.operations);
-    expect(await source.buy({id: 'new-trade', symbol: 'QST', quantity: 1, unitPrice: 24_800, feeBps: 100})).toMatchObject({ok: true, operation: {breakdown: {feeBps: 100}}});
+    expect(await source.buy({id: 'new-trade', symbol: 'QST', quantity: 1, unitPrice: 24_800, feeBps: 100, quoteRevision: source.getSnapshot().quotes.find(({symbol}) => symbol === 'QST')!.execution!.buyRevision})).toMatchObject({ok: true, operation: {breakdown: {feeBps: 100}}});
     expect(await source.payService('study-bot', 'new-payment', 10_100)).toMatchObject({ok: true});
     const restored = makeSource(storage).getSnapshot();
     expect(restored.fees).toEqual(settings);
@@ -382,7 +388,7 @@ describe('DemoDataSource', () => {
       now: Date.now, random: () => 0.5, schedule: () => () => {}, ...(scenario ? {scenario} : {})});
     const source = create('buy-repriced');
     expect(await source.buy(order)).toEqual({ok: false, reason: 'price-changed'});
-    const repriced = {...order, unitPrice: 26_000};
+    const repriced = {...order, unitPrice: 26_000, quoteRevision: source.getSnapshot().quotes.find(({symbol}) => symbol === 'QST')!.execution!.buyRevision};
     const result = await source.buy(repriced);
     expect(result).toMatchObject({ok: true, operation: {amount: 81_900, breakdown: {unitPrice: 26_000}}});
     const restored = create('buy-repriced');

@@ -16,7 +16,7 @@ it('saves a limit with audit, detects stale revision, and rejects trades above t
   expect(reloaded.getSnapshot().admin.markets.find((market) => market.symbol === 'QST')?.maxOrderGrossMinor).toBe(1_000_000);
   const before = reloaded.getSnapshot();
   const quote = before.quotes.find((item) => item.symbol === 'QST')!;
-  expect(await reloaded.buy({id: 'over-limit', symbol: 'QST', quantity: Math.floor(1_000_000 / quote.price) + 1, unitPrice: quote.price, feeBps: before.fees.buyBps})).toMatchObject({ok: false, reason: 'limit'});
+  expect(await reloaded.buy({id: 'over-limit', symbol: 'QST', quantity: Math.floor(1_000_000 / quote.price) + 1, unitPrice: quote.price, feeBps: before.fees.buyBps, quoteRevision: before.quotes.find(({symbol}) => symbol === 'QST')!.execution!.buyRevision})).toMatchObject({ok: false, reason: 'limit'});
   expect(reloaded.getSnapshot().balance).toBe(before.balance);
 });
 
@@ -53,10 +53,10 @@ it('checks gross limits on both sides and preserves the limit when market status
   const exact = quote.price * 2;
   expect((await source.setMarketLimit('QST', exact, 'Проверка', 0, 'limit')).ok).toBe(true);
   const before = source.getSnapshot();
-  expect(await source.sell({id: 'sell-over', symbol: 'QST', quantity: 3, unitPrice: quote.price, feeBps: before.fees.sellBps})).toMatchObject({ok: false, reason: 'limit'});
+  expect(await source.sell({id: 'sell-over', symbol: 'QST', quantity: 3, unitPrice: quote.price, feeBps: before.fees.sellBps, quoteRevision: before.quotes.find(({symbol}) => symbol === 'QST')!.execution!.sellRevision})).toMatchObject({ok: false, reason: 'limit'});
   expect(source.getSnapshot().balance).toBe(before.balance);
-  expect((await source.sell({id: 'sell-exact', symbol: 'QST', quantity: 2, unitPrice: quote.price, feeBps: before.fees.sellBps})).ok).toBe(true);
-  expect((await source.buy({id: 'buy-exact', symbol: 'QST', quantity: 2, unitPrice: quote.price, feeBps: before.fees.buyBps})).ok).toBe(true);
+  expect((await source.sell({id: 'sell-exact', symbol: 'QST', quantity: 2, unitPrice: quote.price, feeBps: before.fees.sellBps, quoteRevision: before.quotes.find(({symbol}) => symbol === 'QST')!.execution!.sellRevision})).ok).toBe(true);
+  expect((await source.buy({id: 'buy-exact', symbol: 'QST', quantity: 2, unitPrice: quote.price, feeBps: before.fees.buyBps, quoteRevision: before.quotes.find(({symbol}) => symbol === 'QST')!.execution!.buyRevision})).ok).toBe(true);
   expect((await source.setMarketStatus('QST', 'paused', 'Проверка', 1, 'pause')).ok).toBe(true);
   expect(new DemoDataSource(options).getSnapshot().admin.markets.find((market) => market.symbol === 'QST')).toMatchObject({status: 'paused', maxOrderGrossMinor: exact, revision: 2});
 });

@@ -1,0 +1,30 @@
+.summary {
+  display: grid;
+  gap: 8px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.history {
+  display: grid;
+  gap: 12px;
+  font: var(--botx-font-caption-bold);
+}
+
+.history ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.history span {
+  color: var(--botx-muted);
+  font: var(--botx-font-caption);
+}

@@ -9,7 +9,7 @@ test('opens the economy, reserves, turnover and transfer parameters', async ({pa
   await page.getByRole('link', {name: /Резервы/}).click();
   await expect(page.getByText('250 000 BC')).toBeVisible();
   await page.getByRole('link', {name: /QuestBot · QST/}).click();
-  await expect(page.getByText('30 000 BC')).toBeVisible();
+  await expect(page.getByText('30 000 BC')).toHaveCount(0);
   await expect(page.getByText('2 500 QST')).toBeVisible();
   await expect(page.getByText('248 BC', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Назад'}).click();

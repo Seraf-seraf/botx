@@ -109,7 +109,7 @@ it('preserves existing owner balance and isolates unknown outcome until its orig
 
 it('blocks a correction to the active user wallet while a trade or payment result is unknown', async () => {
   const tradeFixture = fixture('trade-unknown');
-  const pendingTrade = {id: 'unknown-purchase', symbol: 'QST' as const, quantity: 3, unitPrice: 24_800, feeBps: 500};
+  const pendingTrade = {id: 'unknown-purchase', symbol: 'QST' as const, quantity: 3, unitPrice: 24_800, feeBps: tradeFixture.source.getSnapshot().fees.buyBps, quoteRevision: tradeFixture.source.getSnapshot().quotes.find(({symbol}) => symbol === 'QST')!.execution!.buyRevision};
   expect(await tradeFixture.source.buy(pendingTrade)).toMatchObject({ok: false, reason: 'unknown'});
   const tradeRevision = tradeFixture.source.getSnapshot().accountRevision!;
   expect(await tradeFixture.source.adjustUserBalance({...command, requestId: 'after-unknown-trade', expectedRevision: tradeRevision})).toMatchObject({

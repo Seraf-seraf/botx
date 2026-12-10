@@ -3,11 +3,19 @@ import type {TransferPermission} from './wallet-contracts';
 import type {Operation, Symbol} from './contracts';
 
 export interface AdminInitialBalance { readonly amountMinor: number; readonly revision: number }
+export type GlobalTradeLimitSetting = AdminInitialBalance;
+export type GlobalTradeLimitReadResult = {readonly ok: true; readonly setting: GlobalTradeLimitSetting | null} | {readonly ok: false; readonly reason: 'denied' | 'storage'};
 export type AdminSettingsResult = {readonly ok: true; readonly setting: AdminInitialBalance; readonly event: AuditEvent} | {readonly ok: false; readonly reason: 'invalid' | 'denied' | 'conflict' | 'storage'};
 export type AdminScope = 'listings' | 'users' | 'economy';
-export interface AdminMarket { readonly symbol: Symbol; readonly status: 'active' | 'paused'; readonly reason: string; readonly revision: number; readonly maxOrderGrossMinor?: number }
+export interface AdminMarket { readonly symbol: Symbol; readonly status: 'active' | 'paused' | 'sell-only' | 'delisted'; readonly reason: string; readonly revision: number; readonly maxOrderGrossMinor?: number }
 export type AdminPermissionResult = {readonly ok: true; readonly permission: TransferPermission; readonly event: AuditEvent} | {readonly ok: false; readonly reason: 'invalid' | 'denied' | 'conflict' | 'storage'};
 export type AdminMarketResult = {readonly ok: true; readonly market: AdminMarket; readonly event: AuditEvent} | {readonly ok: false; readonly reason: 'invalid' | 'denied' | 'conflict' | 'storage'};
+export interface DelistCommand { readonly symbol: Symbol; readonly action: 'start' | 'finalize' | 'resume'; readonly reason: string; readonly expectedRevision: number; readonly requestId: string }
+export type DelistResult = {readonly status: 'confirmed' | 'unknown'; readonly market: AdminMarket; readonly event: AuditEvent} | {readonly status: 'rejected'; readonly reason: 'invalid' | 'denied' | 'conflict' | 'storage' | 'holders' | 'not-found'};
+export interface AdminVoteView { readonly id: string; readonly symbol: Symbol; readonly name: string; readonly value: number; readonly account: 'active' | 'deleted' | 'bot'; readonly status: 'active' | 'excluded'; readonly revision: number; readonly time?: number }
+export interface ModerateVoteCommand { readonly symbol: Symbol; readonly voteId: string; readonly reason: string; readonly expectedRevision: number; readonly requestId: string }
+export type AdminVoteReadResult = {readonly ok: true; readonly votes: readonly AdminVoteView[]} | {readonly ok: false; readonly reason: 'denied' | 'storage' | 'not-found'};
+export type ModerateVoteResult = {readonly ok: true; readonly event: AuditEvent} | {readonly ok: false; readonly reason: 'invalid' | 'denied' | 'conflict' | 'storage' | 'not-found'};
 export type AdminLoadState = 'ready' | 'loading' | 'empty' | 'error' | 'denied';
 export interface AdminContext {
   readonly actorId: string;
@@ -20,7 +28,7 @@ export interface AuditEvent {
   readonly actorName: string;
   readonly time: number;
   readonly reason: string;
-  readonly action: 'emission' | 'adjustment' | 'trading-limit' | 'market-status' | 'permission-revoke' | 'initial-balance' | 'reward-limit' | 'publication-moderation' | 'listing-return' | 'listing-approve' | 'listing-reject';
+  readonly action: 'emission' | 'reserve-setup' | 'adjustment' | 'trading-limit' | 'global-trading-limit' | 'market-status' | 'market-delist-start' | 'market-delist-finalize' | 'market-delist-resume' | 'vote-exclude' | 'permission-revoke' | 'initial-balance' | 'reward-limit' | 'publication-moderation' | 'listing-return' | 'listing-approve' | 'listing-reject';
   readonly subject: string;
   readonly result: 'completed' | 'saved';
   readonly resultListing?: ListingApplication;
@@ -63,12 +71,15 @@ export type AdminActivityResult = {readonly ok: true; readonly items: readonly A
 export type AdminActivityDetailResult = {readonly ok: true; readonly item: AdminActivityItem} |
   {readonly ok: false; readonly reason: 'denied' | 'error' | 'loading' | 'not-found'};
 
-export interface EconomyReserve { readonly symbol: Symbol; readonly name: string; readonly bcMinor: number; readonly shares: number; readonly priceMinor: number; readonly issuedShares: number; readonly capitalizationMinor: number }
+export interface EconomyReserve { readonly symbol: Symbol; readonly name: string; readonly shares: number; readonly priceMinor: number; readonly issuedShares: number; readonly capitalizationMinor: number }
 export interface EconomyHistory { readonly asOf: number; readonly buyMinor: number; readonly sellMinor: number; readonly tradeFeesMinor: number; readonly transferVolumeMinor: number; readonly transferFeesMinor: number; readonly reserves: readonly Omit<EconomyReserve, 'capitalizationMinor'>[] }
 export interface EconomyView { readonly totalSupplyMinor: number; readonly systemWalletMinor: number; readonly turnover: EconomyHistory & {readonly tradeTotalMinor: number; readonly feesTotalMinor: number}; readonly reserves: readonly EconomyReserve[]; readonly transferFeeBps: number }
 export type EconomyResult = {readonly ok: true; readonly view: EconomyView} | {readonly ok: false; readonly reason: 'denied' | 'error' | 'loading' | 'empty'};
 
 export interface AdminMintCommand { readonly amountMinor: number; readonly reason: string; readonly expectedRevision: number; readonly requestId: string }
+export type ReserveSetupCommand = AdminMintCommand;
+export interface ReserveSetup { readonly initialReserveMinor: number; readonly requestId: string }
+export type ReserveSetupReadResult = {readonly ok: true; readonly setup: ReserveSetup | null} | {readonly ok: false; readonly reason: 'denied' | 'storage' | 'unknown'};
 export interface AdminMintReceipt { readonly requestId: string; readonly number: string; readonly input: AdminMintCommand; readonly createdAt: number; readonly walletBeforeMinor: number; readonly walletAfterMinor: number; readonly supplyBeforeMinor: number; readonly supplyAfterMinor: number }
 export interface AdminAdjustmentCommand extends AdminMintCommand { readonly recipientId: string }
 export interface AdminAdjustmentReceipt extends AdminMintReceipt { readonly input: AdminAdjustmentCommand; readonly recipientBeforeMinor: number; readonly recipientAfterMinor: number }
@@ -79,3 +90,14 @@ export type AdminFinancialResult = {readonly status: 'confirmed' | 'unknown'; re
 
 export type PublicationModerationDecision = 'approve' | 'return' | 'reject';
 export type ModerationResult = {readonly ok: true; readonly status: 'published' | 'revision' | 'rejected'; readonly auditEventId: string} | {readonly ok: false; readonly reason: 'invalid' | 'denied' | 'conflict' | 'storage'};
+
+export interface ExternalQuoteSnapshot {
+  readonly status: 'fresh' | 'stale' | 'unavailable';
+  readonly lastSuccessAt: number | null;
+  readonly lastAttemptAt: number | null;
+  readonly nextAttemptAt: number;
+  readonly btcChangeBps: number | null;
+  readonly gramChangeBps: number | null;
+  readonly modifier: number;
+}
+export type ExternalQuoteResult = {readonly ok: true; readonly snapshot: ExternalQuoteSnapshot} | {readonly ok: false; readonly reason: 'denied'};

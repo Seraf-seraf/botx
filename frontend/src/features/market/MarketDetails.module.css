@@ -1,0 +1,18 @@
+.page { display: grid; gap: 12px; }
+.ratingPage { padding-block-start: 6px; }
+.page h1 { margin: 0 0 4px; font-size: 28px; line-height: 1.2; }
+.caption, .message { color: var(--botx-muted); font: var(--botx-font-caption); }
+.price { font-size: 28px; margin-bottom: 4px; }
+.card { display: grid; gap: 14px; font: var(--botx-font-caption); }
+.row { display: flex; justify-content: space-between; gap: 16px; }
+.row span { color: var(--botx-muted); }
+.row strong { text-align: right; }
+.stars { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.stars button { min-height: 32px; border: 1px solid var(--botx-border); border-radius: 8px; background: var(--botx-surface); color: var(--botx-muted); font: inherit; }
+.stars button[aria-pressed='true'] { background: var(--botx-accent); border-color: var(--botx-accent); color: white; }
+.ratingLink { display: flex; align-items: center; color: var(--botx-text); text-decoration: none; padding: 12px 0; font: var(--botx-font-caption); }
+.ratingLink span { margin-left: auto; font-size: 24px; color: var(--botx-muted); }
+.backLink { display: grid; place-items: center; min-height: 52px; border: 1px solid var(--botx-border); border-radius: 10px; background: var(--botx-surface); color: var(--botx-text); text-decoration: none; font-weight: 600; }
+
+.error { margin: 0; color: var(--botx-red); font: var(--botx-font-caption); }
+.primaryLink { display: grid; place-items: center; min-height: 52px; border-radius: 10px; background: var(--botx-accent); color: white; text-decoration: none; font-weight: 600; }

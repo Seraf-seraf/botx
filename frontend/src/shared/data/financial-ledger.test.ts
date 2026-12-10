@@ -206,7 +206,7 @@ it('replays a confirmed wallet request before blocking on a later unknown trade'
   const result = await data.executeWalletOperation(command);
   expect(result.ok).toBe(true);
   const trade = source(store, 'trade-unknown');
-  expect(await trade.buy({id: 'later-trade', symbol: 'QST', quantity: 1, unitPrice: 24_800, feeBps: 500})).toEqual({ok: false, reason: 'unknown'});
+  expect(await trade.buy({id: 'later-trade', symbol: 'QST', quantity: 1, unitPrice: 24_800, feeBps: trade.getSnapshot().fees.buyBps})).toEqual({ok: false, reason: 'unknown'});
   expect(await trade.executeWalletOperation(command)).toEqual(result);
   expect(await trade.executeWalletOperation({...command, amountMinor: 201})).toEqual({ok: false, reason: 'invalid'});
 });

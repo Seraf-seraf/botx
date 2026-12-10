@@ -89,3 +89,5 @@
     gap: var(--botx-space-8);
   }
 }
+
+.link.detailLink { grid-template-columns: minmax(0, 1fr) auto; min-block-size: 78px; }

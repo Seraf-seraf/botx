@@ -8,16 +8,16 @@ it('saves a future registration setting with one audit event and preserves balan
   const options = {storage, initial: createDemoFixtures, now: () => Date.UTC(2026, 10, 29, 8), random: () => 0.5, schedule: () => () => {}, scenario: 'admin-initial-balance'};
   const source = new DemoDataSource(options);
   const before = source.getSnapshot();
-  expect(before.admin.initialBalance).toEqual({amountMinor: 10_000, revision: 0});
-  const result = await source.setInitialBalance(15_000, 'Обновление условий регистрации', 0, 'initial-1');
-  expect(result).toMatchObject({ok: true, setting: {amountMinor: 15_000, revision: 1}, event: {id: 'BX-A-212'}});
+  expect(before.admin.initialBalance).toEqual({amountMinor: 5_000_000, revision: 0});
+  const result = await source.setInitialBalance(6_000_000, 'Обновление условий регистрации', 0, 'initial-1');
+  expect(result).toMatchObject({ok: true, setting: {amountMinor: 6_000_000, revision: 1}, event: {id: 'BX-A-212'}});
   expect(source.getSnapshot().balance).toEqual(before.balance);
   expect(source.getSnapshot().wallets).toEqual(before.wallets);
   expect(source.getSnapshot().operations).toEqual(before.operations);
   const reloaded = new DemoDataSource(options);
-  expect(reloaded.getSnapshot().admin.initialBalance).toEqual({amountMinor: 15_000, revision: 1});
+  expect(reloaded.getSnapshot().admin.initialBalance).toEqual({amountMinor: 6_000_000, revision: 1});
   expect(reloaded.getSnapshot().admin.auditEvents).toHaveLength(before.admin.auditEvents.length + 1);
-  expect(await reloaded.setInitialBalance(15_000, 'Обновление условий регистрации', 0, 'initial-1')).toEqual(result);
+  expect(await reloaded.setInitialBalance(6_000_000, 'Обновление условий регистрации', 0, 'initial-1')).toEqual(result);
 });
 
 it('rejects invalid values, conflicting revisions and reused request IDs without writing', async () => {
@@ -29,7 +29,7 @@ it('rejects invalid values, conflicting revisions and reused request IDs without
   expect(await source.setInitialBalance(1, ' ', 0, 'id')).toEqual({ok: false, reason: 'invalid'});
   expect(await source.setInitialBalance(1, 'reason', 0, '')).toEqual({ok: false, reason: 'invalid'});
   expect(values.size).toBe(0);
-  expect(source.getSnapshot().admin.initialBalance).toEqual({amountMinor: 10_000, revision: 0});
+  expect(source.getSnapshot().admin.initialBalance).toEqual({amountMinor: 5_000_000, revision: 0});
   expect(await source.setInitialBalance(15_000, 'reason', 0, 'id')).toMatchObject({ok: true});
   const saved = [...values.values()][0];
   expect(await source.setInitialBalance(16_000, 'reason', 0, 'other')).toEqual({ok: false, reason: 'conflict'});
@@ -48,7 +48,7 @@ it('denies missing or insufficient authority and keeps the last committed state 
   const source = new DemoDataSource(options);
   fail = true;
   expect(await source.setInitialBalance(15_000, 'reason', 0, 'id')).toEqual({ok: false, reason: 'storage'});
-  expect(source.getSnapshot().admin.initialBalance).toEqual({amountMinor: 10_000, revision: 0});
+  expect(source.getSnapshot().admin.initialBalance).toEqual({amountMinor: 5_000_000, revision: 0});
   expect(values.size).toBe(0);
   fail = false;
   expect(await source.setInitialBalance(15_000, 'reason', 0, 'id')).toMatchObject({ok: true});

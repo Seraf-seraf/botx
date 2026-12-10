@@ -140,3 +140,92 @@ it.each(['approve', 'reject'] as const)('%s denies legacy account without struct
   expect(window.sessionStorage.getItem(key)).toEqual(original);
   expect(source.getSnapshot().listings.find((entry) => entry.id === item.id)?.status).toBe('pending');
 });
+
+it('validates the ticker and retains the listing parameters and first quote across reload', async () => {
+  const source = setup('listing-ticker');
+  const item = source.getSnapshot().listings.find(({id}) => id === 'study-bot')!;
+  const revision = item.revision ?? 0;
+  const before = source.getSnapshot();
+  expect(await source.approveListing(item.id, {ticker: 'QST', price: 10_000, quantity: 10_000}, 'duplicate-ticker', revision)).toEqual({ok: false, reason: 'invalid'});
+  expect(source.getSnapshot().listings).toEqual(before.listings);
+  const result = await source.approveListing(item.id, {ticker: 'STUDY', price: 10_000, quantity: 10_000}, 'valid-ticker', revision);
+  expect(result).toMatchObject({ok: true, application: {ticker: 'STUDY', initialPriceMinor: 10_000, issuedQuantity: 10_000}});
+  const reloaded = createAppDataSource().getSnapshot();
+  expect(reloaded.quotes.find(({symbol}) => symbol === 'STUDY')).toMatchObject({price: 10_000});
+  expect(reloaded.owner.bots.find(({applicationId}) => applicationId === item.id)?.listingParameters).toEqual({initialPriceMinor: 10_000, issuedQuantity: 10_000});
+  expect(reloaded.admin.auditEvents.filter(({requestId}) => requestId === 'valid-ticker')).toHaveLength(1);
+});
+
+it('projects the actual issuance and initial price of a newly listed market', async () => {
+  const source = setup('listing-issuance');
+  const item = source.getSnapshot().listings.find(({id}) => id === 'study-bot')!;
+  expect(await source.approveListing(item.id, {ticker: 'STUDY', price: 12_300, quantity: 240}, 'small-issue', item.revision ?? 0)).toMatchObject({ok: true});
+  const quote = source.getSnapshot().quotes.find(({symbol}) => symbol === 'STUDY');
+  expect(quote).toMatchObject({price: 12_300, metrics: {basePriceMinor: 12_300, issuedShares: 240, heldShares: 0}});
+});
+
+it.each([
+  ['price', (item: {input: {price: number; quantity: number; ticker: string}; issuedQuantity: number}) => { item.input.price = -1; }],
+  ['quantity', (item: {input: {price: number; quantity: number; ticker: string}; issuedQuantity: number}) => { item.input.quantity = 0; }],
+  ['ticker', (item: {input: {price: number; quantity: number; ticker: string}; issuedQuantity: number}) => { item.input.ticker = 'QST'; }],
+  ['matching but wrong ticker', (item: {input: {price: number; quantity: number; ticker: string}; issuedQuantity: number; ticker?: string}) => { item.input.ticker = 'QST'; item.ticker = 'QST'; }],
+  ['issued quantity', (item: {input: {price: number; quantity: number; ticker: string}; issuedQuantity: number}) => { item.issuedQuantity += 1; }],
+])('rejects corrupt persisted listing %s without rewriting it', async (_label, corrupt) => {
+  const session = `corrupt-${_label}`;
+  const source = setup(session);
+  const item = source.getSnapshot().listings.find(({id}) => id === 'study-bot')!;
+  expect((await source.approveListing(item.id, {ticker: 'STUDY', price: 12_300, quantity: 240}, 'seed-listing', item.revision ?? 0)).ok).toBe(true);
+  const key = `botx.scenario.${session}`;
+  const account = JSON.parse(window.sessionStorage.getItem(key)!);
+  corrupt(account.extras.owner.applications.find((entry: {id: string}) => entry.id === item.id));
+  const raw = JSON.stringify(account);
+  window.sessionStorage.setItem(key, raw);
+  const restored = createAppDataSource();
+  expect(restored.getSnapshot().owner.status).toBe('error');
+  expect(window.sessionStorage.getItem(key)).toBe(raw);
+});
+
+
+it('restricts market metrics and quote sources after economy permission is removed', async () => {
+  const session = 'metrics-denied';
+  const source = setup(session);
+  const item = source.getSnapshot().listings.find(({id}) => id === 'study-bot')!;
+  expect((await source.approveListing(item.id, {price: 100, quantity: 1}, 'seed-denied', item.revision ?? 0)).ok).toBe(true);
+  const key = `botx.scenario.${session}`;
+  const account = JSON.parse(window.sessionStorage.getItem(key)!);
+  account.extras.admin.context.permissions = [];
+  window.sessionStorage.setItem(key, JSON.stringify(account));
+  const restored = createAppDataSource();
+  expect(restored.getAdminMarketMetrics('QST')).toEqual({ok: false, reason: 'denied'});
+  expect(restored.getExternalQuoteSnapshot()).toEqual({ok: false, reason: 'denied'});
+});
+
+it('conserves a newly listed issuance through a purchase and reload', async () => {
+  const source = setup('listing-trade-conservation');
+  const item = source.getSnapshot().listings.find(({id}) => id === 'study-bot')!;
+  expect((await source.approveListing(item.id, {ticker: 'STUDY', price: 12_300, quantity: 240}, 'list-before-trade', item.revision ?? 0)).ok).toBe(true);
+  const quote = source.getSnapshot().quotes.find(({symbol}) => symbol === 'STUDY')!;
+  expect(quote.execution?.reserveShares).toBe(240);
+  const result = await source.buy({id: 'study-purchase', symbol: 'STUDY', quantity: 3, unitPrice: quote.execution!.buyPriceMinor, feeBps: source.getSnapshot().fees.buyBps, quoteRevision: quote.execution!.buyRevision});
+  expect(result).toMatchObject({ok: true});
+  const restored = createAppDataSource().getSnapshot();
+  expect(restored.holdings.STUDY?.quantity).toBe(3);
+  expect(restored.quotes.find(({symbol}) => symbol === 'STUDY')).toMatchObject({metrics: {basePriceMinor: 12_300, issuedShares: 240, heldShares: 3}, execution: {reserveShares: 237}});
+});
+
+it('rejects inconsistent saved owner listing parameters instead of displaying a different issuance', async () => {
+  const session = 'listing-owner-mismatch';
+  const source = setup(session);
+  const item = source.getSnapshot().listings.find(({id}) => id === 'study-bot')!;
+  expect((await source.approveListing(item.id, {ticker: 'STUDY', price: 12_300, quantity: 240}, 'owner-mismatch', item.revision ?? 0)).ok).toBe(true);
+  const key = `botx.scenario.${session}`;
+  const account = JSON.parse(window.sessionStorage.getItem(key)!);
+  const bot = account.extras.owner.bots.find((entry: {applicationId: string}) => entry.applicationId === item.id);
+  bot.listingParameters = {initialPriceMinor: 12_300, issuedQuantity: 500};
+  const raw = JSON.stringify(account);
+  window.sessionStorage.setItem(key, raw);
+  const restored = createAppDataSource();
+  expect(restored.getSnapshot().owner.status).toBe('error');
+  expect(restored.getAdminMarketMetrics('QST')).toEqual({ok: false, reason: 'error'});
+  expect(window.sessionStorage.getItem(key)).toBe(raw);
+});

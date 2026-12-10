@@ -71,11 +71,13 @@ function wallets(account: Account): Wallets {
 
 export function getWalletView(account: Account, walletId: string): WalletView | undefined {
   const state = wallets(account);
-  const balance = walletPending(state).find((item) => walletId in item.previous)?.previous[walletId] ?? (walletId === USER_WALLET_ID ? account.balance : state.balances[walletId]);
+  const previousTradeSystem = walletId === SYSTEM_WALLET_ID && typeof account.extras?.unknownTradeId === 'string' && typeof account.extras.unknownPreviousSystem === 'number' ? account.extras.unknownPreviousSystem : undefined;
+  const balance = previousTradeSystem ?? walletPending(state).find((item) => walletId in item.previous)?.previous[walletId] ?? (walletId === USER_WALLET_ID ? account.balance : state.balances[walletId]);
   return balance === undefined ? undefined : {id: walletId, balanceMinor: balance};
 }
 
 export function getWalletBlocker(account: Account, walletId: string): PendingFinancialOperation | undefined {
+  if (walletId === SYSTEM_WALLET_ID && typeof account.extras?.unknownTradeId === 'string' && typeof account.extras.unknownPreviousSystem === 'number') return {kind: 'trade', id: account.extras.unknownTradeId};
   const pending = walletPending(wallets(account)).find((item) => walletId in item.previous);
   return pending ? {kind: pending.command.kind, id: pending.command.requestId} : undefined;
 }

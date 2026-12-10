@@ -37,3 +37,23 @@ it('selects a stored second pending application and displays its real owner iden
   await waitFor(() => expect(source.getSnapshot().listings.find((item) => item.id === 'other-bot')).toMatchObject({status: 'revision', reason: 'Исправить вторую заявку'}));
   expect(source.getSnapshot().listings.find((item) => item.id === 'study-bot')).toMatchObject({status: 'revision', reason: 'Уточнить'});
 });
+
+it('keeps large listing prices exact in minor units', async () => {
+  window.sessionStorage.clear();
+  window.history.replaceState(null, '', '/?scenario=admin-listing-return&session=precise-listing#/');
+  const source = createAppDataSource();
+  const listings = source.getSnapshot().listings;
+  render(<MemoryRouter initialEntries={['/admin/listings/study-bot']}><Routes><Route path="/admin/listings/:applicationId" element={<ListingReviewPage listings={listings} source={source} backRef={{current: undefined}} onHeaderChange={() => {}} />} /></Routes></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText(/Начальная цена акции/), {target: {value: '70368744177664,01'}});
+  fireEvent.change(screen.getByLabelText(/Количество акций/), {target: {value: '1'}});
+  expect(screen.getByText('70 368 744 177 664,01 BC')).toBeVisible();
+  fireEvent.change(screen.getByLabelText(/Количество акций/), {target: {value: '2'}});
+  expect(screen.getByRole('button', {name: 'Одобрить листинг'})).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/Количество акций/), {target: {value: '1'}});
+  fireEvent.change(screen.getByLabelText(/Начальная цена акции/), {target: {value: '90071992547409,92'}});
+  expect(screen.getByRole('button', {name: 'Одобрить листинг'})).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/Начальная цена акции/), {target: {value: '70368744177664,01'}});
+  fireEvent.click(screen.getByRole('button', {name: 'Одобрить листинг'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Разместить акции'}));
+  await waitFor(() => expect(source.getSnapshot().listings.find((item) => item.id === 'study-bot')?.input?.price).toBe(7_036_874_417_766_401));
+});

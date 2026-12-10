@@ -10,7 +10,7 @@ test('receipt opens the trade portfolio and reload preserves the position', asyn
   await page.getByRole('button', {name: 'Купить 3 акции'}).click();
   await page.getByRole('link', {name: 'В портфель'}).click();
   await expect(page.getByRole('heading', {name: 'Портфель'})).toBeVisible();
-  await expect(page.getByText(/2\s498,80 BC/)).toBeVisible();
+  await expect(page.getByText(/2\s461,60 BC/)).toBeVisible();
   await expect(page.getByText('23 шт.')).toBeVisible();
   await expect(page.getByText('248 BC')).toBeVisible();
   await expect(page.getByText(/5\s704 BC/)).toBeVisible();
@@ -40,7 +40,7 @@ test('sale updates portfolio and balance, and history preserves legacy amounts a
   await sheet.getByRole('spinbutton').fill('3');
   await sheet.getByRole('button', {name: 'Продать 3 акции'}).click();
   await expect(page.getByRole('heading', {name: 'Продано 3 акции'})).toBeVisible();
-  await expect(page.getByText(/3\s986,80 BC/)).toBeVisible();
+  await expect(page.getByText(/3\s949,60 BC/)).toBeVisible();
   await page.getByRole('link', {name: 'В портфель'}).click();
   await expect(page.getByText('17 шт.')).toBeVisible();
   await expect(page.getByText(/4\s216 BC/)).toBeVisible();
@@ -48,15 +48,15 @@ test('sale updates portfolio and balance, and history preserves legacy amounts a
   await expect(page.getByRole('link', {name: /QuestBot.*17 акций/})).toBeVisible();
   await page.getByRole('button', {name: 'История'}).click();
   await expect(page.getByText('Продажа QST')).toBeVisible();
-  await expect(page.getByText('+706,8 BC')).toBeVisible();
+  await expect(page.getByText('+669,6 BC')).toBeVisible();
   await expect(page.getByText('Покупка QST')).toBeVisible();
   await expect(page.getByText('−744 BC')).toBeVisible();
   await expect(page.getByText('Ежедневный бонус')).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('link', {name: /QuestBot.*17 акций/})).toBeVisible();
   await page.getByRole('link', {name: 'Баланс', exact: true}).click();
-  await expect(page.getByText(/3\s986,8 BC/)).toBeVisible();
-  await expect(page.getByText('+706,8 BC')).toBeVisible();
+  await expect(page.getByText(/3\s949,6 BC/)).toBeVisible();
+  await expect(page.getByText('+669,6 BC')).toBeVisible();
   await expect(page.getByRole('list').getByText('Ежедневный бонус')).toBeVisible();
 });
 
@@ -64,7 +64,7 @@ test('repriced and ordinary scenarios keep independent persisted results', async
   await page.goto('/?scenario=buy-repriced#/asset/QST/buy');
   await page.getByRole('button', {name: 'Купить 3 акции'}).click();
   await page.getByRole('button', {name: 'Подтвердить новую цену'}).click();
-  await expect(page.getByText(/2\s461 BC/)).toBeVisible();
+  await expect(page.getByText(/2\s422 BC/)).toBeVisible();
   await page.getByRole('link', {name: 'В портфель'}).click();
   await expect(page.getByText('23 шт.')).toBeVisible();
   await expect(page.getByText(/5\s980 BC/)).toBeVisible();
@@ -73,21 +73,21 @@ test('repriced and ordinary scenarios keep independent persisted results', async
   await page.goto('/?scenario=buy-insufficient#/asset/QST/buy');
   await page.getByRole('spinbutton').fill('3');
   await page.getByRole('button', {name: 'Купить 3 акции'}).click();
-  await expect(page.getByText(/2\s498,80 BC/)).toBeVisible();
+  await expect(page.getByText(/2\s461,60 BC/)).toBeVisible();
   await page.getByRole('link', {name: 'В портфель'}).click();
   const ordinaryUrl = page.url();
   await page.reload();
   await expect(page.getByText('23 шт.')).toBeVisible();
   await page.getByRole('button', {name: 'Назад'}).click();
   await page.getByRole('link', {name: 'Баланс', exact: true}).click();
-  await expect(page.getByText(/2\s498,8 BC/)).toBeVisible();
+  await expect(page.getByText(/2\s461,6 BC/)).toBeVisible();
 
   await page.goto(repricedUrl);
   await expect(page.getByText('23 шт.')).toBeVisible();
   await expect(page.getByText(/5\s980 BC/)).toBeVisible();
   await page.getByRole('button', {name: 'Назад'}).click();
   await page.getByRole('link', {name: 'Баланс', exact: true}).click();
-  await expect(page.getByText(/2\s461 BC/)).toBeVisible();
+  await expect(page.getByText(/2\s422 BC/)).toBeVisible();
   await page.goto(ordinaryUrl);
   await expect(page.getByText('23 шт.')).toBeVisible();
   await expect(page.getByText(/5\s704 BC/)).toBeVisible();
@@ -104,7 +104,7 @@ test('S05–S06: market → asset → buy → receipt → portfolio → sell →
   await expect(buy.getByText('744 BC')).toBeVisible();
   await buy.getByRole('button', {name: 'Купить 3 акции'}).click();
   await expect(page.getByRole('heading', {name: /Куплено 3 акции/})).toBeVisible();
-  await expect(page.getByText(/2\s498,80 BC/)).toBeVisible();
+  await expect(page.getByText(/2\s461,60 BC/)).toBeVisible();
 
   await page.getByRole('link', {name: 'В портфель'}).click();
   await expect(page.getByText('23 шт.')).toBeVisible();
@@ -122,7 +122,7 @@ test('S05–S06: market → asset → buy → receipt → portfolio → sell →
   await page.getByRole('button', {name: 'Назад'}).click();
   await expect(page.getByRole('link', {name: /QuestBot.*20 акций/})).toBeVisible();
   await page.getByRole('link', {name: 'Баланс', exact: true}).click();
-  await expect(page.getByText(/3\s205,6 BC/)).toBeVisible();
+  await expect(page.getByText(/3\s131,2 BC/)).toBeVisible();
   await expect(page.getByText('Продажа QST')).toBeVisible();
 });
 
@@ -131,15 +131,15 @@ test('S07: exact BC shortfall blocks the order, quantity controls allow recovery
   const sheet = page.getByRole('dialog', {name: 'Покупка акций'});
   const input = sheet.getByRole('spinbutton');
   await input.fill('14');
-  await expect(sheet.getByRole('alert')).toContainText('Не хватает 365,60 BC');
+  await expect(sheet.getByRole('alert')).toContainText('Не хватает 539,20 BC');
   const submit = sheet.getByRole('button', {name: 'Недостаточно средств'});
   await expect(submit).toBeDisabled();
   await expect(submit).toHaveCSS('background-color', 'rgb(40, 52, 73)');
-  await expect(sheet.getByText(/3\s645,60 BC/)).toHaveCSS('color', 'rgb(255, 125, 145)');
+  await expect(sheet.getByText(/3\s819,20 BC/)).toHaveCSS('color', 'rgb(255, 125, 145)');
   await expect(input).toHaveAttribute('aria-invalid', 'true');
   await expect(sheet.locator('[data-invalid="true"]')).toHaveCSS('border-color', 'rgb(255, 125, 145)');
   await sheet.getByRole('button', {name: 'Уменьшить количество'}).first().click();
-  await expect(sheet.getByRole('alert')).toContainText('Не хватает 105,20 BC');
+  await expect(sheet.getByRole('alert')).toContainText('Не хватает 266,40 BC');
   await sheet.getByRole('button', {name: 'Уменьшить количество'}).first().click();
   await expect(sheet.getByRole('alert')).toHaveCount(0);
   await expect(sheet.getByRole('button', {name: 'Купить 12 акций'})).toBeEnabled();
@@ -202,11 +202,11 @@ test('repricing requires explicit confirmation and records the new calculation',
   await page.goto('/?scenario=buy-repriced#/asset/QST/buy');
   await page.getByRole('button', {name: 'Купить 3 акции'}).click();
   await expect(page.getByText('Цена изменилась')).toBeVisible();
-  await expect(page.getByText('819 BC')).toBeVisible();
+  await expect(page.getByText('858 BC')).toBeVisible();
   await page.getByRole('button', {name: 'Подтвердить новую цену'}).click();
   await expect(page.getByRole('heading', {name: 'Куплено 3 акции'})).toBeVisible();
-  await expect(page.getByText('819 BC')).toBeVisible();
-  await expect(page.getByText(/2\s461 BC/)).toBeVisible();
+  await expect(page.getByText('858 BC')).toBeVisible();
+  await expect(page.getByText(/2\s422 BC/)).toBeVisible();
 });
 
 test('unknown trade survives reload and status check never submits twice', async ({page}) => {
@@ -217,7 +217,7 @@ test('unknown trade survives reload and status check never submits twice', async
   await expect(page.getByRole('button', {name: 'Проверить статус'})).toBeVisible();
   await page.getByRole('button', {name: 'Проверить статус'}).click();
   await expect(page.getByRole('heading', {name: 'Куплено 3 акции'})).toBeVisible();
-  await expect(page.getByText(/2\s498,80 BC/)).toBeVisible();
+  await expect(page.getByText(/2\s461,60 BC/)).toBeVisible();
 });
 
 test('pending trade survives reload and rapid clicks do not execute twice', async ({page}) => {
@@ -228,7 +228,7 @@ test('pending trade survives reload and rapid clicks do not execute twice', asyn
   await expect(page.getByRole('button', {name: 'Проверить статус'})).toBeVisible();
   await page.getByRole('button', {name: 'Проверить статус'}).click();
   await expect(page.getByRole('heading', {name: 'Куплено 3 акции'})).toBeVisible();
-  await expect(page.getByText(/2\s498,80 BC/)).toBeVisible();
+  await expect(page.getByText(/2\s461,60 BC/)).toBeVisible();
 });
 
 test('paused asset cannot open a trade', async ({page}) => {
@@ -241,7 +241,7 @@ test('paused asset cannot open a trade', async ({page}) => {
 test('insufficient scenario opens with its shortfall fixture', async ({page}) => {
   await page.goto('/?scenario=buy-insufficient#/asset/QST/buy');
   await expect(page.getByRole('spinbutton')).toHaveValue('14');
-  await expect(page.getByRole('alert')).toContainText('Не хватает 365,60 BC');
+  await expect(page.getByRole('alert')).toContainText('Не хватает 539,20 BC');
 });
 
 test('unknown trade remains unconfirmed on balance and portfolio until status is checked', async ({page}) => {
@@ -259,7 +259,7 @@ test('unknown trade remains unconfirmed on balance and portfolio until status is
   await page.getByRole('button', {name: 'Купить', exact: true}).click();
   await page.getByRole('button', {name: 'Проверить статус'}).click();
   await expect(page.getByRole('heading', {name: 'Куплено 3 акции'})).toBeVisible();
-  await expect(page.getByText(/2\s498,80 BC/)).toBeVisible();
+  await expect(page.getByText(/2\s461,60 BC/)).toBeVisible();
 });
 
 test('failed status persistence reports an error and retries the original request', async ({page}) => {
@@ -279,5 +279,5 @@ test('failed status persistence reports an error and retries the original reques
   await page.reload();
   await page.getByRole('button', {name: 'Проверить статус'}).click();
   await expect(page.getByRole('heading', {name: 'Куплено 3 акции'})).toBeVisible();
-  await expect(page.getByText(/2\s498,80 BC/)).toBeVisible();
+  await expect(page.getByText(/2\s461,60 BC/)).toBeVisible();
 });

@@ -52,7 +52,7 @@ test('rejects a purchase above the saved gross limit without changing the balanc
   const balance = await page.evaluate(() => JSON.parse(sessionStorage.getItem('botx.scenario.limits-trade')!).balance);
   await page.goto('/?scenario=admin-market-limits&session=limits-trade#/asset/QST/buy');
   await page.getByRole('spinbutton').fill('41');
-  await page.getByRole('button', {name: /Купить 41/}).click();
+  await expect(page.getByRole('button', {name: /Купить 41/})).toBeDisabled();
   await expect(page.getByText('Превышен лимит стоимости сделки. Уменьшите количество акций.')).toBeVisible();
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('botx.scenario.limits-trade')!).balance)).toBe(balance);
 });

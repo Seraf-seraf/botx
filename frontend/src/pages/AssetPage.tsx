@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
-import {useBlocker, useLocation, useNavigate} from 'react-router-dom';
+import {Link, useBlocker, useLocation, useNavigate} from 'react-router-dom';
 import {historySince, PriceChart} from '../features/market/PriceChart';
 import {TradeSheet} from '../features/trading/TradeSheet';
 import type {AppSnapshot, OperationResult, PaymentResult, Quote, TradeOrder, TradeSide} from '../shared/data/contracts';
@@ -32,13 +32,14 @@ interface AssetProps {
   snapshot: AppSnapshot;
   side?: TradeSide;
   onBack: () => void;
+  onRetryMarket: () => void;
   onTrade: (side: TradeSide, order: TradeOrder) => Promise<OperationResult>;
   onCheckTrade: (id: string) => Promise<OperationResult>;
   onCheckPayment: (id: string) => Promise<PaymentResult>;
   onCheckWallet: (id: string) => Promise<WalletResult>;
 }
 
-export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade, onCheckPayment, onCheckWallet}: AssetProps): ReactElement {
+export function AssetPage({quote, snapshot, side, onBack, onRetryMarket, onTrade, onCheckTrade, onCheckPayment, onCheckWallet}: AssetProps): ReactElement {
   const [range, setRange] = useState<Range>('week');
   const pendingTrade = useRef(false);
   const shouldBlock = useCallback((): boolean => pendingTrade.current, []);
@@ -60,6 +61,7 @@ export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade,
   const change = changePercent(quote.price, range === 'week' ? quote.priorPrice : points[0]?.price ?? quote.price);
   const tone = change >= 0 ? 'positive' : 'negative';
   const axis = range === 'hour' || range === 'day' ? timeAxis : dateAxis;
+  const restricted = quote.tradingStatus === 'sell-only' || quote.metrics?.dataStatus === 'stale';
   const period = range === 'hour' ? 'час' : range === 'day' ? '24 часа' : range === 'week' ? '7 дней' : '30 дней';
 
   useLayoutEffect(() => {
@@ -73,6 +75,10 @@ export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade,
 
   function openTrade(next: TradeSide): void {
     void navigate(`/asset/${quote.symbol}/${next}`, {state: {from: 'asset'}});
+  }
+
+  if (quote.tradingStatus === 'delisted') {
+    return <article className={styles.compact}><h1>{quote.name} · {quote.symbol}</h1><p className={styles.compactCaption}>Акция исключена из торгов</p><Card className={styles.compactCard ?? ''}><strong>Ваши акции</strong><div><span>Количество</span><strong>{held} {quote.symbol}</strong></div></Card><Link className={styles.compactLink} to={`/asset/${encodeURIComponent(quote.symbol)}/history`}><Icon name="history" size={20} /> История операций <span>›</span></Link><Button variant="secondary" onClick={() => void navigate('/')}>К бирже</Button><Button variant="secondary" onClick={() => void navigate('/portfolio')}>В портфель</Button></article>;
   }
 
   if (quote.tradingStatus === 'paused') {
@@ -92,7 +98,27 @@ export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade,
   }
 
   return (
-    <article className={styles.asset}>
+    <article>
+      {!side && restricted && <div className={styles.compact}>
+        <h1>{quote.name} · {quote.symbol}</h1>
+        {quote.metrics?.dataStatus === 'stale' ? <>
+          <p className={styles.compactCaption}>Последняя котировка{lastAt !== undefined && ` · ${timeAxis.format(lastAt)}`}</p>
+          <strong className={styles.compactPrice}>{formatBc(quote.price)}</strong>
+          <p className={styles.warning} role="status">Торги временно недоступны.</p>
+          <Button disabled>Купить</Button><Button disabled>Продать</Button>
+          <Button variant="secondary" onClick={onRetryMarket}>Обновить</Button>
+        </> : <>
+          <p className={styles.warning} role="status">Доступна только продажа</p>
+          <strong className={styles.compactPrice}>{formatBc(quote.price)}</strong>
+          <Card className={styles.compactCard ?? ''}><strong>Ваши акции</strong><div><span>Количество</span><strong>{held} {quote.symbol}</strong></div><div><span>Стоимость</span><strong>{formatBc(held * quote.price)}</strong></div></Card>
+          <Button ref={sellButton} onClick={() => openTrade('sell')}>Продать</Button><Button disabled>Купить</Button>
+          <Link className={styles.compactLink} to={`/asset/${quote.symbol}/metrics`} state={{from: 'asset'}}><Icon name="chart-line" size={20} /> Показатели рынка <span>›</span></Link>
+          <Link className={styles.compactLink} to={`/asset/${encodeURIComponent(quote.symbol)}/history`}><Icon name="history" size={20} /> История операций <span>›</span></Link>
+        </>}
+      </div>}
+      <details open={!restricted || !!side} className={styles.details}>
+      <summary hidden={!restricted || !!side}>График и сведения об акции</summary>
+      <div className={styles.asset}>
       <div className={styles.identity}>
         <span className={styles.icon}><Icon name={quote.icon} /></span>
         <div>
@@ -109,6 +135,13 @@ export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade,
           </div>
         )}
       </div>
+      {!side && restricted && <>
+        <div className={styles.actions}>
+          <Button ref={buyButton} disabled onClick={() => openTrade('buy')}>Купить</Button>
+          <Button disabled={quote.metrics?.dataStatus === 'stale'} variant="secondary" onClick={() => openTrade('sell')}>Продать</Button>
+        </div>
+        {quote.metrics?.dataStatus === 'stale' && <Button variant="secondary" onClick={onRetryMarket}>Обновить</Button>}
+      </>}
       <div aria-label={`Изменение курса за ${period}`}>
         <PriceChart variant={side ? 'card' : 'detail'} className={side ? styles.tradeChart ?? '' : ''} points={points} tone={tone} />
         {!side && lastAt !== undefined && (
@@ -126,12 +159,14 @@ export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade,
             <p>Ваши акции</p>
             <div><strong>{held} шт.</strong><strong>{formatBc(held * quote.price)}</strong></div>
           </Card>
+          <Card><Link to={`/asset/${quote.symbol}/metrics`} state={{from: 'asset'}}>Показатели акции →</Link></Card>
+          {quote.tradingStatus === 'sell-only' && <Card><Link to={`/asset/${encodeURIComponent(quote.symbol)}/history`}>История операций →</Link></Card>}
           {publishedMetadata && <Card><strong>О боте</strong><p>{publishedMetadata.description}</p></Card>}
           {snapshot.news.bots.some((bot) => bot.id === quote.symbol) && <Button variant="secondary" onClick={() => void navigate(`/news/bots/${quote.symbol}?${new URLSearchParams({fromAsset: quote.symbol})}`)}>Новости {quote.name}</Button>}
-          <div className={styles.actions}>
+          {!restricted && <div className={styles.actions}>
             <Button ref={buyButton} onClick={() => openTrade('buy')}>Купить</Button>
             <Button ref={sellButton} variant="secondary" onClick={() => openTrade('sell')}>Продать</Button>
-          </div>
+          </div>}
         </>
       )}
       {side && (
@@ -150,8 +185,9 @@ export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade,
           onCheckWallet={onCheckWallet}
           onUnknownClose={() => void navigate('/', {replace: true})}
           onClose={onBack}
+          onPortfolio={() => void navigate('/portfolio')}
           onPendingChange={setTradePending}
-          onConfirm={(quantity, price, id, feeBps) => onTrade(side, {id, symbol: quote.symbol, quantity, unitPrice: price, feeBps})}
+          onConfirm={(quantity, price, id, feeBps, quoteRevision) => onTrade(side, {id, symbol: quote.symbol, quantity, unitPrice: price, feeBps, ...(quoteRevision ? {quoteRevision} : {})})}
           onSuccess={(operation) => {
             void navigate(`/asset/${operation.symbol ?? quote.symbol}/receipt?id=${encodeURIComponent(operation.id)}`, {
               replace: true,
@@ -160,6 +196,8 @@ export function AssetPage({quote, snapshot, side, onBack, onTrade, onCheckTrade,
           }}
         />
       )}
+      </div>
+      </details>
     </article>
   );
 }

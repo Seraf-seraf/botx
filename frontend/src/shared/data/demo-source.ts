@@ -1,3 +1,4 @@
+import {currentVote, initialShareReserve, initialVote, projectMarket, validShareReserves, validVoteRecords, VOTE_PERIOD_MS} from './demo-exchange';
 import type {ModerationResult, PublicationModerationDecision} from './admin-contracts';
 import type {AdminAdjustmentCommand, AdminAdjustmentReceipt, AdminFinancialResult, AdminMintCommand, AdminMintReceipt, EconomyHistory, EconomyResult} from './admin-contracts';
 import type {AdminAdjustmentRecord, AdminMintRecord} from './demo-admin';
@@ -31,10 +32,14 @@ const MAX_QUOTE_PRICE = 100_000_000;
 const MAX_PRICE_POINTS = 700;
 const REPRICED_SCENARIO_INITIAL_PRICE_CENTS = 24_800;
 const REPRICED_SCENARIO_PRICE_CENTS = 26_000;
+const REPRICED_SELL_PRICE_CENTS = 24_000;
 const PAYMENT_ID = 'study-bot';
 const PAYMENT_AMOUNT_CENTS = 10_000;
 const PAYMENT_EXPIRES_AT_MS = Date.UTC(2030, 0, 1);
 const MAX_REQUEST_ID_LENGTH = 128;
+const EXTERNAL_QUOTE_INTERVAL_MS = 15 * 60 * 1000;
+const LEGACY_INITIAL_BALANCE_MINOR = 10_000;
+const LEGACY_TRADE_FEE_BPS = 500;
 const DEFAULT_TRANSFER_PERMISSION = {id: 'permission-u104-quest', grantorWalletId: USER_WALLET_ID, granteeBotId: 'telegram-1001', maxAmountMinor: 30_000, remainingBudgetMinor: 100_000, status: 'active' as const, revision: 0};
 
 function mintRecordsForAccount(value: unknown, account: Account): readonly AdminMintRecord[] | undefined {
@@ -49,7 +54,7 @@ function mintRecordsForAccount(value: unknown, account: Account): readonly Admin
     const isPending = pending.some((item) => item.requestId === command.requestId);
     const audit = auditEvents.find((item) => item.requestId === command.requestId);
     return operation?.kind === 'emission' && operation.sourceWalletId === 'issuance' && operation.destinationWalletId === 'system' && operation.amountMinor === command.amountMinor && operation.feeMinor === 0 &&
-      (result.status === 'unknown' ? isPending && !audit : !isPending && audit?.id === event.id && audit.action === 'emission' && audit.after.walletBalanceMinor === event.after.walletBalanceMinor && audit.after.totalSupplyMinor === event.after.totalSupplyMinor);
+      (result.status === 'unknown' ? isPending && !audit : !isPending && audit?.id === event.id && audit.action === event.action && audit.after.walletBalanceMinor === event.after.walletBalanceMinor && audit.after.totalSupplyMinor === event.after.totalSupplyMinor);
   }) ? value : undefined;
 }
 
@@ -217,13 +222,13 @@ function withAccount(quoteSnapshot: AppSnapshot, account: Account, now: number):
   const auditData = account.extras?.admin as {auditEvents?: unknown; adjustmentRecords?: unknown} | undefined;
   const auditIntact = (auditData?.auditEvents === undefined || validAuditEvents(auditData.auditEvents)) && adjustmentRecordsForAccount(auditData?.adjustmentRecords, account) !== undefined;
   const adminData = validAdminData(account.extras?.admin) ? account.extras.admin as {context: import('./admin-contracts').AdminContext; auditEvents?: unknown; markets?: unknown} : undefined;
-  const savedMarkets = Array.isArray(adminData?.markets) ? adminData.markets.filter((item: AdminMarket) => item && typeof item.symbol === 'string' && (item.status === 'active' || item.status === 'paused') && typeof item.reason === 'string' && Number.isSafeInteger(item.revision) && item.revision >= 0 && (item.maxOrderGrossMinor === undefined || Number.isSafeInteger(item.maxOrderGrossMinor) && item.maxOrderGrossMinor > 0)) as AdminMarket[] : [];
+  const savedMarkets = Array.isArray(adminData?.markets) ? adminData.markets.filter((item: AdminMarket) => item && typeof item.symbol === 'string' && ['active', 'paused', 'sell-only', 'delisted'].includes(item.status) && typeof item.reason === 'string' && Number.isSafeInteger(item.revision) && item.revision >= 0 && (item.maxOrderGrossMinor === undefined || Number.isSafeInteger(item.maxOrderGrossMinor) && item.maxOrderGrossMinor > 0)) as AdminMarket[] : [];
   const availableQuotes = quoteSnapshot.quotes.filter((item) => item.symbol !== 'STUDY');
   const existingStudy = quoteSnapshot.quotes.find((item) => item.symbol === 'STUDY');
   if (study && ['listed', 'suspended'].includes(study.status) && study.input) availableQuotes.push(existingStudy ?? {symbol: 'STUDY', name: 'Study Bot', icon: 'robot',
     price: study.input.price, priorPrice: study.input.price, isNew: true, tradingStatus: 'active', history: [{at: now, price: study.input.price}]});
   const markets: AdminMarket[] = availableQuotes.map((quote) => savedMarkets.find((item) => item.symbol === quote.symbol) ?? {symbol: quote.symbol, status: pausedSymbols.has(quote.symbol) ? 'paused' : quote.tradingStatus, reason: '', revision: 0});
-  const quotes = availableQuotes.map((item) => ({...item, tradingStatus: markets.find((market) => market.symbol === item.symbol)?.status ?? item.tradingStatus}));
+  const quotes = availableQuotes.map((item) => ({...item, ...(item.symbol === 'STUDY' && study?.input ? {initialIssuance: study.input.quantity, initialPriceMinor: study.input.price} : {}), tradingStatus: markets.find((market) => market.symbol === item.symbol)?.status ?? item.tradingStatus}));
   const unknownTradeId = typeof account.extras?.unknownTradeId === 'string' ? account.extras.unknownTradeId : undefined;
   const unknownTrade = unknownTradeId ? account.operations.find(({id}) => id === unknownTradeId) : undefined;
   const payment = account.extras?.payments === undefined ? quoteSnapshot.payments[0] : savedPayment(account);
@@ -259,13 +264,13 @@ function withAccount(quoteSnapshot: AppSnapshot, account: Account, now: number):
     ...quoteSnapshot,
     accountRevision: account.revision,
     reward: {...quoteSnapshot.reward, history: rewardHistory, budgets: rewardBudgets},
-    owner: {...owner, applications: owner.applications.map((item) => { const bot = owner.bots.find((entry) => entry.applicationId === item.id); const market = markets.find((entry) => entry.symbol === bot?.symbol); return market && ['listed', 'suspended'].includes(item.status) ? {...item, status: market.status === 'paused' ? 'suspended' : 'listed'} : item; }), bots: owner.bots.filter((bot) => bot.ownerId === owner.ownerId).map((bot) => ownerBotProfile({...quoteSnapshot.owner.bots.find((item) => item.botId === bot.botId), ...bot}, owner.applications.find((item) => item.id === bot.applicationId))), status: quoteSnapshot.owner.status, initialDraft: quoteSnapshot.owner.initialDraft},
+    owner: {...owner, applications: owner.applications.map((item) => { const bot = owner.bots.find((entry) => entry.applicationId === item.id); const market = markets.find((entry) => entry.symbol === bot?.symbol); return market && ['listed', 'suspended'].includes(item.status) ? {...item, status: market.status === 'delisted' ? 'delisted' : market.status === 'paused' ? 'suspended' : 'listed', ...(market.status === 'delisted' ? {reason: market.reason, decisionAt: auditData?.auditEvents && validAuditEvents(auditData.auditEvents) ? [...auditData.auditEvents].reverse().find((event) => event.action === 'market-delist-finalize' && event.subject === market.symbol)?.time ?? item.decisionAt : item.decisionAt} : {})} : item; }), bots: owner.bots.filter((bot) => bot.ownerId === owner.ownerId).map((bot) => ownerBotProfile({...quoteSnapshot.owner.bots.find((item) => item.botId === bot.botId), ...bot}, owner.applications.find((item) => item.id === bot.applicationId))), status: quoteSnapshot.owner.status, initialDraft: quoteSnapshot.owner.initialDraft},
     admin: validAdminData(account.extras?.admin) ? {
       ...quoteSnapshot.admin, markets, context: account.extras.admin.context,
-      initialBalance: (account.extras.admin as Record<string, unknown>).initialBalance === undefined ? DEFAULT_INITIAL_BALANCE : validInitialBalance((account.extras.admin as Record<string, unknown>).initialBalance) ? (account.extras.admin as Record<string, unknown>).initialBalance as typeof DEFAULT_INITIAL_BALANCE : undefined,
+      initialBalance: (account.extras.admin as Record<string, unknown>).initialBalance === undefined ? {amountMinor: LEGACY_INITIAL_BALANCE_MINOR, revision: 0} : validInitialBalance((account.extras.admin as Record<string, unknown>).initialBalance) ? (account.extras.admin as Record<string, unknown>).initialBalance as typeof DEFAULT_INITIAL_BALANCE : undefined,
       auditEvents: !auditIntact ? [] : account.extras.admin.auditEvents === undefined ? quoteSnapshot.admin.auditEvents : validAuditEvents(account.extras.admin.auditEvents) ? account.extras.admin.auditEvents : [],
       auditStatus: auditIntact ? 'ready' : 'error',
-    } : {...quoteSnapshot.admin, markets, context: initialAdmin().context, auditEvents: initialAdmin().auditEvents, auditStatus: 'ready', initialBalance: DEFAULT_INITIAL_BALANCE},
+    } : {...quoteSnapshot.admin, markets, context: initialAdmin().context, auditEvents: initialAdmin().auditEvents, auditStatus: 'ready', initialBalance: {amountMinor: LEGACY_INITIAL_BALANCE_MINOR, revision: 0}},
     news: {...quoteSnapshot.news, ...savedPublicProjection(account.extras?.publications, quoteSnapshot.news), ownerPublications: ownerPublications(account.extras?.publications, quoteSnapshot.news.ownerPublications), subscribedBotIds: newsSubscriptions(account.extras?.news, quoteSnapshot.news.subscribedBotIds, quoteSnapshot.news.bots)},
     integrations: {api: savedApi(account) ?? quoteSnapshot.integrations.api, mcp: savedMcp(account) ?? quoteSnapshot.integrations.mcp},
     listings: listings.map((item) => {
@@ -278,12 +283,13 @@ function withAccount(quoteSnapshot: AppSnapshot, account: Account, now: number):
     quotes,
     wallets: [USER_WALLET_ID, ...Object.keys(account.extras?.wallets?.balances ?? {bot: 0, system: 0})].map((id) => id === USER_WALLET_ID ? {id, balanceMinor: confirmedBalance} : getWalletView(account, id)!).filter(Boolean),
     balance: confirmedBalance,
+    ...(account.extras?.initialGrant && typeof account.extras.initialGrant === 'object' ? {initialGrant: account.extras.initialGrant as NonNullable<AppSnapshot['initialGrant']>} : {}),
     walletHistory,
     transfer: {...quoteSnapshot.transfer!, permissions: account.extras?.wallets?.permissions ?? []},
     holdings: unknownTrade ? holdings : account.holdings,
     operations: account.operations.filter(({id}) => id !== unknownTrade?.id && id !== unknownPayment?.id && !walletPending(account.extras?.wallets ?? {totalSupply: null, balances: {}}).some((item) => item.requestId === id)),
     bonusClaimed: account.claimedOn === localDay(now),
-    fees: feeSave?.status === 'unknown' ? feeSave.previous : validFees(account.extras?.fees) ? account.extras.fees : quoteSnapshot.fees,
+    fees: feeSave?.status === 'unknown' ? feeSave.previous : validFees(account.extras?.fees) ? account.extras.fees : account.extras?.fees === undefined ? {...quoteSnapshot.fees, buyBps: LEGACY_TRADE_FEE_BPS, sellBps: LEGACY_TRADE_FEE_BPS} : quoteSnapshot.fees,
     feeSave,
     unknownTradeId,
     unknownTrade,
@@ -363,6 +369,8 @@ function mcpRecords(account: Account): McpRecord[] {
 export class DemoDataSource implements AppDataSource {
   private snapshot: AppSnapshot;
   private account: Account;
+  private readonly initialQuotes: ReadonlyMap<Symbol, Quote>;
+  private readonly lastStaleQuoteSuccessAt: number;
   private readonly listeners = new Set<() => void>();
   private started = false;
   private active = false;
@@ -376,10 +384,14 @@ export class DemoDataSource implements AppDataSource {
   private ownerReadFailed = false;
   private activityReadFailed = false;
   private publicationSaveFailed = false;
+  private voteSaveFailed = false;
+  private voteReadRecovered = false;
 
   constructor(private readonly options: DemoOptions) {
     const now = options.now();
+    this.lastStaleQuoteSuccessAt = Math.floor(now / EXTERNAL_QUOTE_INTERVAL_MS) * EXTERNAL_QUOTE_INTERVAL_MS - EXTERNAL_QUOTE_INTERVAL_MS;
     const base = options.initial(now);
+    this.initialQuotes = new Map(base.quotes.map((quote) => [quote.symbol, quote]));
     const initialListings: ListingApplication[] = base.listings.map((item) => item.id === 'quest-bot' && options.scenario?.startsWith('owner-') ? {...item, status: options.scenario === 'owner-paused' || options.scenario === 'owner-bot-paused' ? 'suspended' : 'listed'} : item.id !== 'study-bot' ? item :
       options.scenario && ['admin-listing-return', 'listing-review-ready', 'listing-submitting', 'listing-review-pending', 'listing-returned', 'listing-rejected-owner', 'listing-approved-owner', 'listing-listed-owner'].includes(options.scenario) ? {...item, name: FILLED_LISTING_DRAFT.name, username: FILLED_LISTING_DRAFT.username, draft: FILLED_LISTING_DRAFT, applicationNumber: 'BX-L-204', submittedAt: Date.UTC(2026, 10, 29, 12, 20), revision: 0, processing: options.scenario === 'listing-submitting', managementVerification: 'verified', verification: {requestId: 'fixture-verification', requestedAt: now, status: 'verified', contact: '@alexey_m', checkedAt: now, moderator: 'Мария Иванова'}, status: options.scenario === 'listing-returned' ? 'revision' : options.scenario === 'listing-rejected-owner' ? 'rejected' : options.scenario === 'listing-approved-owner' ? 'approved' : options.scenario === 'listing-listed-owner' ? 'listed' : options.scenario === 'listing-review-pending' || options.scenario === 'admin-listing-return' ? 'pending' : 'draft', ...(options.scenario === 'listing-returned' || options.scenario === 'listing-rejected-owner' ? {reason: options.scenario === 'listing-returned' ? 'Добавь, какие задания доступны в StudyBot и как пользователь получает результат.' : 'StudyBot не отвечает на команды. Проверить заявленные возможности не удалось.', moderator: 'Мария Иванова', decisionAt: Date.UTC(2026, 10, 29, 13, 30)} : {}), ...(options.scenario === 'listing-approved-owner' || options.scenario === 'listing-listed-owner' ? {ticker: 'STUDY', initialPriceMinor: 10_000, issuedQuantity: 10_000, input: {price: 10_000, quantity: 10_000}} : {})} :
       options.scenario?.startsWith('owner-verification-') ? {...item, name: FILLED_LISTING_DRAFT.name, username: FILLED_LISTING_DRAFT.username, status: 'draft', draft: {...FILLED_LISTING_DRAFT, verificationComment: 'Я создал StudyBot и готов подтвердить управление.'}, applicationNumber: 'BX-L-204', managementVerification: options.scenario === 'owner-verification-failed' ? 'failed' : options.scenario === 'owner-verification-verified' ? 'verified' : 'pending', verification: {requestId: 'fixture-verification', requestedAt: Date.UTC(2026, 10, 29, 12, 15), status: options.scenario === 'owner-verification-failed' ? 'failed' : options.scenario === 'owner-verification-verified' ? 'verified' : 'pending', contact: '@alexey_m', ...(options.scenario === 'owner-verification-failed' ? {reason: 'Не удалось связаться с тобой по указанному контакту. Проверь username и оставь удобное время для связи.', checkedAt: Date.UTC(2026, 10, 29, 13, 10)} : options.scenario === 'owner-verification-verified' ? {moderator: 'Мария Иванова', checkedAt: Date.UTC(2026, 10, 29, 12, 18)} : {})}} :
@@ -395,7 +407,7 @@ export class DemoDataSource implements AppDataSource {
     const initialDraft = options.scenario === 'listing-draft-filled' || options.scenario === 'listing-draft-save-error' ? FILLED_LISTING_DRAFT :
       options.scenario === 'listing-draft-invalid' ? {...FILLED_LISTING_DRAFT, username: 'study helper', description: '', links: 'study', contact: ''} :
       options.scenario === 'listing-duplicate' ? {...FILLED_LISTING_DRAFT, username: '@quest_bot'} : undefined;
-    const initial: AppSnapshot = {...base, admin: initialAdmin(options.scenario), reward: {...base.reward, canIssue: options.scenario !== 'reward-no-permission'}, transfer: {status: options.scenario === 'transfer-wallet-error' ? 'error' : 'ready', blockedMinor: 12_000, actor: options.scenario === 'transfer-denied' || options.scenario === 'admin-permissions' ? {kind: 'bot', botId: 'telegram-1001'} : {kind: 'user'}, permissions: []}, integrations: {api: {...base.integrations.api, connected: options.scenario !== 'api-disconnected'}, mcp: {...base.integrations.mcp, connected: options.scenario !== 'mcp-disconnected'}}, listings: initialListings,
+    const initial: AppSnapshot = {...base, admin: initialAdmin(options.scenario), reward: {...base.reward, canIssue: options.scenario !== 'reward-no-permission'}, transfer: {status: options.scenario === 'transfer-wallet-error' ? 'error' : 'ready', blockedMinor: options.scenario === 'initial-grant-pending' || options.scenario === 'initial-grant-granted' ? 0 : 12_000, actor: options.scenario === 'transfer-denied' || options.scenario === 'admin-permissions' ? {kind: 'bot', botId: 'telegram-1001'} : {kind: 'user'}, permissions: []}, integrations: {api: {...base.integrations.api, connected: options.scenario !== 'api-disconnected'}, mcp: {...base.integrations.mcp, connected: options.scenario !== 'mcp-disconnected'}}, listings: initialListings,
       owner: {...base.owner, initialDraft, status: ownerStatus, bots: options.scenario === 'owner-empty' ? [] : options.scenario?.startsWith('owner-verification-') ? base.owner.bots.map((bot) => bot.applicationId === 'study-bot' ? {...bot, name: FILLED_LISTING_DRAFT.name, username: FILLED_LISTING_DRAFT.username} : bot) : options.scenario === 'owner-bot-archived' ? [...base.owner.bots, {botId: 'telegram-archive', ownerId: base.owner.ownerId, applicationId: 'archive-bot', name: 'ArchiveBot', username: '@archive_bot', ticker: 'ARCH', updatedAt: Date.UTC(2026, 10, 26, 12)}] : options.scenario === 'owner-bot-paused' ? base.owner.bots.map((bot) => bot.botId === 'telegram-1001' ? {...bot, updatedAt: Date.UTC(2026, 10, 29, 8, 10)} : bot) : options.scenario === 'owner-metadata-review' ? base.owner.bots.map((bot) => bot.botId === 'telegram-1001' && bot.publishedMetadata ? {...bot, metadataReview: {status: 'pending' as const, input: {...bot.publishedMetadata, description: 'Обновлённые сведения QuestBot'}, revision: 1, expectedRevision: 0, requestId: 'fixture-metadata', submittedAt: now}, metadataRevision: 1} : bot) : base.owner.bots, applications: initialListings}};
     if (!options.scenario || options.scenario === 'admin-publication-moderation') {
       const publicItem = initial.news.publications.find((item) => item.publicationId === 'quest-team' && item.status === 'published');
@@ -426,10 +438,10 @@ export class DemoDataSource implements AppDataSource {
       Object.assign(initial, {news: {...initial.news, ownerPublications: [...initial.news.ownerPublications, {publicationId: 'owner-quest-december', botId: 'telegram-1001', authorId: initial.owner.ownerId, draft, revision: 1, status: 'review', updatedAt: Date.UTC(2026, 10, 29, 6, 20)}]}});
     }
     const fallback = {
-      extras: {admin: {context: initial.admin.context, auditEvents: initial.admin.auditEvents, ...((!options.scenario || options.scenario === 'admin-economy' || options.scenario === 'admin-initial-balance' || options.scenario === 'admin-mint' || options.scenario === 'admin-mint-unknown' || options.scenario === 'admin-mint-rejected' || options.scenario?.startsWith('admin-adjustment')) ? {economy: {asOf: now, buyMinor: 12_400_000, sellMinor: 6_050_000, tradeFeesMinor: 922_500, transferVolumeMinor: 3_500_000, transferFeesMinor: 17_500, reserves: [{symbol: 'QST', name: 'QuestBot', bcMinor: 3_000_000, shares: 2_500, priceMinor: 24_800, issuedShares: 10_000}]}} : {}), ...(options.scenario === 'admin-market-limits' ? {markets: [{symbol: 'QST', status: 'active', reason: '', revision: 0, maxOrderGrossMinor: 500_000}]} : {})}, ...((!options.scenario || options.scenario === 'admin-economy' || options.scenario === 'admin-initial-balance' || options.scenario === 'admin-mint' || options.scenario === 'admin-mint-unknown' || options.scenario === 'admin-mint-rejected' || options.scenario?.startsWith('admin-adjustment')) ? {wallets: {totalSupply: 200_000_000, balances: {system: 25_000_000, bot: 0, 'telegram-1001': 1_250_000}}} : options.scenario === 'admin-permissions' ? {wallets: {totalSupply: null, balances: {bot: 0, system: 0, 'telegram-1001': 1250000}, permissions: [DEFAULT_TRANSFER_PERMISSION]}} : options.scenario === 'reward-low-funds' ? {wallets: {totalSupply: null, balances: {bot: 0, system: 0, 'telegram-1001': 2000}}} : {})},
+      extras: {fees: initial.fees, admin: {context: initial.admin.context, auditEvents: options.scenario?.startsWith('admin-reserve-') || options.scenario === 'admin-exchange-settings' ? [] : initial.admin.auditEvents, initialBalance: DEFAULT_INITIAL_BALANCE, ...(['admin-reserve-unconfigured', 'admin-reserve-unknown', 'admin-reserve-error'].includes(options.scenario ?? '') ? {reserveState: 'unconfigured'} : {}), ...((!options.scenario || options.scenario?.startsWith('trade-') && options.scenario !== 'trade-reserve-bc' || options.scenario === 'market-sell-only' || ['sell-repriced', 'buy-insufficient', 'buy-repriced'].includes(options.scenario ?? '') || options.scenario?.startsWith('admin-reserve-') || options.scenario === 'admin-exchange-settings' || options.scenario === 'admin-economy' || options.scenario === 'admin-market-limits' || options.scenario === 'admin-initial-balance' || options.scenario === 'admin-mint' || options.scenario === 'admin-mint-unknown' || options.scenario === 'admin-mint-rejected' || options.scenario?.startsWith('admin-adjustment')) ? {economy: {asOf: now, buyMinor: 12_400_000, sellMinor: 6_050_000, tradeFeesMinor: 922_500, transferVolumeMinor: 3_500_000, transferFeesMinor: 17_500, reserves: [{symbol: 'QST', name: 'QuestBot', shares: 2_500, priceMinor: 24_800, issuedShares: 10_000}]}} : {}), ...((options.scenario === 'admin-global-limit-conflict' || options.scenario === 'admin-exchange-settings' || options.scenario === 'trade-limit') ? {globalTradeLimit: {amountMinor: options.scenario === 'trade-limit' ? 50_000 : 500_000, revision: 1}} : {}), ...(options.scenario === 'admin-market-limits' ? {markets: [{symbol: 'QST', status: 'active', reason: '', revision: 0, maxOrderGrossMinor: 500_000}]} : ['admin-delist-ready', 'admin-delist-error'].includes(options.scenario ?? '') ? {markets: [{symbol: 'QST', status: 'sell-only', reason: 'Прекращение поддержки', revision: 1}]} : {})}, ...((!options.scenario || options.scenario?.startsWith('trade-') && options.scenario !== 'trade-reserve-bc' || options.scenario === 'market-sell-only' || ['sell-repriced', 'buy-insufficient', 'buy-repriced'].includes(options.scenario ?? '') || options.scenario?.startsWith('admin-reserve-') || options.scenario === 'admin-exchange-settings' || options.scenario === 'admin-economy' || options.scenario === 'admin-market-limits' || options.scenario === 'admin-initial-balance' || options.scenario === 'admin-mint' || options.scenario === 'admin-mint-unknown' || options.scenario === 'admin-mint-rejected' || options.scenario?.startsWith('admin-adjustment')) ? {wallets: {totalSupply: 200_000_000, balances: {system: options.scenario?.startsWith('admin-reserve-') || options.scenario === 'admin-exchange-settings' ? 0 : 25_000_000, bot: 0, 'telegram-1001': 1_250_000}}} : options.scenario === 'admin-permissions' ? {wallets: {totalSupply: null, balances: {bot: 0, system: 0, 'telegram-1001': 1250000}, permissions: [DEFAULT_TRANSFER_PERMISSION]}} : options.scenario === 'reward-low-funds' ? {wallets: {totalSupply: null, balances: {bot: 0, system: 0, 'telegram-1001': 2000}}} : {})},
       revision: 0,
       balance: options.scenario?.startsWith('admin-adjustment') ? 328_000 : options.scenario === 'admin-market-limits' ? 2_000_000 : options.scenario && ['reward-success', 'reward-unknown', 'reward-received', 'reward-next'].includes(options.scenario) ? 302875 : initial.balance,
-      holdings: initial.holdings,
+      holdings: ['admin-delist-ready', 'admin-delist-error'].includes(options.scenario ?? '') ? Object.fromEntries(Object.entries(initial.holdings).filter(([symbol]) => symbol !== 'QST')) : initial.holdings,
       operations: initial.operations,
       claimedOn: null,
     };
@@ -473,7 +485,36 @@ export class DemoDataSource implements AppDataSource {
         rewardRecords: [{command: rewardCommand, result: {status: 'confirmed', receipt: {requestId: rewardCommand.requestId, number: 'BX-R-190', input: rewardCommand, recipientLabel: 'Seraf', botLabel: 'QuestBot', createdAt: fixtures[1]!.time, walletAfterMinor: 990000, limitAfterMinor: 0, recipientBalanceAfterMinor: 328000}}}],
       }};
     }
-    const scenarioFallback = activityAccount ?? (historyReward?.ok ? {...historyReward.account, extras: {...historyReward.account.extras, rewardRecords: [{command: rewardFixtureCommand, result: historyRewardResult}]}} : historyTransfer?.ok ? historyAccount : rewardFixture?.ok ? {...rewardFixture.account, extras: {...rewardFixture.account.extras, rewardRecords: [{command: rewardFixtureCommand, result: rewardResult}]}} : walletFixture?.ok ? walletFixture.account : fallback);
+    let reserveAccount: Account | undefined;
+    if (options.scenario === 'admin-reserve-low' || options.scenario === 'admin-exchange-settings') {
+      const amountMinor = options.scenario === 'admin-reserve-low' ? 300_000 : 25_000_000;
+      const command: AdminMintCommand = {requestId: 'fixture-reserve', amountMinor, reason: 'Подготовка к запуску', expectedRevision: 0};
+      const prepared = prepareWalletOperation(fallback, {requestId: command.requestId, kind: 'emission', initiatorId: initial.admin.context.actorId, sourceWalletId: 'issuance', destinationWalletId: 'system', amountMinor, feeMinor: 0}, now);
+      if (!prepared.ok) throw new Error('Invalid reserve fixture');
+      const receipt: AdminMintReceipt = {requestId: command.requestId, number: 'BX-E-501', input: command, createdAt: now, walletBeforeMinor: 0, walletAfterMinor: amountMinor, supplyBeforeMinor: 200_000_000, supplyAfterMinor: 200_000_000 + amountMinor};
+      const event: AuditEvent = {id: receipt.number, requestId: command.requestId, actorId: initial.admin.context.actorId, actorName: 'Мария Иванова', time: now, reason: command.reason, action: 'reserve-setup', subject: 'Системный кошелёк', result: 'completed', before: {walletBalanceMinor: 0, totalSupplyMinor: receipt.supplyBeforeMinor, revision: 0}, after: {amountMinor, walletBalanceMinor: amountMinor, totalSupplyMinor: receipt.supplyAfterMinor}};
+      reserveAccount = {...prepared.account, extras: {...prepared.account.extras, admin: {...fallback.extras.admin, auditEvents: [...fallback.extras.admin.auditEvents, event], mintRecords: [{command, result: {status: 'confirmed', receipt}, event}], reserveSetup: {initialReserveMinor: amountMinor, requestId: command.requestId}}}};
+    }
+    let grantAccount: Account | undefined;
+    if (options.scenario === 'initial-grant-pending' || options.scenario === 'initial-grant-granted') {
+      const grantBase: Account = {...fallback, balance: 0, holdings: {}, operations: [], extras: {...fallback.extras,
+        wallets: {totalSupply: 200_000_000, balances: {system: 0, bot: 0}},
+        admin: {...fallback.extras.admin, auditEvents: [], reserveState: 'unconfigured'},
+        initialGrant: {status: 'pending', requestId: 'initial-grant-1'}}};
+      if (options.scenario === 'initial-grant-granted') {
+        const amountMinor = DEFAULT_INITIAL_BALANCE.amountMinor;
+        const command: AdminMintCommand = {requestId: 'fixture-grant-reserve', amountMinor, reason: 'Стартовый резерв', expectedRevision: 0};
+        const funded = prepareWalletOperation(grantBase, {requestId: command.requestId, kind: 'emission', initiatorId: initial.admin.context.actorId, sourceWalletId: 'issuance', destinationWalletId: 'system', amountMinor, feeMinor: 0}, now);
+        if (!funded.ok) throw new Error('Invalid initial grant reserve fixture');
+        const receipt: AdminMintReceipt = {requestId: command.requestId, number: 'BX-E-501', input: command, createdAt: now, walletBeforeMinor: 0, walletAfterMinor: amountMinor, supplyBeforeMinor: 200_000_000, supplyAfterMinor: 200_000_000 + amountMinor};
+        const event: AuditEvent = {id: receipt.number, requestId: command.requestId, actorId: initial.admin.context.actorId, actorName: 'Мария Иванова', time: now, reason: command.reason, action: 'reserve-setup', subject: 'Системный кошелёк', result: 'completed', before: {walletBalanceMinor: 0, totalSupplyMinor: receipt.supplyBeforeMinor, revision: 0}, after: {amountMinor, walletBalanceMinor: amountMinor, totalSupplyMinor: receipt.supplyAfterMinor}};
+        const ready: Account = {...funded.account, extras: {...funded.account.extras, admin: {...fallback.extras.admin, auditEvents: [event], reserveSetup: {initialReserveMinor: amountMinor, requestId: command.requestId}, mintRecords: [{command, result: {status: 'confirmed', receipt}, event}]}}};
+        const prepared = prepareWalletOperation(ready, {requestId: 'initial-grant-1', kind: 'adjustment', initiatorId: 'system', sourceWalletId: 'system', destinationWalletId: USER_WALLET_ID, amountMinor, feeMinor: 0}, now);
+        if (!prepared.ok) throw new Error('Invalid initial grant fixture');
+        grantAccount = {...prepared.account, extras: {...prepared.account.extras, initialGrant: {status: 'granted', requestId: 'initial-grant-1', amountMinor}}};
+      } else grantAccount = grantBase;
+    }
+    const scenarioFallback = grantAccount ?? reserveAccount ?? activityAccount ?? (historyReward?.ok ? {...historyReward.account, extras: {...historyReward.account.extras, rewardRecords: [{command: rewardFixtureCommand, result: historyRewardResult}]}} : historyTransfer?.ok ? historyAccount : rewardFixture?.ok ? {...rewardFixture.account, extras: {...rewardFixture.account.extras, rewardRecords: [{command: rewardFixtureCommand, result: rewardResult}]}} : walletFixture?.ok ? walletFixture.account : fallback);
     let readFailed = !options.storage;
     try {
       this.account = withDefaultTransferPermission(readAccount(options.storage) ?? scenarioFallback, options.scenario);
@@ -486,13 +527,14 @@ export class DemoDataSource implements AppDataSource {
     if (!this.activityReadFailed && options.storage) {
       try { readAccountForActivity(options.storage); } catch { this.activityReadFailed = true; }
     }
-    const repricedTrade = options.scenario === 'buy-repriced'
-      ? this.account.operations.find((operation) => operation.kind === 'buy' && operation.breakdown?.unitPrice === REPRICED_SCENARIO_PRICE_CENTS)
+    const repricedTrade = options.scenario === 'buy-repriced' || options.scenario === 'sell-repriced'
+      ? this.account.operations.find((operation) => operation.kind === (options.scenario === 'buy-repriced' ? 'buy' : 'sell') && operation.breakdown?.unitPrice === (options.scenario === 'buy-repriced' ? REPRICED_SCENARIO_PRICE_CENTS : REPRICED_SELL_PRICE_CENTS))
       : undefined;
-    const quotes = repricedTrade
-      ? initial.quotes.map((quote) => quote.symbol === repricedTrade.symbol ? {...quote, price: REPRICED_SCENARIO_PRICE_CENTS} : quote)
+    const quotes = repricedTrade?.breakdown
+      ? initial.quotes.map((quote) => quote.symbol === repricedTrade.symbol ? {...quote, price: repricedTrade.breakdown!.unitPrice} : quote)
       : initial.quotes;
     this.snapshot = withAccount({...initial, transfer: {...initial.transfer!, status: readFailed ? 'error' : initial.transfer!.status}, owner: {...initial.owner, status: readFailed ? 'error' : initial.owner.status}, quotes, payments: [paymentFixture(now, options.scenario)], marketStatus: options.marketStatus ?? initial.marketStatus}, this.account, now);
+    this.snapshot = {...this.snapshot, quotes: projectMarket(this.snapshot.quotes, validVoteRecords(this.account.extras?.votes) ? this.account.extras.votes : {}, now, options.scenario, this.account, this.snapshot.fees)};
     if (options.storage && this.activityReadFailed) this.snapshot = auditReadError(this.snapshot);
   }
 
@@ -934,6 +976,63 @@ export class DemoDataSource implements AppDataSource {
     return checked.status === 'rejected' && checked.reason === 'storage' && previous?.status === 'unknown' ? previous : checked;
   };
 
+  readonly checkInitialGrant = async (): Promise<{ok: true; status: 'pending' | 'granted'} | {ok: false; reason: 'storage'}> => {
+    const run = (): {ok: true; status: 'pending' | 'granted'} | {ok: false; reason: 'storage'} => {
+      if (!this.options.storage) return {ok: false, reason: 'storage'};
+      this.applyAccount(readAccount(this.options.storage));
+      const record = this.account.extras?.initialGrant as {status?: string; requestId?: string} | undefined;
+      if (!record || record.requestId !== 'initial-grant-1' || (record.status !== 'pending' && record.status !== 'granted')) return {ok: false, reason: 'storage'};
+      if (record.status === 'granted') return {ok: true, status: 'granted'};
+      const admin = this.account.extras?.admin;
+      if (!validAdminData(admin)) return {ok: false, reason: 'storage'};
+      const adminData = admin as Record<string, unknown>;
+      const setup = adminData.reserveSetup as import('./admin-contracts').ReserveSetup | undefined;
+      const mintRecords = mintRecordsForAccount(adminData.mintRecords, this.account);
+      if (!mintRecords) return {ok: false, reason: 'storage'};
+      if (!setup) return mintRecords.some((item) => item.event.action === 'reserve-setup') ? {ok: false, reason: 'storage'} : {ok: true, status: 'pending'};
+      if (!mintRecords.some((item) => item.command.requestId === setup.requestId && item.event.action === 'reserve-setup' && item.command.amountMinor === setup.initialReserveMinor && item.result.status === 'confirmed')) return {ok: false, reason: 'storage'};
+      const setting = this.snapshot.admin.initialBalance;
+      const system = getWalletView(this.account, 'system')?.balanceMinor;
+      if (!setting || system === undefined) return {ok: false, reason: 'storage'};
+      if (system < setting.amountMinor) return {ok: true, status: 'pending'};
+      const prepared = prepareWalletOperation(this.account, {requestId: record.requestId, kind: 'adjustment', initiatorId: 'system', sourceWalletId: 'system', destinationWalletId: USER_WALLET_ID, amountMinor: setting.amountMinor, feeMinor: 0}, this.options.now());
+      if (!prepared.ok) return {ok: false, reason: 'storage'};
+      const next = {...prepared.account, extras: {...prepared.account.extras, initialGrant: {status: 'granted' as const, requestId: record.requestId, amountMinor: setting.amountMinor}}};
+      writeAccount(this.options.storage, next);
+      this.account = next;
+      this.publish(withAccount(this.snapshot, next, this.options.now()));
+      return {ok: true, status: 'granted'};
+    };
+    try { return this.options.exclusive ? await this.options.exclusive(run) : this.options.requireFinancialLock ? {ok: false, reason: 'storage'} : run(); }
+    catch { return {ok: false, reason: 'storage'}; }
+  };
+
+  readonly saveBotVote = async (symbol: Symbol, vote: number): Promise<{ok: true} | {ok: false; reason: 'invalid' | 'storage'}> => {
+    const run = (): {ok: true} | {ok: false; reason: 'invalid' | 'storage'} => {
+      if (!Number.isInteger(vote) || vote < 1 || vote > 5 || !this.snapshot.quotes.some((quote) => quote.symbol === symbol)) return {ok: false, reason: 'invalid'};
+      if (!this.options.storage) return {ok: false, reason: 'storage'};
+      if (this.options.scenario === 'vote-save-error' && !this.voteSaveFailed) { this.voteSaveFailed = true; return {ok: false, reason: 'storage'}; }
+      this.applyAccount(readAccount(this.options.storage));
+      const raw = this.account.extras?.votes;
+      if (raw !== undefined && !validVoteRecords(raw)) return {ok: false, reason: 'storage'};
+      const records = validVoteRecords(raw) ? raw : {};
+      const now = this.options.now();
+      const previous = currentVote(records[symbol] ?? initialVote(symbol, now), now);
+      const nextUpdateAt = previous.ownVote !== previous.publishedOwnVote ? previous.nextUpdateAt : (Math.floor(now / VOTE_PERIOD_MS) + 1) * VOTE_PERIOD_MS;
+      if (!Number.isSafeInteger(this.account.revision + 1)) return {ok: false, reason: 'storage'};
+      const next = {...this.account, revision: this.account.revision + 1, extras: {...this.account.extras,
+        votes: {...records, [symbol]: {...previous, ownVote: vote, ownVotedAt: now, nextUpdateAt}}}};
+      writeAccount(this.options.storage, next);
+      this.account = next;
+      this.publish(withAccount(this.snapshot, next, now));
+      return {ok: true};
+    };
+    try {
+      await this.options.waitForTrade?.();
+      return this.options.exclusive ? await this.options.exclusive(run) : this.options.requireFinancialLock ? {ok: false, reason: 'storage'} : run();
+    } catch { return {ok: false, reason: 'storage'}; }
+  };
+
   readonly getSnapshot = (): AppSnapshot => this.snapshot;
 
   private async apiTransaction(action: () => ApiAccessResult): Promise<ApiAccessResult> {
@@ -1259,19 +1358,20 @@ export class DemoDataSource implements AppDataSource {
       const context = validAdminData(rawAdmin) ? rawAdmin.context : undefined;
       if (!context?.permissions.includes('listings')) return {ok: false, reason: 'denied'};
       if (typeof id !== 'string' || !id.trim() || input && id !== 'study-bot' || typeof requestId !== 'string' || !requestId.trim() || requestId.length > MAX_REQUEST_ID_LENGTH || !Number.isSafeInteger(expected) || expected < 0 || !Number.isSafeInteger(expected + 1) ||
-        input && (!Number.isSafeInteger(input.price) || input.price < 1 || !Number.isSafeInteger(input.quantity) || input.quantity < 1 || !Number.isSafeInteger(input.price * input.quantity)) ||
+        input && (input.ticker !== undefined && input.ticker !== 'STUDY' || !Number.isSafeInteger(input.price) || input.price < 1 || !Number.isSafeInteger(input.quantity) || input.quantity < 1 || !Number.isSafeInteger(input.price * input.quantity)) ||
         !input && (typeof reason !== 'string' || !reason.trim())) return {ok: false, reason: 'invalid'};
       if (admin.auditStatus !== 'ready' || this.snapshot.owner.status !== 'ready') return {ok: false, reason: 'storage'};
       const action = input ? 'listing-approve' as const : 'listing-reject' as const;
       const auditReason = input ? 'Одобрение листинга' : reason!.trim();
       const prior = admin.auditEvents.find((event) => event.requestId === requestId);
-      if (prior) return prior.action === action && prior.subject === id && prior.before.revision === expected && prior.reason === auditReason && prior.after.price === (input?.price ?? 0) && prior.after.quantity === (input?.quantity ?? 0) && prior.resultListing ? {ok: true, application: prior.resultListing} : {ok: false, reason: 'conflict'};
+      if (prior) return prior.action === action && prior.subject === id && prior.before.revision === expected && prior.reason === auditReason && prior.after.price === (input?.price ?? 0) && prior.after.quantity === (input?.quantity ?? 0) && (!input || (prior.resultListing?.ticker ?? prior.resultListing?.input?.ticker ?? 'STUDY') === (input.ticker ?? 'STUDY')) && prior.resultListing ? {ok: true, application: prior.resultListing} : {ok: false, reason: 'conflict'};
       const owner = ownerRegistry(this.account.extras?.owner, this.account.extras?.listings, this.snapshot.owner);
       const application = owner.applications.find((item) => item.id === id);
       if (!application || application.status !== 'pending' || (application.revision ?? 0) !== expected) return {ok: false, reason: expectedRevision === undefined && application?.status !== 'pending' ? 'invalid' : 'conflict'};
+      if (input && this.snapshot.quotes.some((quote) => quote.symbol === (input.ticker ?? 'STUDY'))) return {ok: false, reason: 'invalid'};
       if (!Number.isSafeInteger(this.account.revision + 1)) return {ok: false, reason: 'storage'};
       const now = this.options.now();
-      const updated: ListingApplication = input ? {...application, status: 'listed', revision: expected + 1, input, requestId, listedAt: now, moderator: 'Мария Иванова', decisionAt: now} : {...application, status: 'rejected', revision: expected + 1, reason: auditReason, moderator: 'Мария Иванова', decisionAt: now, requestId};
+      const updated: ListingApplication = input ? {...application, status: 'listed', revision: expected + 1, input: {...input, ticker: input.ticker ?? 'STUDY'}, ticker: input.ticker ?? 'STUDY', initialPriceMinor: input.price, issuedQuantity: input.quantity, requestId, listedAt: now, moderator: 'Мария Иванова', decisionAt: now} : {...application, status: 'rejected', revision: expected + 1, reason: auditReason, moderator: 'Мария Иванова', decisionAt: now, requestId};
       const event = {id: `BX-LD-${crypto.randomUUID()}`, requestId, actorId: context.actorId, actorName: 'Мария Иванова', time: now, reason: auditReason, action, subject: id, result: 'saved' as const, resultListing: updated, before: {status: application.status, revision: expected}, after: {status: updated.status, revision: expected + 1, price: input?.price ?? 0, quantity: input?.quantity ?? 0}};
       const audited = appendAuditEvent(admin, event);
       const registry = {...owner, applications: owner.applications.map((item) => item.id === id ? updated : item)};
@@ -1317,6 +1417,7 @@ export class DemoDataSource implements AppDataSource {
   }
 
   reloadMarket(): void {
+    this.voteReadRecovered = true;
     this.cancelLoading?.();
     this.publish({...this.snapshot, marketStatus: 'loading'});
     if (this.started) this.finishLoading();
@@ -1441,6 +1542,28 @@ export class DemoDataSource implements AppDataSource {
       ...(reason ? {reason} : {}), ...(balanceAfterMinor === undefined ? {} : {balanceAfterMinor})};
   }
 
+  readonly getAdminMarketMetrics: AppDataSource['getAdminMarketMetrics'] = (symbol) => {
+    if (this.activityReadFailed || this.ownerReadFailed) return {ok: false, reason: 'error'};
+    if (!this.snapshot.admin.context.permissions.includes('economy')) return {ok: false, reason: 'denied'};
+    const quote = this.snapshot.quotes.find((item) => item.symbol === symbol);
+    if (!quote) return {ok: false, reason: 'not-found'};
+    if (!quote.metrics || quote.metrics.dataStatus === 'error' || quote.execution?.reserveShares === undefined || !Number.isSafeInteger(quote.price * quote.metrics.issuedShares)) return {ok: false, reason: 'error'};
+    const lastBuyAt = this.account.operations.filter((item) => item.symbol === symbol && item.kind === 'buy' && item.date <= this.options.now() && item.id !== this.account.extras?.unknownTradeId).reduce<number | undefined>((latest, item) => latest === undefined || item.date > latest ? item.date : latest, undefined);
+    const priceFixture = symbol === 'QST'
+      ? {priceMinor: 24_800, basePriceMinor: 14_000, holders: '0,5806', activity: '1,3846', crypto: '1,0000', accumulatedDemand: '0,0880', demand: '1,0440', strategy: 'V1', calculatedAt: '14:03', cryptoAt: '14:00', lastBuyAt: '14:02'} : undefined;
+    return {ok: true, metrics: {...quote.metrics, symbol, name: quote.name, priceMinor: quote.price, reserveShares: quote.execution.reserveShares, capitalizationMinor: quote.price * quote.metrics.issuedShares, ...(lastBuyAt === undefined ? {} : {lastBuyAt}), ...(priceFixture ? {priceFixture} : {})}};
+  };
+
+  readonly getExternalQuoteSnapshot = (): import('./admin-contracts').ExternalQuoteResult => {
+    if (!this.snapshot.admin.context.permissions.includes('economy')) return {ok: false, reason: 'denied'};
+    const intervalStart = Math.floor(this.options.now() / EXTERNAL_QUOTE_INTERVAL_MS) * EXTERNAL_QUOTE_INTERVAL_MS;
+    const status = this.options.scenario === 'admin-quotes-stale' ? 'stale' : this.options.scenario === 'admin-quotes-unavailable' ? 'unavailable' : 'fresh';
+    const lastSuccessAt = status === 'unavailable' ? null : status === 'stale' ? this.lastStaleQuoteSuccessAt : intervalStart;
+    return {ok: true, snapshot: {status, lastSuccessAt, lastAttemptAt: status === 'fresh' ? lastSuccessAt : intervalStart,
+      nextAttemptAt: intervalStart + EXTERNAL_QUOTE_INTERVAL_MS, btcChangeBps: status === 'unavailable' ? null : 350,
+      gramChangeBps: status === 'unavailable' ? null : -150, modifier: 1}};
+  };
+
   readonly getEconomyView = (): EconomyResult => {
     if (this.activityReadFailed) return {ok: false, reason: 'error'};
     const admin = this.snapshot.admin;
@@ -1459,9 +1582,16 @@ export class DemoDataSource implements AppDataSource {
     if (!wallets || !whole(wallets.totalSupply) || !whole(system)) return {ok: false, reason: 'error'};
     const tradeTotalMinor = history.buyMinor + history.sellMinor;
     const feesTotalMinor = history.tradeFeesMinor + history.transferFeesMinor;
-    if (!whole(tradeTotalMinor) || !whole(feesTotalMinor) || !history.reserves.every((reserve) => reserve && typeof reserve.symbol === 'string' && typeof reserve.name === 'string' && [reserve.bcMinor, reserve.shares, reserve.priceMinor, reserve.issuedShares, reserve.priceMinor * reserve.issuedShares].every(whole))) return {ok: false, reason: 'error'};
-    const reserves = history.reserves.map((reserve) => ({...reserve, capitalizationMinor: reserve.priceMinor * reserve.issuedShares}));
-    return {ok: true, view: {totalSupplyMinor: wallets.totalSupply - walletPending(wallets).filter((item) => item.command.kind === 'emission' && item.command.sourceWalletId === 'issuance').reduce((sum, item) => sum + item.command.amountMinor, 0), systemWalletMinor: system, turnover: {...history, reserves: history.reserves.map((reserve) => ({...reserve})), tradeTotalMinor, feesTotalMinor}, reserves, transferFeeBps: this.snapshot.fees.transferBps}};
+    if (!whole(tradeTotalMinor) || !whole(feesTotalMinor) || !history.reserves.every((reserve) => reserve && typeof reserve.symbol === 'string' && typeof reserve.name === 'string' && [reserve.shares, reserve.priceMinor, reserve.issuedShares, reserve.priceMinor * reserve.issuedShares].every(whole))) return {ok: false, reason: 'error'};
+    const savedReserves = this.account.extras?.shareReserves;
+    const pendingTrade = this.snapshot.unknownTrade;
+    const shareReserves = history.reserves.map(({symbol, name, shares, priceMinor, issuedShares}) => {
+      const stored = validShareReserves(savedReserves, this.account.holdings) ? savedReserves[symbol as Symbol] : undefined;
+      const pendingDelta = pendingTrade && pendingTrade.symbol === symbol ? (pendingTrade.kind === 'buy' ? pendingTrade.quantity ?? 0 : -(pendingTrade.quantity ?? 0)) : 0;
+      return {symbol, name, shares: stored ? stored.reserveShares + pendingDelta : shares, priceMinor, issuedShares: stored?.issuedShares ?? issuedShares};
+    });
+    const reserves = shareReserves.map((reserve) => ({...reserve, capitalizationMinor: reserve.priceMinor * reserve.issuedShares}));
+    return {ok: true, view: {totalSupplyMinor: wallets.totalSupply - walletPending(wallets).filter((item) => item.command.kind === 'emission' && item.command.sourceWalletId === 'issuance').reduce((sum, item) => sum + item.command.amountMinor, 0), systemWalletMinor: system, turnover: {...history, reserves: shareReserves, tradeTotalMinor, feesTotalMinor}, reserves, transferFeeBps: this.snapshot.fees.transferBps}};
   };
 
   readonly selectAdminActivity = (subjectId: string, filters: AdminActivityFilters): AdminActivityResult => {
@@ -1474,6 +1604,26 @@ export class DemoDataSource implements AppDataSource {
     const issuedTodayMinor = operations.filter((operation) => operation.kind === 'reward' && operation.sourceWalletId === walletId && rewardDayKey(operation.date) === rewardDayKey(this.snapshot.now)).reduce((sum, operation) => sum + operation.amountMinor!, 0);
     if (!Number.isSafeInteger(issuedTodayMinor)) return {ok: false, reason: 'error'};
     try { return {ok: true, issuedTodayMinor, items: operations.filter((operation) => !filters.kind || operation.kind === filters.kind).map((operation) => this.activityItem(operation, walletId))}; } catch { return {ok: false, reason: 'error'}; }
+  };
+
+  readonly getMarketTradeHistory: AppDataSource['getMarketTradeHistory'] = (symbol) => {
+    if (!this.snapshot.admin.context.permissions.includes('economy')) return {ok: false, reason: 'denied'};
+    if (this.snapshot.admin.auditStatus !== 'ready') return {ok: false, reason: 'error'};
+    return this.getOwnTradeHistory(symbol);
+  };
+
+  readonly getOwnTradeHistory: AppDataSource['getOwnTradeHistory'] = (symbol) => {
+    if (this.activityReadFailed) return {ok: false, reason: 'error'};
+    if (!this.snapshot.quotes.some((quote) => quote.symbol === symbol)) return {ok: false, reason: 'not-found'};
+    return {ok: true, operations: this.snapshot.operations.filter((item) => item.symbol === symbol && (item.kind === 'buy' || item.kind === 'sell'))};
+  };
+
+  readonly getOwnerBotHistory: AppDataSource['getOwnerBotHistory'] = (botId) => {
+    if (this.snapshot.owner.status === 'denied') return {ok: false, reason: 'denied'};
+    if (this.activityReadFailed || this.ownerReadFailed || this.snapshot.owner.status === 'error' || this.snapshot.owner.status === 'loading') return {ok: false, reason: 'error'};
+    const bot = this.snapshot.owner.bots.find((item) => item.botId === botId && item.ownerId === this.snapshot.owner.ownerId);
+    if (!bot) return {ok: false, reason: 'not-found'};
+    return {ok: true, operations: this.snapshot.operations.filter((item) => item.sourceWalletId === bot.botId || item.destinationWalletId === bot.botId)};
   };
 
   readonly getAdminActivityOperation = (operationId: string): AdminActivityDetailResult => {
@@ -1537,7 +1687,7 @@ export class DemoDataSource implements AppDataSource {
         return {ok: false, reason: 'conflict'};
       }
       const previous = admin.markets.find((item) => item.symbol === symbol);
-      if (!previous || previous.revision !== expectedRevision || previous.status === nextStatus) return {ok: false, reason: 'conflict'};
+      if (!previous || previous.revision !== expectedRevision || (previous.status !== 'active' && previous.status !== 'paused') || previous.status === nextStatus) return {ok: false, reason: 'conflict'};
       if (!Number.isSafeInteger(this.account.revision + 1)) return {ok: false, reason: 'storage'};
       const market: AdminMarket = {...previous, status: nextStatus, reason: reason.trim(), revision: expectedRevision + 1};
       const used = new Set(admin.auditEvents.map((item) => item.id));
@@ -1554,6 +1704,129 @@ export class DemoDataSource implements AppDataSource {
     };
     try { return this.options.exclusive ? await this.options.exclusive(run) : this.options.requireFinancialLock ? {ok: false, reason: 'storage'} : run(); }
     catch { return {ok: false, reason: 'storage'}; }
+  };
+
+  readonly getAdminVotes: AppDataSource['getAdminVotes'] = (symbol) => {
+    if (!this.snapshot.admin.context.permissions.includes('economy')) return {ok: false, reason: 'denied'};
+    if (this.snapshot.admin.auditStatus !== 'ready' || this.activityReadFailed) return {ok: false, reason: 'storage'};
+    if (!this.snapshot.quotes.some((quote) => quote.symbol === symbol)) return {ok: false, reason: 'not-found'};
+    const seed: readonly import('./admin-contracts').AdminVoteView[] = symbol === 'QST' && this.options.scenario !== 'admin-votes-empty' ? [
+      {id: 'player-1', symbol, name: '@alex', value: 5, account: 'active', status: 'active', revision: 0, time: Date.UTC(2026, 11, 9, 13, 45)},
+      {id: 'player-2', symbol, name: '@anna', value: 4, account: 'active', status: 'active', revision: 0, time: Date.UTC(2026, 11, 9, 12, 20)},
+      {id: 'deleted-1', symbol, name: 'Удалённый аккаунт', value: 5, account: 'deleted', status: 'active', revision: 0, time: Date.UTC(2026, 11, 8, 16)},
+      {id: 'bot-1', symbol, name: 'Бот', value: 5, account: 'bot', status: 'active', revision: 0, time: Date.UTC(2026, 11, 8, 12, 10)},
+    ] : [];
+    const records = this.account.extras?.votes;
+    const own = validVoteRecords(records) ? records[symbol] : undefined;
+    const ownVotes: readonly import('./admin-contracts').AdminVoteView[] = own?.ownVote == null ? [] : [{id: 'current-player', symbol, name: '@seraf', value: own.ownVote, account: 'active', status: 'active', revision: 0, ...(own.ownVotedAt === undefined ? {} : {time: own.ownVotedAt})}];
+    return {ok: true, votes: [...ownVotes, ...seed].map((vote) => this.snapshot.admin.auditEvents.some((event) => event.action === 'vote-exclude' && event.subject === symbol && event.before.voteId === vote.id) ? {...vote, status: 'excluded', revision: 1} : vote)};
+  };
+
+  readonly excludeVote: AppDataSource['excludeVote'] = async (command) => {
+    const run = (): import('./admin-contracts').ModerateVoteResult => {
+      if (!this.options.storage) return {ok: false, reason: 'storage'};
+      this.applyAccount(readAccountForActivity(this.options.storage));
+      const admin = this.snapshot.admin;
+      if (!admin.context.permissions.includes('economy')) return {ok: false, reason: 'denied'};
+      if (!command.reason.trim() || !command.requestId.trim() || command.requestId.length > MAX_REQUEST_ID_LENGTH || !Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0) return {ok: false, reason: 'invalid'};
+      if (admin.auditStatus !== 'ready' || this.activityReadFailed || this.options.scenario === 'admin-vote-error') return {ok: false, reason: 'storage'};
+      const prior = admin.auditEvents.find((event) => event.requestId === command.requestId);
+      if (prior) return prior.action === 'vote-exclude' && prior.subject === command.symbol && prior.before.voteId === command.voteId && prior.before.revision === command.expectedRevision && prior.reason === command.reason.trim() ? {ok: true, event: prior} : {ok: false, reason: 'conflict'};
+      const result = this.getAdminVotes(command.symbol);
+      if (!result.ok) return result;
+      const vote = result.votes.find((item) => item.id === command.voteId);
+      if (!vote) return {ok: false, reason: 'not-found'};
+      if (vote.account === 'active') return {ok: false, reason: 'invalid'};
+      if (vote.revision !== command.expectedRevision || vote.status !== 'active') return {ok: false, reason: 'conflict'};
+      if (!Number.isSafeInteger(this.account.revision + 1)) return {ok: false, reason: 'storage'};
+      const now = this.options.now();
+      const applyAt = (Math.floor(now / VOTE_PERIOD_MS) + 1) * VOTE_PERIOD_MS;
+      const used = new Set(admin.auditEvents.map((item) => item.id));
+      let number = 214;
+      while (used.has(`BX-A-${number}`)) number += 1;
+      const event: AuditEvent = {id: `BX-A-${number}`, requestId: command.requestId, actorId: admin.context.actorId, actorName: 'Мария Иванова', time: now, reason: command.reason.trim(), action: 'vote-exclude', subject: command.symbol, result: 'saved', before: {voteId: vote.id, value: vote.value, revision: vote.revision}, after: {status: 'excluded', applyAt}};
+      const updated = appendAuditEvent(admin, event);
+      const raw = this.account.extras?.admin as Record<string, unknown> | undefined;
+      const next = {...this.account, revision: this.account.revision + 1, extras: {...this.account.extras, admin: {...raw, context: admin.context, auditEvents: updated.auditEvents}}};
+      writeAccount(this.options.storage, next);
+      this.account = next;
+      this.publish(withAccount(this.snapshot, next, now));
+      return {ok: true, event};
+    };
+    try { return this.options.exclusive ? await this.options.exclusive(run) : this.options.requireFinancialLock ? {ok: false, reason: 'storage'} : run(); }
+    catch { return {ok: false, reason: 'storage'}; }
+  };
+
+  readonly getPendingDelist: AppDataSource['getPendingDelist'] = (symbol) => {
+    if (!this.snapshot.admin.context.permissions.includes('economy') || this.snapshot.admin.auditStatus !== 'ready') return undefined;
+    const raw = this.account.extras?.admin as {pendingDelist?: {requestId: string; symbol: string}} | undefined;
+    return raw?.pendingDelist?.symbol === symbol ? raw.pendingDelist.requestId : undefined;
+  };
+
+  readonly checkDelist: AppDataSource['checkDelist'] = async (requestId) => {
+    const run = (): import('./admin-contracts').DelistResult => {
+      if (!this.options.storage) return {status: 'rejected', reason: 'storage'};
+      this.applyAccount(readAccountForActivity(this.options.storage));
+      if (!this.snapshot.admin.context.permissions.includes('economy')) return {status: 'rejected', reason: 'denied'};
+      if (this.snapshot.admin.auditStatus !== 'ready' || this.activityReadFailed) return {status: 'rejected', reason: 'storage'};
+      const event = this.snapshot.admin.auditEvents.find((item) => item.requestId === requestId && ['market-delist-start', 'market-delist-finalize', 'market-delist-resume'].includes(item.action));
+      if (!event?.resultMarket) return {status: 'rejected', reason: 'not-found'};
+      const raw = this.account.extras?.admin as Record<string, unknown> | undefined;
+      const pending = raw?.pendingDelist as {requestId?: string; symbol?: string} | undefined;
+      if (pending?.requestId === requestId) {
+        if (pending.symbol !== event.subject || !Number.isSafeInteger(this.account.revision + 1)) return {status: 'rejected', reason: 'storage'};
+        const next = {...this.account, revision: this.account.revision + 1, extras: {...this.account.extras, admin: {...raw, pendingDelist: undefined}}};
+        writeAccount(this.options.storage, next);
+        this.account = next;
+        this.publish(withAccount(this.snapshot, next, this.options.now()));
+      }
+      return {status: 'confirmed', market: event.resultMarket, event};
+    };
+    try { return this.options.exclusive ? await this.options.exclusive(run) : this.options.requireFinancialLock ? {status: 'rejected', reason: 'storage'} : run(); }
+    catch { return {status: 'rejected', reason: 'storage'}; }
+  };
+
+  readonly delistMarket: AppDataSource['delistMarket'] = async (command) => {
+    const run = (): import('./admin-contracts').DelistResult => {
+      if (!this.options.storage) return {status: 'rejected', reason: 'storage'};
+      this.applyAccount(readAccountForActivity(this.options.storage));
+      const admin = this.snapshot.admin;
+      if (!admin.context.permissions.includes('economy')) return {status: 'rejected', reason: 'denied'};
+      if (!command.reason.trim() || !command.requestId.trim() || command.requestId.length > MAX_REQUEST_ID_LENGTH || !Number.isSafeInteger(command.expectedRevision) || command.expectedRevision < 0 || !Number.isSafeInteger(command.expectedRevision + 1) || !['start', 'finalize', 'resume'].includes(command.action)) return {status: 'rejected', reason: 'invalid'};
+      if (admin.auditStatus !== 'ready' || this.activityReadFailed || this.ownerReadFailed) return {status: 'rejected', reason: 'storage'};
+      const action = command.action === 'start' ? 'market-delist-start' : command.action === 'finalize' ? 'market-delist-finalize' : 'market-delist-resume';
+      const prior = admin.auditEvents.find((event) => event.requestId === command.requestId);
+      if (prior) {
+        if (prior.action !== action || prior.subject !== command.symbol || prior.reason !== command.reason.trim() || prior.before.revision !== command.expectedRevision || !prior.resultMarket) return {status: 'rejected', reason: 'conflict'};
+        const pending = (this.account.extras?.admin as {pendingDelist?: {requestId: string; symbol: string}} | undefined)?.pendingDelist;
+        if (pending?.requestId === command.requestId) return pending.symbol === command.symbol ? {status: 'unknown', market: prior.resultMarket, event: prior} : {status: 'rejected', reason: 'storage'};
+        return {status: 'confirmed', market: prior.resultMarket, event: prior};
+      }
+      if ((this.account.extras?.admin as {pendingDelist?: unknown} | undefined)?.pendingDelist) return {status: 'rejected', reason: 'conflict'};
+      const previous = admin.markets.find((market) => market.symbol === command.symbol);
+      if (!previous) return {status: 'rejected', reason: 'not-found'};
+      if (previous.revision !== command.expectedRevision || (command.action === 'start' ? previous.status !== 'active' : previous.status !== 'sell-only')) return {status: 'rejected', reason: 'conflict'};
+      if (command.action === 'finalize') {
+        const metrics = this.getAdminMarketMetrics(command.symbol);
+        if (!metrics.ok || this.snapshot.unknownTrade?.symbol === command.symbol) return {status: 'rejected', reason: 'storage'};
+        if (metrics.metrics.heldShares > 0) return {status: 'rejected', reason: 'holders'};
+      }
+      if (this.options.scenario === 'admin-delist-error' || !Number.isSafeInteger(this.account.revision + 1)) return {status: 'rejected', reason: 'storage'};
+      const market: AdminMarket = {...previous, status: command.action === 'start' ? 'sell-only' : command.action === 'finalize' ? 'delisted' : 'active', reason: command.reason.trim(), revision: previous.revision + 1};
+      const used = new Set(admin.auditEvents.map((item) => item.id));
+      let number = 214;
+      while (used.has(`BX-A-${number}`)) number += 1;
+      const event: AuditEvent = {id: `BX-A-${number}`, requestId: command.requestId, actorId: admin.context.actorId, actorName: 'Мария Иванова', time: this.options.now(), reason: market.reason, action, subject: command.symbol, result: 'saved', resultMarket: market, before: {status: previous.status, revision: previous.revision}, after: {status: market.status, revision: market.revision}};
+      const updated = appendAuditEvent(admin, event);
+      const raw = this.account.extras?.admin as Record<string, unknown> | undefined;
+      const next = {...this.account, revision: this.account.revision + 1, extras: {...this.account.extras, admin: {...raw, context: admin.context, auditEvents: updated.auditEvents, markets: [...admin.markets.filter((item) => item.symbol !== command.symbol), market], ...(this.options.scenario === 'admin-delist-unknown' ? {pendingDelist: {requestId: command.requestId, symbol: command.symbol}} : {})}}};
+      writeAccount(this.options.storage, next);
+      this.account = next;
+      this.publish(withAccount(this.snapshot, next, this.options.now()));
+      return {status: this.options.scenario === 'admin-delist-unknown' ? 'unknown' : 'confirmed', market, event};
+    };
+    try { return this.options.exclusive ? await this.options.exclusive(run) : this.options.requireFinancialLock ? {status: 'rejected', reason: 'storage'} : run(); }
+    catch { return {status: 'rejected', reason: 'storage'}; }
   };
 
   private mintTransaction(action: () => AdminFinancialResult, requestId: string): Promise<AdminFinancialResult> {
@@ -1574,6 +1847,22 @@ export class DemoDataSource implements AppDataSource {
     catch { return Promise.resolve(rejected()); }
   }
 
+  readonly getReserveSetup = (): import('./admin-contracts').ReserveSetupReadResult => {
+    if (this.activityReadFailed) return {ok: false, reason: 'storage'};
+    const raw = this.account.extras?.admin;
+    if (!validAdminData(raw) || !raw.context.permissions.includes('economy')) return {ok: false, reason: 'denied'};
+    const setup = (raw as Record<string, unknown>).reserveSetup as import('./admin-contracts').ReserveSetup | undefined;
+    const records = mintRecordsForAccount((raw as Record<string, unknown>).mintRecords, this.account);
+    if (!records) return {ok: false, reason: 'storage'};
+    if (!setup) {
+      if (records.some((item) => item.event.action === 'reserve-setup')) return {ok: false, reason: 'storage'};
+      const balance = getWalletView(this.account, 'system')?.balanceMinor;
+      return balance === 0 && (raw as Record<string, unknown>).reserveState === 'unconfigured' ? {ok: true, setup: null} : {ok: false, reason: 'unknown'};
+    }
+    const record = records?.find((item) => item.command.requestId === setup.requestId && item.event.action === 'reserve-setup' && item.command.amountMinor === setup.initialReserveMinor);
+    return record ? {ok: true, setup} : {ok: false, reason: 'storage'};
+  };
+
   readonly getAdminFinancialOperation = (requestId: string): AdminFinancialResult => {
     if (this.activityReadFailed) return {status: 'rejected', requestId, reason: 'storage'};
     const raw = this.account.extras?.admin;
@@ -1586,7 +1875,11 @@ export class DemoDataSource implements AppDataSource {
     return record?.result ?? {status: 'rejected', requestId, reason: 'not-found'};
   };
 
-  readonly mintBc = (command: AdminMintCommand): Promise<AdminFinancialResult> => this.mintTransaction(() => {
+  readonly mintBc = (command: AdminMintCommand): Promise<AdminFinancialResult> => this.createMint(command, false);
+  readonly setupReserve = (command: AdminMintCommand): Promise<AdminFinancialResult> => this.createMint(command, true);
+
+  private createMint(command: AdminMintCommand, setup: boolean): Promise<AdminFinancialResult> {
+    return this.mintTransaction(() => {
     const reject = (reason: 'invalid' | 'denied' | 'conflict' | 'storage' | 'rejected'): AdminFinancialResult => ({status: 'rejected', requestId: command.requestId, reason});
     const raw = this.account.extras?.admin;
     if (!validAdminData(raw) || !raw.context.permissions.includes('economy')) return reject('denied');
@@ -1594,34 +1887,38 @@ export class DemoDataSource implements AppDataSource {
     if (this.snapshot.admin.auditStatus !== 'ready') return reject('storage');
     const records = mintRecordsForAccount((raw as Record<string, unknown>).mintRecords, this.account);
     if (!records) return reject('storage');
+    if (setup && !this.getReserveSetup().ok) return reject('storage');
     const prior = records.find((entry) => entry.command.requestId === command.requestId);
+    if (prior && (prior.event.action === 'reserve-setup') !== setup) return reject('conflict');
     if (prior) return prior.command.amountMinor === command.amountMinor && prior.command.reason === command.reason.trim() && prior.command.expectedRevision === command.expectedRevision ? prior.result : reject('conflict');
+    if (setup && (raw as Record<string, unknown>).reserveSetup !== undefined) return reject('conflict');
     if (this.snapshot.admin.auditEvents.some((event) => event.requestId === command.requestId) || this.account.operations.some((operation) => operation.id === command.requestId)) return reject('conflict');
     const blocker = getWalletBlocker(this.account, 'system');
     if (blocker) return {status: 'blocked', requestId: command.requestId, blocker};
     if (command.expectedRevision !== this.account.revision) return reject('conflict');
-    if (this.options.scenario === 'admin-mint-rejected') return reject('rejected');
+    if (this.options.scenario === 'admin-mint-rejected' || setup && this.options.scenario === 'admin-reserve-error') return reject('rejected');
     const wallets = this.account.extras?.wallets;
     const walletBeforeMinor = getWalletView(this.account, 'system')?.balanceMinor;
     const supplyBeforeMinor = wallets?.totalSupply;
     if (walletBeforeMinor === undefined || supplyBeforeMinor === undefined || supplyBeforeMinor === null) return reject('invalid');
     const now = this.options.now();
-    const prepared = prepareWalletOperation(this.account, {requestId: command.requestId, kind: 'emission', initiatorId: raw.context.actorId, sourceWalletId: 'issuance', destinationWalletId: 'system', amountMinor: command.amountMinor, feeMinor: 0}, now, this.options.scenario === 'admin-mint-unknown');
+    const prepared = prepareWalletOperation(this.account, {requestId: command.requestId, kind: 'emission', initiatorId: raw.context.actorId, sourceWalletId: 'issuance', destinationWalletId: 'system', amountMinor: command.amountMinor, feeMinor: 0}, now, (this.options.scenario === 'admin-mint-unknown' || setup && this.options.scenario === 'admin-reserve-unknown'));
     if (!prepared.ok) return prepared.reason === 'blocked' ? {status: 'blocked', requestId: command.requestId, blocker: prepared.blocker} : reject(prepared.reason === 'storage' ? 'storage' : 'invalid');
     const used = new Set(this.snapshot.admin.auditEvents.map((event) => event.id));
     let number = 501;
     while (used.has(`BX-E-${number}`)) number += 1;
     const input = {...command, reason: command.reason.trim()};
     const receipt: AdminMintReceipt = {requestId: command.requestId, number: `BX-E-${number}`, input, createdAt: now, walletBeforeMinor, walletAfterMinor: walletBeforeMinor + command.amountMinor, supplyBeforeMinor, supplyAfterMinor: supplyBeforeMinor + command.amountMinor};
-    const result: AdminFinancialResult = {status: this.options.scenario === 'admin-mint-unknown' ? 'unknown' : 'confirmed', receipt};
-    const event = {id: receipt.number, requestId: command.requestId, actorId: raw.context.actorId, actorName: 'Мария Иванова', time: now, reason: input.reason, action: 'emission' as const, subject: 'Системный кошелёк', result: 'completed' as const, before: {walletBalanceMinor: walletBeforeMinor, totalSupplyMinor: supplyBeforeMinor, revision: command.expectedRevision}, after: {amountMinor: command.amountMinor, walletBalanceMinor: receipt.walletAfterMinor, totalSupplyMinor: receipt.supplyAfterMinor}};
+    const result: AdminFinancialResult = {status: (this.options.scenario === 'admin-mint-unknown' || setup && this.options.scenario === 'admin-reserve-unknown') ? 'unknown' : 'confirmed', receipt};
+    const event = {id: receipt.number, requestId: command.requestId, actorId: raw.context.actorId, actorName: 'Мария Иванова', time: now, reason: input.reason, action: setup ? 'reserve-setup' as const : 'emission' as const, subject: 'Системный кошелёк', result: 'completed' as const, before: {walletBalanceMinor: walletBeforeMinor, totalSupplyMinor: supplyBeforeMinor, revision: command.expectedRevision}, after: {amountMinor: command.amountMinor, walletBalanceMinor: receipt.walletAfterMinor, totalSupplyMinor: receipt.supplyAfterMinor}};
     const auditEvents = result.status === 'confirmed' ? appendAuditEvent(this.snapshot.admin, event).auditEvents : this.snapshot.admin.auditEvents;
-    const next = {...prepared.account, extras: {...prepared.account.extras, admin: {...raw, auditEvents, mintRecords: [...(records ?? []), {command: input, result, event}]}}};
+    const next = {...prepared.account, extras: {...prepared.account.extras, admin: {...raw, auditEvents, mintRecords: [...(records ?? []), {command: input, result, event}], ...(setup ? {reserveState: undefined, reserveSetup: {initialReserveMinor: command.amountMinor, requestId: command.requestId}} : {})}}};
     writeAccount(this.options.storage, next);
     this.account = next;
     this.publish(withAccount(this.snapshot, next, now));
     return result;
-  }, command.requestId);
+    }, command.requestId);
+  }
 
   readonly adjustUserBalance = (command: AdminAdjustmentCommand): Promise<AdminFinancialResult> => this.mintTransaction(() => {
     const reject = (reason: 'invalid' | 'denied' | 'conflict' | 'storage'): AdminFinancialResult => ({status: 'rejected', requestId: command.requestId, reason});
@@ -1741,6 +2038,49 @@ export class DemoDataSource implements AppDataSource {
     catch { return {ok: false, reason: 'storage'}; }
   };
 
+  readonly getGlobalTradeLimit = (): import('./admin-contracts').GlobalTradeLimitReadResult => {
+    if (this.activityReadFailed) return {ok: false, reason: 'storage'};
+    const raw = this.account.extras?.admin;
+    if (!validAdminData(raw) || !raw.context.permissions.includes('economy')) return {ok: false, reason: 'denied'};
+    const value = (raw as Record<string, unknown>).globalTradeLimit;
+    if (value === undefined) return {ok: true, setting: null};
+    return validInitialBalance(value) ? {ok: true, setting: value} : {ok: false, reason: 'storage'};
+  };
+
+  readonly setGlobalTradeLimit = async (amountMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminSettingsResult> => {
+    const run = (): AdminSettingsResult => {
+      if (!this.options.storage) return {ok: false, reason: 'storage'};
+      this.applyAccount(readAccount(this.options.storage));
+      const raw = this.account.extras?.admin;
+      if (!validAdminData(raw) || !raw.context.permissions.includes('economy')) return {ok: false, reason: 'denied'};
+      if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0 || typeof reason !== 'string' || !reason.trim() || typeof requestId !== 'string' || !requestId.trim() || requestId.length > MAX_REQUEST_ID_LENGTH || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || !Number.isSafeInteger(expectedRevision + 1)) return {ok: false, reason: 'invalid'};
+      const admin = this.snapshot.admin;
+      const current = this.getGlobalTradeLimit();
+      if (!current.ok || admin.auditStatus !== 'ready') return {ok: false, reason: 'storage'};
+      const prior = admin.auditEvents.find((event) => event.requestId === requestId);
+      if (prior) {
+        if (prior.action !== 'global-trading-limit' || prior.reason !== reason.trim() || prior.before.revision !== expectedRevision || prior.after.amountMinor !== amountMinor) return {ok: false, reason: 'conflict'};
+        return {ok: true, setting: {amountMinor, revision: expectedRevision + 1}, event: prior};
+      }
+      if (this.account.operations.some((operation) => operation.id === requestId)) return {ok: false, reason: 'conflict'};
+      if ((current.setting?.revision ?? 0) !== expectedRevision || current.setting?.amountMinor === amountMinor) return {ok: false, reason: 'conflict'};
+      if (!Number.isSafeInteger(this.account.revision + 1)) return {ok: false, reason: 'storage'};
+      const setting = {amountMinor, revision: expectedRevision + 1};
+      const used = new Set(admin.auditEvents.map((event) => event.id));
+      let number = 217;
+      while (used.has(`BX-A-${number}`)) number += 1;
+      const event = {id: `BX-A-${number}`, requestId, actorId: raw.context.actorId, actorName: 'Мария Иванова', time: this.options.now(), reason: reason.trim(), action: 'global-trading-limit' as const, subject: 'Лимит сделки', result: 'saved' as const, before: {amountMinor: current.setting?.amountMinor ?? 0, revision: expectedRevision}, after: {amountMinor, revision: setting.revision}};
+      const updated = appendAuditEvent(admin, event);
+      const next = {...this.account, revision: this.account.revision + 1, extras: {...this.account.extras, admin: {...raw, globalTradeLimit: setting, auditEvents: updated.auditEvents}}};
+      writeAccount(this.options.storage, next);
+      this.account = next;
+      this.publish(withAccount(this.snapshot, next, this.options.now()));
+      return {ok: true, setting, event};
+    };
+    try { return this.options.exclusive ? await this.options.exclusive(run) : this.options.requireFinancialLock ? {ok: false, reason: 'storage'} : run(); }
+    catch { return {ok: false, reason: 'storage'}; }
+  };
+
   readonly setInitialBalance = async (amountMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminSettingsResult> => {
     const run = (): AdminSettingsResult => {
       this.applyAccount(readAccount(this.options.storage));
@@ -1827,6 +2167,7 @@ export class DemoDataSource implements AppDataSource {
     const extras = {...this.account.extras};
     delete extras.unknownTradeId;
     delete extras.unknownPreviousHolding;
+    delete extras.unknownPreviousSystem;
     const account = {...this.account, revision: this.account.revision + 1, extras};
     writeAccount(this.options.storage, account);
     this.account = account;
@@ -1982,7 +2323,7 @@ export class DemoDataSource implements AppDataSource {
   }
 
   private trade(side: TradeSide, order: TradeOrder): OperationResult {
-    const {symbol, quantity, id, unitPrice, feeBps} = order;
+    const {symbol, quantity, id, unitPrice, feeBps, quoteRevision} = order;
     const blocker = getWalletBlocker(this.account, USER_WALLET_ID);
     if (blocker) return {ok: false, reason: 'blocked', blocker};
     const unknownTradeId = this.account.extras?.unknownTradeId;
@@ -2007,29 +2348,56 @@ export class DemoDataSource implements AppDataSource {
         : {ok: false, reason: 'invalid'};
     }
     const quote = this.snapshot.quotes.find((item) => item.symbol === symbol);
-    if (!quote || quote.tradingStatus === 'paused') return {ok: false, reason: 'invalid'};
+    if (!quote || quote.tradingStatus === 'paused' || quote.tradingStatus === 'delisted' || quote.tradingStatus === 'sell-only' && side === 'buy') return {ok: false, reason: 'invalid'};
+    if (quote.metrics?.dataStatus === 'stale' || quote.metrics?.dataStatus === 'error') return {ok: false, reason: 'stale'};
     if (this.options.scenario === 'buy-repriced' && quote.price === REPRICED_SCENARIO_INITIAL_PRICE_CENTS) {
       this.publish({...this.snapshot, quotes: this.snapshot.quotes.map((item) => item.symbol === symbol ? {...item, price: REPRICED_SCENARIO_PRICE_CENTS} : item)});
       return {ok: false, reason: 'price-changed'};
     }
-    if (quote.price !== unitPrice) return {ok: false, reason: 'price-changed'};
+    if (this.options.scenario === 'sell-repriced' && side === 'sell' && quote.price === REPRICED_SCENARIO_INITIAL_PRICE_CENTS) {
+      this.publish({...this.snapshot, quotes: this.snapshot.quotes.map((item) => item.symbol === symbol ? {...item, price: REPRICED_SELL_PRICE_CENTS} : item)});
+      return {ok: false, reason: 'price-changed'};
+    }
+    const executionPrice = side === 'buy' ? quote.execution?.buyPriceMinor ?? quote.price : quote.execution?.sellPriceMinor ?? quote.price;
+    const currentRevision = side === 'buy' ? quote.execution?.buyRevision : quote.execution?.sellRevision;
+    const initialQuote = this.initialQuotes.get(symbol);
+    const adminConditions = this.account.extras?.admin as {globalTradeLimit?: unknown; markets?: readonly {symbol: Symbol; revision: number}[]} | undefined;
+    const marketRevision = adminConditions?.markets?.find((market) => market.symbol === symbol)?.revision ?? 0;
+    const changedConditions = Boolean(this.account.extras?.feeSave || adminConditions?.globalTradeLimit || marketRevision > 0 || !initialQuote ||
+      quote.price !== initialQuote.price || quote.executionAfterMinor !== initialQuote.executionAfterMinor ||
+      quote.history.at(-1)?.at !== initialQuote.history.at(-1)?.at);
+    if (executionPrice !== unitPrice || quoteRevision !== undefined && quoteRevision !== currentRevision || quoteRevision === undefined && changedConditions) return {ok: false, reason: 'price-changed'};
     if (feeBps !== this.snapshot.fees[side === 'buy' ? 'buyBps' : 'sellBps']) return {ok: false, reason: 'price-changed'};
 
     const {balance, holdings} = this.account;
     const held = holdings[symbol];
+    const rawReserves = this.account.extras?.shareReserves;
+    if (rawReserves !== undefined && !validShareReserves(rawReserves, holdings)) return {ok: false, reason: 'storage'};
+    const reserves = validShareReserves(rawReserves, holdings) ? rawReserves : {};
+    const reserve = reserves[symbol] ?? initialShareReserve(symbol, held?.quantity ?? 0, this.options.scenario, quote.initialIssuance);
+    if (reserve.issuedShares !== reserve.reserveShares + reserve.externalHeldShares + (held?.quantity ?? 0) || quote.initialIssuance !== undefined && reserve.issuedShares !== quote.initialIssuance) return {ok: false, reason: 'storage'};
+    const systemBlocker = getWalletBlocker(this.account, 'system');
+    if (systemBlocker) return {ok: false, reason: 'blocked', blocker: systemBlocker};
+    const system = getWalletView(this.account, 'system')?.balanceMinor;
+    if (system === undefined) return {ok: false, reason: 'storage'};
     const breakdown = {quantity, unitPrice, feeBps, ...tradePreview(side, quantity, unitPrice, feeBps)};
     const limit = this.snapshot.admin.markets.find((market) => market.symbol === symbol)?.maxOrderGrossMinor;
+    const rawAdmin = this.account.extras?.admin as Record<string, unknown> | undefined;
+    const globalLimit = rawAdmin?.globalTradeLimit;
     if (!Number.isSafeInteger(breakdown.gross)) return {ok: false, reason: 'invalid'};
-    if (limit !== undefined && breakdown.gross > limit) return {ok: false, reason: 'limit'};
+    if (globalLimit !== undefined && !validInitialBalance(globalLimit)) return {ok: false, reason: 'storage'};
+    if (limit !== undefined && breakdown.gross > limit || validInitialBalance(globalLimit) && breakdown.gross > globalLimit.amountMinor) return {ok: false, reason: 'limit'};
     const amount = breakdown.total;
     const next = {...holdings};
     const buying = side === 'buy';
 
     if (buying) {
+      if (quantity > reserve.reserveShares) return {ok: false, reason: 'reserve-shares'};
       if (amount > balance) return {ok: false, reason: 'funds'};
       next[symbol] = {quantity: (held?.quantity ?? 0) + quantity, cost: (held?.cost ?? 0) + amount};
     } else {
       if (!held || quantity > held.quantity) return {ok: false, reason: 'shares'};
+      if (amount > system) return {ok: false, reason: 'reserve-bc'};
       const remaining = held.quantity - quantity;
       if (remaining > 0) next[symbol] = {quantity: remaining, cost: Math.round(held.cost * (remaining / held.quantity))};
       else delete next[symbol];
@@ -2037,8 +2405,13 @@ export class DemoDataSource implements AppDataSource {
 
     const operation: Operation = {id, kind: side, date: this.options.now(), amount, symbol, quantity, breakdown};
     const unknown = this.options.scenario === 'trade-unknown' || Boolean(this.options.waitForTrade);
-    const extras = unknown ? {...this.account.extras, unknownTradeId: id, unknownPreviousHolding: held ?? null} : this.account.extras;
-    const result = this.commit({...this.account, balance: balance + (buying ? -amount : amount), holdings: next, ...(extras ? {extras} : {})}, operation);
+    const nextSystem = system + (buying ? amount : -amount);
+    if (!Number.isSafeInteger(nextSystem) || nextSystem < 0) return {ok: false, reason: 'invalid'};
+    const wallets = this.account.extras?.wallets ?? {totalSupply: null, balances: {bot: 0, system: 0}};
+    const extras = {...this.account.extras, wallets: {...wallets, balances: {...wallets.balances, system: nextSystem}},
+      shareReserves: {...reserves, [symbol]: {...reserve, reserveShares: reserve.reserveShares + (buying ? -quantity : quantity)}},
+      ...(unknown ? {unknownTradeId: id, unknownPreviousHolding: held ?? null, unknownPreviousSystem: system} : {})};
+    const result = this.commit({...this.account, balance: balance + (buying ? -amount : amount), holdings: next, extras}, operation);
     return result.ok && unknown ? {ok: false, reason: 'unknown'} : result;
   }
 
@@ -2077,7 +2450,8 @@ export class DemoDataSource implements AppDataSource {
   }
 
   private publish(snapshot: AppSnapshot): void {
-    this.snapshot = snapshot;
+    const records = this.account.extras?.votes;
+    this.snapshot = {...snapshot, quotes: projectMarket(snapshot.quotes, validVoteRecords(records) ? records : {}, this.options.now(), this.voteReadRecovered && (this.options.scenario === 'market-votes-error' || this.options.scenario === 'market-stale') ? undefined : this.options.scenario, this.account, snapshot.fees)};
     for (const listener of this.listeners) listener();
   }
 }

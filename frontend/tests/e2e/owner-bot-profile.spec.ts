@@ -26,6 +26,12 @@ test('shows paused history and archive without delisting actions', async ({page}
   await expect(page.getByText('Исключён из листинга')).toBeVisible();
   await expect(page.getByText('ARCH', {exact: true})).toBeVisible();
   await expect(page.getByRole('button', {name: /Исключить|Делистинг/})).toHaveCount(0);
+  await page.getByRole('button', {name: 'История операций'}).click();
+  await expect(page.getByRole('heading', {name: 'История операций бота'})).toBeVisible();
+  await expect(page.getByText('Операций пока нет')).toBeVisible();
+  await page.reload();
+  await page.getByRole('link', {name: 'Назад'}).click();
+  await expect(page.getByRole('heading', {name: 'Архив бота'})).toBeVisible();
 });
 
 test('connections preserve bot identity and return to its connections', async ({page}) => {
@@ -37,6 +43,17 @@ test('connections preserve bot identity and return to its connections', async ({
   await page.getByRole('button', {name: /MCP/}).click();
   await page.getByRole('button', {name: 'Назад'}).click();
   await expect(page.getByRole('heading', {name: 'Подключения'})).toBeVisible();
+});
+
+test('owner history shows operations of the selected bot wallet after reload', async ({page}) => {
+  await page.goto('/?scenario=admin-activity&session=owner-history#/owner/bots/telegram-1001/history');
+  await expect(page.getByRole('heading', {name: 'История операций бота'})).toBeVisible();
+  await expect(page.getByText('Награда · 100 BC')).toBeVisible();
+  await expect(page.getByText('Отправлено').first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Награда · 100 BC')).toBeVisible();
+  await page.goto('/?scenario=admin-activity&session=owner-history#/owner/bots/not-owned/history');
+  await expect(page.getByRole('alert')).toHaveText('История не найдена');
 });
 
 test('public card keeps published description after submitting metadata', async ({page}) => {
@@ -91,7 +108,12 @@ test('newly listed StudyBot retains submitted metadata and original issuance', a
   await page.getByRole('button', {name: 'Параметры листинга'}).click();
   await expect(page.getByText('123 BC', {exact: true})).toBeVisible();
   await expect(page.getByText('456 акций').first()).toBeVisible();
+  await expect(page.getByText('STUDY', {exact: true})).toBeVisible();
+  await expect(page.getByText('56 088 BC', {exact: true})).toBeVisible();
   await expect(page.getByText('Первичное размещение')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('56 088 BC', {exact: true})).toBeVisible();
+  await expect(page.getByText('STUDY', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Назад'}).click();
   await page.getByRole('button', {name: 'Изменить сведения'}).click();
   await expect(page.getByLabel('Описание')).toHaveValue(/Помогает готовиться/);
@@ -127,4 +149,17 @@ test('FE12 transitions follow the specified direction and honour reduced motion'
   await page.getByLabel('Описание').fill('Изменение');
   await page.getByRole('button', {name: 'Назад'}).click();
   await expect(page.locator('main > section')).toHaveCSS('animation-name', 'none');
+});
+
+test('shows the owner that a market is restricted to sales', async ({page}) => {
+  await page.goto('/?scenario=admin-delist-holders&session=owner-sell-only#/admin/markets/QST/delist');
+  await page.getByLabel('Причина').fill('Прекращение поддержки');
+  await page.getByRole('button', {name: 'Оставить только продажи'}).click();
+  await page.getByRole('button', {name: 'Подтвердить'}).click();
+  await expect(page.getByRole('heading', {name: 'Изменение сохранено'})).toBeVisible();
+  await page.goto('/?scenario=admin-delist-holders&session=owner-sell-only#/owner/bots/telegram-1001');
+  await expect(page.getByText('Только продажа', {exact: true})).toBeVisible();
+  await expect(page.getByText('Торги открыты', {exact: true})).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText('Только продажа', {exact: true})).toBeVisible();
 });

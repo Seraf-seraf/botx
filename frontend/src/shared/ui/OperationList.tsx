@@ -19,16 +19,16 @@ function formatDate(timestamp: number, now?: number): string {
   return `${label}, ${time.format(date)}`;
 }
 
-export function OperationList({operations, now}: {operations: readonly Operation[]; now?: number}): ReactElement {
+export function OperationList({operations, now, initialGrantId, hideEmpty = false}: {operations: readonly Operation[]; now?: number; initialGrantId?: string; hideEmpty?: boolean}): ReactElement | null {
   const visible = operations.filter((operation) => !['transfer', 'reward', 'emission', 'adjustment'].includes(operation.kind) ||
     operation.sourceWalletId === USER_WALLET_ID || operation.destinationWalletId === USER_WALLET_ID);
-  if (!visible.length) return <p className={styles.empty}>История пока пуста.</p>;
+  if (!visible.length) return hideEmpty ? null : <p className={styles.empty}>История пока пуста.</p>;
   return (
     <ul className={styles.list}>
       {visible.map((operation) => {
         const outflow = operation.kind === 'buy' || operation.kind === 'payment' || operation.sourceWalletId === USER_WALLET_ID;
         const labels = {transfer: 'Перевод', reward: 'Награда', emission: 'Эмиссия', adjustment: 'Корректировка'} as const;
-        const label = operation.kind === 'bonus' ? 'Ежедневный бонус'
+        const label = operation.id === initialGrantId ? 'Стартовое начисление' : operation.kind === 'bonus' ? 'Ежедневный бонус'
           : operation.kind === 'payment' ? typeof operation.recipient === 'string' && operation.recipient ? `Оплата ${operation.recipient}` : 'Оплата услуги'
             : operation.kind === 'buy' ? `Покупка ${operation.symbol}`
               : operation.kind === 'sell' ? `Продажа ${operation.symbol}` : labels[operation.kind];

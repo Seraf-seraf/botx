@@ -1,4 +1,5 @@
 import {validAdminData} from './demo-admin';
+import {validShareReserves, validVoteRecords} from './demo-exchange';
 import {validWalletOperation, validWallets, walletPending} from './wallet-operations';
 import type {Wallets} from './wallet-contracts';
 import {MAX_FEE_BPS} from './contracts';
@@ -71,6 +72,7 @@ function parseAccount(raw: string | null, version: number): Account | undefined 
     new Set(value.operations.map(({id}) => id)).size !== value.operations.length ||
     object(value.extras) && value.extras.wallets !== undefined && !validWallets(value.extras.wallets) ||
     object(value.extras) && value.extras.admin !== undefined && !validAdminData(value.extras.admin) ||
+    object(value.extras) && value.extras.votes !== undefined && !validVoteRecords(value.extras.votes) ||
     object(value.extras) && value.extras.owner !== undefined && !validOwnerRegistry(value.extras.owner) ||
     !(value.claimedOn === null || typeof value.claimedOn === 'string' &&
       /^\d{4}-\d{2}-\d{2}$/.test(value.claimedOn) && Number.isFinite(Date.parse(value.claimedOn)))) {
@@ -86,6 +88,22 @@ function parseAccount(raw: string | null, version: number): Account | undefined 
   for (const [symbol, holding] of Object.entries(value.holdings)) {
     if (!isSymbol(symbol) || !isHolding(holding)) return undefined;
     holdings[symbol] = {quantity: holding.quantity, cost: holding.cost};
+  }
+
+  if (object(value.extras) && value.extras.initialGrant !== undefined) {
+    const grant = value.extras.initialGrant;
+    if (!object(grant) || grant.requestId !== 'initial-grant-1' || (grant.status !== 'pending' && grant.status !== 'granted')) return undefined;
+    const operation = operations.find((item) => item.id === grant.requestId);
+    if (grant.status === 'pending' && (operation !== undefined || grant.amountMinor !== undefined)) return undefined;
+    if (grant.status === 'granted' && (!whole(grant.amountMinor, 1) || !operation || !validWalletOperation(operation) || operation.kind !== 'adjustment' || operation.sourceWalletId !== 'system' || operation.destinationWalletId !== 'user' || operation.amount !== grant.amountMinor || operation.feeMinor !== 0)) return undefined;
+  }
+  if (object(value.extras) && value.extras.shareReserves !== undefined && !validShareReserves(value.extras.shareReserves, holdings)) return undefined;
+  if (object(value.extras) && value.extras.unknownPreviousSystem !== undefined) {
+    const previous = value.extras.unknownPreviousSystem;
+    const pendingId = value.extras.unknownTradeId;
+    const pending = operations.find((operation) => operation.id === pendingId && (operation.kind === 'buy' || operation.kind === 'sell'));
+    const currentSystem = savedWallets?.balances.system;
+    if (!whole(previous) || !pending || !whole(currentSystem) || currentSystem !== previous + (pending.kind === 'buy' ? pending.amount : -pending.amount)) return undefined;
   }
 
   return {revision: value.revision, balance: value.balance, holdings, operations: value.operations, claimedOn: value.claimedOn,

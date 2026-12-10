@@ -57,7 +57,7 @@ export function AdminMintPage({snapshot, source, backRef, onPendingChange}: Prop
     if (audit && operationId) { void navigate(`/admin/economy/mint/${encodeURIComponent(operationId)}`, {replace: true, state: {transition: 'back'}}); return; }
     if (operationId) { home(); return; }
     if (step === 'confirm' || step === 'failure') { edit(); return; }
-    void navigate('/admin/economy', {state: {transition: 'back'}});
+    void navigate(location.state?.fromReserve ? '/admin/settings/reserve' : '/admin/economy', {state: {transition: 'back'}});
   };
   useEffect(() => { backRef.current = back; return () => { backRef.current = undefined; }; });
   useEffect(() => { active.current = true; return () => { active.current = false; onPendingChange(false); }; }, [onPendingChange]);

@@ -3,6 +3,7 @@ import {expect, test} from '@playwright/test';
 test('claims the daily bonus once and restores it after reload', async ({page}) => {
   await page.goto('/#/balance');
   await expect(page.getByText('3 280 BC')).toBeVisible();
+  await expect(page.getByText('Заблокировано · 120 BC')).toBeVisible();
   const bonus = page.getByRole('button', {name: /Ежедневный бонус/});
   await bonus.dblclick({force: true});
   await expect(page.getByText('3 380 BC')).toBeVisible();

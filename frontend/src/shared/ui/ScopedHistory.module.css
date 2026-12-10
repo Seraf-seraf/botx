@@ -1,0 +1,7 @@
+.page { display: flex; flex-direction: column; gap: var(--botx-space-16); }
+.page h1, .page p { margin: 0; }
+.page h1 { font: var(--botx-font-heading); }
+.row { display: grid; gap: var(--botx-space-8); padding: var(--botx-space-16); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); background: var(--botx-surface); color: var(--botx-text); text-decoration: none; }
+.row small { color: var(--botx-muted); font: var(--botx-font-caption); }
+.action { display: block; padding: var(--botx-space-16); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); background: var(--botx-surface); color: var(--botx-text); font-weight: 600; text-align: center; text-decoration: none; }
+.row:focus-visible, .action:focus-visible { outline: 2px solid var(--botx-accent); outline-offset: 2px; }

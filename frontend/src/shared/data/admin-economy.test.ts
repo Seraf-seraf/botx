@@ -6,7 +6,11 @@ it('reads the economy from the canonical wallet and separate historical aggregat
   let writes = 0;
   const storage = {getItem: (): string | null => null, setItem: (): void => { writes++; }};
   const source = new DemoDataSource({storage, initial: createDemoFixtures, now: () => Date.UTC(2026, 10, 29, 8), random: () => 0.5, schedule: () => () => {}, scenario: 'admin-economy'});
-  expect(source.getEconomyView()).toMatchObject({ok: true, view: {totalSupplyMinor: 200_000_000, systemWalletMinor: 25_000_000, turnover: {buyMinor: 12_400_000, sellMinor: 6_050_000, tradeFeesMinor: 922_500, transferVolumeMinor: 3_500_000, transferFeesMinor: 17_500, tradeTotalMinor: 18_450_000, feesTotalMinor: 940_000}, reserves: [{symbol: 'QST', bcMinor: 3_000_000, shares: 2_500, priceMinor: 24_800, issuedShares: 10_000, capitalizationMinor: 248_000_000}], transferFeeBps: 50}});
+  const result = source.getEconomyView();
+  expect(result).toMatchObject({ok: true, view: {totalSupplyMinor: 200_000_000, systemWalletMinor: 25_000_000, turnover: {buyMinor: 12_400_000, sellMinor: 6_050_000, tradeFeesMinor: 922_500, transferVolumeMinor: 3_500_000, transferFeesMinor: 17_500, tradeTotalMinor: 18_450_000, feesTotalMinor: 940_000}, reserves: [{symbol: 'QST', shares: 2_500, priceMinor: 24_800, issuedShares: 10_000, capitalizationMinor: 248_000_000}], transferFeeBps: 50}});
+  if (!result.ok) throw new Error('Economy unavailable');
+  expect(result.view.reserves[0]).not.toHaveProperty('bcMinor');
+  expect(result.view.turnover.reserves[0]).not.toHaveProperty('bcMinor');
   expect(writes).toBe(0);
 });
 
@@ -18,6 +22,23 @@ it('reflects a persisted wallet operation and keeps the historical period unchan
   expect(await source.executeWalletOperation({requestId: 'economy-test', kind: 'transfer', initiatorId: 'telegram-1001', sourceWalletId: 'telegram-1001', destinationWalletId: 'system', amountMinor: 1000, feeMinor: 5})).toMatchObject({ok: true});
   const restored = new DemoDataSource(options);
   expect(restored.getEconomyView()).toMatchObject({ok: true, view: {totalSupplyMinor: 200_000_000, systemWalletMinor: 25_001_005, turnover: {tradeTotalMinor: 18_450_000, feesTotalMinor: 940_000}}});
+});
+
+it('reads legacy market records without treating their old BC field as a second reserve', async () => {
+  const {STORAGE_KEY, writeAccount} = await import('./storage');
+  const values = new Map<string, string>();
+  const storage = {getItem: (key: string): string | null => values.get(key) ?? null, setItem: (key: string, value: string): void => { values.set(key, value); }};
+  writeAccount(storage, {revision: 2, balance: 12345, holdings: {}, operations: [], claimedOn: null, extras: {
+    admin: {context: {actorId: 'admin', permissions: ['economy']}, economy: {asOf: 0, buyMinor: 0, sellMinor: 0, tradeFeesMinor: 0, transferVolumeMinor: 0, transferFeesMinor: 0, reserves: [{symbol: 'QST', name: 'QuestBot', bcMinor: 3000, shares: 2, priceMinor: 100, issuedShares: 10}]}},
+    wallets: {totalSupply: 5000, balances: {system: 345}},
+  }});
+  const before = values.get(STORAGE_KEY);
+  const source = new DemoDataSource({storage, initial: createDemoFixtures, now: () => 0, random: () => 0.5, schedule: () => () => {}});
+  const result = source.getEconomyView();
+  expect(result).toMatchObject({ok: true, view: {systemWalletMinor: 345, reserves: [{symbol: 'QST', shares: 2}]}});
+  if (!result.ok) throw new Error('Economy unavailable');
+  expect(result.view.reserves[0]).not.toHaveProperty('bcMinor');
+  expect(values.get(STORAGE_KEY)).toBe(before);
 });
 
 it('distinguishes missing data, denied access, corrupted accounts and overflowing aggregates', async () => {

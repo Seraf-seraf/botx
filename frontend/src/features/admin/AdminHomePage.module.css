@@ -1,6 +1,7 @@
 .page { display: grid; gap: 16px; padding: 2px 0 0; }
 .page h1, .page h2 { margin: 0; font: var(--botx-font-heading); }
 .rows { display: grid; gap: 16px; }
+.exchangeSettings, .exchangeSettings .rows { gap: 12px; }
 .row { display: grid; gap: 8px; width: 100%; padding: 16px; text-align: left; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); font: var(--botx-font-body); text-decoration: none; cursor: pointer; }
 .row:disabled { cursor: default; }
 .rowTitle { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

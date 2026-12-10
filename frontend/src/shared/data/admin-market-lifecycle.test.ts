@@ -18,7 +18,7 @@ it('pauses and resumes QST atomically while retaining assets and rejecting new t
   expect(await source.setMarketStatus('QST', 'active', ' ', 1, 'invalid')).toMatchObject({ok: false, reason: 'invalid'});
   expect(await source.setMarketStatus('QST', 'active', 'Проверка завершена', 1, 'resume-1')).toMatchObject({ok: true, market: {status: 'active', revision: 2}, event: {id: 'BX-A-213'}});
   expect(source.getSnapshot().quotes.find((quote) => quote.symbol === 'QST')?.tradingStatus).toBe('active');
-  expect((await source.buy({id: 'after-resume', symbol: 'QST', quantity: 1, unitPrice: qst.price, feeBps: before.fees.buyBps})).ok).toBe(true);
+  expect((await source.buy({id: 'after-resume', symbol: 'QST', quantity: 1, unitPrice: qst.price, feeBps: before.fees.buyBps, quoteRevision: source.getSnapshot().quotes.find(({symbol}) => symbol === 'QST')!.execution!.buyRevision})).ok).toBe(true);
 });
 
 it('enforces permissions, revisions, replay and atomic storage failure across reloads', async () => {
@@ -63,6 +63,6 @@ it('preserves the status of a newly listed market across reload and rejects both
   expect(await reloaded.buy({id: 'study-buy', symbol: 'STUDY', quantity: 1, unitPrice: quote.price, feeBps: reloaded.getSnapshot().fees.buyBps})).toMatchObject({ok: false});
   expect(await reloaded.sell({id: 'study-sell', symbol: 'STUDY', quantity: 1, unitPrice: quote.price, feeBps: reloaded.getSnapshot().fees.sellBps})).toMatchObject({ok: false});
   expect(await reloaded.setMarketStatus('STUDY', 'active', 'Проверка завершена', 1, 'study-resume')).toMatchObject({ok: true});
-  expect((await reloaded.buy({id: 'study-buy-2', symbol: 'STUDY', quantity: 1, unitPrice: quote.price, feeBps: reloaded.getSnapshot().fees.buyBps})).ok).toBe(true);
-  expect((await reloaded.sell({id: 'study-sell-2', symbol: 'STUDY', quantity: 1, unitPrice: quote.price, feeBps: reloaded.getSnapshot().fees.sellBps})).ok).toBe(true);
+  expect((await reloaded.buy({id: 'study-buy-2', symbol: 'STUDY', quantity: 1, unitPrice: quote.price, feeBps: reloaded.getSnapshot().fees.buyBps, quoteRevision: reloaded.getSnapshot().quotes.find(({symbol}) => symbol === 'STUDY')!.execution!.buyRevision})).ok).toBe(true);
+  expect((await reloaded.sell({id: 'study-sell-2', symbol: 'STUDY', quantity: 1, unitPrice: quote.price, feeBps: reloaded.getSnapshot().fees.sellBps, quoteRevision: reloaded.getSnapshot().quotes.find(({symbol}) => symbol === 'STUDY')!.execution!.sellRevision})).ok).toBe(true);
 });

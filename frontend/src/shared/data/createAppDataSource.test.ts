@@ -78,18 +78,24 @@ describe('scenario data source', () => {
     const getter = vi.spyOn(window, 'localStorage', 'get');
     getter.mockImplementation(() => { throw new Error('storage unavailable'); });
     const source = createAppDataSource();
-    const order = {id: 'storage-order', symbol: 'QST', quantity: 3, unitPrice: 24_800, feeBps: 500} as const;
+    const order = {id: 'storage-order', symbol: 'QST', quantity: 3, unitPrice: 24_800, feeBps: 1000} as const;
     expect(await source.buy(order)).toEqual({ok: false, reason: 'storage'});
     expect(source.getSnapshot().balance).toBe(328_000);
     getter.mockRestore();
     expect(createAppDataSource().getSnapshot().balance).toBe(328_000);
     expect(await source.buy(order)).toMatchObject({ok: true, operation: {id: order.id}});
-    expect(createAppDataSource().getSnapshot().balance).toBe(249_880);
+    expect(createAppDataSource().getSnapshot().balance).toBe(246_160);
   });
   it('renders an injected source and releases it on unmount', () => {
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', {configurable: true, value: vi.fn()});
     const snapshot = createDemoFixtures(Date.now());
     const source: AppDataSource = {
+      checkInitialGrant: vi.fn(async () => ({ok: false as const, reason: 'storage' as const})),
+      saveBotVote: vi.fn(async () => ({ok: false as const, reason: 'storage' as const})),
+      getReserveSetup: vi.fn(() => ({ok: true as const, setup: null})),
+      setupReserve: vi.fn(async () => ({status: 'rejected' as const, requestId: 'test', reason: 'storage' as const})),
+      getGlobalTradeLimit: vi.fn(() => ({ok: true as const, setting: null})),
+      setGlobalTradeLimit: vi.fn(async () => ({ok: false as const, reason: 'storage' as const})),
       getAdminFinancialOperation: vi.fn(() => ({status: 'rejected' as const, requestId: 'test', reason: 'not-found' as const})),
       adjustUserBalance: vi.fn(async () => ({status: 'rejected' as const, requestId: 'test', reason: 'storage' as const})),
       mintBc: vi.fn(async () => ({status: 'rejected' as const, requestId: 'test', reason: 'storage' as const})),
@@ -97,7 +103,17 @@ describe('scenario data source', () => {
       setRewardDailyLimit: vi.fn(async () => ({ok: false as const, reason: 'storage' as const})),
       setInitialBalance: vi.fn(async () => ({ok: false as const, reason: 'storage' as const})),
       getEconomyView: vi.fn(() => ({ok: false as const, reason: 'empty' as const})),
+      getAdminMarketMetrics: vi.fn(() => ({ok: false as const, reason: 'denied' as const})),
+      delistMarket: vi.fn(async () => ({status: 'rejected' as const, reason: 'denied' as const})),
+      getPendingDelist: vi.fn(() => undefined),
+      checkDelist: vi.fn(async () => ({status: 'rejected' as const, reason: 'denied' as const})),
+      getAdminVotes: vi.fn(() => ({ok: false as const, reason: 'denied' as const})),
+      excludeVote: vi.fn(async () => ({ok: false as const, reason: 'denied' as const})),
+      getExternalQuoteSnapshot: vi.fn(() => ({ok: false as const, reason: 'denied' as const})),
       selectAdminActivity: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
+      getMarketTradeHistory: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
+      getOwnTradeHistory: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
+      getOwnerBotHistory: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
       getAdminActivityOperation: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
       getAdminIdentity: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
       searchAdminIdentities: vi.fn(() => ({ok: true as const, identities: []})),
@@ -150,6 +166,12 @@ describe('scenario data source', () => {
     const initial = createDemoFixtures(Date.now());
     const snapshot = {...initial, operations: [{id: 'payment-one', kind: 'payment', symbol: 'QST', date: Date.now(), amount: 10_050} as const]};
     const source: AppDataSource = {
+      checkInitialGrant: vi.fn(async () => ({ok: false as const, reason: 'storage' as const})),
+      saveBotVote: vi.fn(async () => ({ok: false as const, reason: 'storage' as const})),
+      getReserveSetup: vi.fn(() => ({ok: true as const, setup: null})),
+      setupReserve: vi.fn(async () => ({status: 'rejected' as const, requestId: 'test', reason: 'storage' as const})),
+      getGlobalTradeLimit: vi.fn(() => ({ok: true as const, setting: null})),
+      setGlobalTradeLimit: vi.fn(async () => ({ok: false as const, reason: 'storage' as const})),
       getAdminFinancialOperation: vi.fn(() => ({status: 'rejected' as const, requestId: 'test', reason: 'not-found' as const})),
       adjustUserBalance: vi.fn(async () => ({status: 'rejected' as const, requestId: 'test', reason: 'storage' as const})),
       mintBc: vi.fn(async () => ({status: 'rejected' as const, requestId: 'test', reason: 'storage' as const})),
@@ -157,7 +179,17 @@ describe('scenario data source', () => {
       setRewardDailyLimit: vi.fn(async () => ({ok: false as const, reason: 'storage' as const})),
       setInitialBalance: vi.fn(async () => ({ok: false as const, reason: 'storage' as const})),
       getEconomyView: vi.fn(() => ({ok: false as const, reason: 'empty' as const})),
+      getAdminMarketMetrics: vi.fn(() => ({ok: false as const, reason: 'denied' as const})),
+      delistMarket: vi.fn(async () => ({status: 'rejected' as const, reason: 'denied' as const})),
+      getPendingDelist: vi.fn(() => undefined),
+      checkDelist: vi.fn(async () => ({status: 'rejected' as const, reason: 'denied' as const})),
+      getAdminVotes: vi.fn(() => ({ok: false as const, reason: 'denied' as const})),
+      excludeVote: vi.fn(async () => ({ok: false as const, reason: 'denied' as const})),
+      getExternalQuoteSnapshot: vi.fn(() => ({ok: false as const, reason: 'denied' as const})),
       selectAdminActivity: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
+      getMarketTradeHistory: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
+      getOwnTradeHistory: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
+      getOwnerBotHistory: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
       getAdminActivityOperation: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
       getAdminIdentity: vi.fn(() => ({ok: false as const, reason: 'not-found' as const})),
       searchAdminIdentities: vi.fn(() => ({ok: true as const, identities: []})),
@@ -211,7 +243,7 @@ describe('scenario data source', () => {
     const quote = first.getSnapshot().quotes.find(({tradingStatus}) => tradingStatus === 'active');
     expect(quote).toBeDefined();
     if (!quote) throw new Error('active fixture missing');
-    const order = {id: 'scenario-order', symbol: quote.symbol, quantity: 1, unitPrice: quote.price, feeBps: 500};
+    const order = {id: 'scenario-order', symbol: quote.symbol, quantity: 1, unitPrice: quote.price, feeBps: 1000};
     const result = await first.buy(order);
     expect(result.ok).toBe(true);
     const restored = createAppDataSource();

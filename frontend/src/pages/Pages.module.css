@@ -398,3 +398,14 @@
 .profileInfo p {
   color: var(--botx-muted);
 }
+
+.marketSort { display: flex; align-items: center; justify-content: space-between; color: var(--botx-muted); font: var(--botx-font-caption); }
+.marketSort button { min-width: 168px; min-height: 32px; border: 1px solid var(--botx-border); border-radius: 8px; background: var(--botx-surface); color: var(--botx-muted); font: inherit; }
+.marketBalance { color: var(--botx-text); font: var(--botx-font-body-bold); }
+.votesError { display: grid; gap: var(--botx-space-12); }
+.votesError h2 { font: var(--botx-font-section); }
+.marketResults:not([data-sort='price']) .quoteList li a > div:first-child > span {
+  border-radius: var(--botx-radius-12);
+  color: var(--botx-text);
+  background: var(--botx-surface);
+}

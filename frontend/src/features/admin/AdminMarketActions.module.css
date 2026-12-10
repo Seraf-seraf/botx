@@ -1,0 +1,19 @@
+.page { display: flex; flex-direction: column; gap: 16px; }
+.page h1 { margin: 0; font-size: 28px; line-height: 38px; }
+.page p { margin: 0; }
+.page label { display: flex; flex-direction: column; gap: 8px; color: var(--botx-muted); font-size: 13px; }
+.page textarea { min-height: 112px; padding: 16px; border: 1px solid #29374e; border-radius: 10px; background: #151e2f; color: inherit; font: inherit; }
+.card { display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
+.card > div { display: flex; justify-content: space-between; gap: 12px; }
+.card > div > span { color: var(--botx-muted); }
+.action { display: block; padding: 16px; border: 1px solid #29374e; border-radius: 10px; background: #151e2f; color: inherit; font-weight: 600; text-align: center; text-decoration: none; }
+.row { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid #29374e; border-radius: 10px; background: #151e2f; color: inherit; text-decoration: none; }
+.row span { display: flex; justify-content: space-between; align-items: center; }
+.row small { color: var(--botx-muted); }
+
+.buttons { display: flex; flex-direction: column; gap: 8px; }
+.empty { color: var(--botx-muted); font-size: 13px; }
+.page textarea { color: var(--botx-text); font-size: 14px; resize: vertical; }
+
+.error { color: var(--botx-red); font: var(--botx-font-caption); }
+.primaryAction { border-color: var(--botx-accent); background: var(--botx-accent); color: var(--botx-on-accent); }

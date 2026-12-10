@@ -1,10 +1,20 @@
 import type {AdminContext, AdminScope, AdminState, AuditEvent} from './admin-contracts';
 
+const VOTE_PUBLICATION_INTERVAL_MS = 15 * 60 * 1000;
+
 const scopes: readonly AdminScope[] = ['listings', 'users', 'economy'];
 
 export function validAdminData(value: unknown): value is {readonly context: AdminContext; readonly auditEvents?: unknown} {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const context = (value as {context?: unknown}).context;
+  const globalTradeLimit = (value as {globalTradeLimit?: unknown}).globalTradeLimit;
+  if (globalTradeLimit !== undefined && !validInitialBalance(globalTradeLimit)) return false;
+  const reserveState = (value as {reserveState?: unknown}).reserveState;
+  if (reserveState !== undefined && reserveState !== 'unconfigured') return false;
+  const pendingDelist = (value as {pendingDelist?: unknown}).pendingDelist;
+  if (pendingDelist !== undefined && (!pendingDelist || typeof pendingDelist !== 'object' || Array.isArray(pendingDelist) || typeof (pendingDelist as {requestId?: unknown}).requestId !== 'string' || typeof (pendingDelist as {symbol?: unknown}).symbol !== 'string')) return false;
+  const reserveSetup = (value as {reserveSetup?: unknown}).reserveSetup;
+  if (reserveSetup !== undefined && (!reserveSetup || typeof reserveSetup !== 'object' || Array.isArray(reserveSetup) || !Number.isSafeInteger((reserveSetup as {initialReserveMinor: number}).initialReserveMinor) || (reserveSetup as {initialReserveMinor: number}).initialReserveMinor <= 0 || typeof (reserveSetup as {requestId: unknown}).requestId !== 'string' || !(reserveSetup as {requestId: string}).requestId.trim() || (reserveSetup as {requestId: string}).requestId.length > 128)) return false;
   if (typeof context !== 'object' || context === null || Array.isArray(context)) return false;
   const candidate = context as {actorId?: unknown; permissions?: unknown};
   return typeof candidate.actorId === 'string' && candidate.actorId.length > 0 && Array.isArray(candidate.permissions) &&
@@ -14,7 +24,7 @@ export function validAdminData(value: unknown): value is {readonly context: Admi
 function validRecordedMarket(value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const market = value as Record<string, unknown>;
-  return typeof market.symbol === 'string' && (market.status === 'active' || market.status === 'paused') &&
+  return typeof market.symbol === 'string' && ['active', 'paused', 'sell-only', 'delisted'].includes(String(market.status)) &&
     typeof market.reason === 'string' && Number.isSafeInteger(market.revision) && (market.revision as number) >= 0 &&
     (market.maxOrderGrossMinor === undefined || Number.isSafeInteger(market.maxOrderGrossMinor) && (market.maxOrderGrossMinor as number) > 0);
 }
@@ -32,19 +42,23 @@ function validAuditEvent(value: unknown): value is AuditEvent {
   const listing = event.resultListing as Record<string, unknown> | undefined;
   const listingAction = event.action === 'listing-return' || event.action === 'listing-approve' || event.action === 'listing-reject';
   const validListing = !listingAction || !!listing && typeof listing === 'object' && !Array.isArray(listing) && listing.id === event.subject && typeof listing.name === 'string' && typeof listing.username === 'string' && listing.status === (event.action === 'listing-return' ? 'revision' : event.action === 'listing-approve' ? 'listed' : 'rejected') && Number.isSafeInteger(listing.revision) && listing.revision === (event.after as Record<string, unknown> | undefined)?.revision;
-  return validPermission && validListing && ['id', 'requestId', 'actorId', 'actorName', 'reason', 'subject'].every((key) => typeof event[key] === 'string' && (event[key] as string).trim().length > 0) &&
+  const before = event.before as Record<string, unknown> | undefined;
+  const after = event.after as Record<string, unknown> | undefined;
+  const validVote = event.action !== 'vote-exclude' || !!before && !!after && event.subject === 'QST' && (before.voteId === 'deleted-1' || before.voteId === 'bot-1') && before.value === 5 && before.revision === 0 && after.status === 'excluded' && typeof event.time === 'number' && Number.isSafeInteger(event.time) && Number.isSafeInteger(after.applyAt) && (after.applyAt as number) === (Math.floor(event.time / VOTE_PUBLICATION_INTERVAL_MS) + 1) * VOTE_PUBLICATION_INTERVAL_MS;
+  return validPermission && validListing && validVote && ['id', 'requestId', 'actorId', 'actorName', 'reason', 'subject'].every((key) => typeof event[key] === 'string' && (event[key] as string).trim().length > 0) &&
     typeof event.time === 'number' && Number.isFinite(event.time) &&
-    (event.action === 'emission' || event.action === 'adjustment' || event.action === 'trading-limit' || event.action === 'market-status' || event.action === 'permission-revoke' || event.action === 'initial-balance' || event.action === 'reward-limit' || event.action === 'publication-moderation' || event.action === 'listing-return' || event.action === 'listing-approve' || event.action === 'listing-reject') && (event.result === 'completed' || event.result === 'saved') &&
+    (event.action === 'emission' || event.action === 'reserve-setup' || event.action === 'adjustment' || event.action === 'trading-limit' || event.action === 'global-trading-limit' || event.action === 'market-status' || event.action === 'market-delist-start' || event.action === 'market-delist-finalize' || event.action === 'market-delist-resume' || event.action === 'vote-exclude' || event.action === 'permission-revoke' || event.action === 'initial-balance' || event.action === 'reward-limit' || event.action === 'publication-moderation' || event.action === 'listing-return' || event.action === 'listing-approve' || event.action === 'listing-reject') && (event.result === 'completed' || event.result === 'saved') &&
     (event.resultMarket === undefined || validRecordedMarket(event.resultMarket)) && snapshot(event.before) && snapshot(event.after);
 }
 
 export function validAuditEvents(value: unknown): value is readonly AuditEvent[] {
   if (!Array.isArray(value) || !value.every(validAuditEvent)) return false;
+  const excluded = value.filter((event: AuditEvent) => event.action === 'vote-exclude').map((event: AuditEvent) => `${event.subject}:${event.before.voteId}`);
   return new Set(value.map((event: AuditEvent) => event.id)).size === value.length &&
-    new Set(value.map((event: AuditEvent) => event.requestId)).size === value.length;
+    new Set(value.map((event: AuditEvent) => event.requestId)).size === value.length && new Set(excluded).size === excluded.length;
 }
 
-export const DEFAULT_INITIAL_BALANCE = {amountMinor: 10_000, revision: 0} as const;
+export const DEFAULT_INITIAL_BALANCE = {amountMinor: 5_000_000, revision: 0} as const;
 
 export function validInitialBalance(value: unknown): value is {amountMinor: number; revision: number} {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -106,7 +120,7 @@ export function validMintRecords(value: unknown): value is readonly AdminMintRec
     return typeof command.requestId === 'string' && command.requestId.trim().length > 0 && command.requestId.length <= 128 && typeof command.reason === 'string' && command.reason.trim() === command.reason && command.reason.length > 0 && whole(command.amountMinor) && command.amountMinor > 0 && whole(command.expectedRevision) &&
       receipt.requestId === command.requestId && typeof receipt.number === 'string' && receipt.number === event.id && receipt.input?.requestId === command.requestId && receipt.input.amountMinor === command.amountMinor && receipt.input.reason === command.reason && receipt.input.expectedRevision === command.expectedRevision &&
       [receipt.createdAt, receipt.walletBeforeMinor, receipt.walletAfterMinor, receipt.supplyBeforeMinor, receipt.supplyAfterMinor].every(whole) && Number.isFinite(new Date(receipt.createdAt).getTime()) && receipt.walletBeforeMinor + command.amountMinor === receipt.walletAfterMinor && receipt.supplyBeforeMinor + command.amountMinor === receipt.supplyAfterMinor &&
-      event.requestId === command.requestId && event.action === 'emission' && event.result === 'completed' && event.reason === command.reason && event.time === receipt.createdAt && event.before.revision === command.expectedRevision && event.before.walletBalanceMinor === receipt.walletBeforeMinor && event.before.totalSupplyMinor === receipt.supplyBeforeMinor && event.after.amountMinor === command.amountMinor && event.after.walletBalanceMinor === receipt.walletAfterMinor && event.after.totalSupplyMinor === receipt.supplyAfterMinor;
+      event.requestId === command.requestId && (event.action === 'emission' || event.action === 'reserve-setup') && event.result === 'completed' && event.reason === command.reason && event.time === receipt.createdAt && event.before.revision === command.expectedRevision && event.before.walletBalanceMinor === receipt.walletBeforeMinor && event.before.totalSupplyMinor === receipt.supplyBeforeMinor && event.after.amountMinor === command.amountMinor && event.after.walletBalanceMinor === receipt.walletAfterMinor && event.after.totalSupplyMinor === receipt.supplyAfterMinor;
   });
   return valid && new Set(value.map((entry: AdminMintRecord) => entry.command.requestId)).size === value.length && new Set(value.map((entry: AdminMintRecord) => entry.event.id)).size === value.length;
 }

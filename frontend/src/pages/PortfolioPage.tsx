@@ -92,7 +92,7 @@ export function PortfolioPage({snapshot, tradeQuote}: {snapshot: AppSnapshot; tr
               <p className={styles.tiny}>{pluralCount(positions.length, ['актив', 'актива', 'активов'])} · изменение цены за 7 дней</p>
               <ul className={styles.quoteList}>
                 {positions.map(({quote, holding, value: total}) => (
-                  <QuoteRow key={quote.symbol} quote={quote} from="/portfolio" amount={total} subtitle={pluralCount(holding.quantity, ['акция', 'акции', 'акций'])} />
+                  <QuoteRow key={quote.symbol} quote={quote} from="/portfolio" amount={total} subtitle={`${pluralCount(holding.quantity, ['акция', 'акции', 'акций'])}${quote.tradingStatus === 'sell-only' ? ' · только продажа' : quote.tradingStatus === 'delisted' ? ' · исключена из торгов' : ''}`} />
                 ))}
               </ul>
             </>

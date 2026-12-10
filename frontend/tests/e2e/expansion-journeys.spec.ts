@@ -196,6 +196,7 @@ test('wallet history and receipt retain balance origin across reload and Telegra
     await page.reload();
     await page.getByRole('button', {name: 'Назад'}).click();
     await expect(page).toHaveURL(/#\/wallet\/history/);
+    await expect(page.getByRole('heading', {name: 'История операций'})).toBeVisible();
     await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
     await expect(page).toHaveURL(/#\/wallet$/);
     await page.reload();

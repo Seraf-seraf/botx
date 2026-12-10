@@ -76,3 +76,25 @@
 .reprice p { margin-block-start: 4px; color: var(--botx-muted); }
 .pending { display: grid; gap: 4px; border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); padding: 12px; background: var(--botx-surface); color: var(--botx-muted); font: var(--botx-font-caption); }
 .pending strong { font-weight: 600; }
+.refused > header { grid-template-columns: 24px 1fr; gap: 12px; border-block-end: 1px solid var(--botx-border); }
+.refused > header::after { display: none; }
+.refused .body { padding-block-start: 24px; }
+.refused .body > p { margin-block-start: 8px; color: var(--botx-red); font: var(--botx-font-caption); }
+.refused .summary { padding: 16px; }
+.refused .summary > dt { color: var(--botx-text); font: var(--botx-font-caption-bold); }
+.refused .summary > div { border: 0; padding: 0; }
+.trade > header { grid-template-columns: 24px 1fr; gap: 12px; border-block-end: 1px solid var(--botx-border); }
+.trade > header::after { display: none; }
+.trade .body { padding-block-start: 24px; }
+.trade .caption { margin-block: 12px; }
+.trade .summary { padding: 16px; }
+.trade .summary > dt { color: var(--botx-text); font: var(--botx-font-caption-bold); }
+.trade .summary > div:nth-child(4) { border: 0; padding: 0; }
+.trade .feedback [role='alert'] { border: 0; border-radius: 0; padding: 0; background: transparent; }
+.trade .action { gap: var(--botx-space-8); }
+.trade .quantity { position: relative; border: 0; border-radius: 0; padding: 0; background: transparent; }
+.trade .quantity > div { display: grid; grid-template-columns: minmax(0, 1fr); inline-size: 100%; gap: var(--botx-space-8); }
+.trade .quantity label { color: var(--botx-sub); font: var(--botx-font-caption-bold); }
+.trade .quantity > div > div { inline-size: 100%; background: var(--botx-surface); }
+.trade .quantity input { text-align: start; font: var(--botx-font-body); }
+.trade .quantity::after { content: attr(data-symbol); position: absolute; inset-inline-end: 104px; inset-block-end: 15px; color: var(--botx-muted); font: var(--botx-font-caption); pointer-events: none; }

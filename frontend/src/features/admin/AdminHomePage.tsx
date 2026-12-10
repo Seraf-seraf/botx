@@ -19,17 +19,19 @@ export function AdminHomePage({snapshot, source}: Props): ReactElement {
     return <AdminResource scope={section} status={status} snapshot={snapshot} source={source} onHome={() => setParams({})} />;
   }
   const rows = [
-    {title: 'Заявки на листинг', meta: 'Рассмотрение заявок', to: '/admin/listings'},
-    {title: 'Рынки', meta: 'Статусы и торговые ограничения', to: '/admin/markets'},
-    {title: 'Пользователи и боты', meta: 'Профили и полномочия', to: '/admin/identities', scope: 'users' as const},
-    {title: 'Экономика', meta: 'Балансы и параметры', to: '/admin/economy', scope: 'economy' as const},
-    {title: 'Комиссии', meta: 'Правила и ставки', to: '/admin/fees'},
-    {title: 'Аудит', meta: 'Действия администраторов', to: '/admin/audit'},
-    {title: 'Модерация публикаций', meta: 'На рассмотрении', to: '/admin/publications'},
+    {title: 'Заявки на листинг', to: '/admin/listings'},
+    {title: 'Рынки', to: '/admin/markets'},
+    {title: 'Пользователи и боты', to: '/admin/identities', scope: 'users' as const},
+    {title: 'Настройки биржи', to: '/admin/settings', scope: 'economy' as const},
+    {title: 'Экономика', to: '/admin/economy', scope: 'economy' as const},
+    {title: 'Комиссии', to: '/admin/fees'},
+    {title: 'Голоса', to: '/admin/votes', scope: 'economy' as const},
+    {title: 'Аудит', to: '/admin/audit'},
+    {title: 'Модерация публикаций', to: '/admin/publications'},
   ];
   return <section className={`${styles.page} ${styles.home}`}><h1>Администрирование</h1><div className={styles.rows}>
-    {rows.map(({title, meta, to, scope}) => {
-      const content = <><span className={styles.rowTitle}>{title}<Icon name="chevron-right" /></span><span className={styles.meta}>{meta}</span></>;
+    {rows.map(({title, to, scope}) => {
+      const content = <><span className={styles.rowTitle}>{title}<Icon name="chevron-right" /></span></>;
       if (to && !(scope && (snapshot.admin.resources[scope] !== 'ready' || !snapshot.admin.context.permissions.includes(scope)))) return <Link className={styles.row} to={to} state={{adminHome: true}} key={title}>{content}</Link>;
       const available = scope && (snapshot.admin.resources[scope] !== 'ready' || !snapshot.admin.context.permissions.includes(scope));
       return <button className={styles.row} type="button" key={title} disabled={!available} onClick={() => scope && setParams({section: scope})}>{content}</button>;

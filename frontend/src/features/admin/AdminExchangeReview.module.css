@@ -1,0 +1,6 @@
+.page .noResize { resize: none; }
+.page .warning { margin: 0; color: #ffc55b; font: var(--botx-font-caption); }
+.actions { display: grid; gap: 8px; }
+.reason { font: var(--botx-font-body); }
+.primaryLink, .secondaryLink { display: flex; align-items: center; justify-content: center; min-height: 52px; border: 1px solid var(--botx-border); border-radius: var(--botx-radius-10); color: var(--botx-text); background: var(--botx-surface); font: var(--botx-font-body-bold); text-decoration: none; }
+.primaryLink { background: var(--botx-accent); border-color: var(--botx-accent); }

@@ -1,13 +1,31 @@
 import type {ListingApplication} from './contracts';
 import type {OwnerBot, OwnerRegistry} from './owner-contracts';
 
+function validListingValues(item: ListingApplication): boolean {
+  const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+  const input = item.input;
+  if (item.id === 'study-bot' && (item.ticker !== undefined && item.ticker !== 'STUDY' || input?.ticker !== undefined && input.ticker !== 'STUDY')) return false;
+  if (input !== undefined && (!input || !positive(input.price) || !positive(input.quantity) || !Number.isSafeInteger(input.price * input.quantity) || input.ticker !== undefined && !['QST', 'DICE', 'MUSE', 'NEKO', 'STUDY'].includes(input.ticker))) return false;
+  if (item.initialPriceMinor !== undefined && (!positive(item.initialPriceMinor) || input !== undefined && item.initialPriceMinor !== input.price)) return false;
+  if (item.issuedQuantity !== undefined && (!positive(item.issuedQuantity) || input !== undefined && item.issuedQuantity !== input.quantity)) return false;
+  if (item.ticker !== undefined && (typeof item.ticker !== 'string' || !item.ticker || input?.ticker !== undefined && item.ticker !== input.ticker)) return false;
+  return true;
+}
+
 export function validOwnerRegistry(value: unknown): value is OwnerRegistry {
   if (value && typeof value === 'object') {
     const owner = value as Partial<OwnerRegistry>;
     if (typeof owner.ownerId === 'string' && Array.isArray(owner.bots) && Array.isArray(owner.applications) &&
       owner.bots.every((bot) => bot && typeof bot.botId === 'string' && typeof bot.ownerId === 'string' && typeof bot.name === 'string' && typeof bot.username === 'string' && typeof bot.applicationId === 'string') &&
-      owner.applications.every((item) => item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.username === 'string' && ['draft', 'pending', 'revision', 'approved', 'listed', 'rejected', 'suspended', 'delisted'].includes(item.status) && (item.managementVerification === undefined || ['unverified', 'pending', 'verified', 'failed'].includes(item.managementVerification))) &&
-      new Set(owner.applications.map((item) => item.id)).size === owner.applications.length && new Set(owner.bots.map((bot) => bot.botId)).size === owner.bots.length && owner.bots.every((bot) => owner.applications!.some((item) => item.id === bot.applicationId))) return true;
+      owner.applications.every((item) => item && validListingValues(item) && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.username === 'string' && ['draft', 'pending', 'revision', 'approved', 'listed', 'rejected', 'suspended', 'delisted'].includes(item.status) && (item.managementVerification === undefined || ['unverified', 'pending', 'verified', 'failed'].includes(item.managementVerification))) &&
+      new Set(owner.applications.map((item) => item.id)).size === owner.applications.length && new Set(owner.bots.map((bot) => bot.botId)).size === owner.bots.length && owner.bots.every((bot) => {
+        const application = owner.applications!.find((item) => item.id === bot.applicationId);
+        if (!application) return false;
+        const parameters = bot.listingParameters;
+        if (parameters === undefined) return true;
+        if (!parameters || !Number.isSafeInteger(parameters.initialPriceMinor) || parameters.initialPriceMinor < 1 || !Number.isSafeInteger(parameters.issuedQuantity) || parameters.issuedQuantity < 1 || !Number.isSafeInteger(parameters.initialPriceMinor * parameters.issuedQuantity)) return false;
+        return !application.input || parameters.initialPriceMinor === application.input.price && parameters.issuedQuantity === application.input.quantity;
+      })) return true;
   }
   return false;
 }

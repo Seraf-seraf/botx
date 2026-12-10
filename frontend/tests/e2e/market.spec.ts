@@ -6,20 +6,10 @@ test.beforeEach(async ({page}) => {
 
 test('filters and finds assets, supports keyboard clearing and opening the detail', async ({page}) => {
   await page.goto('/#/');
-  const chip = page.getByRole('group', {name: 'Фильтр котировок'});
+  const chip = page.getByRole('group', {name: 'Рейтинг биржи'});
   const asset = (name: string) => page.getByRole('link', {name: new RegExp(name)});
-
-  await expect(asset('QuestBot')).toBeVisible();
-  await chip.getByRole('button', {name: 'Падают'}).press('Space');
-  await expect(asset('DiceLab')).toBeVisible();
-  await expect(asset('QuestBot')).toHaveCount(0);
-  await chip.getByRole('button', {name: 'Растут'}).click();
-  await expect(asset('QuestBot')).toBeVisible();
-  await expect(asset('DiceLab')).toHaveCount(0);
-  await chip.getByRole('button', {name: 'Новые'}).click();
-  await expect(asset('Muse AI')).toBeVisible();
-  await expect(asset('QuestBot')).toHaveCount(0);
-  await chip.getByRole('button', {name: 'Все'}).click();
+  await chip.getByRole('button', {name: 'Сделки'}).press('Space');
+  await expect(chip.getByRole('button', {name: 'Сделки'})).toHaveAttribute('aria-pressed', 'true');
 
   const search = page.getByRole('searchbox');
   await search.fill('QS');
@@ -58,7 +48,7 @@ test('S01 and S03: loading and retry recover the market', async ({page}) => {
   await expect(page.getByRole('navigation')).toBeVisible();
   await page.getByRole('button', {name: 'Повторить'}).press('Enter');
   await expect(page.getByRole('status', {name: 'Загрузка котировок'})).toBeVisible();
-  await expect(page.getByRole('heading', {name: 'Акции ботов'})).toBeVisible();
+  await expect(page.getByRole('region', {name: 'Акции ботов'})).toBeVisible();
   await expect(page).toHaveURL(/#\/$/);
 });
 
@@ -69,11 +59,11 @@ test('scenario status comes from the source and search survives detail and reloa
   await expect(page.getByRole('link', {name: /QuestBot/})).toBeVisible();
   const search = page.getByRole('searchbox');
   await search.fill('Quest');
-  await page.getByRole('button', {name: 'Растут'}).click();
+  await page.getByRole('button', {name: 'Сделки'}).click();
   await page.getByRole('link', {name: /QuestBot/}).click();
   await page.getByRole('button', {name: 'Назад'}).click();
   await expect(search).toHaveValue('Quest');
-  await expect(page.getByRole('button', {name: 'Растут'})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', {name: 'Сделки'})).toHaveAttribute('aria-pressed', 'true');
   await page.reload();
   await expect(page).toHaveURL(/scenario=market-error&session=market-check/);
   await expect(page.getByRole('heading', {name: 'Не удалось загрузить биржу'})).toBeVisible();
@@ -153,11 +143,11 @@ test('paused screen fits narrow and wide viewports and supports keyboard navigat
 
 test('rapid filter reset and search keep the selected filter', async ({page}) => {
   await page.goto('/#/');
-  const chips = page.getByRole('group', {name: 'Фильтр котировок'});
-  await chips.getByRole('button', {name: 'Новые'}).click();
-  await expect(chips.getByRole('button', {name: 'Новые'})).toHaveAttribute('aria-pressed', 'true');
+  const chips = page.getByRole('group', {name: 'Рейтинг биржи'});
+  await chips.getByRole('button', {name: 'Голоса'}).click();
+  await expect(chips.getByRole('button', {name: 'Голоса'})).toHaveAttribute('aria-pressed', 'true');
   await page.evaluate(() => {
-    const all = [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Все');
+    const all = [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Цена');
     const search = document.querySelector<HTMLInputElement>('input[type="search"]');
     if (!all || !search) throw new Error('Market controls unavailable');
     all.click();
@@ -166,7 +156,7 @@ test('rapid filter reset and search keep the selected filter', async ({page}) =>
   });
   await expect(page.getByRole('searchbox')).toHaveValue('QS');
   await expect(page.getByRole('link', {name: /QuestBot/})).toBeVisible();
-  await expect(chips.getByRole('button', {name: 'Все'})).toHaveAttribute('aria-pressed', 'true');
+  await expect(chips.getByRole('button', {name: 'Цена'})).toHaveAttribute('aria-pressed', 'true');
   await expect(page).toHaveURL(/#\/\?q=QS$/);
   await page.getByRole('link', {name: /QuestBot/}).click();
   await page.getByRole('button', {name: 'Назад'}).click();
@@ -174,7 +164,7 @@ test('rapid filter reset and search keep the selected filter', async ({page}) =>
   await expect(page.getByRole('link', {name: /QuestBot/})).toBeVisible();
   await page.evaluate(() => {
     const search = document.querySelector<HTMLInputElement>('input[type="search"]');
-    const newest = [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Новые');
+    const newest = [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Голоса');
     if (!search || !newest) throw new Error('Market controls unavailable');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Muse');
     search.dispatchEvent(new Event('input', {bubbles: true}));
@@ -182,6 +172,6 @@ test('rapid filter reset and search keep the selected filter', async ({page}) =>
   });
   await expect(page.getByRole('searchbox')).toHaveValue('Muse');
   await expect(page.getByRole('link', {name: /Muse AI/})).toBeVisible();
-  await expect(chips.getByRole('button', {name: 'Новые'})).toHaveAttribute('aria-pressed', 'true');
-  await expect(page).toHaveURL(/q=Muse&filter=new/);
+  await expect(chips.getByRole('button', {name: 'Голоса'})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/q=Muse&sort=votes/);
 });

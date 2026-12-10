@@ -17,7 +17,7 @@ export type ApiAccessResult = {readonly ok: true; readonly access: ApiAccess} |
   {readonly ok: false; readonly reason: 'invalid' | 'storage' | 'unknown'};
 
 export type Symbol = 'QST' | 'DICE' | 'MUSE' | 'NEKO' | 'STUDY';
-export interface ListingInput { readonly price: number; readonly quantity: number }
+export interface ListingInput { readonly price: number; readonly quantity: number; readonly ticker?: Symbol }
 export interface ListingApplication {
   readonly id: string; readonly name: string; readonly username: string; readonly ownerId?: string; readonly ownerName?: string;
   readonly symbol?: Symbol;
@@ -67,14 +67,45 @@ export interface PricePoint {
   readonly price: number;
 }
 
+export interface MarketMetrics {
+  readonly basePriceMinor: number;
+  readonly issuedShares: number;
+  readonly heldShares: number;
+  readonly holders: number;
+  readonly trades24h: number;
+  readonly uniqueTraders24h: number;
+  readonly turnoverMinor24h: number;
+  readonly quoteAsOf: number;
+  readonly dataStatus: 'ready' | 'error' | 'stale';
+}
+
+export interface VoteSummary {
+  readonly scoreNumerator: number;
+  readonly scoreDenominator: number;
+  readonly count: number;
+  readonly rank: number | null;
+  readonly tieOrder: number;
+  readonly ownVote: number | null;
+  readonly updatedAt: number;
+  readonly nextUpdateAt: number;
+  readonly pending: boolean;
+  readonly status: 'ready' | 'error';
+}
+
 export interface Quote {
   readonly symbol: Symbol;
   readonly name: string;
+  readonly metrics?: MarketMetrics;
+  readonly initialIssuance?: number;
+  readonly initialPriceMinor?: number;
+  readonly executionAfterMinor?: number;
+  readonly execution?: {readonly buyPriceMinor: number; readonly sellPriceMinor: number; readonly buyRevision: string; readonly sellRevision: string; readonly reserveShares?: number; readonly reserveBcMinor?: number; readonly maxGrossMinor?: number};
+  readonly votes?: VoteSummary;
   readonly icon: 'robot' | 'dice-5' | 'brain' | 'cat';
   readonly price: number;
   readonly priorPrice: number;
   readonly isNew: boolean;
-  readonly tradingStatus: 'active' | 'paused';
+  readonly tradingStatus: 'active' | 'paused' | 'sell-only' | 'delisted';
   readonly history: readonly PricePoint[];
 }
 
@@ -105,6 +136,9 @@ export interface Operation {
   readonly parameters?: WalletCommand;
 }
 
+export type OperationHistoryResult = {readonly ok: true; readonly operations: readonly Operation[]} |
+  {readonly ok: false; readonly reason: 'denied' | 'error' | 'not-found'};
+
 export interface PaymentRequest {
   readonly id: string;
   readonly recipient: string;
@@ -130,6 +164,7 @@ export interface PendingFinancialOperation {
 export interface AppSnapshot {
   readonly admin: AdminState;
   readonly accountRevision?: number;
+  readonly initialGrant?: {readonly status: 'pending' | 'granted'; readonly requestId: string; readonly amountMinor?: number};
   readonly owner: OwnerState;
   readonly reward: RewardState;
   readonly news: NewsState;
@@ -159,14 +194,24 @@ export interface TradeOrder {
   readonly quantity: number;
   readonly unitPrice: number;
   readonly feeBps: number;
+  readonly quoteRevision?: string;
 }
 
 export type OperationResult =
   | {readonly ok: true; readonly operation: Operation}
   | {readonly ok: false; readonly reason: 'blocked'; readonly blocker: PendingFinancialOperation}
-  | {readonly ok: false; readonly reason: 'invalid' | 'funds' | 'shares' | 'limit' | 'price-changed' | 'claimed' | 'storage' | 'unknown'};
+  | {readonly ok: false; readonly reason: 'invalid' | 'funds' | 'shares' | 'reserve-shares' | 'reserve-bc' | 'stale' | 'limit' | 'price-changed' | 'claimed' | 'storage' | 'unknown'};
 
 export interface AppDataSource {
+  getMarketTradeHistory(symbol: Symbol): OperationHistoryResult;
+  getOwnTradeHistory(symbol: Symbol): OperationHistoryResult;
+  getOwnerBotHistory(botId: string): OperationHistoryResult;
+  checkInitialGrant(): Promise<{readonly ok: true; readonly status: 'pending' | 'granted'} | {readonly ok: false; readonly reason: 'storage'}>;
+  saveBotVote(symbol: Symbol, vote: number): Promise<{readonly ok: true} | {readonly ok: false; readonly reason: 'invalid' | 'storage'}>;
+  getReserveSetup(): import('./admin-contracts').ReserveSetupReadResult;
+  setupReserve(command: import('./admin-contracts').ReserveSetupCommand): Promise<AdminFinancialResult>;
+  getGlobalTradeLimit(): import('./admin-contracts').GlobalTradeLimitReadResult;
+  setGlobalTradeLimit(amountMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminSettingsResult>;
   getAdminFinancialOperation(requestId: string): AdminFinancialResult;
   adjustUserBalance(command: AdminAdjustmentCommand): Promise<AdminFinancialResult>;
   mintBc(command: AdminMintCommand): Promise<AdminFinancialResult>;
@@ -174,6 +219,13 @@ export interface AppDataSource {
   setRewardDailyLimit(botId: string, limitMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminSettingsResult>;
   setInitialBalance(amountMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminSettingsResult>;
   getEconomyView(): EconomyResult;
+  getAdminMarketMetrics(symbol: Symbol): {ok: true; metrics: MarketMetrics & {symbol: Symbol; name: string; priceMinor: number; reserveShares: number; capitalizationMinor: number; lastBuyAt?: number; priceFixture?: {priceMinor: number; basePriceMinor: number; holders: string; activity: string; crypto: string; accumulatedDemand: string; demand: string; strategy: string; calculatedAt: string; cryptoAt: string; lastBuyAt: string}}} | {ok: false; reason: 'denied' | 'not-found' | 'error'};
+  delistMarket(command: import('./admin-contracts').DelistCommand): Promise<import('./admin-contracts').DelistResult>;
+  getPendingDelist(symbol: Symbol): string | undefined;
+  checkDelist(requestId: string): Promise<import('./admin-contracts').DelistResult>;
+  getAdminVotes(symbol: Symbol): import('./admin-contracts').AdminVoteReadResult;
+  excludeVote(command: import('./admin-contracts').ModerateVoteCommand): Promise<import('./admin-contracts').ModerateVoteResult>;
+  getExternalQuoteSnapshot(): import('./admin-contracts').ExternalQuoteResult;
   selectAdminActivity(subjectId: string, filters: AdminActivityFilters): AdminActivityResult;
   getAdminActivityOperation(operationId: string): AdminActivityDetailResult;
   getAdminIdentity(kind: AdminIdentityKind, id: string): AdminIdentityResult;

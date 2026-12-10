@@ -2,7 +2,7 @@ import {expect, test} from '@playwright/test';
 
 test('opens a permission, cancels and revokes it with a recorded reason', async ({page}) => {
   await page.goto('/?scenario=admin-permissions&session=permissions-flow#/admin/users/U-104');
-  await page.getByRole('link', {name: /Разрешения Действующие/}).click();
+  await page.getByRole('link', {name: 'Разрешения', exact: true}).click();
   await expect(page.getByRole('heading', {name: 'Разрешения Seraf'})).toBeVisible();
   await page.getByRole('link', {name: /QuestBot/}).click();
   await expect(page.getByText('300 BC')).toBeVisible();
@@ -111,7 +111,7 @@ test('keeps a completed receipt while showing revoked access for the next transf
 
 test('ordinary account exposes its saved grant and rejects a mismatched owner', async ({page}) => {
   await page.goto('/#/admin/users/U-104');
-  await page.getByRole('link', {name: /Разрешения Действующие/}).click();
+  await page.getByRole('link', {name: 'Разрешения', exact: true}).click();
   await expect(page.getByRole('link', {name: /QuestBot/})).toBeVisible();
   await page.goto('/#/admin/permissions/permission-u104-quest?user=U-208');
   await expect(page.getByRole('heading', {name: 'Не найдено'})).toBeVisible();

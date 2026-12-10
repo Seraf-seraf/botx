@@ -2,7 +2,7 @@ import {expect, test} from '@playwright/test';
 
 test('confirms a new initial balance and retains it after reload', async ({page}) => {
   await page.goto('/?scenario=admin-initial-balance&session=initial-success#/admin/economy/initial-balance');
-  await expect(page.getByText('100 BC', {exact: true})).toBeVisible();
+  await expect(page.getByText('50 000 BC', {exact: true})).toBeVisible();
   await page.getByLabel('Новое начисление').fill('150');
   await page.getByLabel('Причина').fill('Обновление условий регистрации');
   await page.getByRole('button', {name: 'Продолжить'}).click();
@@ -34,7 +34,7 @@ test('opens from ordinary economy, cancels confirmation and preserves historical
   await page.getByRole('button', {name: 'Назад'}).click();
   await expect(page.getByLabel('Причина')).toHaveValue('Причина');
   await page.reload();
-  await expect(page.getByText('100 BC', {exact: true})).toBeVisible();
+  await expect(page.getByText('50 000 BC', {exact: true})).toBeVisible();
   await page.getByLabel('Новое начисление').fill('150');
   await page.getByLabel('Причина').fill('Обновление условий регистрации');
   await page.getByRole('button', {name: 'Продолжить'}).click();
@@ -45,7 +45,7 @@ test('opens from ordinary economy, cancels confirmation and preserves historical
   await page.goto('/#/admin/audit');
   await page.getByRole('link', {name: /Изменение стартового баланса/}).click();
   await expect(page.getByText('150 BC', {exact: true})).toBeVisible();
-  await expect(page.getByText('100 BC', {exact: true})).toBeVisible();
+  await expect(page.getByText('50 000 BC', {exact: true})).toBeVisible();
 });
 
 test('keeps input through a conflict and write failure', async ({page}) => {

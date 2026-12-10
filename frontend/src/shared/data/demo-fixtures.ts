@@ -94,7 +94,7 @@ export function createDemoFixtures(now: number): AppSnapshot {
     marketStatus: 'ready',
     payments: [],
     now,
-    fees: {buyBps: 500, sellBps: 500, transferBps: 50, serviceBps: 50},
+    fees: {buyBps: 1000, sellBps: 1000, transferBps: 50, serviceBps: 50},
     balance: 328_000,
     quotes: catalog.map((quote) => ({...quote, history: history(quote, now)})),
     holdings: {

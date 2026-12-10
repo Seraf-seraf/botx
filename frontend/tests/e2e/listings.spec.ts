@@ -3,7 +3,11 @@ import {expect, test} from '@playwright/test';
 test('approves a listing once, restores it and publishes Study without adding money or shares', async ({page}) => {
   await page.goto('/?scenario=payment-open#/admin/listings');
   await page.getByRole('link', {name: 'Открыть заявку'}).click();
-  await expect(page.getByText('Отсутствие MAU не препятствует листингу.')).toBeVisible();
+  const ticker = page.getByLabel('Тикер');
+  await expect(ticker).toHaveValue('STUDY');
+  await ticker.fill('QST');
+  await expect(page.getByRole('button', {name: 'Одобрить листинг'})).toBeDisabled();
+  await ticker.fill('STUDY');
   const price = page.getByLabel('Начальная цена акции');
   const count = page.getByLabel('Количество акций');
   await price.fill('0');

@@ -33,6 +33,18 @@ afterEach(() => {
 });
 
 describe('TradeSheet', () => {
+  it('keeps the refused sale amount from the submitted quote when the displayed quote changes', async () => {
+    let resolve!: (result: OperationResult) => void;
+    const onConfirm = vi.fn((): Promise<OperationResult> => new Promise((done) => { resolve = done; }));
+    const props = {onCheckWallet: vi.fn(), onCheckPayment: vi.fn(), fees: {buyBps: 500, sellBps: 500, transferBps: 50, serviceBps: 50}, onCheckTrade: vi.fn(), side: 'sell' as const, held: 20, balance: 328_000, onConfirm, onSuccess: vi.fn(), onClose: vi.fn()};
+    const {rerender} = render(<TradeSheet {...props} quote={quote} />);
+    fireEvent.click(screen.getByRole('button', {name: 'Продать 3 акции'}));
+    rerender(<TradeSheet {...props} quote={{...quote, price: 20_000}} />);
+    await act(async () => { resolve({ok: false, reason: 'reserve-bc'}); });
+    expect(screen.getByRole('heading', {name: 'Не удалось продать'})).toBeVisible();
+    expect(screen.getByText('706,80 BC')).toBeVisible();
+    expect(props.onSuccess).not.toHaveBeenCalled();
+  });
   it('reports a failed status check and retries the original request without another trade', async () => {
     const onConfirm = vi.fn();
     const onSuccess = vi.fn();
@@ -52,6 +64,12 @@ describe('TradeSheet', () => {
     expect(onCheckTrade).toHaveBeenNthCalledWith(2, purchase.id);
     expect(onConfirm).not.toHaveBeenCalled();
     expect(onSuccess).toHaveBeenCalledExactlyOnceWith(purchase);
+  });
+  it('warns against repeating an unconfirmed sale even when the buy form is opened', () => {
+    const sale: Operation = {...purchase, id: 'sell-test', kind: 'sell'};
+    render(<TradeSheet onCheckWallet={vi.fn()} onCheckPayment={vi.fn()} fees={{buyBps: 500, sellBps: 500, transferBps: 50, serviceBps: 50}} quote={quote} side="buy" held={20} balance={328_000}
+      unknownTradeId={sale.id} unknownOperation={sale} onCheckTrade={vi.fn()} onConfirm={vi.fn()} onSuccess={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByText('Не повторяйте сделку до проверки статуса.')).toBeVisible();
   });
   it('does not submit empty, fractional or out-of-range input', () => {
     const onConfirm = vi.fn();
@@ -108,7 +126,7 @@ describe('TradeSheet', () => {
     expect(screen.getByText('248 BC')).toBeVisible();
     expect(onConfirm).toHaveBeenCalledTimes(1);
     await act(async () => { resolve({ok: true, operation: purchase}); });
-    expect(onConfirm).toHaveBeenCalledWith(3, 24_800, expect.any(String), 500);
+    expect(onConfirm).toHaveBeenCalledWith(3, 24_800, expect.any(String), 500, undefined);
     expect(onSuccess).toHaveBeenCalledExactlyOnceWith(purchase);
   });
 

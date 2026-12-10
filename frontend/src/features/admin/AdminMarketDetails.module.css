@@ -1,0 +1,13 @@
+.page { display: flex; flex-direction: column; gap: 16px; }
+.page h1 { margin: 0; font-size: 28px; line-height: 38px; }
+.card { display: flex; flex-direction: column; gap: 12px; }
+.card > strong { font-size: 13px; }
+.pair { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; line-height: 18px; }
+.pair span { color: var(--botx-muted); }
+.pair strong { text-align: right; overflow-wrap: anywhere; }
+.pair > span, .pair > strong { flex: 1 1 0; min-width: 0; }
+.navigationRow { display: grid; gap: 8px; padding: 16px; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); font: var(--botx-font-body); text-decoration: none; }
+.navigationRow > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.navigationRow small { color: var(--botx-muted); font: var(--botx-font-caption); }
+.notice { color: #ffc55b; margin: 0; font-size: 13px; }
+.action { display: block; padding: 16px; border: 1px solid #29374e; border-radius: 10px; background: #151e2f; color: inherit; font-weight: 600; text-align: center; text-decoration: none; }

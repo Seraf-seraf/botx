@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {useLocation, useNavigate} from 'react-router-dom';
 import type {AuditEvent} from '../../shared/data/admin-contracts';
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
@@ -25,6 +25,7 @@ function Pair({label, value}: {label: string; value: string}): ReactElement {
 }
 export function AdminInitialBalancePage({snapshot, source, backRef, onPendingChange}: Props): ReactElement {
   const navigate = useNavigate();
+  const location = useLocation();
   const [baseline, setBaseline] = useState(() => snapshot.admin.initialBalance);
   const [amount, setAmount] = useState(() => baseline ? formatBcInput(baseline.amountMinor) : '');
   const [reason, setReason] = useState('');
@@ -41,7 +42,7 @@ export function AdminInitialBalancePage({snapshot, source, backRef, onPendingCha
     if (busy.current) return;
     if (step === 'confirm' || step === 'conflict') { setError(''); move('edit', true); }
     else if (step === 'success') home();
-    else void navigate('/admin/economy', {state: {transition: 'back'}});
+    else void navigate(location.state?.fromExchangeSettings ? '/admin/settings' : '/admin/economy', {state: {transition: 'back'}});
   };
   useEffect(() => { backRef.current = back; return () => { backRef.current = undefined; }; });
   const value = parseAmount(amount);

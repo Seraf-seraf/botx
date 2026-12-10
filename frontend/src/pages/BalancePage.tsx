@@ -2,24 +2,31 @@ import {useRef, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {Button} from '../shared/ui/Button';
 import type {ReactElement} from 'react';
-import type {AppSnapshot, OperationResult} from '../shared/data/contracts';
+import type {AppDataSource, AppSnapshot, OperationResult} from '../shared/data/contracts';
+import {InitialGrantState} from '../features/wallet/InitialGrantState';
 import {Card} from '../shared/ui/Card';
 import {Feedback} from '../shared/ui/Feedback';
 import {Icon} from '../shared/ui/Icon';
 import {OperationList} from '../shared/ui/OperationList';
 import {formatBc} from '../shared/ui/market';
 import styles from './Pages.module.css';
+import grantStyles from './BalancePage.module.css';
 
 interface BalanceProps {
   snapshot: AppSnapshot;
+  source: AppDataSource;
   onBonus: () => Promise<OperationResult>;
 }
 
-export function BalancePage({snapshot, onBonus}: BalanceProps): ReactElement {
+export function BalancePage({snapshot, source, onBonus}: BalanceProps): ReactElement {
   const navigate = useNavigate();
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const grantStatus = snapshot.initialGrant?.status;
+  const otherOperations = grantStatus === 'granted'
+    ? snapshot.operations.filter(({id}) => id !== snapshot.initialGrant?.requestId)
+    : snapshot.operations;
   async function handleBonus(): Promise<void> {
     if (submitting.current || snapshot.bonusClaimed) return;
     submitting.current = true;
@@ -39,11 +46,14 @@ export function BalancePage({snapshot, onBonus}: BalanceProps): ReactElement {
   return (
     <div className={styles.page}>
       <h1>Баланс</h1>
-      <Card className={styles.balanceSummary ?? ''}>
+      <Card className={grantStatus === 'pending' || grantStatus === 'granted' ? grantStyles.summary ?? '' : styles.balanceSummary ?? ''}>
         <p className={styles.caption}>Доступно</p>
         <strong className={styles.total}>{snapshot.operations.some(({kind}) => kind === 'payment') ? formatBc(snapshot.balance).replace(/,(\d) BC$/, ',$10 BC') : formatBc(snapshot.balance)}</strong>
-        <p className={styles.caption}>Заблокировано · {formatBc(snapshot.transfer?.blockedMinor ?? 0)}</p>
+        {(grantStatus !== 'pending' && grantStatus !== 'granted' || (snapshot.transfer?.blockedMinor ?? 0) > 0) && <p className={styles.caption}>Заблокировано · {formatBc(snapshot.transfer?.blockedMinor ?? 0)}</p>}
       </Card>
+      {snapshot.initialGrant?.status === 'pending' && <InitialGrantState source={source} />}
+      {grantStatus === 'granted' && <Card className={grantStyles.history ?? ''}><strong>История операций</strong><ul><li><span>Стартовое начисление</span>{snapshot.initialGrant?.amountMinor !== undefined && <strong>+{formatBc(snapshot.initialGrant.amountMinor)}</strong>}</li></ul></Card>}
+      {(grantStatus === 'pending' || grantStatus === 'granted') && <Button variant={grantStatus === 'pending' ? 'secondary' : 'primary'} onClick={() => void navigate('/')}>К бирже</Button>}
       <Button onClick={() => { void navigate('/wallet', {state: {origin: 'balance'}}); }}>Перевести BC</Button>
       <button className={styles.bonus} data-claimed={snapshot.bonusClaimed} type="button" onClick={() => { void handleBonus(); }} aria-busy={pending || undefined} disabled={snapshot.bonusClaimed || pending}>
         <span className={styles.bonusIcon}><Icon name={snapshot.bonusClaimed ? 'check' : 'gift'} /></span>
@@ -57,7 +67,7 @@ export function BalancePage({snapshot, onBonus}: BalanceProps): ReactElement {
       <section className={styles.section} aria-labelledby="balance-operations">
         <h2 id="balance-operations">История операций</h2>
         <Button variant="secondary" onClick={() => void navigate('/wallet/history', {state: {origin: 'balance'}})}>Переводы и награды</Button>
-        <OperationList operations={snapshot.operations} now={snapshot.now} />
+        <OperationList operations={otherOperations} now={snapshot.now} hideEmpty={grantStatus === 'granted'} />
       </section>
     </div>
   );

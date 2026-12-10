@@ -1,3 +1,12 @@
+import {AdminMarketMetricsPage} from '../features/admin/AdminMarketMetricsPage';
+import {AdminDelistingPage} from '../features/admin/AdminDelistingPage';
+import {AdminVotesPage} from '../features/admin/AdminVotesPage';
+import {MarketMetricsPage} from '../features/market/MarketMetricsPage';
+import {BotRatingPage} from '../features/market/BotRatingPage';
+import {AdminReservePage} from '../features/admin/AdminReservePage';
+import {AdminQuoteSourcesPage} from '../features/admin/AdminQuoteSourcesPage';
+import {AdminExchangeSettingsPage} from '../features/admin/AdminExchangeSettingsPage';
+import {AdminGlobalLimitsPage} from '../features/admin/AdminGlobalLimitsPage';
 import {AdminListingReturnPage} from '../features/admin/AdminListingReturnPage';
 import {AdminPublicationModerationPage} from '../features/admin/AdminPublicationModerationPage';
 import {AdminAdjustmentPage} from '../features/admin/AdminAdjustmentPage';
@@ -23,6 +32,7 @@ import {PublicationEditorPage} from '../features/news/PublicationEditorPage';
 import {PublicationPreviewPage} from '../features/news/PublicationPreviewPage';
 import {PublicationStatusPage} from '../features/news/PublicationStatusPage';
 import {OwnerBotPage} from '../features/owner/OwnerBotPage';
+import {ScopedHistory} from '../shared/ui/ScopedHistory';
 import {BotMetadataPage} from '../features/owner/BotMetadataPage';
 import {ListingParametersPage} from '../features/owner/ListingParametersPage';
 import {BotConnectionsPage} from '../features/owner/BotConnectionsPage';
@@ -54,7 +64,7 @@ import {MarketPage} from '../pages/MarketPage';
 import {PortfolioPage} from '../pages/PortfolioPage';
 import {ProfilePage} from '../pages/ProfilePage';
 import {useAppSnapshot} from '../shared/data/useAppSnapshot';
-import type {AppDataSource} from '../shared/data/contracts';
+import type {AppDataSource, Symbol} from '../shared/data/contracts';
 import type {PublicationDraft} from '../shared/data/news-contracts';
 import {AppShell} from '../shared/ui/AppShell';
 
@@ -64,6 +74,7 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
   const [paymentConfirmation, setPaymentConfirmation] = useState(false);
   const paymentMatch = useMatch('/payments/:requestId');
   const walletMatch = useMatch('/wallet');
+  const initialGrantBalance = useMatch('/balance') && snapshot.initialGrant;
   const transferMatch = useMatch('/transfers/new');
   const transferResultMatch = useMatch('/transfers/:requestId');
   const [transferPending, setTransferPending] = useState(false);
@@ -94,10 +105,11 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
   const rewardBack = useRef<(() => void) | undefined>(undefined);
   const [rewardPending, setRewardPending] = useState(false);
   const ownerBot = useMatch('/owner/bots/:botId');
+  const ownerBotHistory = useMatch('/owner/bots/:botId/history');
   const ownerBotEdit = useMatch('/owner/bots/:botId/edit');
   const ownerBotListing = useMatch('/owner/bots/:botId/listing');
   const ownerBotConnections = useMatch('/owner/bots/:botId/connections');
-  const ownerBotId = ownerBot?.params.botId ?? ownerBotEdit?.params.botId ?? ownerBotListing?.params.botId ?? ownerBotConnections?.params.botId ?? '';
+  const ownerBotId = ownerBot?.params.botId ?? ownerBotHistory?.params.botId ?? ownerBotEdit?.params.botId ?? ownerBotListing?.params.botId ?? ownerBotConnections?.params.botId ?? '';
   const ownerBotBack = useRef<(() => void) | undefined>(undefined);
   const ownerNew = useMatch('/owner/applications/new');
   const ownerVerification = useMatch('/owner/applications/:applicationId/verification');
@@ -111,6 +123,9 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
   const newsSystemMatch = useMatch('/news/system');
   const newsBotMatch = useMatch('/news/bots/:botId');
   const assetMatch = useMatch('/asset/:symbol/:side?');
+  const assetMetrics = useMatch('/asset/:symbol/metrics');
+  const assetVote = useMatch('/asset/:symbol/vote');
+  const assetHistory = useMatch('/asset/:symbol/history');
   const portfolioAfter = useMatch('/portfolio/after');
   const integrationApi = useMatch('/integrations/api');
   const integrationMcp = useMatch('/integrations/mcp');
@@ -118,6 +133,22 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
   const [integrationHeader, setIntegrationHeader] = useState({title: 'BOTX', brand: 'Интеграции'});
   const adminHome = useMatch('/admin');
   const adminEconomy = useMatch('/admin/economy/*');
+  const adminSettings = useMatch('/admin/settings/*');
+  const adminMarketMetrics = useMatch('/admin/markets/:symbol/metrics');
+  const adminMarketPrice = useMatch('/admin/markets/:symbol/price');
+  const adminDelisting = useMatch('/admin/markets/:symbol/delist');
+  const adminMarketHistory = useMatch('/admin/markets/:symbol/history');
+  const adminVotes = useMatch('/admin/votes');
+  const adminVotesMarket = useMatch('/admin/votes/:symbol');
+  const adminVote = useMatch('/admin/votes/:symbol/:voteId');
+  const adminMarketReserve = useMatch('/admin/markets/:symbol/reserve');
+  const adminQuoteSources = useMatch('/admin/settings/quotes');
+  const adminReserve = useMatch('/admin/settings/reserve');
+  const adminReserveBack = useRef<(() => void) | undefined>(undefined);
+  const [adminReservePending, setAdminReservePending] = useState(false);
+  const adminGlobalLimits = useMatch('/admin/settings/limits');
+  const adminGlobalLimitsBack = useRef<(() => void) | undefined>(undefined);
+  const [adminGlobalLimitsPending, setAdminGlobalLimitsPending] = useState(false);
   const adminAdjustment = useMatch('/admin/users/:userId/adjustment');
   const adminAdjustmentResult = useMatch('/admin/adjustments/:operationId');
   const adminAdjustmentBack = useRef<(() => void) | undefined>(undefined);
@@ -151,6 +182,8 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
   const adminMarketLimits = useMatch('/admin/markets/:symbol/limits');
   const adminMarketBack = useRef<(() => void) | undefined>(undefined);
   const [adminMarketPending, setAdminMarketPending] = useState(false);
+  const adminFlowBack = useRef<(() => void) | undefined>(undefined);
+  const [adminFlowPending, setAdminFlowPending] = useState(false);
   const adminPublications = useMatch('/admin/publications');
   const adminPublication = useMatch('/admin/publications/:publicationId');
   const adminPublicationBack = useRef<(() => void) | undefined>(undefined);
@@ -186,7 +219,8 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
   const showTradePortfolio = Boolean(portfolioAfter && portfolioQuote && Object.keys(snapshot.holdings).length);
 
   function back(): void {
-    if (walletHistory) { const origin = location.state?.origin; void navigate(origin === 'balance' ? '/balance' : '/wallet', {state: {transition: 'back', origin: location.state?.walletOrigin}}); }
+    if (initialGrantBalance) void navigate('/');
+    else if (walletHistory) { const origin = location.state?.origin; void navigate(origin === 'balance' ? '/balance' : '/wallet', {state: {transition: 'back', origin: location.state?.walletOrigin}}); }
     else if (rewards || rewardNew || rewardHistory || rewardResult || rewardReceipt) { if (rewardBack.current) rewardBack.current(); else void navigate(`/owner/bots/${encodeURIComponent(rewardBotId)}`); }
     else if (transferMatch || transferResultMatch) { if (transferBack.current) transferBack.current(); else void navigate('/wallet', {state: {origin: location.state?.walletOrigin}}); }
     else if (walletMatch && snapshot.walletHistory?.some((item) => item.kind === 'transfer' && item.status === 'unknown')) { const pending = snapshot.walletHistory.find((item) => item.kind === 'transfer' && item.status === 'unknown'); void navigate(`/transfers/${encodeURIComponent(pending!.id)}`, {state: {transition: 'back', walletOrigin: location.state?.origin}}); }
@@ -197,7 +231,7 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
     } else if (ownerBotEdit) {
       if (ownerBotBack.current) ownerBotBack.current();
       else void navigate(`/owner/bots/${encodeURIComponent(ownerBotId)}`);
-    } else if (ownerBotListing || ownerBotConnections) {
+    } else if (ownerBotListing || ownerBotConnections || ownerBotHistory) {
       void navigate(`/owner/bots/${encodeURIComponent(ownerBotId)}`, {replace: true, state: {transition: 'back'}});
     } else if (ownerBot) {
       void navigate('/owner/bots', {replace: true});
@@ -251,13 +285,19 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
       if (adminRewardLimitBack.current) adminRewardLimitBack.current();
       else void navigate('/admin');
     } else if (adminIdentityPage) {
-      if (adminBot && location.state?.fromOwner) void navigate('/admin/bots', {state: {transition: 'back'}});
+      if (adminBots && location.state?.fromGlobalLimits) void navigate('/admin/settings/limits', {state: {transition: 'back'}});
+      else if (adminUsers && location.state?.fromReserve) void navigate('/admin/settings/reserve', {state: {transition: 'back'}});
+      else if (adminBot && location.state?.fromOwner) void navigate('/admin/bots', {state: {transition: 'back'}});
       else if (location.state?.identityBack) void navigate(-1);
       else {
         const ownerResult = adminOwner ? source.getAdminIdentity('owner', adminOwner.params.userId ?? '') : null;
         const target = adminIdentities ? '/admin' : adminUsers || adminBots ? '/admin/identities' : adminUser ? '/admin/users' : adminBot ? '/admin/bots' : adminConnection ? `/admin/bots/${encodeURIComponent(adminConnection.params.botId ?? '')}` : ownerResult?.ok && ownerResult.identity.botId ? `/admin/bots/${encodeURIComponent(ownerResult.identity.botId)}` : '/admin/bots';
         void navigate(target, {state: {transition: 'back'}});
       }
+    } else if (adminVote || adminVotesMarket || adminVotes || adminDelisting) {
+      if (adminFlowBack.current) adminFlowBack.current();
+    } else if (adminMarketMetrics || adminMarketReserve || adminMarketPrice || adminMarketHistory) {
+      void navigate(`/admin/markets/${encodeURIComponent((adminMarketMetrics || adminMarketReserve || adminMarketPrice || adminMarketHistory)?.params.symbol ?? '')}`,  {state: {transition: 'back'}});
     } else if (adminMarkets || adminMarket || adminMarketLimits) {
       if (adminMarketBack.current) adminMarketBack.current();
       else void navigate('/admin');
@@ -267,9 +307,19 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
     } else if (adminInitialBalance) {
       if (adminInitialBalanceBack.current) adminInitialBalanceBack.current();
       else void navigate('/admin/economy');
+    } else if (adminReserve) {
+      if (adminReserveBack.current) adminReserveBack.current();
+      else void navigate('/admin/settings');
+    } else if (adminGlobalLimits) {
+      if (adminGlobalLimitsBack.current) adminGlobalLimitsBack.current();
+      else void navigate('/admin/settings');
+    } else if (adminQuoteSources) {
+      void navigate('/admin/settings', {state: {transition: 'back'}});
+    } else if (adminSettings) {
+      void navigate('/admin', {state: {transition: 'back'}});
     } else if (adminEconomy) {
       const path = location.pathname;
-      const target = path === '/admin/economy' ? '/admin' : path === '/admin/economy/transfers' ? '/admin/economy/sources' : path.startsWith('/admin/economy/reserves/') ? '/admin/economy/reserves' : '/admin/economy';
+      const target = location.state?.fromGlobalLimits && path === '/admin/economy/transfers' ? '/admin/settings/limits' : location.state?.fromExchangeSettings && path === '/admin/economy/sources' ? '/admin/settings' : path === '/admin/economy' ? '/admin' : path === '/admin/economy/transfers' ? '/admin/economy/sources' : path.startsWith('/admin/economy/reserves/') ? '/admin/economy/reserves' : '/admin/economy';
       void navigate(target, {state: {transition: 'back'}});
     } else if (adminPublications || adminPublication) {
       if (adminPublicationBack.current) adminPublicationBack.current();
@@ -277,7 +327,7 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
     } else if (adminAuditEvent) {
       void navigate('/admin/audit', {replace: true, state: {transition: 'back'}});
     } else if (adminAudit) {
-      void navigate('/admin', {replace: true, state: {transition: 'back'}});
+      void navigate(location.state?.fromReserve ? '/admin/settings/reserve' : location.state?.fromExchangeSettings ? '/admin/settings' : '/admin', {replace: true, state: {transition: 'back'}});
     } else if (adminHome) {
       if (new URLSearchParams(location.search).has('section')) void navigate('/admin', {replace: true, state: {transition: 'back'}});
       else void navigate('/profile', {replace: true, state: {transition: 'back'}});
@@ -294,6 +344,12 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
       void navigate('/portfolio', {replace: true});
     } else if (paused && tradeSide) {
       void navigate('/', {replace: true});
+    } else if (assetHistory) {
+      void navigate(`/asset/${encodeURIComponent(assetHistory.params.symbol ?? '')}`, {state: {transition: 'back'}});
+    } else if (assetVote) {
+      if (from === 'asset') void navigate(-1); else void navigate(`/asset/${asset?.symbol}/metrics`);
+    } else if (assetMetrics) {
+      if (from === 'asset') void navigate(-1); else void navigate(`/asset/${asset?.symbol}`);
     } else if (tradeSide || receipt) {
       if (from === 'asset') void navigate(-1);
       else void navigate(`/asset/${asset?.symbol}`, {replace: true});
@@ -307,14 +363,17 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
   const assetPage = asset && receipt
     ? <TradeReceipt operation={receipt} quote={asset} balance={snapshot.balance} held={snapshot.holdings[asset.symbol]?.quantity ?? 0} />
     : asset && (!side || tradeSide)
-      ? <AssetPage key={asset.symbol} quote={asset} snapshot={snapshot} {...(tradeSide && !paused ? {side: tradeSide} : {})} onBack={back} onTrade={trade} onCheckTrade={(id) => source.checkTrade(id)} onCheckPayment={checkPayment} onCheckWallet={(id) => source.checkWalletOperation(id)} />
+      ? <AssetPage key={asset.symbol} quote={asset} snapshot={snapshot} {...(tradeSide && !paused && !(asset.tradingStatus === 'sell-only' && tradeSide === 'buy') && asset.tradingStatus !== 'delisted' && asset.metrics?.dataStatus !== 'stale' ? {side: tradeSide} : {})} onBack={back} onRetryMarket={() => source.reloadMarket()} onTrade={trade} onCheckTrade={(id) => source.checkTrade(id)} onCheckPayment={checkPayment} onCheckWallet={(id) => source.checkWalletOperation(id)} />
       : <Navigate to="/" replace />;
 
-  const title = receipt ? (receipt.kind === 'buy' ? 'Покупка' : 'Продажа') : tradeSide && !paused ? asset?.name : 'Акция';
+  const title = assetMetrics || assetVote ? 'BOTX' : receipt ? (receipt.kind === 'buy' ? 'Покупка' : 'Продажа') : tradeSide && !paused ? asset?.name : asset?.tradingStatus === 'sell-only' || asset?.tradingStatus === 'delisted' || asset?.metrics?.dataStatus === 'stale' ? 'BOTX' : 'Акция';
   return (
-    <AppShell backIconSize={adminEconomy ? 24 : 20} backHidden={Boolean(adminListingReturnPending || adminPublicationPending || adminAdjustmentPending || adminMintPending || adminRewardLimitPending || adminInitialBalancePending || adminPermissionPending || transferMatch && transferPending || rewardNew && rewardPending || (adminMarkets || adminMarket || adminMarketLimits) && adminMarketPending)} backDisabled={Boolean(transferResultMatch && transferBackDisabled)} compactHeader={Boolean(adminFees && adminHeader.brand === 'Администрирование')} pausedAsset={Boolean(integrationApi || integrationMcp || adminList && !adminListBlocked || (adminReview || adminFees) && !adminEntryDenied || paymentMatch || showTradePortfolio || receipt || paused && (!side || tradeSide))} backInDialog={Boolean(tradeSide && !paused || paymentMatch && paymentConfirmation)} {...(walletMatch || walletHistory || transferMatch || transferResultMatch || rewards || rewardNew || rewardHistory || rewardResult || rewardReceipt ? {title: 'BOTX', onBack: back} : publicationPage ? {title: ownerPublicationNew || ownerPublicationEdit || ownerPublicationRevision || ownerPublicationPreview ? publicationHeader : 'BOTX', onBack: back} : ownerBot || ownerBotEdit || ownerBotListing || ownerBotConnections ? {title: 'BOTX', onBack: back} : ownerNew || ownerEdit || ownerVerification || ownerReview || ownerStatus ? {title: ownerFormHeader, onBack: back} : ownerMatch ? {title: 'BOTX', onBack: back} : newsMatch || newsBotMatch || newsPostMatch || newsHistoryMatch || newsSystemMatch ? {title: newsPostMatch ? (snapshot.news.publications.find((item) => item.publicationId === newsPostMatch.params.publicationId)?.source === 'system' ? 'Новости BOTX' : snapshot.news.publications.some((item) => item.publicationId === newsPostMatch.params.publicationId) ? 'Новости' : 'BOTX') : newsSystemMatch ? 'BOTX' : 'BOTX', onBack: back} : integrationApi || integrationMcp ? {...integrationHeader, onBack: back} : adminHome || adminListingReturn || adminPublications || adminPublication || adminEconomy || adminAdjustment || adminAdjustmentResult || adminRewardLimit || adminIdentityPage || adminUserActivity || adminBotActivity || adminActivityDetail || adminUserPermissions || adminPermission || adminAudit || adminAuditEvent || adminMarkets || adminMarket || adminMarketLimits ? {title: adminAdjustmentPending && (adminAdjustment || adminAdjustmentResult) || adminMintPending && adminMint || adminMarketPending && (adminMarkets || adminMarket || adminMarketLimits) ? 'Акция' : 'BOTX', onBack: back} : adminList ? adminListBlocked ? {title: 'BOTX', onBack: back} : {title: listingDecided ? 'Листинг' : 'BOTX', brand: listingDecided ? 'BOTX' : 'Администрирование', onBack: back} : adminReview || adminFees ? adminEntryDenied ? {title: 'BOTX', onBack: back} : {...adminHeader, onBack: back} : paymentMatch ? {title: 'Оплата услуги', onBack: back} : showTradePortfolio ? {title: 'Портфель', onBack: back} : asset ? {title: title ?? 'Акция', onBack: back} : {})}>
+    <AppShell backIconSize={adminEconomy ? 24 : 20} backHidden={Boolean(adminFlowPending || adminListingReturnPending || adminPublicationPending || adminAdjustmentPending || adminMintPending || adminRewardLimitPending || adminInitialBalancePending || adminReservePending || adminGlobalLimitsPending || adminPermissionPending || transferMatch && transferPending || rewardNew && rewardPending || (adminMarkets || adminMarket || adminMarketLimits) && adminMarketPending)} backDisabled={Boolean(transferResultMatch && transferBackDisabled)} compactHeader={Boolean(adminFees && adminHeader.brand === 'Администрирование')} pausedAsset={Boolean(integrationApi || integrationMcp || adminList && !adminListBlocked || (adminReview || adminFees) && !adminEntryDenied || paymentMatch || showTradePortfolio || receipt || paused && (!side || tradeSide))} backInDialog={Boolean(tradeSide && !paused || paymentMatch && paymentConfirmation)} {...(initialGrantBalance ? {title: 'BOTX', onBack: back} : walletMatch || walletHistory || transferMatch || transferResultMatch || rewards || rewardNew || rewardHistory || rewardResult || rewardReceipt ? {title: 'BOTX', onBack: back} : publicationPage ? {title: ownerPublicationNew || ownerPublicationEdit || ownerPublicationRevision || ownerPublicationPreview ? publicationHeader : 'BOTX', onBack: back} : ownerBot || ownerBotHistory || ownerBotEdit || ownerBotListing || ownerBotConnections ? {title: 'BOTX', onBack: back} : ownerNew || ownerEdit || ownerVerification || ownerReview || ownerStatus ? {title: ownerFormHeader, onBack: back} : ownerMatch ? {title: 'BOTX', onBack: back} : newsMatch || newsBotMatch || newsPostMatch || newsHistoryMatch || newsSystemMatch ? {title: newsPostMatch ? (snapshot.news.publications.find((item) => item.publicationId === newsPostMatch.params.publicationId)?.source === 'system' ? 'Новости BOTX' : snapshot.news.publications.some((item) => item.publicationId === newsPostMatch.params.publicationId) ? 'Новости' : 'BOTX') : newsSystemMatch ? 'BOTX' : 'BOTX', onBack: back} : integrationApi || integrationMcp ? {...integrationHeader, onBack: back} : adminHome || adminListingReturn || adminPublications || adminPublication || adminEconomy || adminSettings || adminAdjustment || adminAdjustmentResult || adminRewardLimit || adminIdentityPage || adminUserActivity || adminBotActivity || adminActivityDetail || adminUserPermissions || adminPermission || adminAudit || adminAuditEvent || adminMarkets || adminMarket || adminMarketLimits || adminMarketMetrics || adminMarketReserve || adminMarketPrice || adminMarketHistory || adminDelisting || adminVotes || adminVotesMarket || adminVote ? {title: adminAdjustmentPending && (adminAdjustment || adminAdjustmentResult) || adminMintPending && adminMint || adminMarketPending && (adminMarkets || adminMarket || adminMarketLimits) ? 'Акция' : 'BOTX', onBack: back} : adminList ? adminListBlocked ? {title: 'BOTX', onBack: back} : {title: listingDecided ? 'Листинг' : 'BOTX', brand: listingDecided ? 'BOTX' : 'Администрирование', onBack: back} : adminReview || adminFees ? adminEntryDenied ? {title: 'BOTX', onBack: back} : {...adminHeader, onBack: back} : paymentMatch ? {title: 'Оплата услуги', onBack: back} : showTradePortfolio ? {title: 'Портфель', onBack: back} : asset ? {title: title ?? 'Акция', onBack: back} : {})}>
       <Routes>
         <Route path="/" element={<MarketPage snapshot={snapshot} onRetry={() => source.reloadMarket()} />} />
+        <Route path="/asset/:symbol/metrics" element={asset ? <MarketMetricsPage quote={asset} /> : <Navigate to="/" replace />} />
+        <Route path="/asset/:symbol/vote" element={asset ? <BotRatingPage quote={asset} source={source} /> : <Navigate to="/" replace />} />
+        <Route path="/asset/:symbol/history" element={asset ? <ScopedHistory title={`Мои сделки · ${asset.symbol}`} result={source.getOwnTradeHistory(asset.symbol)} back={`/asset/${encodeURIComponent(asset.symbol)}`} /> : <Navigate to="/" replace />} />
         <Route path="/asset/:symbol/:side?" element={assetPage} />
         <Route path="/portfolio" element={<PortfolioPage snapshot={snapshot} />} />
         <Route path="/portfolio/after" element={showTradePortfolio && portfolioQuote ? <PortfolioPage snapshot={snapshot} tradeQuote={portfolioQuote} /> : <Navigate to="/portfolio" replace />} />
@@ -323,7 +382,7 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
         <Route path="/operations/:operationId" element={<RewardResultPage source={source} backRef={rewardBack} received />} />
         <Route path="/transfers/:requestId" element={<TransferResultPage source={source} backRef={transferBack} onBackDisabled={setTransferBackDisabled} />} />
         <Route path="/transfers/new" element={<TransferFormPage snapshot={snapshot} source={source} backRef={transferBack} onPendingChange={setTransferPending} />} />
-        <Route path="/balance" element={<BalancePage snapshot={snapshot} onBonus={claimBonus} />} />
+        <Route path="/balance" element={<BalancePage snapshot={snapshot} source={source} onBonus={claimBonus} />} />
         <Route path="/payments/:requestId" element={<PaymentPage request={source.getPaymentRequest(paymentMatch?.params.requestId ?? '')} snapshot={snapshot} onPay={payService} onCancel={cancelPayment} onCheck={checkPayment} onCheckTrade={(id) => source.checkTrade(id)} onCheckWallet={(id) => source.checkWalletOperation(id)} onDone={back} onPendingChange={setPaymentPending} onConfirmationChange={setPaymentConfirmation} />} />
         <Route path="/news" element={<NewsFeedPage snapshot={snapshot} source={source} />} />
         <Route path="/news/posts/:publicationId" element={<PublicationPage snapshot={snapshot} source={source} />} />
@@ -348,6 +407,7 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
         <Route path="/owner/bots/:botId/rewards/:requestId" element={<RewardResultPage source={source} backRef={rewardBack} />} />
         <Route path="/owner/bots/:botId/rewards/new" element={<RewardFormPage key={rewardBotId} source={source} snapshot={snapshot} botId={rewardBotId} backRef={rewardBack} onPendingChange={setRewardPending} />} />
         <Route path="/owner/bots/:botId" element={<OwnerBotPage snapshot={snapshot} botId={ownerBotId} />} />
+        <Route path="/owner/bots/:botId/history" element={<ScopedHistory title="История операций бота" botId={ownerBotId} result={source.getOwnerBotHistory(ownerBotId)} back={`/owner/bots/${encodeURIComponent(ownerBotId)}`} />} />
         <Route path="/owner/bots/:botId/edit" element={<BotMetadataPage key={ownerBotId} bot={snapshot.owner.bots.find((item) => item.botId === ownerBotId)} source={source} backRef={ownerBotBack} />} />
         <Route path="/owner/bots/:botId/listing" element={<ListingParametersPage bot={snapshot.owner.bots.find((item) => item.botId === ownerBotId)} />} />
         <Route path="/owner/bots/:botId/connections" element={<BotConnectionsPage snapshot={snapshot} botId={ownerBotId} />} />
@@ -359,6 +419,10 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
         <Route path="/admin/economy/mint" element={<AdminMintPage snapshot={snapshot} source={source} backRef={adminMintBack} onPendingChange={setAdminMintPending} />} />
         <Route path="/admin/economy/mint/:operationId" element={<AdminMintPage snapshot={snapshot} source={source} backRef={adminMintBack} onPendingChange={setAdminMintPending} />} />
         <Route path="/admin/economy/initial-balance" element={<AdminInitialBalancePage snapshot={snapshot} source={source} backRef={adminInitialBalanceBack} onPendingChange={setAdminInitialBalancePending} />} />
+        <Route path="/admin/settings/quotes" element={<AdminQuoteSourcesPage source={source} />} />
+        <Route path="/admin/settings" element={<AdminExchangeSettingsPage source={source} snapshot={snapshot} />} />
+        <Route path="/admin/settings/reserve" element={<AdminReservePage snapshot={snapshot} source={source} backRef={adminReserveBack} onPendingChange={setAdminReservePending} />} />
+        <Route path="/admin/settings/limits" element={<AdminGlobalLimitsPage source={source} backRef={adminGlobalLimitsBack} onPendingChange={setAdminGlobalLimitsPending} />} />
         <Route path="/admin/economy" element={<AdminEconomyPage source={source} />} />
         <Route path="/admin/economy/reserves" element={<AdminEconomyPage source={source} />} />
         <Route path="/admin/economy/reserves/:symbol" element={<AdminEconomyPage source={source} />} />
@@ -383,6 +447,14 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
         <Route path="/admin/owners/:userId" element={<AdminIdentitiesPage snapshot={snapshot} source={source} view="owner" />} />
         <Route path="/admin/bots/:botId/connection" element={<AdminIdentitiesPage snapshot={snapshot} source={source} view="connection" />} />
         <Route path="/admin/markets" element={<AdminMarketPage snapshot={snapshot} source={source} backRef={adminMarketBack} onPendingChange={setAdminMarketPending} />} />
+        <Route path="/admin/markets/:symbol/reserve" element={<AdminMarketMetricsPage source={source} reserveOnly />} />
+        <Route path="/admin/markets/:symbol/metrics" element={<AdminMarketMetricsPage source={source} />} />
+        <Route path="/admin/markets/:symbol/price" element={<AdminMarketMetricsPage source={source} priceOnly />} />
+        <Route path="/admin/markets/:symbol/delist" element={<AdminDelistingPage source={source} snapshot={snapshot} backRef={adminFlowBack} onPendingChange={setAdminFlowPending} />} />
+        <Route path="/admin/markets/:symbol/history" element={<ScopedHistory title={`Мои сделки · ${adminMarketHistory?.params.symbol ?? ''}`} result={source.getMarketTradeHistory((adminMarketHistory?.params.symbol ?? '') as Symbol)} back={`/admin/markets/${encodeURIComponent(adminMarketHistory?.params.symbol ?? '')}`} />} />
+        <Route path="/admin/votes" element={<AdminVotesPage source={source} snapshot={snapshot} backRef={adminFlowBack} onPendingChange={setAdminFlowPending} />} />
+        <Route path="/admin/votes/:symbol" element={<AdminVotesPage source={source} snapshot={snapshot} backRef={adminFlowBack} onPendingChange={setAdminFlowPending} />} />
+        <Route path="/admin/votes/:symbol/:voteId" element={<AdminVotesPage source={source} snapshot={snapshot} backRef={adminFlowBack} onPendingChange={setAdminFlowPending} />} />
         <Route path="/admin/markets/:symbol/limits" element={<AdminMarketLimitsPage key={adminMarketLimits?.params.symbol} snapshot={snapshot} source={source} backRef={adminMarketBack} onPendingChange={setAdminMarketPending} />} />
         <Route path="/admin/markets/:symbol" element={<AdminMarketPage snapshot={snapshot} source={source} backRef={adminMarketBack} onPendingChange={setAdminMarketPending} />} />
         <Route path="/admin/audit" element={!snapshot.admin.context.permissions.includes('economy') ? <AdminResource scope="economy" status="denied" snapshot={snapshot} source={source} /> : <AdminAuditPage snapshot={snapshot} />} />

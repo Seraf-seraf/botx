@@ -3,7 +3,7 @@ import {expect, test} from '@playwright/test';
 test('finds users and bots and follows their distinct relationships', async ({page}) => {
   await page.goto('/?scenario=admin-identities&session=identities-flow#/admin');
   await page.getByRole('link', {name: /Пользователи и боты/}).click();
-  await page.getByRole('link', {name: /Пользователи Профили/}).click();
+  await page.getByRole('link', {name: 'Пользователи', exact: true}).click();
   await page.getByLabel('Поиск').fill('Seraf');
   await page.getByRole('link', {name: /Seraf/}).click();
   await expect(page.getByText('Пользователь U-104')).toBeVisible();
@@ -50,14 +50,14 @@ test('preserves search on Back and supports keyboard and responsive layouts', as
 test('uses directional transitions and respects reduced motion', async ({page}) => {
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await page.goto('/?scenario=admin-identities&session=identities-motion#/admin/identities');
-  await page.getByRole('link', {name: /Пользователи Профили/}).click();
+  await page.getByRole('link', {name: 'Пользователи', exact: true}).click();
   await expect(page.locator('main')).toHaveAttribute('data-transition', 'forward');
   await expect(page.locator('main')).toHaveCSS('animation-duration', '0.22s');
   await page.getByRole('button', {name: /назад/i}).click();
   await expect(page.locator('main')).toHaveAttribute('data-transition', 'back');
   await expect(page.locator('main')).toHaveCSS('animation-duration', '0.18s');
   await page.emulateMedia({reducedMotion: 'reduce'});
-  await page.getByRole('link', {name: /Пользователи Профили/}).click();
+  await page.getByRole('link', {name: 'Пользователи', exact: true}).click();
   await expect(page.locator('main')).toHaveCSS('animation-name', 'none');
 });
 

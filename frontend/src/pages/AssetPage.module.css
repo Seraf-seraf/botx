@@ -127,3 +127,63 @@
   block-size: 88px;
   margin-block-start: 8px;
 }
+
+.compact {
+  display: grid;
+  gap: var(--botx-space-12);
+  margin-block-start: -4px;
+}
+
+.compact h1 {
+  font: 700 28px / 38px Inter, system-ui, sans-serif;
+}
+
+.compactCaption, .compactCard span {
+  color: var(--botx-muted);
+  font: var(--botx-font-caption);
+}
+
+.compactPrice {
+  font: 700 28px / 38px Inter, system-ui, sans-serif;
+}
+
+.warning {
+  color: #ffc55b;
+  font: var(--botx-font-caption);
+}
+
+.compactCard {
+  display: grid;
+  gap: 12px;
+  font: var(--botx-font-caption-bold);
+}
+
+.compactCard div, .compactLink {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.compactLink {
+  min-height: 46px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--botx-text);
+  text-decoration: none;
+  font: var(--botx-font-caption);
+}
+
+.compactLink > span:last-child {
+  margin-inline-start: auto;
+  color: var(--botx-muted);
+  font-size: 24px;
+}
+
+.details > summary:not([hidden]) {
+  margin-block: 16px;
+  color: var(--botx-muted);
+  cursor: pointer;
+  font: var(--botx-font-caption);
+}
