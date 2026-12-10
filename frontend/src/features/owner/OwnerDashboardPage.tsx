@@ -24,7 +24,7 @@ export function OwnerDashboardPage({owner, source, now}: {owner: OwnerState; sou
   });
   const allListed = owner.bots.every((bot) => owner.applications.find((item) => item.id === bot.applicationId)?.status === 'listed');
   return <section className={styles.page}><h1>Мои боты</h1>{!allListed && <p className={styles.muted}>Публикации, баланс и заявки</p>}{entries}
-    {!allListed && <button className={styles.navigation} type="button" disabled><span>Публикации<Icon name="chevron-right" /></span><small>Черновики и результаты проверки</small></button>}
+    {!allListed && <button className={styles.navigation} type="button" disabled><span>Публикации<Icon name="chevron-right" /></span></button>}
     <div className={styles.actions}><Button onClick={add}>Добавить бота</Button></div>
   </section>;
 }

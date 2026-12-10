@@ -11,8 +11,8 @@ import styles from './AdminIdentitiesPage.module.css';
 
 interface Props { snapshot: AppSnapshot; source: AppDataSource; view: 'home' | 'users' | 'bots' | 'user' | 'bot' | 'owner' | 'connection' }
 
-function Row({title, meta, to, fromOwner}: {title: string; meta: string; to?: string; fromOwner?: boolean}): ReactElement {
-  const content = <><span>{title}<Icon name="chevron-right" /></span><small>{meta}</small></>;
+function Row({title, meta, to, fromOwner}: {title: string; meta?: string; to?: string; fromOwner?: boolean}): ReactElement {
+  const content = <><span>{title}<Icon name="chevron-right" /></span>{meta && <small>{meta}</small>}</>;
   return to ? <Link className={styles.row} to={to} state={{identityBack: true, fromOwner}}>{content}</Link> : <button type="button" className={styles.row} disabled>{content}</button>;
 }
 function Pair({label, value}: {label: string; value: string}): ReactElement {
@@ -28,7 +28,7 @@ export function AdminIdentitiesPage({snapshot, source, view}: Props): ReactEleme
   const setQuery = (value: string): void => { setParams(value ? {q: value} : {}, {replace: true}); };
   const status = snapshot.admin.context.permissions.includes('users') ? snapshot.admin.resources.users : 'denied';
   if (status !== 'ready' && status !== 'empty') return <AdminResource scope="users" status={status} snapshot={snapshot} source={source} />;
-  if (view === 'home') return <section className={styles.page}><h1>Пользователи и боты</h1><Row title="Пользователи" meta="Профили и операции" to="/admin/users" /><Row title="Боты" meta="Подключения и разрешения" to="/admin/bots" /></section>;
+  if (view === 'home') return <section className={styles.page}><h1>Пользователи и боты</h1><Row title="Пользователи" to="/admin/users" /><Row title="Боты" to="/admin/bots" /></section>;
   if (view === 'users' || view === 'bots') {
     const kind = view === 'users' ? 'user' : 'bot';
     const result = source.searchAdminIdentities(query, kind);
@@ -42,12 +42,12 @@ export function AdminIdentitiesPage({snapshot, source, view}: Props): ReactEleme
   const result = source.getAdminIdentity(kind, userId ?? botId ?? '');
   if (!result.ok) return <section className={styles.page}><h1>Не найдено</h1><p>Профиль недоступен.</p></section>;
   const identity = result.identity;
-  if (kind === 'user') return <section className={styles.page}><h1>{identity.name}</h1><Card className={styles.card ?? ''}><strong>Пользователь {identity.id}</strong><Pair label="Username" value={identity.username ?? '—'} /><Pair label="Статус" value="Активен" /><Pair label="Доступно" value={amount(identity.availableMinor)} /><Pair label="Заблокировано" value={amount(identity.blockedMinor)} /></Card><Row title="История операций" meta="Операции пользователя" to={`/admin/users/${encodeURIComponent(identity.id)}/activity`} /><Row title="Разрешения" meta="Действующие разрешения" to={`/admin/users/${encodeURIComponent(identity.id)}/permissions`} /><Button disabled={!identity.walletId} className={styles.action} onClick={() => { void navigate(`/admin/users/${encodeURIComponent(identity.id)}/adjustment`); }}>Корректировка баланса</Button></section>;
+  if (kind === 'user') return <section className={styles.page}><h1>{identity.name}</h1><Card className={styles.card ?? ''}><strong>Пользователь {identity.id}</strong><Pair label="Username" value={identity.username ?? '—'} /><Pair label="Статус" value="Активен" /><Pair label="Доступно" value={amount(identity.availableMinor)} /><Pair label="Заблокировано" value={amount(identity.blockedMinor)} /></Card><Row title="История операций" to={`/admin/users/${encodeURIComponent(identity.id)}/activity`} /><Row title="Разрешения" to={`/admin/users/${encodeURIComponent(identity.id)}/permissions`} /><Button disabled={!identity.walletId} className={styles.action} onClick={() => { void navigate(`/admin/users/${encodeURIComponent(identity.id)}/adjustment`); }}>Корректировка баланса</Button></section>;
   if (kind === 'owner') {
     const bot = identity.botId ? source.getAdminIdentity('bot', identity.botId) : null;
     return <section className={styles.page}><h1>{identity.name}</h1><Card className={styles.card ?? ''}><strong>Владелец</strong><Pair label="Username" value={identity.username ?? '—'} /><Pair label="Аккаунт" value={identity.id} /><Pair label="Роль" value="Владелец бота" /></Card>{bot?.ok && <Row title={bot.identity.name} meta={[bot.identity.username, bot.identity.symbol].filter(Boolean).join(' · ')} to={`/admin/bots/${encodeURIComponent(bot.identity.id)}`} fromOwner />}</section>;
   }
-  if (kind === 'connection') return <section className={styles.page}><h1>Полномочия {identity.name}</h1><Card className={styles.card ?? ''}><strong>{identity.transport?.join(' / ')}</strong><Pair label="Субъект" value={identity.name} /><Pair label="Статус" value="Подключён" /><Pair label="Баланс бота" value={identity.permissions?.balance === 'read' ? 'Чтение' : '—'} /><Pair label="Запросы оплаты" value={identity.permissions?.payments ? 'Разрешены' : 'Запрещены'} /><Pair label="Награды" value={identity.permissions?.rewards === 'bot-wallet' ? 'Из кошелька бота' : '—'} /><Pair label="Лимит наград" value={`${amount(identity.dailyLimitMinor)} / день`} /></Card><Row title="Параметры наград" meta="Кошелёк, лимит и остаток" /></section>;
+  if (kind === 'connection') return <section className={styles.page}><h1>Полномочия {identity.name}</h1><Card className={styles.card ?? ''}><strong>{identity.transport?.join(' / ')}</strong><Pair label="Субъект" value={identity.name} /><Pair label="Статус" value="Подключён" /><Pair label="Баланс бота" value={identity.permissions?.balance === 'read' ? 'Чтение' : '—'} /><Pair label="Запросы оплаты" value={identity.permissions?.payments ? 'Разрешены' : 'Запрещены'} /><Pair label="Награды" value={identity.permissions?.rewards === 'bot-wallet' ? 'Из кошелька бота' : '—'} /><Pair label="Лимит наград" value={`${amount(identity.dailyLimitMinor)} / день`} /></Card><Row title="Параметры наград" /></section>;
   return <BotDetail identity={identity} source={source} snapshot={snapshot} />;
 }
 
@@ -57,6 +57,6 @@ function BotDetail({identity, source, snapshot}: {identity: AdminIdentity; sourc
   const budget = snapshot.reward.budgets[identity.id];
   return <section className={styles.page}><h1>{identity.name}</h1><Card className={styles.card ?? ''}><strong>{identity.name}</strong><Pair label="Username" value={identity.username ?? '—'} /><Pair label="Telegram ID" value={identity.telegramId ?? '—'} /><Pair label="Рынок" value={identity.symbol ?? '—'} /><Pair label="Статус" value={identity.status === 'connected' ? 'Подключён' : '—'} /><Pair label="Кошелёк" value={amount(identity.availableMinor)} /><Pair label="Заблокировано" value={amount(identity.blockedMinor)} /></Card>
     {owner?.ok && <Row title="Владелец" meta={`${owner.identity.name} · ${owner.identity.username}`} to={`/admin/owners/${encodeURIComponent(owner.identity.id)}`} />}
-    <Row title="Разрешения бота" meta="Баланс, платежи и награды" {...(connection.ok ? {to: `/admin/bots/${encodeURIComponent(identity.id)}/connection`} : {})} /><Row title="История операций" meta={`Переводы и награды ${identity.name}`} to={`/admin/bots/${encodeURIComponent(identity.id)}/activity`} /><Row title="Лимит наград" meta={`${amount(budget?.dailyLimitMinor)} в день · Осталось ${budget?.remainingLimitMinor === undefined ? '—' : formatBc(budget.remainingLimitMinor).replace(/ BC$/, '')}`} {...(budget ? {to: `/admin/bots/${encodeURIComponent(identity.id)}/reward-limit`} : {})} />
+    <Row title="Разрешения бота" {...(connection.ok ? {to: `/admin/bots/${encodeURIComponent(identity.id)}/connection`} : {})} /><Row title="История операций" to={`/admin/bots/${encodeURIComponent(identity.id)}/activity`} /><Row title="Лимит наград" meta={`${amount(budget?.dailyLimitMinor)} в день · Осталось ${budget?.remainingLimitMinor === undefined ? '—' : formatBc(budget.remainingLimitMinor).replace(/ BC$/, '')}`} {...(budget ? {to: `/admin/bots/${encodeURIComponent(identity.id)}/reward-limit`} : {})} />
   </section>;
 }
