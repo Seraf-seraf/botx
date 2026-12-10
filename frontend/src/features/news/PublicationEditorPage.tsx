@@ -4,6 +4,7 @@ import {useBlocker, useLocation, useNavigate, useParams} from 'react-router-dom'
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import type {PublicationDraft} from '../../shared/data/news-contracts';
 import {Button} from '../../shared/ui/Button';
+import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {EmptyState} from '../../shared/ui/EmptyState';
 import {Icon} from '../../shared/ui/Icon';
 import styles from './PublicationCreate.module.css';
@@ -22,6 +23,7 @@ export function PublicationEditorPage({snapshot, source, backRef, onHeaderChange
   const initialDraft = publication?.draftRevision?.draft ?? publication?.draft ?? empty;
   const [input, setInput] = useState<PublicationDraft>(() => (location.state as {draft?: PublicationDraft} | null)?.draft ?? draftCache[cacheKey] ?? initialDraft);
   const [view, setView] = useState<'form' | 'unsaved' | 'error'>('form'); const [sheet, setSheet] = useState(false); const [formMotion, setFormMotion] = useState<'forward' | 'back' | undefined>(); const [errors, setErrors] = useState(() => new URL(window.location.href).searchParams.get('scenario') === 'publication-validation'); const [busy, setBusy] = useState(false);
+  useScreenBackDisabled(busy);
   const request = useRef<string | undefined>(undefined); const allowing = useRef(false); const pending = useRef(false);
   const changed = JSON.stringify(input) !== JSON.stringify(initialDraft);
   const blocker = useBlocker(() => !allowing.current && (changed || pending.current));

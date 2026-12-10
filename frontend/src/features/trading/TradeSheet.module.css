@@ -22,7 +22,11 @@
   font: var(--botx-font-caption-bold);
 }
 
-.screen > div {
+.screen[data-telegram] {
+  padding-block-start: var(--botx-safe-top);
+}
+
+.screen > [data-sheet-panel] {
   max-block-size: none;
   border-radius: 0;
   background: var(--botx-bg);

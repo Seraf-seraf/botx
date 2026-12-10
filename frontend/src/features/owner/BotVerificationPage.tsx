@@ -3,6 +3,7 @@ import type {MutableRefObject, ReactElement} from 'react';
 import {useBlocker, useNavigate} from 'react-router-dom';
 import type {AppDataSource, ListingApplication} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
+import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Icon} from '../../shared/ui/Icon';
 import styles from './ListingVerification.module.css';
 
@@ -17,6 +18,7 @@ export function BotVerificationPage({source, application, backRef, onHeaderChang
   const [contact, setContact] = useState(application?.draft?.contact ?? verification?.contact ?? '');
   const [comment, setComment] = useState(application?.draft?.verificationComment ?? '');
   const [busy, setBusy] = useState(false);
+  useScreenBackDisabled(busy);
   const [confirmExit, setConfirmExit] = useState(false);
   const pending = useRef(false);
   const allowExit = useRef(false);
@@ -30,7 +32,14 @@ export function BotVerificationPage({source, application, backRef, onHeaderChang
   const goDestination = (): void => { if (!pending.current) { allowExit.current = true; void navigate(destination.current === 'edit' && application ? `/owner/applications/${encodeURIComponent(application.id)}/edit` : '/owner/bots'); } };
   const goList = (): void => { destination.current = 'list'; goDestination(); };
   const goEdit = (): void => { destination.current = 'edit'; if (changed) setConfirmExit(true); else goDestination(); };
-  useEffect(() => { backRef.current = () => { if (pending.current) return; if (!verification || editing) goEdit(); else if (verification.status === 'verified') setEditing(true); else goList(); }; return () => { backRef.current = undefined; }; });
+  const back = (): void => {
+    if (pending.current) return;
+    if (confirmExit) setConfirmExit(false);
+    else if (!verification || editing) goEdit();
+    else if (verification.status === 'verified') setEditing(true);
+    else goList();
+  };
+  useEffect(() => { backRef.current = back; return () => { backRef.current = undefined; }; });
   useEffect(() => { onHeaderChange('BOTX'); }, [onHeaderChange]);
   if (!application) return <section className={styles.page}><h1>Заявка не найдена</h1><Button onClick={goList}>К моим ботам</Button></section>;
   const item = application;

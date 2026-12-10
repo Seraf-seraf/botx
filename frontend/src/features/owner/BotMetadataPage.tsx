@@ -5,6 +5,7 @@ import type {AppDataSource} from '../../shared/data/contracts';
 import {validateListingDraft} from '../../shared/data/demo-owner';
 import type {BotMetadataInput, OwnerBot} from '../../shared/data/owner-contracts';
 import {Button} from '../../shared/ui/Button';
+import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {EmptyState} from '../../shared/ui/EmptyState';
 import styles from './OwnerBotProfile.module.css';
 
@@ -14,6 +15,7 @@ export function BotMetadataPage({bot, source, backRef}: {bot?: OwnerBot | undefi
   const [input, setInput] = useState<BotMetadataInput | undefined>(initial);
   const [view, setView] = useState<'form' | 'unsaved' | 'pending' | 'error'>(bot?.metadataReview ? 'pending' : 'form');
   const [busy, setBusy] = useState(false);
+  useScreenBackDisabled(busy);
   const [direction, setDirection] = useState<'back' | 'forward' | 'none'>('none');
   const show = (next: typeof view, motion: 'back' | 'forward'): void => { setDirection(motion); setView(next); };
   const pending = useRef(false);
@@ -22,7 +24,7 @@ export function BotMetadataPage({bot, source, backRef}: {bot?: OwnerBot | undefi
   const changed = JSON.stringify(input) !== JSON.stringify(initial);
   const blocker = useBlocker(() => !allowExit.current && (pending.current || view === 'form' && changed));
   useEffect(() => { if (blocker.state === 'blocked') { if (!pending.current) show('unsaved', 'back'); blocker.reset(); } }, [blocker]);
-  const goBot = (): void => { if (pending.current) return; allowExit.current = true; void navigate(`/owner/bots/${encodeURIComponent(bot?.botId ?? '')}`, {state: {transition: view === 'pending' ? 'forward' : 'back'}}); };
+  const goBot = (): void => { if (pending.current) return; allowExit.current = true; void navigate(bot ? `/owner/bots/${encodeURIComponent(bot.botId)}` : '/owner/bots', {state: {transition: view === 'pending' ? 'forward' : 'back'}}); };
   const back = (): void => { if (pending.current) return; if (view === 'form' && changed) show('unsaved', 'back'); else if (view === 'unsaved' || view === 'error') show('form', 'back'); else goBot(); };
   useEffect(() => { backRef.current = back; return () => { backRef.current = undefined; }; });
   const submit = async (): Promise<void> => {

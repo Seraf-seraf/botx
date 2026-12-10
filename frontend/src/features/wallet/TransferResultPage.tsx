@@ -4,6 +4,7 @@ import {useLocation, useNavigate, useParams} from 'react-router-dom';
 import type {AppDataSource} from '../../shared/data/contracts';
 import type {Recipient, TransferResult} from '../../shared/data/wallet-contracts';
 import {Button} from '../../shared/ui/Button';
+import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatTransferBc} from './TransferConfirmation';
@@ -11,7 +12,7 @@ import {OperationReceipt} from './OperationReceipt';
 import type {TransferDraft} from './TransferConfirmation';
 import styles from './TransferExecution.module.css';
 
-export function TransferResultPage({source, backRef, onBackDisabled}: {source: AppDataSource; backRef: MutableRefObject<(() => void) | undefined>; onBackDisabled: (disabled: boolean) => void}): ReactElement {
+export function TransferResultPage({source, backRef}: {source: AppDataSource; backRef: MutableRefObject<(() => void) | undefined>}): ReactElement {
   const {requestId = ''} = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -21,7 +22,7 @@ export function TransferResultPage({source, backRef, onBackDisabled}: {source: A
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState(false);
   useEffect(() => { let active = true; void source.getTransfer(requestId).then((value) => { if (active) setResult((previous) => value?.status === 'rejected' && value.reason === 'storage' && previous?.status === 'unknown' ? previous : value ?? previous ?? null); }); return () => { active = false; }; }, [source, requestId]);
-  useEffect(() => { onBackDisabled(false); }, [onBackDisabled]);
+  useScreenBackDisabled(checking);
   const recipientId = result && (result.status === 'confirmed' || result.status === 'unknown') ? result.receipt.input.recipientId : draft?.recipient.id;
   useEffect(() => { if (!recipient && recipientId) void source.findTransferRecipients(recipientId).then((found) => { if (found.ok) setRecipient(found.recipients.find((item) => item.id === recipientId)); }); }, [source, recipient, recipientId]);
   const back = (): void => { if (checking) return; if (location.state?.fromHistory) { void navigate(`/wallet/history${location.state.historySearch ?? ''}`, {replace: true, state: {transition: 'back', origin: location.state.historyOrigin, walletOrigin: location.state.walletOrigin}}); return; } if (result?.status === 'unknown' || result?.status === 'confirmed') { void navigate('/wallet', {replace: true, state: {transferId: requestId, origin: location.state?.walletOrigin}}); return; } if (draft) void navigate('/transfers/new', {replace: true, state: result?.status === 'terms-changed' ? {draft: {...draft, quote: result.quote}, changed: true, walletOrigin: location.state?.walletOrigin} : {draft, walletOrigin: location.state?.walletOrigin}}); else void navigate('/wallet', {replace: true, state: {origin: location.state?.walletOrigin}}); };

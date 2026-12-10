@@ -25,6 +25,10 @@ test('distinguishes empty, retry, denial and approved without a market', async (
   await expect(page.getByRole('heading', {name: 'Нет доступа'})).toBeVisible();
   await page.getByRole('button', {name: 'К своим ботам'}).click();
   await expect(page.getByRole('heading', {name: 'Мои боты'})).toBeVisible();
+  await page.goto('/?scenario=owner-denied&session=denied-back#/owner/bots');
+  await expect(page.getByRole('heading', {name: 'Нет доступа'})).toBeVisible();
+  await page.getByRole('button', {name: 'Назад', exact: true}).click();
+  await expect(page.getByRole('heading', {name: 'Профиль'})).toBeVisible();
   await page.goto('/?scenario=owner-approved&session=approved#/owner/bots');
   await expect(page.getByText('Одобрен · STUDY')).toBeVisible();
   await expect(page.getByText('Торги ещё не открыты')).toBeVisible();
@@ -64,7 +68,7 @@ test('supports keyboard, Telegram Back and responsive motion', async ({page}) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await page.goto('/?scenario=owner-ready&session=direct#/owner/bots');
-  await page.getByRole('button', {name: 'Назад'}).click();
+  await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
   await expect(page.getByRole('heading', {name: 'Профиль'})).toBeVisible();
   expect(await page.locator('main').evaluate((element) => getComputedStyle(element).animationDuration)).toBe('0.18s');
 });

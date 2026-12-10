@@ -5,6 +5,7 @@ import type {AppDataSource, ListingApplication} from '../../shared/data/contract
 import {validateListingDraft} from '../../shared/data/demo-owner';
 import type {ListingDraftErrors, ListingDraftInput, ListingDraftResult} from '../../shared/data/owner-contracts';
 import {Button} from '../../shared/ui/Button';
+import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {EmptyState} from '../../shared/ui/EmptyState';
 import {ListingFields} from './ListingFields';
 import styles from './ListingForm.module.css';
@@ -22,6 +23,7 @@ export function ListingFormPage({source, application, applicationId, initialDraf
   const [view, setView] = useState<View>('form');
   const [duplicate, setDuplicate] = useState<Extract<ListingDraftResult, {reason: 'duplicate'}>>();
   const [busy, setBusy] = useState(false);
+  useScreenBackDisabled(busy);
   const requestId = useRef<string | undefined>(undefined);
   const pending = useRef(false);
   const allowExit = useRef(false);

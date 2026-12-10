@@ -58,14 +58,23 @@ test('bot search supports selection and Escape restores focus', async ({page}) =
 
 test('supports Telegram Back, reduced motion and narrow screens', async ({page}) => {
   await page.setViewportSize({width: 320, height: 844});
-  await page.route('https://telegram.org/js/**', (route) => route.fulfill({contentType: 'application/javascript', body: `window.Telegram = {WebApp: {platform:'android', ready(){}, expand(){}, onEvent(){}, offEvent(){}, BackButton:{show(){}, hide(){}, onClick(fn){window.backClick=fn}, offClick(){}}}};`}));
+  await page.route('https://telegram.org/js/**', (route) => route.fulfill({contentType: 'application/javascript', body: `
+    const handlers = new Set();
+    window.pressBack = () => [...handlers].forEach((handler) => handler());
+    window.Telegram = {WebApp: {platform: 'android', BackButton: {
+      show() {}, hide() {}, onClick(handler) { handlers.add(handler); },
+      offClick(handler) { handlers.delete(handler); },
+    }}};
+  `}));
+  const pressBack = (): Promise<void> => page.evaluate(() => (window as Window & {pressBack: () => void}).pressBack());
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await page.goto('/?scenario=news-all&session=back#/news');
   const trigger = page.getByRole('button', {name: /Все боты/});
   await trigger.click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await page.evaluate(() => (window as unknown as {backClick: () => void}).backClick());
+  await pressBack();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/news$/);
   await expect(trigger).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.emulateMedia({reducedMotion: 'reduce'});
@@ -73,6 +82,8 @@ test('supports Telegram Back, reduced motion and narrow screens', async ({page})
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await pressBack();
+  await expect(page).toHaveURL(/#\/profile$/);
 });
 
 test('empty feed recovers through bot search and subscribed state can be undone', async ({page}) => {

@@ -47,7 +47,27 @@ const events = [
   'safeAreaChanged', 'contentSafeAreaChanged',
 ] as const;
 const initialized = new WeakSet<TelegramApp>();
-const backOwners = new WeakMap<NonNullable<TelegramApp['BackButton']>, Set<() => void>>();
+type BackButton = NonNullable<TelegramApp['BackButton']>;
+
+interface BackOwner {
+  onBack: () => void;
+  dialog: boolean;
+  enabled: boolean;
+}
+
+interface BackBinding {
+  owners: BackOwner[];
+  onClick: () => void;
+  active: BackOwner | undefined;
+  visible: boolean;
+}
+
+interface BackRegistration {
+  setEnabled(enabled: boolean): void;
+  dispose(): void;
+}
+
+const backBindings = new WeakMap<BackButton, BackBinding>();
 
 export function getTelegramApp(scope: Window): TelegramApp | null {
   const {Telegram} = scope as Window & {Telegram?: {WebApp?: TelegramApp}};
@@ -128,18 +148,54 @@ export function subscribeTelegram(
   };
 }
 
-export function bindTelegramBack(app: TelegramApp | null, onBack: () => void): () => void {
+export function getTelegramBackButton(app: TelegramApp | null): TelegramApp['BackButton'] {
   const back = app?.BackButton;
-  if (!back || app?.isVersionAtLeast?.('6.1') === false) return () => {};
-  const owners = backOwners.get(back) ?? new Set<() => void>();
-  owners.add(onBack);
-  backOwners.set(back, owners);
-  back.onClick(onBack);
-  back.show();
+  return back && app?.isVersionAtLeast?.('6.1') !== false ? back : undefined;
+}
 
-  return () => {
-    back.offClick(onBack);
-    owners.delete(onBack);
-    if (owners.size === 0) back.hide();
+function syncBackButton(back: BackButton, binding: BackBinding): void {
+  const {owners} = binding;
+  binding.active = owners.filter((owner) => owner.dialog).at(-1) ?? owners.at(-1);
+  const visible = binding.active?.enabled === true;
+  if (binding.visible === visible) return;
+  binding.visible = visible;
+  if (visible) back.show();
+  else back.hide();
+}
+
+function getBackBinding(back: BackButton): BackBinding {
+  const existing = backBindings.get(back);
+  if (existing) return existing;
+  const binding: BackBinding = {
+    owners: [], active: undefined, visible: false,
+    onClick(): void {
+      if (binding.active?.enabled) binding.active.onBack();
+    },
+  };
+  backBindings.set(back, binding);
+  back.onClick(binding.onClick);
+  return binding;
+}
+
+export function bindTelegramBack(app: TelegramApp | null, owner: BackOwner): BackRegistration | undefined {
+  const back = getTelegramBackButton(app);
+  if (!back) return undefined;
+  const binding = getBackBinding(back);
+  binding.owners.push(owner);
+  syncBackButton(back, binding);
+
+  return {
+    setEnabled(enabled: boolean): void {
+      owner.enabled = enabled;
+      syncBackButton(back, binding);
+    },
+    dispose(): void {
+      binding.owners = binding.owners.filter((candidate) => candidate !== owner);
+      syncBackButton(back, binding);
+      if (binding.owners.length === 0) {
+        back.offClick(binding.onClick);
+        backBindings.delete(back);
+      }
+    },
   };
 }

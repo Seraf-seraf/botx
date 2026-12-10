@@ -3,6 +3,7 @@ import type {ReactElement, RefObject} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
 import type {AppDataSource, ListingApplication} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
+import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc} from '../../shared/ui/market';
 import styles from './Admin.module.css';
@@ -40,6 +41,8 @@ export function ListingReviewPage({listings, source, backRef, onHeaderChange}: {
   const valid = ticker === 'STUDY' && Number.isSafeInteger(cents) && cents > 0 && Number.isSafeInteger(count) && count > 0 && Number.isSafeInteger(cents * count);
   const money = (value: number): string => formatBc(value).replace(/ BC$/, '');
   const done = (): void => { void navigate('/admin/listings'); };
+  const backDisabled = stage === 'pending' || stage === 'unknown' || Boolean(application?.processing);
+  useScreenBackDisabled(initiallyAllowed && backDisabled);
   useEffect(() => {
     const rejected = stage === 'reject' || stage === 'result' && decision === 'rejected' || stage === 'edit' && application?.status === 'rejected';
     const initial = stage === 'edit' && application?.status === 'pending' && !application.processing;
@@ -52,12 +55,12 @@ export function ListingReviewPage({listings, source, backRef, onHeaderChange}: {
   }, [stage]);
   useEffect(() => {
     backRef.current = (): void => {
-      if (stage === 'pending' || stage === 'unknown' || application?.processing) return;
+      if (backDisabled) return;
       if (stage === 'confirm' || stage === 'reject') setStage('edit');
       else void navigate('/admin/listings', {replace: true});
     };
     return () => { backRef.current = undefined; };
-  }, [stage, navigate, backRef, application?.processing]);
+  }, [stage, navigate, backRef, backDisabled]);
   async function submit(kind: 'approved' | 'rejected'): Promise<void> {
     if (!application || inFlight.current) return;
     inFlight.current = true;

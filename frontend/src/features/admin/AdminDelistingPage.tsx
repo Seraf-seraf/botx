@@ -22,7 +22,13 @@ export function AdminDelistingPage({source, snapshot, backRef, onPendingChange}:
   const [command, setCommand] = useState<DelistCommand>();
   const [error, setError] = useState('');
   useEffect(() => {
-    backRef.current = () => { if (step === 'confirm') setStep('edit'); else if (step !== 'pending') void navigate(`/admin/markets/${encodeURIComponent(symbol)}`); };
+    backRef.current = () => {
+      if (step === 'confirm') setStep('edit');
+      else if (step !== 'pending') {
+        const target = market && metrics.ok && market.status !== 'delisted' ? `/admin/markets/${encodeURIComponent(symbol)}` : '/admin/markets';
+        void navigate(target, {state: {transition: 'back'}});
+      }
+    };
     return () => { backRef.current = undefined; };
   });
   if (!snapshot.admin.context.permissions.includes('economy')) return <section className={styles.page}><h1>Недостаточно прав</h1></section>;

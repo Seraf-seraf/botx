@@ -51,7 +51,7 @@ test('processing and status screens fit narrow and wide displays, retain focus a
   await expect(page.getByRole('heading', {name: 'Отправляем заявку'})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Отправляем…'})).toBeDisabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.getByRole('button', {name: 'Назад'}).click();
+  await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
   await expect(page.getByRole('heading', {name: 'Мои боты'})).toBeVisible();
   await page.goto('/?scenario=listing-returned&session=status-responsive#/owner/applications/study-bot/status');
   await expect(page.locator('main > section')).toHaveCSS('animation-duration', '0.22s');

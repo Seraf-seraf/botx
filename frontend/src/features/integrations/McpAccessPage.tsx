@@ -3,6 +3,7 @@ import type {ReactElement, RefObject} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
 import type {AppDataSource, AppSnapshot, McpScope} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
+import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Icon} from '../../shared/ui/Icon';
 import {McpScopeFields} from './ScopeFields';
 import styles from './Integrations.module.css';
@@ -45,6 +46,8 @@ export function McpAccessPage({snapshot, source, backRef, onHeaderChange}: {
   const request = useRef('');
   const action = useRef<'save' | 'revoke'>('save');
   const inFlight = useRef(false);
+  const backDisabled = stage === 'saving' || stage === 'error' && unknown;
+  useScreenBackDisabled(backDisabled);
   useEffect(() => {
     onHeaderChange(stage === 'edit' ? {title: 'BOTX', brand: 'Интеграции'} : {title: 'Доступ агента', brand: 'BOTX'});
     if (focusTarget.current) {
@@ -56,7 +59,7 @@ export function McpAccessPage({snapshot, source, backRef, onHeaderChange}: {
   function goDisconnected(): void { focusTarget.current = 'reconnect'; setStage('disconnected'); }
   useEffect(() => {
     backRef.current = (): void => {
-      if (stage === 'saving' || stage === 'error' && unknown) return;
+      if (backDisabled) return;
       if (stage === 'confirm-save') goEdit();
       else if (stage === 'confirm-revoke') goEdit('revoke');
       else if (stage === 'saved') goEdit();
@@ -66,7 +69,7 @@ export function McpAccessPage({snapshot, source, backRef, onHeaderChange}: {
       else void navigate(ownerReturn, {replace: true});
     };
     return () => { backRef.current = undefined; };
-  }, [stage, unknown, access.connected, backRef, navigate, ownerReturn]);
+  }, [stage, backDisabled, access.connected, backRef, navigate, ownerReturn]);
   async function submit(kind: 'save' | 'revoke'): Promise<void> {
     if (inFlight.current || kind === 'save' && limitMinor === undefined) return;
     inFlight.current = true; action.current = kind; request.current = crypto.randomUUID(); setError(''); setStage('saving');

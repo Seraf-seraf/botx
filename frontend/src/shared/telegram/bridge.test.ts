@@ -3,7 +3,7 @@ import {createElement, StrictMode} from 'react';
 import type {ReactElement} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {TelegramLifecycle} from '../../app/TelegramLifecycle';
-import {getTelegramApp, readTelegramSnapshot} from './bridge';
+import {bindTelegramBack, getTelegramApp, readTelegramSnapshot} from './bridge';
 import type {TelegramApp, TelegramEvent} from './bridge';
 import {useTelegram, useTelegramBack} from './useTelegram';
 
@@ -124,6 +124,33 @@ describe('Telegram Mini App', () => {
     expect(backHandlers.size).toBe(0);
     expect(app.BackButton.hide).toHaveBeenCalledTimes(1);
     unmount();
+  });
+
+  it('lets a blocked dialog keep control of Back until it can close or is removed', () => {
+    const {app, backHandlers} = makeApp();
+    const close = vi.fn();
+    const goBack = vi.fn();
+    const dialog = bindTelegramBack(app, {onBack: close, dialog: true, enabled: true});
+    const screen = bindTelegramBack(app, {onBack: goBack, dialog: false, enabled: true});
+    const pressBack = (): void => backHandlers.forEach((handler) => handler());
+
+    expect(backHandlers.size).toBe(1);
+    pressBack();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(goBack).not.toHaveBeenCalled();
+
+    dialog?.setEnabled(false);
+    expect(app.BackButton.hide).toHaveBeenCalledTimes(1);
+    pressBack();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(goBack).not.toHaveBeenCalled();
+
+    dialog?.dispose();
+    expect(app.BackButton.show).toHaveBeenCalledTimes(2);
+    pressBack();
+    expect(goBack).toHaveBeenCalledTimes(1);
+    screen?.dispose();
+    expect(backHandlers.size).toBe(0);
   });
 
   it('returns optional UI hints and rejects unsafe avatar URLs and invalid insets', () => {

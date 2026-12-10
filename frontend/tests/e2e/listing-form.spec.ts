@@ -101,7 +101,7 @@ for (const fail of [false, true]) {
     await page.getByLabel('Название', {exact: true}).fill('Ожидающая запись');
     await page.getByRole('button', {name: 'Сохранить черновик'}).click();
     await expect(page.getByLabel('Название', {exact: true})).toBeDisabled();
-    await page.getByRole('button', {name: 'Назад'}).click();
+    await expect(page.getByRole('button', {name: 'Назад'})).toBeDisabled();
     await expect(page.getByRole('heading', {name: 'Заявка на листинг'})).toBeVisible();
     if (fail) await page.evaluate(() => {
       const original = Storage.prototype.setItem;
@@ -135,7 +135,7 @@ test('keeps the unsaved confirmation open while save and exit waits for the lock
   await page.getByRole('button', {name: 'Сохранить и выйти'}).click();
   await expect(page.getByRole('button', {name: 'Выйти без сохранения'})).toBeDisabled();
   await expect(page.getByRole('button', {name: 'Продолжить', exact: true})).toBeDisabled();
-  await page.getByRole('button', {name: 'Назад'}).click();
+  await expect(page.getByRole('button', {name: 'Назад'})).toBeDisabled();
   await expect(page.getByRole('heading', {name: 'Сохранить изменения?'})).toBeVisible();
   await page.evaluate(() => (window as unknown as {releaseAccount: () => void}).releaseAccount());
   await expect(page.getByRole('heading', {name: 'Черновик сохранён'})).toBeVisible();

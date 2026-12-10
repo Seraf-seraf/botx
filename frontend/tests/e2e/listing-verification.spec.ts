@@ -65,6 +65,10 @@ test('back and bot card return to the same draft without losing edits', async ({
   await page.getByRole('button', {name: 'Дополнить данные'}).click();
   await page.getByLabel('Контакт в Telegram').fill('@updated');
   await page.getByRole('button', {name: 'Назад'}).click();
+  await expect(page.getByRole('heading', {name: 'Сохранить изменения?'})).toBeVisible();
+  await page.getByRole('button', {name: 'Назад'}).click();
+  await expect(page.getByLabel('Контакт в Telegram')).toHaveValue('@updated');
+  await page.getByRole('button', {name: 'Назад'}).click();
   await page.getByRole('button', {name: 'Сохранить и выйти'}).click();
   await expect(page).toHaveURL(/study-bot\/edit/);
   await expect(page.getByLabel('Контакт для связи')).toHaveValue('@updated');

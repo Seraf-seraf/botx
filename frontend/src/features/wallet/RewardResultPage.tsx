@@ -5,6 +5,7 @@ import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {rewardDayKey} from '../../shared/data/wallet-operations';
 import type {RewardResult} from '../../shared/data/wallet-contracts';
 import {Button} from '../../shared/ui/Button';
+import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc} from '../../shared/ui/market';
@@ -12,16 +13,17 @@ import {RewardPair} from './BotRewardsPage';
 import styles from './RewardExecution.module.css';
 
 export function RewardResultPage({source, backRef, received = false}: {source: AppDataSource; backRef: MutableRefObject<(() => void) | undefined>; received?: boolean}): ReactElement {
-  const {requestId = '', operationId = ''} = useParams();
+  const {requestId = '', operationId = '', botId: routeBotId} = useParams();
   const id = received ? operationId : requestId;
   const navigate = useNavigate();
   const location = useLocation();
   const [result, setResult] = useState<RewardResult | null | undefined>(location.state?.result as RewardResult | undefined);
   const [checking, setChecking] = useState(false);
+  useScreenBackDisabled(checking);
   const [error, setError] = useState(false);
   useEffect(() => { let active = true; void source.getReward(id).then((value) => { if (active) setResult((previous) => value?.status === 'rejected' && value.reason === 'storage' && previous?.status === 'unknown' ? previous : value ?? previous ?? null); }); return () => { active = false; }; }, [id, source]);
-  const botId = result && (result.status === 'confirmed' || result.status === 'unknown') ? result.receipt.input.botId : '';
-  const base = `/owner/bots/${encodeURIComponent(botId)}/rewards`;
+  const botId = result && (result.status === 'confirmed' || result.status === 'unknown') ? result.receipt.input.botId : routeBotId;
+  const base = botId ? `/owner/bots/${encodeURIComponent(botId)}/rewards` : '/wallet';
   useEffect(() => { backRef.current = () => { if (!checking) void navigate(location.state?.fromHistory ? `/wallet/history${location.state.historySearch ?? ''}` : received ? '/wallet' : base, {state: {transition: 'back', origin: location.state?.fromHistory ? location.state?.historyOrigin : location.state?.walletOrigin, walletOrigin: location.state?.walletOrigin}}); }; return () => { backRef.current = undefined; }; }, [backRef, base, checking, navigate, received, location.state]);
   if (result === undefined) return <div className={styles.page}><h1>Загружаем награду</h1></div>;
   if (!result || result.status === 'rejected' || result.status === 'blocked') return <div className={styles.page}><h1>Награда не найдена</h1><Button onClick={() => void navigate('/wallet', {state: {origin: location.state?.walletOrigin}})}>К балансу</Button></div>;

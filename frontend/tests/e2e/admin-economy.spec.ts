@@ -28,7 +28,7 @@ test('supports responsive screens, keyboard and Telegram Back with both motion s
   await page.route('https://telegram.org/js/**', (route) => route.fulfill({contentType: 'application/javascript', body: `window.Telegram = {WebApp: {platform:'android', ready(){}, expand(){}, onEvent(){}, offEvent(){}, BackButton:{show(){}, hide(){}, onClick(fn){window.backClick=fn}, offClick(){}}}};`}));
   await page.goto('/?scenario=admin-economy&session=economy-visual#/admin/economy');
   await page.emulateMedia({reducedMotion: 'no-preference'});
-  await expect(page.getByRole('button', {name: 'Назад'}).locator('span')).toHaveCSS('width', '24px');
+  await expect(page.locator('[data-app-shell] > header')).toHaveCount(0);
   const reserves = page.getByRole('link', {name: /Резервы/});
   await reserves.focus();
   await expect(reserves).toBeFocused();

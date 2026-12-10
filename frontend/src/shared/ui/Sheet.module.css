@@ -62,7 +62,7 @@
   font: var(--botx-font-body-bold);
 }
 
-.topBar button {
+.topBar button, .fallbackNavigation button {
   display: grid;
   place-items: center;
   min-inline-size: 36px;
@@ -71,4 +71,13 @@
   border: 0;
   padding: 0;
   background: none;
+}
+
+.fallbackNavigation {
+  padding-inline-start: max(var(--botx-page-inline), var(--botx-safe-left));
+}
+
+.fallbackNavigation button {
+  min-inline-size: 44px;
+  margin-inline-start: -10px;
 }

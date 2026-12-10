@@ -39,7 +39,7 @@ export function AdminPermissionsPage({snapshot, source, view, backRef, onPending
     if (busy.current) return;
     if (event) home();
     else if (confirm) { setBackwards(true); setConfirm(false); setError(''); }
-    else if (view === 'detail') void navigate(`/admin/users/${encodeURIComponent(ownerId)}/permissions`, {state: {transition: 'back'}});
+    else if (view === 'detail') void navigate(ownerId ? `/admin/users/${encodeURIComponent(ownerId)}/permissions` : '/admin/users', {state: {transition: 'back'}});
     else void navigate(`/admin/users/${encodeURIComponent(userId)}`, {state: {transition: 'back'}});
   };
   useEffect(() => { backRef.current = back; return () => { backRef.current = undefined; }; });

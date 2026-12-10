@@ -4,6 +4,7 @@ import {useBlocker, useLocation, useNavigate, useParams} from 'react-router-dom'
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import type {OwnerPublication, PublicationDraft} from '../../shared/data/news-contracts';
 import {Button} from '../../shared/ui/Button';
+import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {EmptyState} from '../../shared/ui/EmptyState';
 import {categories} from './PublicationEditorPage';
 import {publicationDate} from './OwnerPublicationsPage';
@@ -22,12 +23,13 @@ export function PublicationPreviewPage({snapshot, source, backRef, onHeaderChang
   const [saved, setSaved] = useState<OwnerPublication | undefined>(initial);
   const [textSaved, setTextSaved] = useState(Boolean(initial && JSON.stringify(initialDraft) === JSON.stringify(draft)));
   const [view, setView] = useState<'preview' | 'error' | 'denied' | 'done'>('preview'); const [busy, setBusy] = useState(false);
+  useScreenBackDisabled(busy);
   const pending = useRef(false);
   const blocker = useBlocker(() => pending.current);
   useEffect(() => { if (blocker.state === 'blocked') blocker.reset(); }, [blocker]);
   const saveId = useRef(crypto.randomUUID()); const submitId = useRef(crypto.randomUUID());
   const edit = (): void => { const id = saved?.publicationId ?? (publicationId === 'new' ? undefined : publicationId); void navigate(id ? `${base}/${encodeURIComponent(id)}/${revisionMode ? 'revision' : 'edit'}` : `${base}/new`, {state: {draft, transition: 'back'}}); };
-  const back = (): void => { if (pending.current) return; if (view === 'done') void navigate(base, {state: {transition: 'back'}}); else edit(); };
+  const back = (): void => { if (pending.current) return; if (view === 'done' || !draft || !bot) void navigate(base, {state: {transition: 'back'}}); else edit(); };
   useEffect(() => { onHeaderChange(view === 'preview' && !busy ? 'Публикации' : 'BOTX'); }, [view, busy, onHeaderChange]);
   useEffect(() => { backRef.current = back; return () => { backRef.current = undefined; }; });
   const submit = async (): Promise<void> => {

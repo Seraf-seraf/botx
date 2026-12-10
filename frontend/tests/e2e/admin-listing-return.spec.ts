@@ -46,7 +46,7 @@ test('cancel leaves the listing pending and the flow fits required widths with T
   await expect(page.getByRole('button', {name: 'Продолжить'})).toBeFocused();
   await page.emulateMedia({reducedMotion: 'reduce'});
   await expect(page.locator('main > section')).toHaveCSS('animation-name', 'none');
-  await page.getByRole('button', {name: 'Назад'}).click();
+  await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
   await expect(page.getByText('На проверке', {exact: true}).first()).toBeVisible();
   await page.reload();
   await expect(page.getByText('На проверке', {exact: true}).first()).toBeVisible();

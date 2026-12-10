@@ -4,6 +4,7 @@ import {useLocation, useNavigate} from 'react-router-dom';
 import type {ApiScope, AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {API_KEY_MASK} from '../../shared/data/demo-fixtures';
 import {Button} from '../../shared/ui/Button';
+import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Icon} from '../../shared/ui/Icon';
 import {ScopeFields} from './ScopeFields';
 import styles from './Integrations.module.css';
@@ -31,6 +32,8 @@ export function ApiAccessPage({snapshot, source, backRef, onHeaderChange}: {
   const overviewEdit = useRef<HTMLButtonElement>(null);
   const overviewRevoke = useRef<HTMLButtonElement>(null);
   const returnTarget = useRef<'edit' | 'revoke' | undefined>(undefined);
+  const backDisabled = stage === 'saving' || stage === 'error' && unknown;
+  useScreenBackDisabled(backDisabled);
   useEffect(() => {
     onHeaderChange(stage === 'overview' && snapshot.integrations.api.connected ? {title: 'BOTX', brand: 'Интеграции'} : {title: 'Интеграции', brand: 'BOTX'});
     if (stage === 'overview' && returnTarget.current) {
@@ -42,7 +45,7 @@ export function ApiAccessPage({snapshot, source, backRef, onHeaderChange}: {
   }, [stage, snapshot.integrations.api.connected, onHeaderChange]);
   useEffect(() => {
     backRef.current = (): void => {
-      if (stage === 'saving' || stage === 'error' && unknown) return;
+      if (backDisabled) return;
       if (stage === 'confirm-save') { returning.current = true; setStage('edit'); }
       else if (stage === 'edit' || stage === 'confirm-revoke' || stage === 'saved' || stage === 'revoked' || stage === 'error') {
         if (stage !== 'error') returnTarget.current = stage === 'confirm-revoke' ? 'revoke' : 'edit';
@@ -51,7 +54,7 @@ export function ApiAccessPage({snapshot, source, backRef, onHeaderChange}: {
       else void navigate(ownerReturn, {replace: true});
     };
     return () => { backRef.current = undefined; };
-  }, [stage, unknown, backRef, navigate, ownerReturn]);
+  }, [stage, backDisabled, backRef, navigate, ownerReturn]);
   async function submit(kind: 'save' | 'revoke'): Promise<void> {
     if (inFlight.current) return;
     inFlight.current = true; action.current = kind; request.current = crypto.randomUUID(); setStage('saving'); setError('');

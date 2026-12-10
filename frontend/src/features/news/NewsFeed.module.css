@@ -33,8 +33,10 @@
 .profileLink span:last-child { margin-left: auto; }
 
 .fullSheet { inset: 0; block-size: var(--botx-viewport, 100dvh); overflow: hidden; background: var(--botx-bg); border-radius: var(--botx-radius-24); }
-.fullSheet > div { box-sizing: border-box; height: 100%; max-height: 100%; border-radius: 0; padding: calc(86px + var(--botx-safe-top)) var(--botx-page-inline) var(--botx-space-24); background: var(--botx-bg); }
+.fullSheet > [data-sheet-panel] { box-sizing: border-box; height: 100%; max-height: 100%; border-radius: 0; padding: calc(86px + var(--botx-safe-top)) max(var(--botx-page-inline), var(--botx-safe-right)) max(var(--botx-space-24), var(--botx-safe-bottom)) max(var(--botx-page-inline), var(--botx-safe-left)); background: var(--botx-bg); }
 .fullSheet > header { z-index: 1; }
+.fullSheet[open][data-telegram] { display: flex; flex-direction: column; padding-block-start: var(--botx-safe-top); }
+.fullSheet[data-telegram] > [data-sheet-panel] { flex: 1; min-block-size: 0; padding-block-start: var(--botx-space-24); }
 
 .feedback { margin-top: var(--botx-space-24); }
 .feedback section { width: 100%; }
@@ -45,11 +47,11 @@
 .feedback section > button, .feedback section .actions { margin-top: var(--botx-space-24); }
 .publication { animation: news-fade var(--botx-motion-tab) ease-out; }
 @keyframes news-fade { from { opacity: 0; } to { opacity: 1; } }
-.fullSheet > div[class] { animation: news-enter var(--botx-motion-forward) ease-out; }
-.fullSheet[data-closing='true'] > div[class] { animation: news-exit var(--botx-motion-back) ease-in forwards; }
+.fullSheet > [data-sheet-panel] { animation: news-enter var(--botx-motion-forward) ease-out; }
+.fullSheet[data-closing='true'] > [data-sheet-panel] { animation: news-exit var(--botx-motion-back) ease-in forwards; }
 @keyframes news-enter { from { transform: translateX(100%); } to { transform: translateX(0); } }
 @keyframes news-exit { from { transform: translateX(0); } to { transform: translateX(100%); } }
-@media (prefers-reduced-motion: reduce) { .publication, .fullSheet > div[class], .fullSheet[data-closing='true'] > div[class] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .publication, .fullSheet > [data-sheet-panel], .fullSheet[data-closing='true'] > [data-sheet-panel] { animation: none; } }
 
 .feedback section > span > span { width: 24px; height: 24px; }
 

@@ -1,9 +1,11 @@
-import {useLayoutEffect, useRef} from 'react';
+import {useLayoutEffect, useRef, useState} from 'react';
 import type {CSSProperties, ReactElement, ReactNode} from 'react';
 import {useLocation, useNavigationType} from 'react-router-dom';
+import {getTelegramBackButton} from '../telegram/bridge';
 import {useTelegram, useTelegramBack} from '../telegram/useTelegram';
 import {BottomNav, tabs} from './BottomNav';
 import {Icon} from './Icon';
+import {ScreenBackContext} from './useScreenBackDisabled';
 import styles from './AppShell.module.css';
 
 interface AppShellProps {
@@ -24,8 +26,10 @@ export function AppShell({children, title = 'BOTX', onBack, backInDialog = false
   const main = useRef<HTMLElement>(null);
   const previousPath = useRef(pathname);
   const navigationType = useNavigationType();
-  const {state, visibleHeight} = useTelegram();
-  useTelegramBack(backInDialog || backDisabled || backHidden ? undefined : onBack);
+  const {app, state, visibleHeight} = useTelegram();
+  const [screenBackDisabled, setScreenBackDisabled] = useState(false);
+  const disabled = backDisabled || screenBackDisabled;
+  useTelegramBack(onBack, {enabled: !disabled && !backHidden});
   const {insets, stableHeight} = state;
   const height = Math.min(stableHeight ?? Infinity, visibleHeight ?? Infinity);
   const viewportStyle = {
@@ -57,19 +61,24 @@ export function AppShell({children, title = 'BOTX', onBack, backInDialog = false
     element.dataset.transition = transition;
   }, [pathname, navigationType, routeState]);
 
+  const localBack = onBack && !backInDialog && !backHidden ? (
+    <button type="button" className={styles.back} aria-label="Назад" disabled={disabled} onClick={onBack}>
+      <Icon name="arrow-left" size={backIconSize} />
+    </button>
+  ) : null;
+
   return (
-    <div className={styles.shell} style={viewportStyle} data-app-shell="" data-telegram-theme={state.theme}>
-      <header className={`${styles.header} ${pausedAsset ? styles.pausedHeader : ''} ${compactHeader ? styles.compactHeader : ''}`} aria-hidden={backInDialog || undefined}>
-        {onBack && !backInDialog && !backHidden && (
-          <button type="button" className={styles.back} aria-label="Назад" disabled={backDisabled} onClick={onBack}>
-            <Icon name="arrow-left" size={backIconSize} />
-          </button>
-        )}
-        <span>{title}</span>
-        {pausedAsset && <span className={styles.brand}>{brand}</span>}
-      </header>
+    <div className={app ? `${styles.shell} ${styles.telegram}` : styles.shell} style={viewportStyle} data-app-shell="" data-telegram-theme={state.theme}>
+      {!app && (
+        <header className={`${styles.header} ${pausedAsset ? styles.pausedHeader : ''} ${compactHeader ? styles.compactHeader : ''}`} aria-hidden={backInDialog || undefined}>
+          {localBack}
+          <span>{title}</span>
+          {pausedAsset && <span className={styles.brand}>{brand}</span>}
+        </header>
+      )}
+      {app && localBack && !getTelegramBackButton(app) && <div className={styles.fallbackNavigation}>{localBack}</div>}
       <main ref={main} className={styles.main} id="main-content">
-        {children}
+        <ScreenBackContext.Provider value={setScreenBackDisabled}>{children}</ScreenBackContext.Provider>
       </main>
       {!onBack && <BottomNav />}
     </div>

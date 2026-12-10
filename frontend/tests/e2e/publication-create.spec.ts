@@ -51,7 +51,7 @@ test('supports category selection, Escape, Telegram Back and responsive widths',
     await page.setViewportSize({width, height: 844});
     await page.goto(`/?scenario=publication-new&session=publication-${width}#/owner/bots/telegram-1001/publications/new`);
     await page.getByRole('button', {name: 'Обновление'}).click();
-    await page.getByRole('button', {name: 'Назад'}).click();
+    await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
     await expect(page.getByRole('heading', {name: 'Новая публикация'})).toBeVisible();
     await page.getByRole('button', {name: 'Обновление'}).click();
     await page.getByRole('button', {name: /Патчноут/}).click();

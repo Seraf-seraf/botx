@@ -1,6 +1,7 @@
 import {createContext, useContext, useLayoutEffect, useRef, useState} from 'react';
 import type {ButtonHTMLAttributes, ReactElement, ReactNode} from 'react';
-import {useTelegramBack} from '../telegram/useTelegram';
+import {getTelegramBackButton} from '../telegram/bridge';
+import {useTelegram, useTelegramBack} from '../telegram/useTelegram';
 import {Icon} from './Icon';
 import {Button} from './Button';
 import styles from './Sheet.module.css';
@@ -29,6 +30,8 @@ export function Sheet({headingId, children, className = '', onClose, topTitle, c
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const timer = useRef<number | undefined>(undefined);
+  const {app} = useTelegram();
+  const disabled = closeDisabled || closing;
 
   function requestClose(): void {
     if (closeDisabled || closingRef.current) return;
@@ -42,7 +45,7 @@ export function Sheet({headingId, children, className = '', onClose, topTitle, c
     timer.current = window.setTimeout(onClose, SHEET_CLOSE_MS);
   }
 
-  useTelegramBack(requestClose);
+  useTelegramBack(requestClose, {dialog: true, enabled: !disabled});
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -61,6 +64,7 @@ export function Sheet({headingId, children, className = '', onClose, topTitle, c
       tabIndex={-1}
       className={`${styles.sheet} ${className}`}
       data-closing={closing || undefined}
+      data-telegram={app ? '' : undefined}
       onCancel={(event) => {
         event.preventDefault();
         requestClose();
@@ -69,14 +73,19 @@ export function Sheet({headingId, children, className = '', onClose, topTitle, c
         if (event.target === event.currentTarget) requestClose();
       }}
     >
-      {topTitle && (
+      {!app && topTitle && (
         <header className={styles.topBar}>
-          <button type="button" aria-label="Назад" disabled={closeDisabled || closing} onClick={requestClose}><Icon name="arrow-left" size={20} /></button>
+          <button type="button" aria-label="Назад" disabled={disabled} onClick={requestClose}><Icon name="arrow-left" size={20} /></button>
           <span>{topTitle}</span>
         </header>
       )}
-      <div className={styles.panel} inert={closing || undefined}>
-        <SheetCloseContext.Provider value={{requestClose, disabled: closeDisabled || closing}}>{children}</SheetCloseContext.Provider>
+      {app && !getTelegramBackButton(app) && (
+        <div className={styles.fallbackNavigation}>
+          <button type="button" aria-label="Назад" disabled={disabled} onClick={requestClose}><Icon name="arrow-left" size={20} /></button>
+        </div>
+      )}
+      <div className={styles.panel} data-sheet-panel="" inert={closing || undefined}>
+        <SheetCloseContext.Provider value={{requestClose, disabled}}>{children}</SheetCloseContext.Provider>
       </div>
     </dialog>
   );

@@ -98,7 +98,7 @@ test('exposes the pending fixture and reduces motion when requested', async ({pa
   await page.goto('/?scenario=listing-pending#/admin/listings/study-bot');
   await expect(page.getByRole('heading', {name: 'Размещаем акции'})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Размещаем...'})).toBeDisabled();
-  await expect(page.getByRole('button', {name: 'Назад'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Назад'})).toBeDisabled();
   const reducedDuration = await page.locator('section').first().evaluate((element) => parseFloat(getComputedStyle(element).animationDuration));
   expect(reducedDuration).toBeLessThanOrEqual(0.08);
   await page.emulateMedia({reducedMotion: 'no-preference'});

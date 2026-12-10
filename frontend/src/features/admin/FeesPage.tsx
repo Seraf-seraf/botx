@@ -3,6 +3,7 @@ import type {ReactElement, RefObject} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
 import type {AppDataSource, AppSnapshot, FeeSettings} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
+import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Icon} from '../../shared/ui/Icon';
 import styles from './Admin.module.css';
 
@@ -52,6 +53,8 @@ export function FeesPage({snapshot, source, backRef, onHeaderChange}: {
   const values = fields.map(({key}) => parse(draft[key]));
   const valid = values.every((value) => value !== undefined);
   const settings: FeeSettings = {buyBps: values[0] ?? 0, sellBps: values[1] ?? 0, transferBps: values[2] ?? 0, serviceBps: values[3] ?? 0};
+  const backDisabled = stage === 'saving' || stage === 'error' && unknown;
+  useScreenBackDisabled(backDisabled);
   useEffect(() => {
     onHeaderChange(stage === 'edit' ? {title: 'BOTX', brand: 'Администрирование'} : {title: 'Комиссии', brand: 'BOTX'});
   }, [stage, onHeaderChange]);
@@ -61,12 +64,12 @@ export function FeesPage({snapshot, source, backRef, onHeaderChange}: {
   }, [stage]);
   useEffect(() => {
     backRef.current = (): void => {
-      if (stage === 'saving' || stage === 'error' && unknown) return;
+      if (backDisabled) return;
       if (stage === 'confirm' || stage === 'error' || stage === 'saved') setStage('edit');
       else void navigate(location.state?.fromExchangeSettings ? '/admin/settings' : location.state?.adminHome ? '/admin' : '/admin/listings', {replace: true, state: {transition: 'back'}});
     };
     return () => { backRef.current = undefined; };
-  }, [stage, unknown, backRef, navigate, location.state]);
+  }, [stage, backDisabled, backRef, navigate, location.state]);
   async function save(): Promise<void> {
     if (!valid || inFlight.current) return;
     inFlight.current = true;

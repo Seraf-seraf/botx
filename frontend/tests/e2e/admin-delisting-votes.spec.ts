@@ -94,10 +94,15 @@ test('restores an uncertain final delisting after reload and verifies it', async
   await page.getByRole('button', {name: 'Подтвердить'}).click();
   await expect(page.getByRole('heading', {name: 'Проверяем делистинг'})).toBeVisible();
   await expect(page.getByText('Результат операции ещё не известен.')).toBeVisible();
+  await page.getByRole('button', {name: 'Назад', exact: true}).click();
+  await expect(page).toHaveURL(/#\/admin\/markets$/);
+  await page.goto('/?scenario=admin-delist-unknown&session=delist-final-unknown#/admin/markets/QST/delist');
   await page.reload();
   await expect(page.getByRole('heading', {name: 'Проверяем делистинг'})).toBeVisible();
   await page.getByRole('button', {name: 'Проверить статус'}).click();
   await expect(page.getByRole('heading', {name: 'Бот исключён'})).toBeVisible();
+  await page.getByRole('button', {name: 'Назад', exact: true}).click();
+  await expect(page).toHaveURL(/#\/admin\/markets$/);
 });
 
 test('shows an empty rating and empty list for a market without votes', async ({page}) => {

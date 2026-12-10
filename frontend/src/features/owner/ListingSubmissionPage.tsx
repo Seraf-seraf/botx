@@ -17,7 +17,7 @@ export function ListingSubmissionPage({source, application, backRef, onHeaderCha
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const requestId = useRef<string | undefined>(undefined);
   const edit = (): void => { if (application && !pending.current && !unknown) void navigate(`/owner/applications/${encodeURIComponent(application.id)}/edit`); };
-  useEffect(() => { backRef.current = () => { if (pending.current || application?.processing || unknown) void navigate('/owner/bots'); else edit(); }; return () => { backRef.current = undefined; }; });
+  useEffect(() => { backRef.current = () => { if (!application || pending.current || application.processing || unknown) void navigate('/owner/bots'); else edit(); }; return () => { backRef.current = undefined; }; });
   useEffect(() => { onHeaderChange('BOTX'); }, [onHeaderChange]);
   if (!application) return <section className={styles.page}><h1>Заявка не найдена</h1><Button onClick={() => { void navigate('/owner/bots'); }}>К моим ботам</Button></section>;
   const item = application;
