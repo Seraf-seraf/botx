@@ -1,0 +1,129 @@
+package economy
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"time"
+
+	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	ErrMissing  = errors.New("not found")
+	ErrConflict = errors.New("idempotency conflict")
+	requestKey  = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+)
+
+type Service struct{ db *pgxpool.Pool }
+
+func NewService(db *pgxpool.Pool) *Service { return &Service{db: db} }
+
+type Result struct {
+	RequestID   string          `json:"requestId"`
+	OperationID int64           `json:"operationId,string,omitempty"`
+	Kind        string          `json:"kind"`
+	Status      string          `json:"status"`
+	Code        string          `json:"code,omitempty"`
+	Amount      Amount          `json:"amountMinor,string"`
+	Fee         Amount          `json:"feeMinor,string"`
+	Total       Amount          `json:"totalMinor,string"`
+	Revision    int64           `json:"revision,string"`
+	Created     time.Time       `json:"createdAt"`
+	Before      json.RawMessage `json:"before,omitempty"`
+	After       json.RawMessage `json:"after,omitempty"`
+}
+
+type ledger struct {
+	ctx               context.Context
+	tx                pgx.Tx
+	actor             int64
+	key, kind, reason string
+	revision          int64
+	settings          json.RawMessage
+}
+
+// All current writes depend on one policy and one common reserve. Lock the
+// policy first, then wallets in id order. READ COMMITTED gives a waiting
+// request a fresh snapshot for the replay check after acquiring this lock.
+func (s *Service) execute(ctx context.Context, p identity.Principal, key, kind string, input any, apply func(*ledger) (Result, error)) (Result, error) {
+	var r Result
+	if !requestKey.MatchString(key) {
+		return r, ErrInvalid
+	}
+	params, err := json.Marshal(input)
+	if err != nil {
+		return r, err
+	}
+	hash := sha256.Sum256(append([]byte(kind+"\x00"), params...))
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return r, err
+	}
+	defer tx.Rollback(ctx)
+	l := &ledger{ctx: ctx, tx: tx, actor: p.ID, key: key, kind: kind}
+	err = tx.QueryRow(ctx, "SELECT revision,values_json FROM economy_settings WHERE singleton FOR UPDATE").Scan(&l.revision, &l.settings)
+	if err != nil {
+		return r, err
+	}
+	var old []byte
+	err = tx.QueryRow(ctx, "SELECT fingerprint,result FROM economy_requests WHERE actor_id=$1 AND request_id=$2", p.ID, key).Scan(&old, &r)
+	if err == nil {
+		if !bytes.Equal(old, hash[:]) {
+			return Result{}, ErrConflict
+		}
+		return r, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return r, err
+	}
+	r, err = apply(l)
+	if err != nil {
+		return Result{}, err
+	}
+	r.RequestID = key
+	if r.Kind == "" {
+		r.Kind = kind
+	}
+	if r.Revision == 0 {
+		r.Revision = l.revision
+	}
+	if r.Created.IsZero() {
+		r.Created = time.Now().UTC()
+	}
+	if r.Status == "rejected" && r.OperationID == 0 && kind != "settings" {
+		if err = l.record(&r); err != nil {
+			return Result{}, err
+		}
+	}
+	if kind != "grant" {
+		_, err = tx.Exec(ctx, `INSERT INTO admin_audit(actor_id,request_id,kind,reason,parameters,result) VALUES($1,$2,$3,$4,$5,$6)`, p.ID, key, kind, l.reason, params, r)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	_, err = tx.Exec(ctx, "INSERT INTO economy_requests(actor_id,request_id,fingerprint,result) VALUES($1,$2,$3,$4)", p.ID, key, hash[:], r)
+	if err != nil {
+		return Result{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return Result{}, err
+	}
+	return r, nil
+}
+
+func reject(code string) Result { return Result{Status: "rejected", Code: code} }
+
+func (l *ledger) record(r *Result) error {
+	initiator := "admin"
+	if l.kind == "grant" {
+		initiator = "BOTX"
+	}
+	return l.tx.QueryRow(l.ctx, `INSERT INTO operations(actor_id,initiator,request_id,kind,amount_minor,fee_minor,total_minor,revision,reason,status,code)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,created_at`, l.actor, initiator, l.key, l.kind, r.Amount, r.Fee, r.Total, l.revision, l.reason, r.Status, r.Code).Scan(&r.OperationID, &r.Created)
+}

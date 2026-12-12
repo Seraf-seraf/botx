@@ -26,3 +26,16 @@ func TestPolicy(t *testing.T) {
 		}
 	}
 }
+func TestEconomyPermissions(t *testing.T) {
+	u := User{ID: 1, TelegramID: 1}
+	admin := NewPolicy([]int64{1}).player(u)
+	normal := NewPolicy(nil).player(u)
+	for _, permission := range []Permission{ReadEconomy, ReadAudit, WriteSettings, SetReserve, Issue, Adjust} {
+		if !Can(admin, permission) || Can(normal, permission) {
+			t.Fatal(permission)
+		}
+	}
+	if !Can(normal, ReadWallet) || !Can(normal, RequestGrant) {
+		t.Fatal("wallet")
+	}
+}

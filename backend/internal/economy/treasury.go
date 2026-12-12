@@ -1,0 +1,196 @@
+package economy
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/jackc/pgx/v5"
+)
+
+type Order struct {
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+	Owner  int64  `json:"ownerId,string"`
+	Amount Amount `json:"amountMinor,string"`
+}
+
+type TreasuryCommand struct {
+	Order
+	RequestID    string `json:"requestId"`
+	Confirmation string `json:"confirmation"`
+	Confirmed    bool   `json:"confirmed"`
+	Reason       string `json:"reason"`
+}
+
+type Summary struct {
+	Configured      bool   `json:"configured"`
+	Initial         Amount `json:"initialMinor,string"`
+	Reserve         Amount `json:"reserveMinor,string"`
+	Locked          Amount `json:"lockedMinor,string"`
+	Supply          Amount `json:"supplyMinor,string"`
+	Fees            string `json:"feesMinor"`
+	Turnover        string `json:"turnoverMinor"`
+	Revision        int64  `json:"revision,string"`
+	ReserveRevision int64  `json:"reserveRevision,string"`
+	StartCovered    bool   `json:"startCovered"`
+}
+
+type Preview struct {
+	Summary
+	Order
+	TargetBefore   Amount `json:"targetBeforeMinor,string"`
+	TargetRevision int64  `json:"targetRevision,string"`
+	TargetAfter    Amount `json:"targetAfterMinor,string"`
+	SupplyAfter    Amount `json:"supplyAfterMinor,string"`
+	ReserveAfter   Amount `json:"reserveAfterMinor,string"`
+	Code           string `json:"code,omitempty"`
+	Confirmation   string `json:"confirmation"`
+}
+
+type queryer interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+// Read both balances and the applicable policy in one statement, including
+// the case of an existing BE02 account with no wallet yet.
+func snapshot(ctx context.Context, q queryer, o Order) (Preview, error) {
+	v := Preview{Order: o}
+	var exists bool
+	var values map[string]string
+	err := q.QueryRow(ctx, `SELECT cfg.revision,cfg.values_json,w.available_minor,w.locked_minor,w.revision,
+ init.id IS NOT NULL,COALESCE(init.amount_minor,0),
+ (SELECT sum(available_minor::numeric+locked_minor)::bigint FROM wallets),
+ (SELECT COALESCE(sum(fee_minor),0)::text FROM operations WHERE status='confirmed'),
+ (SELECT COALESCE(sum(amount_minor),0)::text FROM operations WHERE status='confirmed' AND kind IN ('buy','sell','transfer','payment')),
+ COALESCE(t.available_minor,0),COALESCE(t.revision,0),
+ t.id IS NOT NULL OR ($1='user' AND EXISTS(SELECT 1 FROM users WHERE id=$2))
+ FROM economy_settings cfg CROSS JOIN wallets w
+ LEFT JOIN operations init ON init.kind='reserve' AND init.status='confirmed'
+ LEFT JOIN wallets t ON t.kind=$1 AND t.owner_id=$2
+ WHERE w.kind='system'`, o.Target, o.Owner).Scan(&v.Revision, &values, &v.Reserve, &v.Locked, &v.ReserveRevision, &v.Configured, &v.Initial, &v.Supply, &v.Fees, &v.Turnover, &v.TargetBefore, &v.TargetRevision, &exists)
+	if err != nil {
+		return Preview{}, err
+	}
+	start, err := minor(values["startMinor"])
+	if err != nil {
+		return Preview{}, err
+	}
+	v.StartCovered = v.Configured && v.Reserve >= start
+	if o.Kind == "" {
+		return v, nil
+	}
+	v.Code = v.check(values, exists)
+	b, err := json.Marshal(v)
+	if err != nil {
+		return Preview{}, err
+	}
+	v.Confirmation = fmt.Sprintf("%x", sha256.Sum256(b))
+	return v, nil
+}
+
+func (v *Preview) check(values map[string]string, exists bool) string {
+	if !exists {
+		return "invalid_target"
+	}
+	if v.Kind == "reserve" && v.Configured {
+		return "already_configured"
+	}
+	if v.Kind != "reserve" && !v.Configured {
+		return "not_configured"
+	}
+	permission := map[string]string{"user": "issueUser", "system": "issueSystem", "bot": "issueBot"}
+	if v.Kind == "issuance" && values[permission[v.Target]] != "true" {
+		return "issuance_disabled"
+	}
+	var err error
+	v.TargetAfter, err = v.TargetBefore.Add(v.Amount)
+	if err != nil {
+		return "overflow"
+	}
+	v.SupplyAfter, v.ReserveAfter = v.Supply, v.Reserve
+	if v.Kind == "adjust" {
+		v.ReserveAfter, err = v.Reserve.Sub(v.Amount)
+	} else {
+		v.SupplyAfter, err = v.Supply.Add(v.Amount)
+		if v.Target == "system" {
+			v.ReserveAfter = v.TargetAfter
+		}
+	}
+	if err != nil {
+		return "overflow"
+	}
+	if v.ReserveAfter < 0 || v.TargetAfter < 0 {
+		return "insufficient_funds"
+	}
+	return ""
+}
+
+func (o Order) validate(p identity.Principal) error {
+	permission, ok := map[string]identity.Permission{"reserve": identity.SetReserve, "issuance": identity.Issue, "adjust": identity.Adjust}[o.Kind]
+	if !ok {
+		return ErrInvalid
+	}
+	if !identity.Can(p, permission) {
+		return identity.ErrForbidden
+	}
+	if o.Target != "system" && o.Target != "bot" && o.Target != "user" || o.Owner < 0 || (o.Target == "system") != (o.Owner == 0) {
+		return ErrInvalid
+	}
+	switch o.Kind {
+	case "reserve":
+		if o.Amount < 0 || o.Target != "system" {
+			return ErrInvalid
+		}
+	case "issuance":
+		if o.Amount <= 0 {
+			return ErrInvalid
+		}
+	case "adjust":
+		if o.Target == "system" || o.Amount == 0 {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+func (s *Service) GetEconomy(ctx context.Context, p identity.Principal) (Summary, error) {
+	if !identity.Can(p, identity.ReadEconomy) {
+		return Summary{}, identity.ErrForbidden
+	}
+	v, err := snapshot(ctx, s.db, Order{})
+	return v.Summary, err
+}
+
+func (s *Service) Preview(ctx context.Context, p identity.Principal, o Order) (Preview, error) {
+	if err := o.validate(p); err != nil {
+		return Preview{}, err
+	}
+	return snapshot(ctx, s.db, o)
+}
+
+func (s *Service) Submit(ctx context.Context, p identity.Principal, c TreasuryCommand) (Result, error) {
+	if err := c.validate(p); err != nil {
+		return Result{}, err
+	}
+	if !c.Confirmed || c.Confirmation == "" || strings.TrimSpace(c.Reason) == "" {
+		return Result{}, ErrInvalid
+	}
+	return s.execute(ctx, p, c.RequestID, c.Kind, c, func(l *ledger) (Result, error) {
+		l.reason = c.Reason
+		v, err := snapshot(ctx, l.tx, c.Order)
+		if err != nil {
+			return Result{}, err
+		}
+		if v.Confirmation != c.Confirmation {
+			return reject("stale"), nil
+		}
+		if v.Code != "" {
+			return reject(v.Code), nil
+		}
+		return l.move(c.Target, c.Owner, c.Amount, c.Reason)
+	})
+}

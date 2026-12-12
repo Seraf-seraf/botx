@@ -1,0 +1,97 @@
+package economy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/jackc/pgx/v5"
+)
+
+type Wallet struct {
+	Available Amount `json:"availableMinor,string"`
+	Locked    Amount `json:"lockedMinor,string"`
+	Granted   bool   `json:"granted"`
+	Ready     bool   `json:"ready"`
+	GrantID   int64  `json:"grantId,string,omitempty"`
+}
+
+func (s *Service) Wallet(ctx context.Context, p identity.Principal) (Wallet, error) {
+	if !identity.Can(p, identity.ReadWallet) {
+		return Wallet{}, identity.ErrForbidden
+	}
+	var w Wallet
+	err := s.db.QueryRow(ctx, `SELECT COALESCE(w.available_minor,0),COALESCE(w.locked_minor,0),g.id IS NOT NULL,
+ EXISTS(SELECT 1 FROM operations WHERE kind='reserve' AND status='confirmed') AND
+ r.available_minor >= (cfg.values_json->>'startMinor')::bigint,COALESCE(g.id,0)
+ FROM economy_settings cfg CROSS JOIN wallets r
+ LEFT JOIN wallets w ON w.user_id=$1
+ LEFT JOIN operations g ON g.actor_id=$1 AND g.kind='grant' AND g.status='confirmed'
+ WHERE r.kind='system'`, p.ID).Scan(&w.Available, &w.Locked, &w.Granted, &w.Ready, &w.GrantID)
+	return w, err
+}
+
+func (s *Service) EnsureInitialGrant(ctx context.Context, p identity.Principal, key string) (Result, error) {
+	if !identity.Can(p, identity.RequestGrant) {
+		return Result{}, identity.ErrForbidden
+	}
+	return s.execute(ctx, p, key, "grant", struct{}{}, func(l *ledger) (Result, error) {
+		var r Result
+		err := l.tx.QueryRow(ctx, `SELECT q.result FROM operations o JOIN economy_requests q USING(actor_id,request_id)
+ WHERE o.actor_id=$1 AND o.kind='grant' AND o.status='confirmed'`, p.ID).Scan(&r)
+		if err == nil {
+			return r, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Result{}, err
+		}
+		var ready bool
+		if err = l.tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM operations WHERE kind='reserve' AND status='confirmed')").Scan(&ready); err != nil {
+			return r, err
+		}
+		if !ready {
+			return reject("not_configured"), nil
+		}
+		var v map[string]string
+		if err = json.Unmarshal(l.settings, &v); err != nil {
+			return r, err
+		}
+		amount, err := minor(v["startMinor"])
+		if err != nil {
+			return r, err
+		}
+		r, err = l.move("user", p.ID, amount, "initial grant")
+		// Never expose the reserve or other private account snapshots to a player.
+		r.Before, r.After = nil, nil
+		return r, err
+	})
+}
+
+func (s *Service) History(ctx context.Context, p identity.Principal, cursor int64) ([]Entry, error) {
+	if !identity.Can(p, identity.ReadWallet) {
+		return nil, identity.ErrForbidden
+	}
+	return s.history(ctx, p.ID, cursor)
+}
+
+func (s *Service) Receipt(ctx context.Context, p identity.Principal, id int64) (Entry, error) {
+	if !identity.Can(p, identity.ReadWallet) {
+		return Entry{}, identity.ErrForbidden
+	}
+	return s.receipt(ctx, p.ID, id)
+}
+
+func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) (Result, error) {
+	if !identity.Can(p, identity.ReadWallet) {
+		return Result{}, identity.ErrForbidden
+	}
+	r, err := s.lookup(ctx, p, key)
+	if err != nil {
+		return Result{}, err
+	}
+	if r.Kind != "grant" && !identity.Can(p, identity.ReadEconomy) {
+		return Result{}, identity.ErrForbidden
+	}
+	return r, nil
+}
