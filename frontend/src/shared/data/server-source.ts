@@ -1,0 +1,147 @@
+import {ApiError, EconomyClient} from './economy-client';
+import type {Wallet, Receipt, Session} from './economy-client';
+
+interface State {
+  user?: Session['user'];
+  wallet?: Wallet;
+  busy: boolean;
+  pending: boolean;
+  error?: string;
+  expired?: boolean;
+  recovered?: Receipt | undefined;
+}
+export class ServerSource {
+  private state: State = {busy: false, pending: false};
+  private readonly listeners = new Set<() => void>();
+  private started?: Promise<void>;
+  private generation = 0;
+  private pendingKey = '';
+  private replay: (() => Promise<Receipt>) | undefined;
+  readonly api = new EconomyClient(() => this.close());
+  constructor(private readonly initData: string) {}
+  snapshot = (): State => this.state;
+  subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+  private update(values: Partial<State>): void {
+    if (this.state.expired) return;
+    this.state = {...this.state, ...values};
+    for (const fn of this.listeners) fn();
+  }
+  private close(): void {
+    this.generation++;
+    this.api.clear();
+    this.state = {expired: true, busy: false, pending: false};
+    this.replay = undefined;
+    for (const fn of this.listeners) fn();
+  }
+  async logout(): Promise<void> {
+    try {
+      await this.api.request('/auth/session', 'DELETE');
+    } finally {
+      this.close();
+    }
+  }
+  start(): Promise<void> {
+    return (this.started ??= this.open());
+  }
+  private storageKey(): string {
+    return 'botx.pending.' + this.state.user?.id;
+  }
+  private async open(): Promise<void> {
+    if (!this.initData) {
+      this.close();
+      return;
+    }
+    try {
+      const user = await this.api.login(this.initData);
+      this.update({user});
+      this.pendingKey = sessionStorage.getItem(this.storageKey()) ?? '';
+      if (this.pendingKey) {
+        this.update({pending: true});
+        await this.recover();
+        return;
+      }
+      await this.refresh();
+      if (this.state.wallet && !this.state.wallet.granted) await this.grant();
+    } catch {
+      if (!this.state.user) this.close();
+      else this.update({error: 'Не удалось получить результат. Проверьте соединение.'});
+    }
+  }
+  async refresh(): Promise<void> {
+    const generation = ++this.generation;
+    try {
+      const wallet = await this.api.request<Wallet>('/wallet');
+      if (generation === this.generation) this.update({wallet, error: ''});
+    } catch {
+      if (generation === this.generation) this.update({error: 'Баланс не обновлён.'});
+    }
+  }
+  async grant(): Promise<void> {
+    if (this.state.pending) {
+      await this.recover();
+      return;
+    }
+    if (this.state.busy || this.state.wallet?.granted) return;
+    await this.command('/wallet/initial-grant', {});
+  }
+  private async settle(r: Receipt): Promise<Receipt> {
+    if (r.requestId !== this.pendingKey || !['confirmed', 'rejected'].includes(r.status)) throw Error('unknown');
+    sessionStorage.removeItem(this.storageKey());
+    this.pendingKey = '';
+    this.replay = undefined;
+    this.update({pending: false, error: ''});
+    await this.refresh();
+    return r;
+  }
+  private async reconcile(): Promise<Receipt> {
+    try {
+      return await this.api.request<Receipt>('/requests/' + encodeURIComponent(this.pendingKey));
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404 && this.replay) return this.replay();
+      throw e;
+    }
+  }
+  async recover(): Promise<void> {
+    if (!this.pendingKey || this.state.busy) return;
+    this.update({busy: true});
+    try {
+      const recovered = await this.settle(await this.reconcile());
+      this.update({recovered});
+    } catch {
+      await this.refresh();
+      this.update({error: 'Результат пока неизвестен. Проверьте операцию ещё раз.'});
+    } finally {
+      this.update({busy: false});
+    }
+  }
+  async command(path: string, body: object, method = 'POST'): Promise<Receipt> {
+    if (this.state.busy || this.pendingKey || !this.state.user) throw Error('pending');
+    const requestId = crypto.randomUUID();
+    sessionStorage.setItem(this.storageKey(), requestId);
+    this.pendingKey = requestId;
+    this.update({busy: true, pending: true, error: '', recovered: undefined});
+    const send = (): Promise<Receipt> => this.api.request(path, method, {...body, requestId});
+    this.replay = send;
+    try {
+      let result: Receipt;
+      try {
+        result = await send();
+      } catch (e) {
+        if (e instanceof ApiError && e.status < 500) {
+          sessionStorage.removeItem(this.storageKey());
+          this.pendingKey = '';
+          this.replay = undefined;
+          this.update({pending: false, error: 'Запрос отклонён. Проверьте данные и права.'});
+          throw e;
+        }
+        result = await this.reconcile();
+      }
+      return await this.settle(result);
+    } finally {
+      this.update({busy: false});
+    }
+  }
+}

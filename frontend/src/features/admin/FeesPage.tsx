@@ -104,3 +104,12 @@ export function FeesPage({snapshot, source, backRef, onHeaderChange}: {
     <div className={styles.card}><p>Комиссии поступают на системный кошелёк BOTX.</p></div><Button ref={saveButton} disabled={!valid} onClick={() => setStage('confirm')}>Сохранить комиссии</Button>
   </section>;
 }
+
+export const FeesPageFields = [
+  ['buyRate', 'Покупка, %', 'rate'],
+  ['sellRate', 'Продажа, %', 'rate'],
+  ['transferRate', 'Перевод, %', 'rate'],
+  ['paymentRate', 'Оплата, %', 'rate'],
+  ['rewardRate', 'Награды, %', 'rate'],
+  ['adminRate', 'Административные начисления, %', 'rate'],
+] as const;

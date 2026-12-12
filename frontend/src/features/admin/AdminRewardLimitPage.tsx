@@ -84,3 +84,10 @@ export function AdminRewardLimitPage({snapshot, source, backRef, onPendingChange
     {step === 'success' && event && <><h1>Лимит обновлён</h1><div className={styles.state}><span className={`${styles.symbol} ${styles.success}`}><Icon name="check" size={28} /></span><h2>{formatBc(Number(event.after.amountMinor))} в день</h2><p>Награды {bot.name}</p></div><Card className={styles.card ?? ''}><strong>Сегодня</strong><Pair label="Кошелёк" value={formatBc(current.walletAvailableMinor)} /><Pair label="Уже выдано" value={formatBc(current.usedTodayMinor)} /><Pair label="Можно выдать ещё" value={formatBc(current.remainingLimitMinor)} /></Card><Card className={styles.card ?? ''}><strong>Событие {event.id}</strong><Pair label="Администратор" value={event.actorName} /><Pair label="Время" value={savedTime} /><Pair label="Причина" value={event.reason} /></Card><Button className={styles.action} onClick={home}>К администрированию</Button></>}
   </section>;
 }
+
+export const AdminRewardLimitPageFields = [
+  ['rewardEnabled', 'Награды', 'flag'],
+  ['rewardLimitMinor', 'Лимит награды, BC', 'bc'],
+  ['rewardBudgetMinor', 'Бюджет наград, BC', 'bc'],
+  ['rewardPeriodSeconds', 'Период наград, с', 'seconds'],
+] as const;

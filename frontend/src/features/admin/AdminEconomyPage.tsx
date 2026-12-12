@@ -1,3 +1,9 @@
+import {useEffect, useState} from 'react';
+import type {ServerSource} from '../../shared/data/server-source';
+import type {TreasurySummary} from '../../shared/data/economy-client';
+import {bc} from '../../shared/data/economy-client';
+import {TreasuryForm} from './AdminReservePage';
+import panel from './AdminInitialBalancePage.module.css';
 import type {ReactElement, ReactNode} from 'react';
 import {Link, useLocation, useNavigate, useParams} from 'react-router-dom';
 import type {AppDataSource} from '../../shared/data/contracts';
@@ -45,4 +51,67 @@ export function AdminEconomyPage({source}: Props): ReactElement {
   if (path === '/admin/economy/transfers') return <section className={styles.page}><h1>Параметры переводов</h1><Details title="Переводы ботов"><Pair label="Откуда" value="Собственный кошелёк" /><Pair label="Получатели" value="Разрешённые кошельки" /><Pair label="Комиссия" value={`${(view.transferFeeBps / 100).toLocaleString('ru-RU')}%`} /><Pair label="Подтверждение" value="В пределах разрешения" /></Details></section>;
   if (path === '/admin/economy/turnover') return <section className={styles.page}><h1>Оборот</h1>{metric('Оборот торгов за 24 часа', turnover.tradeTotalMinor)}<Details title="Торги"><Pair label="Покупки" value={formatBc(turnover.buyMinor)} /><Pair label="Продажи" value={formatBc(turnover.sellMinor)} /><Pair label="Комиссии торгов" value={formatBc(turnover.tradeFeesMinor)} /></Details><Details title="Переводы"><Pair label="Объём" value={formatBc(turnover.transferVolumeMinor)} /><Pair label="Комиссии" value={formatBc(turnover.transferFeesMinor)} /></Details><Details title="Комиссии всего"><Pair label="За 24 часа" value={formatBc(turnover.feesTotalMinor)} /></Details></section>;
   return <section className={styles.page}><h1>Экономика</h1>{metric('BC в обращении', view.totalSupplyMinor)}<Details title="За последние 24 часа"><Pair label="Оборот торгов" value={formatBc(turnover.tradeTotalMinor)} /><Pair label="Собрано комиссий" value={formatBc(turnover.feesTotalMinor)} /></Details><Row title="Оборот и комиссии" meta="Разбивка по операциям" to="/admin/economy/turnover" /><Row title="Резервы" meta="Системный кошелёк и рынки" to="/admin/economy/reserves" /><Row title="Стартовый баланс" meta={source.getSnapshot().admin.initialBalance ? `${formatBc(source.getSnapshot().admin.initialBalance!.amountMinor)} новым пользователям` : 'Значение недоступно'} to="/admin/economy/initial-balance" /><Row title="Источники и лимиты" meta="Эмиссия, переводы и награды" to="/admin/economy/sources" /><Row title="Выпустить BC" meta="На разрешённый счёт" to="/admin/economy/mint" /></section>;
+}
+
+export function ConnectedEconomy({source, setup = false}: {source: ServerSource; setup?: boolean}): ReactElement {
+  const [data, setData] = useState<TreasurySummary>();
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let current = true;
+    void source.api
+      .request<TreasurySummary>('/admin/economy')
+      .then((v) => {
+        if (current) setData(v);
+      })
+      .catch(() => {
+        if (current) setError(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, [source]);
+  if (!data) return <p>{error ? 'Не удалось загрузить экономику' : 'Получаем данные…'}</p>;
+  if (setup && !data.configured) return <TreasuryForm kind="reserve" source={source} />;
+  return (
+    <div className={panel.page}>
+      <h1>Экономика</h1>
+      <Card className={panel.card ?? ''}>
+        <h2>Системный резерв</h2>
+        <strong>{data.configured ? bc(data.reserveMinor) : 'Не настроен'}</strong>
+        {data.configured && (
+          <>
+            <p>Начальный резерв · {bc(data.initialMinor)}</p>
+            <p>Заблокировано · {bc(data.lockedMinor)}</p>
+            <p>
+              {data.startCovered
+                ? 'Средств на стартовое начисление достаточно'
+                : 'Недостаточно средств на стартовое начисление'}
+            </p>
+          </>
+        )}
+      </Card>
+      <Card className={panel.card ?? ''}>
+        <p>Выпущено · {bc(data.supplyMinor)}</p>
+        <p>Оборот · {bc(data.turnoverMinor)}</p>
+        <p>Комиссии · {bc(data.feesMinor)}</p>
+      </Card>
+      {!data.configured ? (
+        <Link className={panel.row} to="/admin/settings/reserve">
+          Настроить резерв
+        </Link>
+      ) : (
+        <>
+          <Link className={panel.row} to="/admin/economy/mint">
+            Эмиссия BC
+          </Link>
+          <Link className={panel.row} to="/admin/adjustments">
+            Корректировка
+          </Link>
+        </>
+      )}
+      <Link className={panel.row} to="/admin/audit">
+        Журнал аудита
+      </Link>
+    </div>
+  );
 }

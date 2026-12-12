@@ -1,3 +1,11 @@
+import type {Preview} from '../../shared/data/economy-client';
+import {bc} from '../../shared/data/economy-client';
+import type {ServerSource} from '../../shared/data/server-source';
+import {useSyncExternalStore} from 'react';
+import {useParams} from 'react-router-dom';
+import {MintTarget} from './AdminMintPage';
+import {AdjustmentDirection} from './AdminAdjustmentPage';
+import {parseSetting} from './EconomySettingsForm';
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
@@ -66,4 +74,168 @@ export function AdminReservePage({source, snapshot, backRef, onPendingChange}: P
       {step === 'success' && <><h1>Резерв создан</h1><p className={styles.caption}>Доступно</p><h2>{formatBc(economy.view.systemWalletMinor)}</h2>{receipt && <Card className={styles.card ?? ''}><strong>Операция</strong><div className={styles.pair}><span>Выпуск</span><strong>{formatBc(receipt.input.amountMinor)}</strong></div><div className={styles.pair}><span>Время</span><strong>{new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}).format(receipt.createdAt)}</strong></div>{snapshot.admin.auditEvents.find((event) => event.requestId === receipt.requestId) && <div className={styles.pair}><span>Администратор</span><strong>{snapshot.admin.auditEvents.find((event) => event.requestId === receipt.requestId)?.actorName}</strong></div>}</Card>}<div className={view.actions}><Button onClick={() => setStep('overview')}>К резерву</Button><Button variant="secondary" onClick={() => { void navigate('/admin/audit', {state: {fromReserve: true}}); }}>История изменений</Button></div></>}
     </>}
   </section>;
+}
+
+const refusals: Record<string, string> = {
+  stale: 'Условия изменились. Проверьте расчёт заново.',
+  not_configured: 'Сначала настройте резерв.',
+  issuance_disabled: 'Выпуск на этот тип счёта не разрешён.',
+  invalid_target: 'Счёт не найден.',
+  insufficient_funds: 'Недостаточно доступных BC.',
+  already_configured: 'Начальный резерв уже создан.',
+  overflow: 'Превышен допустимый размер суммы.',
+};
+const financeTitles = {reserve: 'Начальный резерв', issuance: 'Эмиссия BC', adjust: 'Корректировка'};
+export function TreasuryForm({
+  source,
+  kind,
+}: {
+  source: ServerSource;
+  kind: keyof typeof financeTitles;
+}): ReactElement {
+  const {userId} = useParams();
+  const [target, setTarget] = useState(kind === 'adjust' ? 'user' : 'system');
+  const [owner, setOwner] = useState(userId ?? '');
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const [debit, setDebit] = useState(false);
+  const [preview, setPreview] = useState<Preview>();
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [done, setDone] = useState('');
+  const {busy, pending} = useSyncExternalStore(source.subscribe, source.snapshot);
+  const navigate = useNavigate();
+  const value = parseSetting('bc', amount);
+  const valid =
+    value &&
+    reason.trim() &&
+    (target === 'system' || /^[1-9]\d*$/.test(owner)) &&
+    (kind === 'reserve' || value !== '0');
+  const order = {
+    kind,
+    target,
+    ownerId: target === 'system' ? '0' : owner,
+    amountMinor: (debit ? '-' : '') + value,
+  };
+  async function submit(): Promise<void> {
+    if (!valid || busy || pending || loading) return;
+    setError('');
+    setLoading(true);
+    try {
+      if (!preview) {
+        const result = await source.api.request<Preview>('/admin/economy/preview', 'POST', order);
+        if (result.code) setError(refusals[result.code] ?? 'Операция недоступна.');
+        else setPreview(result);
+        return;
+      }
+      const path = kind === 'adjust' ? 'adjustments' : kind;
+      const result = await source.command('/admin/economy/' + path, {
+        ...order,
+        confirmed: true,
+        reason,
+        confirmation: preview.confirmation,
+      });
+      setPreview(undefined);
+      if (result.status === 'confirmed') setDone(result.operationId!);
+      else setError(refusals[result.code ?? ''] ?? 'Операция отклонена.');
+    } catch {
+      setPreview(undefined);
+      setError(
+        source.snapshot().pending
+          ? 'Проверьте результат перед новой операцией.'
+          : 'Проверьте сумму, счёт и доступность сервера.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+  if (done)
+    return (
+      <section className={styles.page}>
+        <h1>Операция №{done} выполнена</h1>
+        <p>
+          {financeTitles[kind]} · {bc(order.amountMinor)}
+        </p>
+        <Button onClick={() => void navigate('/admin/economy')}>К обзору экономики</Button>
+        <Button variant="secondary" onClick={() => void navigate('/admin/audit')}>
+          Журнал аудита
+        </Button>
+      </section>
+    );
+  return (
+    <div className={styles.page}>
+      <h1>{financeTitles[kind]}</h1>
+      {error && (
+        <p role="alert" className={styles.error}>
+          {error}
+        </p>
+      )}
+      {preview ? (
+        <Card className={styles.card ?? ''}>
+          <strong>
+            {target === 'system' ? 'Системный резерв' : (target === 'user' ? 'Игрок №' : 'Бот №') + owner} ·{' '}
+            {bc(order.amountMinor)}
+          </strong>
+          {target !== 'system' && (
+            <p>
+              Счёт · {bc(preview.targetBeforeMinor)} → {bc(preview.targetAfterMinor)}
+            </p>
+          )}
+          <p>
+            Резерв · {bc(preview.reserveMinor)} → {bc(preview.reserveAfterMinor)}
+          </p>
+          <p>
+            Выпуск · {bc(preview.supplyMinor)} → {bc(preview.supplyAfterMinor)}
+          </p>
+          <p>Причина · {reason}</p>
+          <Button variant="secondary" disabled={loading || busy} onClick={() => setPreview(undefined)}>
+            Отмена
+          </Button>
+        </Card>
+      ) : (
+        <fieldset
+          disabled={loading || busy}
+          style={{display: 'grid', gap: 16, border: 0, padding: 0, minWidth: 0}}
+        >
+          {kind === 'issuance' && <MintTarget value={target} onChange={setTarget} />}
+          {kind === 'adjust' && (
+            <>
+              <AdjustmentDirection debit={debit} onChange={setDebit} />
+              <label className={styles.label}>
+                Счёт
+                <select
+                  className={styles.row}
+                  value={target}
+                  onChange={(e) => {
+                    setTarget(e.target.value);
+                    setOwner('');
+                  }}
+                >
+                  <option value="user">Игрок</option>
+                  <option value="bot">Бот</option>
+                </select>
+              </label>
+            </>
+          )}
+          {target !== 'system' && (
+            <label className={styles.label}>
+              ID в BOTX
+              <input inputMode="numeric" value={owner} onChange={(e) => setOwner(e.target.value)} />
+            </label>
+          )}
+          <label className={styles.label}>
+            Сумма, BC
+            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </label>
+          <label className={styles.label}>
+            Причина
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
+          </label>
+        </fieldset>
+      )}
+      <Button disabled={!valid || pending} busy={loading || busy} onClick={() => void submit()}>
+        {preview ? 'Подтвердить' : 'Проверить операцию'}
+      </Button>
+    </div>
+  );
 }

@@ -1,3 +1,4 @@
+
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useLocation, useNavigate, useParams} from 'react-router-dom';
@@ -127,4 +128,26 @@ export function AdminAdjustmentPage({snapshot, source, backRef, onPendingChange}
     {((!operationId && step === 'processing' && value !== null) || (operationId && receipt && revealing)) && <><h1>Выполняем перевод</h1><div role="status" className={styles.state}><span className={`${styles.symbol} ${styles.processing}`}><Icon name="history" size={28} /></span><h2>Переводим {formatBc(receipt?.input.amountMinor ?? value!)}</h2><p>{recipient}{receipt ? ` · ${receipt.number}` : ''}</p></div><Button busy>Выполняем…</Button></>}
     {!operationId && step === 'funds' && value !== null && <><h1>Недостаточно средств</h1><div className={styles.state}><span className={`${styles.symbol} ${styles.negative}`}><Icon name="x" size={28} /></span><h2>Перевод не выполнен</h2><p>На системном счёте не хватает {formatBc(shortage)}.</p></div><Card className={styles.card ?? ''}><strong>Расчёт</strong><Pair label="Запрошено" value={formatBc(value)} /><Pair label="Доступно" value={formatBc(value - shortage)} /><Pair label="Списано" value="0 BC" /><Pair label="Комиссия" value="0 BC" /></Card><div className={styles.actions}><Button onClick={edit}>Изменить сумму</Button><Button variant="secondary" onClick={home}>К администрированию</Button></div></>}
   </section>;
+}
+
+export function AdjustmentDirection({
+  debit,
+  onChange,
+}: {
+  debit: boolean;
+  onChange: (value: boolean) => void;
+}): ReactElement {
+  return (
+    <label>
+      Направление
+      <select
+        style={{display: 'block', width: '100%', padding: 12}}
+        value={debit ? 'debit' : 'credit'}
+        onChange={(event) => onChange(event.target.value === 'debit')}
+      >
+        <option value="credit">Из резерва на счёт</option>
+        <option value="debit">Со счёта в резерв</option>
+      </select>
+    </label>
+  );
 }

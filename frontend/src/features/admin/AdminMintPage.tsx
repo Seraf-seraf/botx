@@ -1,3 +1,4 @@
+
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useLocation, useNavigate, useParams} from 'react-router-dom';
@@ -140,4 +141,21 @@ export function AdminMintPage({snapshot, source, backRef, onPendingChange}: Prop
     {((!operationId && step === 'processing' && value !== null) || (operationId && receipt && revealing)) && <><h1>Выпускаем BC</h1><div role="status" className={styles.state}><span className={`${styles.symbol} ${styles.processing}`}><Icon name="history" size={28} /></span><h2>Выпускаем {formatBc(receipt?.input.amountMinor ?? value!)}</h2><p>Системный кошелёк{receipt ? ` · ${receipt.number}` : ''}</p></div><Button busy busyIcon={<img src={processingIcon} alt="" />}>Выпускаем…</Button></>}
     {!operationId && step === 'failure' && <><h1>Эмиссия не выполнена</h1><div className={styles.state}><span className={`${styles.symbol} ${styles.negative}`}><Icon name="x" size={28} /></span><h2>Не удалось выпустить BC</h2><p>Средства не зачислены. Проверьте данные и попробуйте ещё раз.</p></div><Button className={styles.action} onClick={edit}>Вернуться к форме</Button></>}
   </section>;
+}
+
+export function MintTarget({value, onChange}: {value: string; onChange: (target: string) => void}): ReactElement {
+  return (
+    <label>
+      Счёт выпуска
+      <select
+        style={{display: 'block', width: '100%', padding: 12}}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="system">Общий резерв</option>
+        <option value="user">Игрок</option>
+        <option value="bot">Бот</option>
+      </select>
+    </label>
+  );
 }

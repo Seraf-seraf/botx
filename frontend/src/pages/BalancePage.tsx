@@ -1,3 +1,5 @@
+import {bc} from '../shared/data/economy-client';
+import type {Wallet} from '../shared/data/economy-client';
 import {useRef, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {Button} from '../shared/ui/Button';
@@ -69,6 +71,35 @@ export function BalancePage({snapshot, source, onBonus}: BalanceProps): ReactEle
         <Button variant="secondary" onClick={() => void navigate('/wallet/history', {state: {origin: 'balance'}})}>Переводы и награды</Button>
         <OperationList operations={otherOperations} now={snapshot.now} hideEmpty={grantStatus === 'granted'} />
       </section>
+    </div>
+  );
+}
+
+export function ConnectedBalance({wallet, check}: {wallet: Wallet; check: () => Promise<boolean>}): ReactElement {
+  const navigate = useNavigate();
+  return (
+    <div className={styles.page}>
+      <h1>Баланс</h1>
+      <Card className={grantStyles.summary ?? ''}>
+        <p className={styles.caption}>Доступно</p>
+        <strong className={styles.total}>{bc(wallet.availableMinor)}</strong>
+        <p className={styles.caption}>Заблокировано · {bc(wallet.lockedMinor)}</p>
+      </Card>
+      {!wallet.granted && (
+        <InitialGrantState
+          source={{
+            checkInitialGrant: async (): ReturnType<AppDataSource['checkInitialGrant']> => {
+              try {
+                return {ok: true, status: (await check()) ? 'granted' : 'pending'};
+              } catch {
+                return {ok: false, reason: 'storage'};
+              }
+            },
+          }}
+        />
+      )}
+      {wallet.granted && <p>Стартовое начисление · №{wallet.grantId}</p>}
+      <Button onClick={() => void navigate('/wallet/history')}>История операций</Button>
     </div>
   );
 }

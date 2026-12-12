@@ -1,0 +1,97 @@
+import {afterEach, expect, it, vi} from 'vitest';
+import {ServerSource} from './server-source';
+import {bc} from './economy-client';
+
+afterEach((): void => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
+it('keeps exact BC and recovers a committed grant after a lost response', async (): Promise<void> => {
+  expect(bc('9007199254740993').replace(/\s/g, '')).toBe('90071992547409,93BC');
+  const paths: string[] = [];
+  let committed = false;
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit): Promise<Response> => {
+    paths.push(path);
+    if (path.endsWith('/telegram'))
+      return Response.json({accessToken: 'secret', user: {id: '2', roles: ['player']}});
+    if (path.endsWith('/initial-grant')) {
+      committed = true;
+      throw Error('offline');
+    }
+    if (path.includes('/requests/'))
+      return Response.json({requestId: path.split('/').pop(), status: 'confirmed', kind: 'grant'});
+    expect(options.headers).toMatchObject({Authorization: 'Bearer secret'});
+    return Response.json({
+      availableMinor: committed ? '5000000' : '0',
+      lockedMinor: '0',
+      granted: committed,
+      ready: true,
+    });
+  });
+  const source = new ServerSource('signed');
+  await Promise.all([source.start(), source.start()]);
+  expect(paths.filter((p) => p.endsWith('/telegram'))).toHaveLength(1);
+  expect(paths.filter((p) => p.endsWith('/initial-grant'))).toHaveLength(1);
+  expect(paths.some((p) => p.includes('/requests/'))).toBe(true);
+  expect(source.snapshot().wallet?.availableMinor).toBe('5000000');
+  expect(JSON.stringify(sessionStorage)).not.toContain('secret');
+});
+
+it('blocks another command after an uncertain result and recovers after reopening', async () => {
+  const user = {id: '2', roles: ['player', 'admin']};
+  let sent = 0,
+    requestId = '',
+    known = false;
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit): Promise<Response> => {
+    if (path.endsWith('/telegram')) return Response.json({accessToken: 'secret', user});
+    if (path.endsWith('/issuance')) {
+      sent++;
+      requestId = JSON.parse(String(options.body)).requestId;
+      throw Error('offline');
+    }
+    if (path.includes('/requests/'))
+      return known
+        ? Response.json({status: 'confirmed', requestId, kind: 'issuance', operationId: '34'})
+        : Response.json({code: 'unavailable'}, {status: 503});
+    return Response.json({availableMinor: '0', lockedMinor: '0', granted: true, ready: false});
+  });
+  const source = new ServerSource('signed');
+  await source.start();
+  await expect(
+    source.command('/admin/economy/issuance', {amountMinor: '500', reason: 'private'}),
+  ).rejects.toThrow();
+  expect(source.snapshot().pending).toBe(true);
+  await expect(source.command('/admin/economy/issuance', {})).rejects.toThrow();
+  expect(JSON.stringify(sessionStorage)).not.toContain('private');
+  known = true;
+  const second = new ServerSource('new signature');
+  await second.start();
+  expect(second.snapshot().recovered?.operationId).toBe('34');
+  expect(second.snapshot().pending).toBe(false);
+  expect(sent).toBe(1);
+  expect(sessionStorage.length).toBe(0);
+});
+
+it('retries with the same key on a not yet visible result and clears the session on logout', async () => {
+  const keys: string[] = [];
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit): Promise<Response> => {
+    if (path.endsWith('/telegram'))
+      return Response.json({accessToken: 'secret', user: {id: '3', roles: ['player']}});
+    if (path.endsWith('/session')) return new Response(null, {status: 204});
+    if (path.endsWith('/initial-grant')) {
+      const {requestId} = JSON.parse(String(options.body));
+      keys.push(requestId);
+      if (keys.length === 1) throw Error('lost');
+      return Response.json({requestId, status: 'confirmed', kind: 'grant'});
+    }
+    if (path.includes('/requests/')) return Response.json({code: 'not_found'}, {status: 404});
+    return Response.json({availableMinor: '0', lockedMinor: '0', granted: keys.length > 1, ready: true});
+  });
+  const source = new ServerSource('signed');
+  await source.start();
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBe(keys[1]);
+  await source.logout();
+  expect(source.snapshot().user).toBeUndefined();
+  expect(source.snapshot().wallet).toBeUndefined();
+});

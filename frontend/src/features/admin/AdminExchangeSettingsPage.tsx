@@ -25,3 +25,9 @@ export function AdminExchangeSettingsPage({source, snapshot}: {source: AppDataSo
   ];
   return <section className={`${styles.page} ${styles.home} ${styles.exchangeSettings}`}><h1>Настройки биржи</h1><div className={styles.rows}>{rows.map((row) => <Link className={styles.row} to={row.to} state={{fromExchangeSettings: true}} key={row.to}><span className={styles.rowTitle}>{row.title}<Icon name="chevron-right" /></span>{row.meta && <span className={styles.meta}>{row.meta}</span>}</Link>)}</div></section>;
 }
+
+export const AdminExchangeSettingsPageFields = [
+  ['issueSystem', 'Выпуск в резерв', 'flag'],
+  ['issueUser', 'Выпуск игроку', 'flag'],
+  ['issueBot', 'Выпуск подключённому боту', 'flag'],
+] as const;

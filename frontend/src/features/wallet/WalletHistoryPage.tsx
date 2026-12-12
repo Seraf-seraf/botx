@@ -1,3 +1,5 @@
+import {bc} from '../../shared/data/economy-client';
+import type {Entry} from '../../shared/data/economy-client';
 import type {ReactElement} from 'react';
 import {useLocation, useNavigate, useSearchParams} from 'react-router-dom';
 import type {AppSnapshot} from '../../shared/data/contracts';
@@ -22,4 +24,34 @@ export function WalletHistoryPage({snapshot}: {snapshot: AppSnapshot}): ReactEle
       {history.length === 1 && history[0]?.status === 'confirmed' && <p className={styles.caption}>Показаны операции за сегодня</p>}
     </>}
   </div>;
+}
+
+export function ConnectedHistory({
+  items,
+  more,
+  end,
+}: {
+  items: Entry[];
+  more: () => void;
+  end: boolean;
+}): ReactElement {
+  return (
+    <div className={styles.page}>
+      <h1>История операций</h1>
+      {!items.length && <p>Операций пока нет</p>}
+      {items.map((item) => (
+        <div key={item.operationId}>
+          <h2>
+            {item.kind === 'grant' ? 'Стартовое начисление' : item.kind === 'adjust' ? 'Корректировка' : 'Эмиссия'}{' '}
+            · №{item.operationId}
+          </h2>
+          <p>
+            {bc(item.amountMinor)} · Остаток {bc(item.afterMinor)}
+          </p>
+          <small>{new Date(item.createdAt).toLocaleString('ru-RU')}</small>
+        </div>
+      ))}
+      {!end && !!items.length && <Button onClick={more}>Показать ещё</Button>}
+    </div>
+  );
 }

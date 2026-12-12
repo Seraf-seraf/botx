@@ -4,7 +4,7 @@ import type {AppDataSource} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
 import styles from '../../pages/Pages.module.css';
 
-export function InitialGrantState({source}: {source: AppDataSource}): ReactElement {
+export function InitialGrantState({source}: {source: Pick<AppDataSource, 'checkInitialGrant'>}): ReactElement {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   async function check(): Promise<void> {

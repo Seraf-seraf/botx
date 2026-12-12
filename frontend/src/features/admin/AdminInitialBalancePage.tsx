@@ -82,3 +82,7 @@ export function AdminInitialBalancePage({snapshot, source, backRef, onPendingCha
     {step === 'success' && event && <><h1>Стартовый баланс сохранён</h1><div className={styles.state}><span className={`${styles.symbol} ${styles.success}`}><Icon name="check" size={28} /></span><h2>{formatBc(Number(event.after.amountMinor))} новым пользователям</h2><p>Стартовое начисление обновлено.</p></div><Card className={styles.card ?? ''}><strong>Событие {event.id}</strong><Pair label="Администратор" value={event.actorName} /><Pair label="Время" value={savedTime} /><Pair label="Причина" value={event.reason} /></Card><Button className={styles.action} onClick={home}>К администрированию</Button></>}
   </section>;
 }
+
+export const AdminInitialBalancePageFields = [
+  ['startMinor', 'Стартовый баланс, BC', 'bc'],
+] as const;

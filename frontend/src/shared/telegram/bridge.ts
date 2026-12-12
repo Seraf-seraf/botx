@@ -12,6 +12,7 @@ export interface TelegramApp {
   readonly safeAreaInset?: Partial<Insets>;
   readonly contentSafeAreaInset?: Partial<Insets>;
   readonly isActive?: boolean;
+  readonly initData?: string;
   readonly initDataUnsafe?: {readonly user?: unknown};
   readonly BackButton?: {
     show(): void;

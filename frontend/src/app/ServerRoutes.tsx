@@ -1,0 +1,180 @@
+import {ConnectedEconomy} from '../features/admin/AdminEconomyPage';
+import {ConnectedAudit} from '../features/admin/AdminAuditPage';
+import {TreasuryForm} from '../features/admin/AdminReservePage';
+import {EconomySettingsForm, SettingsMenu} from '../features/admin/EconomySettingsForm';
+import {useEffect, useState, useSyncExternalStore} from 'react';
+import type {ReactElement} from 'react';
+import {HashRouter, Routes, Route, Navigate, useLocation, useNavigate} from 'react-router-dom';
+import {getTelegramApp} from '../shared/telegram/bridge';
+import {useTelegram, useTelegramBack} from '../shared/telegram/useTelegram';
+import {Button} from '../shared/ui/Button';
+import {ServerSource} from '../shared/data/server-source';
+import type {Entry} from '../shared/data/economy-client';
+import {ConnectedBalance} from '../pages/BalancePage';
+import {ConnectedHistory} from '../features/wallet/WalletHistoryPage';
+import shell from '../shared/ui/AppShell.module.css';
+import styles from '../pages/Pages.module.css';
+
+function History({source}: {source: ServerSource}): ReactElement {
+  const [items, setItems] = useState<Entry[]>([]);
+  const [cursor, setCursor] = useState('');
+  const [error, setError] = useState(false);
+  const [end, setEnd] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void source.api
+      .request<{items: Entry[]}>('/wallet/history' + (cursor ? '?cursor=' + cursor : ''))
+      .then((page) => {
+        if (alive) {
+          setItems((prev) => (cursor ? [...prev, ...page.items] : page.items));
+          setEnd(page.items.length < 20);
+        }
+      })
+      .catch(() => {
+        if (alive) setError(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [source, cursor]);
+  if (error) return <p role="alert">История недоступна</p>;
+  return (
+    <ConnectedHistory
+      items={items}
+      end={end}
+      more={() => {
+        if (!end) setCursor(items.at(-1)?.operationId ?? '');
+      }}
+    />
+  );
+}
+function SessionRoutes({source}: {source: ServerSource}): ReactElement {
+  const state = useSyncExternalStore(source.subscribe, source.snapshot);
+  const navigate = useNavigate();
+  const {pathname} = useLocation();
+  const {state: telegram} = useTelegram();
+  const active = telegram.active;
+  const back = (): void => {
+    void navigate(pathname.startsWith('/admin/') ? '/admin' : '/balance');
+  };
+  useTelegramBack(back, {enabled: pathname !== '/balance'});
+  useEffect(() => {
+    void source.start();
+  }, [source]);
+  useEffect(() => {
+    if (!state.user || !active) return;
+    const refresh = (): void => {
+      if (!document.hidden && !source.snapshot().busy) void source.refresh();
+    };
+    if (source.snapshot().wallet) refresh();
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [source, state.user, active]);
+  if (state.expired) return <p role="alert">Откройте приложение заново через Telegram.</p>;
+  if (!state.user) return <p>Вход через Telegram…</p>;
+  const admin = state.user.roles.includes('admin');
+  return (
+    <div className={shell.shell}>
+      <header className={shell.header}>BOTX · {state.user.id}</header>
+      <main key={pathname} className={shell.main}>
+        <div className={styles.page}>
+          {pathname !== '/balance' && (
+            <Button variant="secondary" onClick={back}>
+              Назад
+            </Button>
+          )}
+          {state.recovered && state.recovered.kind !== 'grant' && (
+            <p role="status">
+              Восстановлен результат{' '}
+              {state.recovered.operationId ? 'операции №' + state.recovered.operationId : 'изменения настроек'} ·{' '}
+              {state.recovered.status === 'confirmed' ? 'Выполнено' : 'Отказ'}
+            </p>
+          )}
+          {state.error && <p role="alert">{state.error}</p>}
+          {state.pending && !state.busy && (
+            <Button onClick={() => void source.recover()}>Проверить результат операции</Button>
+          )}
+          <Routes>
+            <Route path="/wallet/history" element={<History source={source} />} />
+            <Route
+              path="/balance"
+              element={
+                state.wallet ? (
+                  <ConnectedBalance
+                    wallet={state.wallet}
+                    check={async () => {
+                      await source.refresh();
+                      const w = source.snapshot().wallet;
+                      if (w?.ready && !w.granted) await source.grant();
+                      return Boolean(source.snapshot().wallet?.granted);
+                    }}
+                  />
+                ) : (
+                  <Button onClick={() => void source.refresh()}>Обновить баланс</Button>
+                )
+              }
+            />
+            {admin && (
+              <>
+                <Route path="/admin" element={<SettingsMenu />} />
+                <Route path="/admin/economy" element={<ConnectedEconomy source={source} />} />
+                <Route path="/admin/settings/reserve" element={<ConnectedEconomy setup source={source} />} />
+                <Route path="/admin/economy/mint" element={<TreasuryForm kind="issuance" source={source} />} />
+                <Route path="/admin/adjustments" element={<TreasuryForm kind="adjust" source={source} />} />
+                <Route
+                  path="/admin/users/:userId/adjustment"
+                  element={<TreasuryForm kind="adjust" source={source} />}
+                />
+                {[
+                  '/admin/audit',
+                  '/admin/audit/:eventId',
+                  '/admin/economy/mint/:operationId',
+                  '/admin/adjustments/:operationId',
+                ].map((path) => (
+                  <Route key={path} path={path} element={<ConnectedAudit source={source} />} />
+                ))}
+                <Route path="/admin/settings" element={<SettingsMenu />} />
+                <Route
+                  path="/admin/economy/initial-balance"
+                  element={<EconomySettingsForm source={source} group="start" />}
+                />
+                <Route path="/admin/fees" element={<EconomySettingsForm source={source} group="fees" />} />
+                <Route
+                  path="/admin/settings/limits"
+                  element={<EconomySettingsForm source={source} group="limits" />}
+                />
+                <Route
+                  path="/admin/settings/issuance"
+                  element={<EconomySettingsForm source={source} group="issuance" />}
+                />
+              </>
+            )}
+            <Route path="*" element={<Navigate replace to="/balance" />} />
+          </Routes>
+          {admin && pathname === '/balance' && (
+            <Button variant="secondary" onClick={() => void navigate('/admin')}>
+              Администрирование
+            </Button>
+          )}
+          <Button variant="secondary" onClick={() => void source.logout().catch(() => undefined)}>
+            Выйти
+          </Button>
+        </div>
+      </main>
+    </div>
+  );
+}
+export function ServerRoutes(): ReactElement {
+  const [source] = useState(() => new ServerSource(getTelegramApp(window)?.initData ?? ''));
+  return (
+    <HashRouter>
+      <SessionRoutes source={source} />
+    </HashRouter>
+  );
+}

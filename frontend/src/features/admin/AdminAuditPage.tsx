@@ -1,3 +1,10 @@
+import type {EconomyEvent} from '../../shared/data/economy-client';
+import {bc} from '../../shared/data/economy-client';
+import type {ServerSource} from '../../shared/data/server-source';
+import {useEffect, useState} from 'react';
+import {Button} from '../../shared/ui/Button';
+import panel from './AdminInitialBalancePage.module.css';
+import {groups} from './EconomySettingsForm';
 import type {ReactElement} from 'react';
 import {Link, useLocation, useParams} from 'react-router-dom';
 import {selectAuditEvent, selectAuditEvents} from '../../shared/data/admin-audit';
@@ -43,4 +50,122 @@ export function AdminAuditPage({snapshot}: {snapshot: AppSnapshot}): ReactElemen
 
 function Pair({label, value}: {label: string; value: string}): ReactElement {
   return <div className={styles.pair}><span>{label}</span><strong>{value}</strong></div>;
+}
+
+const names: Record<string, string> = {
+  settings: 'Настройки',
+  adjust: 'Корректировка',
+  reserve: 'Начальный резерв',
+  issuance: 'Эмиссия BC',
+};
+function EventDetail({event}: {event: EconomyEvent}): ReactElement {
+  const {result: r, parameters: p} = event;
+  const changed = [...Object.keys(p.values ?? {}), ...(p.clear ?? [])];
+  return (
+    <Card className={panel.card ?? ''}>
+      <strong>
+        {names[event.kind]} · №{event.id}
+      </strong>
+      <p>
+        Администратор №{event.actorId} · {new Date(event.createdAt).toLocaleString('ru-RU')}
+      </p>
+      <p>Причина · {event.reason}</p>
+      <p>{r.status === 'confirmed' ? 'Выполнено' : 'Отказ · ' + r.code}</p>
+      <p>Версия настроек · {r.revision}</p>
+      {p.target && (
+        <p>
+          {p.target === 'system' ? 'Резерв' : (p.target === 'user' ? 'Игрок №' : 'Бот №') + p.ownerId} ·{' '}
+          {bc(p.amountMinor!)}
+        </p>
+      )}
+      {changed.map((key) => {
+        const field = Object.values(groups)
+          .map((group) => group.fields)
+          .flat()
+          .find((f) => f[0] === key);
+        const show = (v?: string): string =>
+          !v
+            ? 'Не задано'
+            : key.endsWith('Minor')
+              ? bc(v)
+              : v === 'true'
+                ? 'Разрешено'
+                : v === 'false'
+                  ? 'Запрещено'
+                  : v;
+        return (
+          <p key={key}>
+            {field?.[1] ?? key} · {show(r.before?.[key])} → {show(r.after?.[key] ?? p.values?.[key])}
+          </p>
+        );
+      })}
+      {Array.isArray(r.after) &&
+        r.after.map((v, i) => (
+          <p key={v.walletId}>
+            Кошелёк №{v.walletId} · {bc(Array.isArray(r.before) ? r.before[i].availableMinor : '0')} →{' '}
+            {bc(v.availableMinor)}
+          </p>
+        ))}
+      {r.operationId && (
+        <p>
+          Операция №{r.operationId} · {bc(r.amountMinor)}
+        </p>
+      )}
+    </Card>
+  );
+}
+export function ConnectedAudit({source}: {source: ServerSource}): ReactElement {
+  const {eventId, operationId} = useParams();
+  const [items, setItems] = useState<EconomyEvent[]>([]);
+  const [cursor, setCursor] = useState('');
+  const [status, setStatus] = useState('Загрузка…');
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    async function load(): Promise<void> {
+      const path = '/admin/economy/audit';
+      const query = operationId
+        ? '?operationId=' + encodeURIComponent(operationId)
+        : cursor
+          ? '?cursor=' + cursor
+          : '';
+      const events = eventId
+        ? [await source.api.request<EconomyEvent>(path + '/' + encodeURIComponent(eventId))]
+        : (await source.api.request<{items: EconomyEvent[]}>(path + query)).items;
+      if (alive) {
+        setItems((prev) => (cursor ? [...prev, ...events] : events));
+        setMore(events.length === 20);
+        setStatus('Нет записей');
+      }
+    }
+    void load().catch(() => {
+      if (alive) setStatus('Записи недоступны');
+    });
+    return () => {
+      alive = false;
+    };
+  }, [source, eventId, operationId, cursor]);
+  return (
+    <div className={panel.page}>
+      <h1>Журнал аудита</h1>
+      {!items.length && <p>{status}</p>}
+      {items.map((e) =>
+        eventId || operationId ? (
+          <EventDetail event={e} key={e.id} />
+        ) : (
+          <Link className={panel.row} key={e.id} to={'/admin/audit/' + e.id}>
+            <strong>
+              {names[e.kind]} · №{e.id}
+            </strong>
+            {e.reason}
+            <small>
+              {new Date(e.createdAt).toLocaleString('ru-RU')} ·{' '}
+              {e.result.status === 'confirmed' ? 'Выполнено' : 'Отказ'}
+            </small>
+          </Link>
+        ),
+      )}
+      {more && <Button onClick={() => setCursor(items.at(-1)?.id ?? '')}>Показать ещё</Button>}
+    </div>
+  );
 }

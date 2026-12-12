@@ -1,0 +1,47 @@
+import {describe, it, expect, vi} from 'vitest';
+import {fireEvent, render, screen} from '@testing-library/react';
+import {EconomySettingsForm, groups, parseSetting} from './EconomySettingsForm';
+import {ServerSource} from '../../shared/data/server-source';
+describe('Настройки экономики', () => {
+  it('distinguishes all supported values from missing fields', () => {
+    const fields = Object.values(groups).map((group) => group.fields).flat();
+    expect(new Set(fields.map((f) => f[0])).size).toBe(21);
+    for (const [, , kind] of fields) {
+      expect(parseSetting(kind, kind === 'flag' ? 'false' : '1')).toBe(
+        kind === 'bc' ? '100' : kind === 'flag' ? 'false' : '1',
+      );
+      expect(parseSetting(kind, '')).toBe('');
+    }
+    expect(parseSetting('rate', '0')).toBe('0');
+    expect(parseSetting('bc', '0,001')).toBeNull();
+  });
+  it('requires review and reloads a changed revision', async () => {
+    const source = new ServerSource('signed');
+    vi.spyOn(source.api, 'request')
+      .mockResolvedValueOnce({revision: '1', values: {startMinor: '5000000'}})
+      .mockResolvedValue({revision: '2', values: {startMinor: '4500000'}});
+    const send = vi
+      .spyOn(source, 'command')
+      .mockResolvedValue({
+        status: 'rejected',
+        kind: 'settings',
+        code: 'stale',
+        revision: '2',
+        amountMinor: '0',
+        requestId: 's',
+      });
+    render(<EconomySettingsForm source={source} group="start" />);
+    fireEvent.change(await screen.findByLabelText('Стартовый баланс, BC'), {target: {value: '42000'}});
+    fireEvent.change(screen.getByLabelText('Причина'), {target: {value: 'новый старт'}});
+    fireEvent.click(screen.getByText('Проверить изменения'));
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Подтвердить'));
+    expect(await screen.findByText(/Данные изменились/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Стартовый баланс, BC')).toHaveValue('42000');
+    expect(send).toHaveBeenCalledWith(
+      '/admin/economy/settings',
+      expect.objectContaining({values: {startMinor: '4200000'}, expectedRevision: '1'}),
+      'PATCH',
+    );
+  });
+});

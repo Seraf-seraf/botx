@@ -69,3 +69,13 @@ export function AdminGlobalLimitsPage({source, backRef, onPendingChange}: Props)
     {step === 'success' && <><h1>Лимит сохранён</h1><Card className={styles.card ?? ''}><strong>Максимум сделки</strong><div className={styles.pair}><span>Новое значение</span><strong>{baseline && formatBc(baseline.amountMinor)}</strong></div>{savedEvent && <div className={styles.pair}><span>Время</span><strong>{new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}).format(savedEvent.time)}</strong></div>}</Card><Button onClick={home}>К настройкам</Button></>}
   </section>;
 }
+
+export const AdminGlobalLimitsPageFields = [
+  ['tradeEnabled', 'Торговля', 'flag'],
+  ['tradeLimitMinor', 'Максимум одной сделки, BC', 'bc'],
+  ['transferEnabled', 'Переводы', 'flag'],
+  ['paymentEnabled', 'Оплата услуг', 'flag'],
+  ['transferLimitMinor', 'Лимит перевода, BC', 'bc'],
+  ['transferBudgetMinor', 'Бюджет переводов, BC', 'bc'],
+  ['transferPeriodSeconds', 'Период переводов, с', 'seconds'],
+] as const;
