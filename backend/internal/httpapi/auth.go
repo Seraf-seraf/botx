@@ -128,8 +128,8 @@ func NewAuthHandler(svc *identity.Service) http.Handler {
 			login(w, r, svc)
 			return
 		}
-		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-		if !ok || len(r.Header.Values("Authorization")) != 1 || !strings.EqualFold(scheme, "Bearer") {
+		token, ok := bearer(r)
+		if !ok {
 			authError(w, identity.ErrUnauthorized)
 			return
 		}
@@ -148,4 +148,9 @@ func NewAuthHandler(svc *identity.Service) http.Handler {
 		}
 		writeJSON(w, 200, map[string]any{"user": userProfile(p)})
 	})
+}
+
+func bearer(r *http.Request) (string, bool) {
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	return token, ok && len(r.Header.Values("Authorization")) == 1 && strings.EqualFold(scheme, "Bearer")
 }

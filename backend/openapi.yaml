@@ -1,0 +1,805 @@
+openapi: 3.0.3
+info:
+  title: BOTX BC
+  version: 1.0.0
+  description: Денежные поля Minor в сотых BC. Ставки в процентах. Для неизвестного
+    исхода проверить GET /requests/{key} и повторить с тем же requestId и теми же
+    параметрами. Вход через POST /api/v1/auth/telegram.
+servers:
+- url: /api/v1
+security:
+- session: []
+paths:
+  /wallet:
+    get:
+      summary: Текущий игрок · /wallet
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Wallet'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /wallet/history:
+    get:
+      summary: Текущий игрок · wallet/history
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/History'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - in: query
+        name: cursor
+        description: ID последней записи предыдущей страницы из 20
+        schema:
+          type: string
+          pattern: ^-?[0-9]+$
+  /operations/{id}:
+    get:
+      summary: Текущий игрок · operations/{id}
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entry'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          pattern: ^-?[0-9]+$
+  /requests/{key}:
+    get:
+      summary: Текущий игрок · requests/{key}
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - in: path
+        name: key
+        required: true
+        schema:
+          type: string
+  /wallet/initial-grant:
+    post:
+      summary: Текущий игрок · wallet/initial-grant
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        '409':
+          description: Устаревшие условия или конфликт ключа
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/Result'
+                - $ref: '#/components/schemas/Error'
+        '422':
+          description: Отказ без проводок
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Grant'
+  /admin/economy:
+    get:
+      summary: Администратор · admin/economy
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Summary'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/economy/settings:
+    get:
+      summary: Администратор · economy/settings
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      summary: Администратор · economy/settings
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        '409':
+          description: Устаревшие условия или конфликт ключа
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/Result'
+                - $ref: '#/components/schemas/Error'
+        '422':
+          description: Отказ без проводок
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Change'
+  /admin/economy/audit:
+    get:
+      summary: Администратор · economy/audit
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Audit'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - in: query
+        name: cursor
+        description: ID последней записи предыдущей страницы из 20
+        schema:
+          type: string
+          pattern: ^-?[0-9]+$
+      - in: query
+        name: operationId
+        schema:
+          type: string
+        description: ID финансовой операции для поиска чека
+  /admin/economy/audit/{id}:
+    get:
+      summary: Администратор · audit/{id}
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          pattern: ^-?[0-9]+$
+  /admin/economy/preview:
+    post:
+      summary: Администратор · economy/preview
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preview'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Order'
+  /admin/economy/reserve:
+    post:
+      summary: Администратор · economy/reserve
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        '409':
+          description: Устаревшие условия или конфликт ключа
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/Result'
+                - $ref: '#/components/schemas/Error'
+        '422':
+          description: Отказ без проводок
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Command'
+  /admin/economy/issuance:
+    post:
+      summary: Администратор · economy/issuance
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        '409':
+          description: Устаревшие условия или конфликт ключа
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/Result'
+                - $ref: '#/components/schemas/Error'
+        '422':
+          description: Отказ без проводок
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Command'
+  /admin/economy/adjustments:
+    post:
+      summary: Администратор · economy/adjustments
+      responses:
+        '200':
+          description: Успех или сохранённый результат запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        '409':
+          description: Устаревшие условия или конфликт ключа
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/Result'
+                - $ref: '#/components/schemas/Error'
+        '422':
+          description: Отказ без проводок
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        default:
+          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
+            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Command'
+components:
+  securitySchemes:
+    session:
+      type: http
+      scheme: bearer
+  schemas:
+    Order:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          enum:
+          - reserve
+          - issuance
+          - adjust
+          type: string
+        target:
+          type: string
+          enum:
+          - system
+          - user
+          - bot
+        ownerId:
+          type: string
+          pattern: ^-?[0-9]+$
+        amountMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+      required:
+      - kind
+      - target
+      - ownerId
+      - amountMinor
+    Command:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          enum:
+          - reserve
+          - issuance
+          - adjust
+          type: string
+        target:
+          type: string
+          enum:
+          - system
+          - user
+          - bot
+        ownerId:
+          type: string
+          pattern: ^-?[0-9]+$
+        amountMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        requestId:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]{1,128}$
+        confirmed:
+          type: boolean
+          enum:
+          - true
+        reason:
+          type: string
+        confirmation:
+          type: string
+      required:
+      - kind
+      - target
+      - ownerId
+      - amountMinor
+      - requestId
+      - confirmed
+      - reason
+      - confirmation
+    Grant:
+      type: object
+      additionalProperties: false
+      properties:
+        requestId:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]{1,128}$
+      required:
+      - requestId
+    Summary:
+      type: object
+      additionalProperties: false
+      properties:
+        configured:
+          type: boolean
+        startCovered:
+          type: boolean
+        initialMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        reserveMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        lockedMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        supplyMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        feesMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        turnoverMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        revision:
+          type: string
+          pattern: ^-?[0-9]+$
+        reserveRevision:
+          type: string
+          pattern: ^-?[0-9]+$
+      required:
+      - configured
+      - startCovered
+      - initialMinor
+      - reserveMinor
+      - lockedMinor
+      - supplyMinor
+      - feesMinor
+      - turnoverMinor
+      - revision
+      - reserveRevision
+    Preview:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          enum:
+          - reserve
+          - issuance
+          - adjust
+          type: string
+        target:
+          type: string
+          enum:
+          - system
+          - user
+          - bot
+        ownerId:
+          type: string
+          pattern: ^-?[0-9]+$
+        amountMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        configured:
+          type: boolean
+        startCovered:
+          type: boolean
+        initialMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        reserveMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        lockedMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        supplyMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        feesMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        turnoverMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        revision:
+          type: string
+          pattern: ^-?[0-9]+$
+        reserveRevision:
+          type: string
+          pattern: ^-?[0-9]+$
+        targetBeforeMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        targetRevision:
+          type: string
+          pattern: ^-?[0-9]+$
+        targetAfterMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        supplyAfterMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        reserveAfterMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        confirmation:
+          type: string
+        code:
+          type: string
+      required:
+      - kind
+      - target
+      - ownerId
+      - amountMinor
+      - configured
+      - startCovered
+      - initialMinor
+      - reserveMinor
+      - lockedMinor
+      - supplyMinor
+      - feesMinor
+      - turnoverMinor
+      - revision
+      - reserveRevision
+      - targetBeforeMinor
+      - targetRevision
+      - targetAfterMinor
+      - supplyAfterMinor
+      - reserveAfterMinor
+      - confirmation
+    Settings:
+      type: object
+      additionalProperties: false
+      properties:
+        revision:
+          type: string
+          pattern: ^-?[0-9]+$
+        values:
+          type: object
+          additionalProperties:
+            type: string
+      required:
+      - revision
+      - values
+    Change:
+      type: object
+      additionalProperties: false
+      properties:
+        requestId:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]{1,128}$
+        confirmed:
+          type: boolean
+          enum:
+          - true
+        reason:
+          type: string
+        expectedRevision:
+          type: string
+          pattern: ^-?[0-9]+$
+        values:
+          type: object
+          additionalProperties:
+            type: string
+        clear:
+          type: array
+          items:
+            type: string
+      required:
+      - requestId
+      - confirmed
+      - reason
+      - expectedRevision
+    Result:
+      type: object
+      additionalProperties: false
+      properties:
+        requestId:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]{1,128}$
+        operationId:
+          type: string
+          pattern: ^-?[0-9]+$
+        amountMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        feeMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        totalMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        revision:
+          type: string
+          pattern: ^-?[0-9]+$
+        kind:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        status:
+          enum:
+          - confirmed
+          - rejected
+          type: string
+        code:
+          type: string
+        before: {}
+        after: {}
+      required:
+      - requestId
+      - amountMinor
+      - feeMinor
+      - totalMinor
+      - revision
+      - kind
+      - createdAt
+      - status
+    Wallet:
+      type: object
+      additionalProperties: false
+      properties:
+        availableMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        lockedMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        granted:
+          type: boolean
+        ready:
+          type: boolean
+        grantId:
+          type: string
+          pattern: ^-?[0-9]+$
+      required:
+      - availableMinor
+      - lockedMinor
+      - granted
+      - ready
+    Entry:
+      type: object
+      additionalProperties: false
+      properties:
+        operationId:
+          type: string
+          pattern: ^-?[0-9]+$
+        amountMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        feeMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        afterMinor:
+          type: string
+          pattern: ^-?[0-9]+$
+        kind:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required:
+      - operationId
+      - amountMinor
+      - feeMinor
+      - afterMinor
+      - kind
+      - createdAt
+    Event:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: ^-?[0-9]+$
+        actorId:
+          type: string
+          pattern: ^-?[0-9]+$
+        kind:
+          type: string
+        reason:
+          type: string
+        parameters: {}
+        result:
+          $ref: '#/components/schemas/Result'
+        createdAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - actorId
+      - kind
+      - reason
+      - parameters
+      - result
+      - createdAt
+    Audit:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+      required:
+      - items
+    History:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Entry'
+      required:
+      - items
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+      required:
+      - code

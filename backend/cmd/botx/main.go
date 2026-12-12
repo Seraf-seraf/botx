@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/config"
+	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/httpapi"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
@@ -77,6 +78,7 @@ func appHandler(cfg config.Config, pool *pgxpool.Pool, token string) http.Handle
 		Policy: identity.NewPolicy(cfg.Auth.AdminTelegramIDs), Now: time.Now,
 	})
 	mux := http.NewServeMux()
+	httpapi.RegisterEconomy(mux, svc, economy.NewService(pool))
 	mux.Handle("/api/v1/", httpapi.NewAuthHandler(svc))
 	mux.Handle("/", healthHandler(cfg, pool))
 	return mux
