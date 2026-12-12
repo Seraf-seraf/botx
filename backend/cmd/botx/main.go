@@ -13,6 +13,7 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/config"
 	"github.com/Seraf-seraf/botx/backend/internal/httpapi"
+	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
 	"github.com/Seraf-seraf/botx/backend/internal/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,20 +37,27 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	var token string
+	if args[0] == "serve" {
+		token, err = config.LoadBotToken(os.LookupEnv)
+		if err != nil {
+			return err
+		}
+	}
 	pool, err := postgres.Open(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 	if args[0] == "serve" {
-		return serve(ctx, cfg, pool)
+		return serve(ctx, cfg, pool, token)
 	}
 	ctx, cancel := context.WithTimeout(ctx, cfg.MigrationTimeout)
 	defer cancel()
 	return migrate.Apply(ctx, pool)
 }
 
-func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) error {
+func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, token string) error {
 	check, cancel := context.WithTimeout(ctx, cfg.PingTimeout)
 	err := migrate.Check(check, pool)
 	cancel()
@@ -60,7 +68,18 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) error {
 	if err != nil {
 		return errors.New("HTTP listen failed")
 	}
-	return serveHTTP(ctx, ln, cfg, healthHandler(cfg, pool))
+	return serveHTTP(ctx, ln, cfg, appHandler(cfg, pool, token))
+}
+
+func appHandler(cfg config.Config, pool *pgxpool.Pool, token string) http.Handler {
+	svc := identity.NewService(pool, identity.Options{
+		BotToken: token, MaxAge: cfg.Auth.InitDataMaxAge, TTL: cfg.Auth.SessionTTL,
+		Policy: identity.NewPolicy(cfg.Auth.AdminTelegramIDs), Now: time.Now,
+	})
+	mux := http.NewServeMux()
+	mux.Handle("/api/v1/", httpapi.NewAuthHandler(svc))
+	mux.Handle("/", healthHandler(cfg, pool))
+	return mux
 }
 
 func healthHandler(cfg config.Config, pool *pgxpool.Pool) http.Handler {

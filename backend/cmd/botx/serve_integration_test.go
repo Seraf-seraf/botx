@@ -52,7 +52,7 @@ func TestServe(t *testing.T) {
 	defer exec("drop schema " + schema + " cascade")
 	ln := listener(t)
 	cfg := config.Config{Addr: ln.Addr().String(), PingTimeout: time.Second, ShutdownTimeout: time.Second, ReadHeaderTimeout: time.Second}
-	if e := serve(ctx, cfg, p); e == nil || e.Error() != "migration history unavailable" {
+	if e := serve(ctx, cfg, p, "test"); e == nil || e.Error() != "migration history unavailable" {
 		t.Fatal("expected schema rejection", e)
 	}
 	var empty bool
@@ -61,7 +61,7 @@ func TestServe(t *testing.T) {
 		t.Fatal("serve migrated database")
 	}
 	must(migrate.Apply(ctx, p))
-	if e := serve(ctx, cfg, p); e == nil || e.Error() != "HTTP listen failed" {
+	if e := serve(ctx, cfg, p, "test"); e == nil || e.Error() != "HTTP listen failed" {
 		t.Fatal("expected port conflict", e)
 	}
 	h := healthHandler(cfg, p)
