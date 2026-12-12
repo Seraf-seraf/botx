@@ -1,0 +1,99 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Seraf-seraf/botx/backend/internal/config"
+	"github.com/Seraf-seraf/botx/backend/internal/httpapi"
+	"github.com/Seraf-seraf/botx/backend/internal/migrate"
+	"github.com/Seraf-seraf/botx/backend/internal/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:])
+	stop()
+	if err != nil {
+		slog.Error("botx failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) != 3 || (args[0] != "migrate" && args[0] != "serve") || args[1] != "-config" || args[2] == "" {
+		return errors.New("usage: botx (migrate|serve) -config PATH")
+	}
+	cfg, err := config.Load(args[2], os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	pool, err := postgres.Open(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if args[0] == "serve" {
+		return serve(ctx, cfg, pool)
+	}
+	ctx, cancel := context.WithTimeout(ctx, cfg.MigrationTimeout)
+	defer cancel()
+	return migrate.Apply(ctx, pool)
+}
+
+func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) error {
+	check, cancel := context.WithTimeout(ctx, cfg.PingTimeout)
+	err := migrate.Check(check, pool)
+	cancel()
+	if err != nil {
+		return err
+	}
+	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", cfg.Addr)
+	if err != nil {
+		return errors.New("HTTP listen failed")
+	}
+	return serveHTTP(ctx, ln, cfg, healthHandler(cfg, pool))
+}
+
+func healthHandler(cfg config.Config, pool *pgxpool.Pool) http.Handler {
+	return httpapi.NewHandler(func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, cfg.PingTimeout)
+		defer cancel()
+		if err := postgres.Ping(ctx, pool, cfg.PingTimeout); err != nil {
+			return err
+		}
+		return migrate.Check(ctx, pool)
+	})
+}
+
+func serveHTTP(ctx context.Context, ln net.Listener, cfg config.Config, h http.Handler) error {
+	const requestReadTimeout = 10 * time.Second
+	srv := &http.Server{Handler: h, ReadTimeout: requestReadTimeout, ReadHeaderTimeout: cfg.ReadHeaderTimeout}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ln) }()
+	select {
+	case <-done:
+		srv.Close()
+		return errors.New("HTTP serve failed")
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+	err := srv.Shutdown(shutdown)
+	if err != nil {
+		srv.Close()
+	}
+	<-done
+	if err != nil {
+		return errors.New("HTTP shutdown failed")
+	}
+	return nil
+}
