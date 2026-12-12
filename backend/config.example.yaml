@@ -1,0 +1,14 @@
+http:
+  addr: "127.0.0.1:8090"
+  read_header_timeout: 5s
+  shutdown_timeout: 10s
+
+database:
+  max_conns: 4
+  ping_timeout: 2s
+  migration_timeout: 30s
+
+auth:
+  init_data_max_age: 5m
+  session_ttl: 24h
+  admin_telegram_ids: []
