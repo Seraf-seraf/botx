@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --react-plugin --deny-warnings src tests/e2e vite.config.ts playwright.config.ts",
     "test": "vitest",
+    "test:e2e:server": "bash tests/e2e-server/run.sh",
     "test:e2e": "playwright test"
   },
   "dependencies": {
