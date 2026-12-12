@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -74,7 +75,9 @@ func TestServe(t *testing.T) {
 		t.Helper()
 		resp, err := client.Get("http://" + cfg.Addr + path)
 		must(err)
-		resp.Body.Close()
+		_, readErr := io.Copy(io.Discard, resp.Body)
+		must(resp.Body.Close())
+		must(readErr)
 		if resp.StatusCode != status {
 			t.Fatal(path, resp.StatusCode)
 		}
