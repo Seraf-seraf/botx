@@ -14,6 +14,13 @@ const (
 	ReadSelf      Permission = "profile.read.self"
 	RevokeSelf    Permission = "session.revoke.self"
 	AdminAccess   Permission = "admin.access"
+
+	// ReadListingSelf permits reading the authenticated player's listing applications.
+	ReadListingSelf Permission = "listing.read.self"
+	// WriteListingSelf permits changing the authenticated player's listing applications.
+	WriteListingSelf Permission = "listing.write.self"
+	// ModerateListings permits reviewing verification requests and submitted listings.
+	ModerateListings Permission = "listing.moderate"
 )
 
 type Principal struct {
@@ -41,8 +48,14 @@ func (p Policy) player(u User) Principal {
 }
 
 var permissions = map[string]map[Permission]bool{
-	"player": {ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true},
-	"admin":  {AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true},
+	"player": {
+		ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true,
+		ReadListingSelf: true, WriteListingSelf: true,
+	},
+	"admin": {
+		AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true,
+		ModerateListings: true,
+	},
 }
 
 // Can checks the permission. Self operations derive their target from the
