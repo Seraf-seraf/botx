@@ -200,6 +200,7 @@ function Recovery({client, reload, auto, id, children}: {
 }
 
 function OwnerScreen({client, backRef, onHeaderChange, reload}: ScreenProps): ReactElement {
+  const navigate = useNavigate();
   const {pathname} = useLocation();
   const match = useMatch('/owner/applications/:id/:page');
   const id = match?.params.id;
@@ -252,7 +253,9 @@ function OwnerScreen({client, backRef, onHeaderChange, reload}: ScreenProps): Re
   if (page === 'verification') {
     const walletPath = item.managementVerification === 'verified' && item.botId && positiveId(item.botId)
       ? '/owner/bots/' + item.botId + '/wallet' : undefined;
-    return <BotVerificationPage {...props} walletPath={walletPath} />;
+    return <><BotVerificationPage {...props} walletPath={walletPath} />
+      {walletPath && <Button variant="secondary" onClick={(): void => {void navigate('/owner/bots/' + item.botId);}}>В кабинет бота</Button>}
+    </>;
   }
   if (item.managementVerification !== 'verified') return <Navigate replace to={base + 'verification'} />;
   return <ListingSubmissionPage {...props} />;

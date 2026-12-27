@@ -53,6 +53,7 @@ it('opens real owner listings from balance and preserves wallet and admin naviga
   vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
     if (path === '/api/v1/auth/telegram')
       return Response.json({accessToken: 'token', user: {id: '1', roles: ['admin', 'player']}});
+    if (path === '/api/v1/owner/bots') return Response.json({items: []});
     if (path === '/api/v1/owner/listings') return Response.json({items: []});
     return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
   });

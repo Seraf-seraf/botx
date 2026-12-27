@@ -1,3 +1,6 @@
+import type {NewsAction} from '../../shared/data/news-client';
+import type {PublicationRecord} from '../../shared/data/news-contracts';
+import {ArticleByline, ArticleText} from './PublicationPage';
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useBlocker, useLocation, useNavigate, useParams} from 'react-router-dom';
@@ -6,7 +9,7 @@ import type {OwnerPublication, PublicationDraft} from '../../shared/data/news-co
 import {Button} from '../../shared/ui/Button';
 import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {EmptyState} from '../../shared/ui/EmptyState';
-import {categories} from './PublicationEditorPage';
+import {categories, canSubmit} from './PublicationEditorPage';
 import {publicationDate} from './OwnerPublicationsPage';
 import styles from './PublicationCreate.module.css';
 
@@ -53,4 +56,27 @@ export function PublicationPreviewPage({snapshot, source, backRef, onHeaderChang
   if (view === 'denied') return <section className={`${styles.page} ${styles.neutral}`}><h1>Доступ изменился</h1><EmptyState icon="help-circle" title="Нет права публикации" description={`Твои полномочия для ${bot.name} изменились. Отправка недоступна.`}><div className={styles.notice}><strong>{textSaved ? 'Черновик сохранён' : 'Текст остался в редакторе'}</strong><p>Текст останется доступным при возвращении к редактору.</p></div><Button onClick={() => void navigate('/owner/bots')}>К своим ботам</Button></EmptyState></section>;
   if (view === 'error') return <section className={styles.page}><h1>Не удалось отправить</h1><EmptyState icon="x" tone="negative" title={textSaved ? 'Текст сохранён' : 'Текст не сохранён'} description={textSaved ? 'Соединение прервалось. Попробуй отправить публикацию ещё раз.' : 'Текст остался в редакторе. Попробуй сохранить и отправить его снова.'}><button type="button" className={styles.row} onClick={edit}><span>{draft.title} ›</span><small>Черновик · {bot.name}</small></button><Button busy={busy} onClick={() => void submit()}>Повторить отправку</Button><Button variant="secondary" onClick={edit}>К редактору</Button></EmptyState></section>;
   return <section className={styles.page}><h1>{draft.title}</h1><p className={styles.muted}>{bot.name} · {categories[draft.category]}{draft.version ? ` · Версия ${draft.version}` : ''}</p><p className={styles.muted}>Алексей Морозов · {bot.name}</p><p className={styles.article}>{draft.body}</p>{revisionMode && <div className={styles.notice}><strong>Новая редакция</strong><p>Текущий текст останется в ленте до завершения проверки.</p></div>}<div className={styles.actions}><Button busy={busy} onClick={() => void submit()}>{busy ? 'Отправляем…' : revisionMode ? 'Отправить изменения' : 'Отправить на проверку'}</Button><Button variant="secondary" disabled={busy} onClick={edit}>Продолжить редактирование</Button></div></section>;
+}
+
+export function ConnectedPreview({post, action}: {post: PublicationRecord; action: NewsAction}): ReactElement {
+  const navigate = useNavigate();
+  const path = '/owner/bots/' + post.botId + '/publications/' + post.publicationId;
+  const submit = (): void => {
+    action.run(() => action.client.submit(post), (): void => {void navigate(path, {replace: true});});
+  };
+  if (post.status !== 'draft') return <section className={styles.page}>
+    <p role="alert">Статус изменился. Эта редакция недоступна для отправки.</p>
+    <Button onClick={(): void => {void navigate(path, {replace: true});}}>К публикации</Button>
+  </section>;
+  return <section className={styles.page}>
+    <p className={styles.muted}>Предпросмотр · редакция {post.latestRevision}</p>
+    <ArticleByline post={post} />
+    <h1>{post.draft.title}</h1>
+    <ArticleText content={post.draft} />
+    {post.activeRevision && <p className={styles.notice}>До одобрения читатели видят предыдущую редакцию.</p>}
+    <Button busy={action.busy} disabled={!canSubmit(post.draft)} onClick={submit}>Отправить на проверку</Button>
+    <Button disabled={action.busy} variant="secondary" onClick={(): void => {
+      void navigate(path + '/edit', {replace: true});
+    }}>Вернуться к тексту</Button>
+  </section>;
 }

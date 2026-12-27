@@ -1,3 +1,6 @@
+import type {NewsArticle, PublicationDraft} from '../../shared/data/news-contracts';
+import type {NewsAction} from '../../shared/data/news-client';
+import {categories as labels} from './PublicationEditorPage';
 import {useState} from 'react';
 import type {ReactElement} from 'react';
 import {useLocation, useNavigate, useParams} from 'react-router-dom';
@@ -8,7 +11,7 @@ import {EmptyState} from '../../shared/ui/EmptyState';
 import {Icon} from '../../shared/ui/Icon';
 import styles from './NewsReading.module.css';
 
-const categories = {patchnote: 'Патчноут', integration: 'Интеграция', maintenance: 'Технические работы', incident: 'Инцидент', announcement: 'Анонс'};
+const categories = {update: 'Обновление', patchnote: 'Патчноут', integration: 'Интеграция', maintenance: 'Технические работы', incident: 'Инцидент', announcement: 'Анонс'};
 const dateTime = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'});
 const time = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'});
 
@@ -59,4 +62,54 @@ export function PublicationPage({snapshot, source}: {snapshot: AppSnapshot; sour
     {post.publicationId === 'botx-history' && <button type="button" className={styles.row} disabled><span>Открыть историю <Icon name="chevron-right" /></span></button>}
     {error && <p role="alert">Не удалось сохранить подписку. Попробуй ещё раз.</p>}
   </div>;
+}
+
+export function ArticleText({content}: {content: PublicationDraft}): ReactElement {
+  const {link} = content;
+  const href = link?.toLowerCase().startsWith('t.me/') ? 'https://' + link : link;
+  return <div className={styles.article}>
+    <p className={styles.meta}>{labels[content.category]}{content.version && ' · Версия ' + content.version}</p>
+    <p style={{whiteSpace: 'pre-wrap'}}>{content.body}</p>
+    {content.details && <p style={{whiteSpace: 'pre-wrap'}}>{content.details}</p>}
+    {href && /^https?:\/\//i.test(href) && <a href={href} target="_blank" rel="noopener noreferrer">{link}</a>}
+  </div>;
+}
+
+export function ArticleByline({post}: {post: Pick<NewsArticle, 'source' | 'botName' | 'username' | 'authorName'>}): ReactElement {
+  if (post.source === 'system') return <strong>Команда BOTX</strong>;
+  return <div className={styles.page}>
+    <strong>{post.botName || 'Бот недоступен'}</strong>
+    {post.username && <p className={styles.meta}>@{post.username}</p>}
+    <p className={styles.muted}>{post.authorName}</p>
+  </div>;
+}
+
+export function SubscriptionButton({post, initial, action}: {
+  post: NewsArticle; initial: boolean; action: NewsAction;
+}): ReactElement {
+  const [following, setFollowing] = useState(initial);
+  const {botId, botName} = post;
+  const toggle = (): void => {
+    if (botId) action.run(() => action.client.subscribe(botId, !following),
+      (result): void => setFollowing(result.subscribed === true));
+  };
+  return <Button variant={following ? 'secondary' : 'primary'} busy={action.busy} onClick={toggle}>
+    {following ? 'Отписаться от ' : 'Подписаться на '}{botName || 'бота'}
+  </Button>;
+}
+
+export function ConnectedArticle({post}: {post: NewsArticle}): ReactElement {
+  const navigate = useNavigate();
+  const location = useLocation();
+  return <article className={styles.page}>
+    <ArticleByline post={post} />
+    <h1>{post.content.title}</h1>
+    <p className={styles.muted}>{dateTime.format(new Date(post.publishedAt))}</p>
+    <ArticleText content={post.content} />
+    <button className={styles.row} type="button" onClick={(): void => {
+      void navigate(location.pathname + '/history' + location.search);
+    }}>История изменений</button>
+    {post.source === 'bot' && post.botId && <Button variant="secondary"
+      onClick={(): void => {void navigate('/news?botId=' + post.botId);}}>Все новости бота</Button>}
+  </article>;
 }

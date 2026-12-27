@@ -96,6 +96,8 @@ it('opens an unlisted wallet through verification and the owner list, issues and
   };
   const request = {...invoice, payer: {kind: 'user', id: '2'}};
   const calls = start('/owner/applications/9/verification', ({path, body}: Call): Response => {
+    if (path === '/owner/bots') return Response.json({items: [{botId: listing.botId, username: account.username,
+      name: listing.draft.name, revision: '1', profile: listing.draft, application: {id: '9', status: 'draft', verification: 'verified'}}]});
     if (path === '/owner/listings/9') return Response.json(listing);
     if (path === '/owner/listings') return Response.json({items: [listing]});
     if (path === ownerPath + '/wallet') return Response.json(account);

@@ -257,7 +257,7 @@ export interface AppDataSource {
   moderatePublication(publicationId: string, revisionId: string, decision: PublicationModerationDecision, reason: string, expectedRevision: number, requestId: string): Promise<ModerationResult>;
   submitPublication(publicationId: string, expectedRevision: number, requestId: string): Promise<PublicationWriteResult>;
   reloadNews(): Promise<NewsLoadResult>;
-  setNewsSubscription(botId: Symbol, subscribed: boolean, requestId: string): Promise<NewsSubscriptionResult>;
+  setNewsSubscription(botId: string, subscribed: boolean, requestId: string): Promise<NewsSubscriptionResult>;
   saveMcpAccess(scopes: readonly McpScope[], limitMinor: number, requestId: string): Promise<McpAccessResult>;
   revokeMcpAccess(requestId: string): Promise<McpAccessResult>;
   checkMcpAccess(requestId: string): Promise<McpAccessResult>;

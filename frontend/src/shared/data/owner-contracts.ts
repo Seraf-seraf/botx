@@ -34,3 +34,38 @@ export interface BotVerification {
 }
 export type VerificationResult = {readonly ok: true; readonly verification: BotVerification} |
   {readonly ok: false; readonly reason: 'invalid' | 'storage' | 'unknown'};
+
+export type BotProfile = Pick<BotMetadataInput, 'description' | 'category' | 'links'>;
+export interface ProfileReview {
+  profile: BotProfile;
+  status: 'in_review' | 'changes_requested' | 'approved' | 'rejected';
+  reason?: string;
+  updatedAt: string;
+}
+
+export interface BotApplication {
+  id: string;
+  status: 'draft' | 'pending' | 'revision' | 'approved' | 'rejected';
+  verification: ManagementVerification;
+}
+
+export interface RegisteredBot {
+  botId: string;
+  telegramBotId: string;
+  name: string;
+  username: string;
+  revision: string;
+  profile: BotProfile;
+  review?: ProfileReview;
+  application?: BotApplication;
+  issue?: {
+    marketId: string;
+    symbol: string;
+    status: import('./contracts').TradingStatus;
+    basePriceMinor: string;
+    issuedQuantity: string;
+    createdAt: string;
+  };
+}
+
+export type OwnedBot = RegisteredBot | {name: string; username: string; application: BotApplication};

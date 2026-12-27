@@ -1,13 +1,12 @@
 import {useId, useState} from 'react';
 import type {ReactElement} from 'react';
-import type {Symbol} from '../../shared/data/contracts';
 import type {NewsBot} from '../../shared/data/news-contracts';
 import {Sheet, SheetClose} from '../../shared/ui/Sheet';
 import {Button} from '../../shared/ui/Button';
 import {Icon} from '../../shared/ui/Icon';
 import styles from './NewsFeed.module.css';
 
-export function BotFilterSheet({bots, selected, onApply, onReset, onClose}: {bots: readonly NewsBot[]; selected: readonly Symbol[]; onApply: (ids: readonly Symbol[]) => void; onReset: () => void; onClose: () => void}): ReactElement {
+export function BotFilterSheet({bots, selected, onApply, onReset, onClose}: {bots: readonly NewsBot[]; selected: readonly string[]; onApply: (ids: readonly string[]) => void; onReset: () => void; onClose: () => void}): ReactElement {
   const headingId = useId();
   const [query, setQuery] = useState('');
   const ids = selected;

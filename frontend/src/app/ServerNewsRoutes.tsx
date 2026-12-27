@@ -1,0 +1,262 @@
+import {useEffect, useEffectEvent, useRef, useState} from 'react';
+import type {ReactElement} from 'react';
+import {Link, Navigate, useLocation, useMatch, useNavigate} from 'react-router-dom';
+import {ConnectedFeed, ConnectedSubscriptions} from '../features/news/NewsFeedPage';
+import {ConnectedOwnerPublications} from '../features/news/OwnerPublicationsPage';
+import {ConnectedEditor} from '../features/news/PublicationEditorPage';
+import {ConnectedPublicationHistory} from '../features/news/PublicationHistoryPage';
+import {ConnectedArticle, SubscriptionButton} from '../features/news/PublicationPage';
+import {ConnectedPreview} from '../features/news/PublicationPreviewPage';
+import {ConnectedPublicationStatus} from '../features/news/PublicationStatusPage';
+import {ConnectedSystemNews} from '../features/news/SystemNewsPage';
+import {ConnectedBotMetadata} from '../features/owner/BotMetadataPage';
+import {ConnectedListingParameters} from '../features/owner/ListingParametersPage';
+import {ConnectedOwnerBot} from '../features/owner/OwnerBotPage';
+import {ApplicationLink, ConnectedOwnerDashboard} from '../features/owner/OwnerDashboardPage';
+import {ApiError} from '../shared/data/economy-client';
+import type {ListingRecord} from '../shared/data/listing-contracts';
+import {newsMessage} from '../shared/data/news-client';
+import type {NewsAction, NewsClient} from '../shared/data/news-client';
+import type {NewsPage, NewsReceipt, Subscription} from '../shared/data/news-contracts';
+import {validMarketId as validId} from '../shared/data/pricing-client';
+import type {ServerSource} from '../shared/data/server-source';
+import {AppShell} from '../shared/ui/AppShell';
+import {Button} from '../shared/ui/Button';
+import styles from '../features/owner/OwnerDashboard.module.css';
+
+export function isNewsRoute(path: string): boolean {
+  return path === '/news' || path.startsWith('/news/') ||
+    /^\/owner\/bots(?:\/[^/]+(?:\/(?:profile|listing|publications(?:\/.*)?))?)?$/.test(path);
+}
+
+// The router keys the screen by account and location. A late read must never replace a newer screen.
+export function NewsResource<T>({load, children, errorTitle}: {
+  load: (signal: AbortSignal) => Promise<T>; children: (value: T) => ReactElement;
+  errorTitle?: string | undefined;
+}): ReactElement {
+  const [value, setValue] = useState<{data: T} | {error: string}>();
+  const [attempt, retry] = useState(0);
+  const read = useEffectEvent(load);
+  useEffect(() => {
+    const controller = new AbortController();
+    const {signal} = controller;
+    void read(signal).then((data: T): void => {
+      if (!signal.aborted) setValue({data});
+    }).catch((error: unknown): void => {
+      if (!signal.aborted) setValue({error: newsMessage(error)});
+    });
+    return (): void => controller.abort();
+  }, [attempt]);
+  if (!value) return <p role="status">Загрузка…</p>;
+  if ('error' in value) return <>
+    {errorTitle && <h1>{errorTitle}</h1>}
+    <p role="alert">{value.error}</p>
+    <Button onClick={(): void => {setValue(undefined); retry(attempt + 1);}}>Повторить</Button>
+  </>;
+  return children(value.data);
+}
+
+export function NewsList<T>({load, children, errorTitle}: {
+  load: (cursor: string, signal: AbortSignal) => Promise<NewsPage<T>>; children: (items: T[]) => ReactElement;
+  errorTitle?: string;
+}): ReactElement {
+  const [cursor, setCursor] = useState('');
+  const [previous, setPrevious] = useState<T[]>([]);
+  return <NewsResource errorTitle={errorTitle} key={cursor} load={(signal) => load(cursor, signal)}>
+    {({items, nextCursor}): ReactElement => {
+      const shown = [...previous, ...items];
+      return <>
+        {children(shown)}
+        {nextCursor && <Button variant="secondary" onClick={(): void => {
+          setPrevious(shown);
+          setCursor(nextCursor);
+        }}>Показать ещё</Button>}
+      </>;
+    }}
+  </NewsResource>;
+}
+
+export function useNewsAction(client: NewsClient): {action: NewsAction; feedback: ReactElement | null} {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>();
+  const active = useRef(true);
+  const navigate = useNavigate();
+  const {pathname, search} = useLocation();
+  useEffect(() => {
+    active.current = true;
+    return (): void => {active.current = false;};
+  }, []);
+  const run: NewsAction['run'] = (request, accepted): void => {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    void request().then((receipt: NewsReceipt): void => {
+      if (active.current) accepted(receipt);
+    }).catch((failure: unknown): void => {
+      if (active.current) setError(failure);
+    }).finally((): void => {
+      if (active.current) setBusy(false);
+    });
+  };
+  const action = {client, busy, run};
+  if (!busy && client.unresolved) return {action, feedback: <>
+    <p role="alert">Результат действия пока неизвестен.</p>
+    <Button onClick={(): void => {void navigate('/news/recovery');}}>Проверить результат</Button>
+  </>};
+  const stale = error instanceof ApiError && error.status === 409;
+  return {action, feedback: error ? <>
+    <p role="alert">{newsMessage(error)}</p>
+    {stale && <Button onClick={(): void => {void navigate(pathname + search, {replace: true});}}>Обновить данные</Button>}
+  </> : null};
+}
+
+function Recovery({client}: {client: NewsClient}): ReactElement {
+  const [result, setResult] = useState<NewsReceipt>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const check = async (): Promise<void> => {
+    setBusy(true);
+    setError('');
+    try {
+      setResult(await client.recover());
+    } catch (failure) {
+      setError(client.unresolved ? 'Итог пока неизвестен. Проверьте результат позднее.' : newsMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <section className={styles.page}>
+    <h1>Результат действия</h1>
+    {client.unresolved && <Button busy={busy} onClick={(): void => {void check();}}>Проверить результат</Button>}
+    {error && <p role="alert">{error}</p>}
+    {result && <p role="status">Выполнено · {new Date(result.createdAt).toLocaleString('ru-RU')}</p>}
+    {result?.publication?.botId && <Link to={'/owner/bots/' + result.botId + '/publications/' + result.publication.publicationId}>
+      К публикации
+    </Link>}
+    {result?.review && <Link to={'/owner/bots/' + result.botId}>В кабинет бота</Link>}
+    <Link to="/news">К новостям</Link>
+  </section>;
+}
+
+function Dashboard({source}: {source: ServerSource}): ReactElement {
+  return <NewsList errorTitle="Не удалось загрузить ботов" load={(cursor, signal) => source.news.bots(cursor, signal)}>
+    {(bots): ReactElement => <>
+      <ConnectedOwnerDashboard bots={bots} />
+      {bots.some((bot) => 'botId' in bot && bot.application) &&
+        <NewsList load={(cursor, signal) => source.listing.list(cursor, signal)}>
+          {(items): ReactElement => <>
+            {items.filter((item: ListingRecord): boolean => item.status === 'rejected' &&
+              !bots.some((bot) => bot.application?.id === item.id)).map((item: ListingRecord): ReactElement =>
+              <ApplicationLink key={item.id} item={{id: item.id, status: item.status, verification: item.verification.status}} />)}
+          </>}
+        </NewsList>}
+    </>}
+  </NewsList>;
+}
+
+function OwnerScreen({id, section, action, author}: {
+  id: string; section: string; action: NewsAction; author: string;
+}): ReactElement {
+  const {client} = action;
+  const [area, postId, view, extra] = section.split('/');
+  if (area !== 'publications' || !postId || postId === 'new') {
+    return <NewsResource load={(signal) => client.bot(id, signal)}>
+      {(bot): ReactElement => {
+        if (section === 'profile') return <ConnectedBotMetadata bot={bot} action={action} />;
+        if (section === 'listing') return <ConnectedListingParameters bot={bot} />;
+        if (section === 'publications/new') return <ConnectedEditor botId={id} name={bot.name}
+          username={bot.username} action={action} author={author} />;
+        if (section === 'publications') return <NewsList load={(cursor, signal) => client.posts(id, cursor, signal)}>
+          {(posts) => <ConnectedOwnerPublications bot={bot} posts={posts} />}
+        </NewsList>;
+        return <ConnectedOwnerBot bot={bot} />;
+      }}
+    </NewsResource>;
+  }
+  if (!validId(postId) || extra) return <Navigate replace to={'/owner/bots/' + id} />;
+  if (view === 'history') return <NewsList load={async (cursor, signal) => {
+    const post = await client.post(id, postId, cursor, signal);
+    return post.history ?? {items: []};
+  }}>{(items) => <ConnectedPublicationHistory items={items} />}</NewsList>;
+  return <NewsResource load={(signal) => client.post(id, postId, '', signal)}>
+    {(post): ReactElement => {
+      if (view === 'edit') return <ConnectedEditor botId={id} name={post.botName || 'Бот недоступен'}
+        username={post.username ?? ''} author={post.authorName} post={post} action={action} />;
+      if (view === 'preview') return <ConnectedPreview post={post} action={action} />;
+      return <ConnectedPublicationStatus post={post} />;
+    }}
+  </NewsResource>;
+}
+
+function ReaderScreen({action}: {action: NewsAction}): ReactElement {
+  const {client} = action;
+  const {pathname, search} = useLocation();
+  const match = useMatch('/news/posts/:id/*');
+  const id = match?.params.id;
+  if (pathname === '/news/subscriptions') return <NewsList
+    load={(cursor, signal) => client.page<Subscription>('/me/subscriptions', cursor, signal)}>
+    {(items) => <ConnectedSubscriptions items={items} />}
+  </NewsList>;
+  if (pathname === '/news' || pathname === '/news/system') {
+    const params = new URLSearchParams(search);
+    const system = pathname === '/news/system' || params.get('feed') === 'system';
+    const filters = new URLSearchParams({feed: system ? 'system' : params.get('feed') ?? 'all'});
+    const category = params.get('category');
+    const botId = params.get('botId');
+    if (category) filters.set('category', category);
+    if (!system && botId) filters.set('botId', botId);
+    return <NewsList errorTitle="Не удалось загрузить новости"
+      load={(cursor, signal) => client.articles('/news', filters.toString(), cursor, signal)}>
+      {(items) => system ? <ConnectedSystemNews items={items} /> : <ConnectedFeed items={items} />}
+    </NewsList>;
+  }
+  if (!validId(id)) return <Navigate replace to="/news" />;
+  if (match?.params['*'] === 'history') return <NewsList
+    load={(cursor, signal) => client.articles('/news/' + id + '/history', '', cursor, signal)}>
+    {(items) => <ConnectedPublicationHistory items={items} />}
+  </NewsList>;
+  return <NewsResource load={(signal) => client.article(id, signal)}>
+    {(post): ReactElement => {
+      const {botId} = post;
+      return <>
+        <ConnectedArticle post={post} />
+        {post.source === 'bot' && botId && <NewsResource load={(signal) => client.subscribed(botId, signal)}>
+          {(following) => <SubscriptionButton post={post} initial={following} action={action} />}
+        </NewsResource>}
+      </>;
+    }}
+  </NewsResource>;
+}
+
+function backPath(path: string, search: string): string {
+  if (path === '/owner/bots' || path === '/news/recovery') return '/balance';
+  if (path.startsWith('/owner/bots/')) {
+    if (path.endsWith('/preview')) return path.slice(0, -'preview'.length) + 'edit';
+    return path.slice(0, path.lastIndexOf('/'));
+  }
+  if (path.endsWith('/history')) return path.slice(0, -'/history'.length) + search;
+  const origin = new URLSearchParams(search).get('origin');
+  if (path === '/news' && !origin?.startsWith('/news/subscriptions?')) return '/balance';
+  return origin && /^\/news(?:[/?]|$)/.test(origin) ? origin : '/news';
+}
+
+export function ServerNewsRoutes({source}: {source: ServerSource}): ReactElement {
+  const {pathname, search} = useLocation();
+  const navigate = useNavigate();
+  const owner = useMatch('/owner/bots/:botId/*');
+  const id = owner?.params.botId;
+  const {action, feedback} = useNewsAction(source.news);
+  const user = source.snapshot().user;
+  const author = user && 'username' in user && typeof user.username === 'string' && user.username ? user.username : 'Игрок ' + user?.id;
+  return <AppShell title={pathname.startsWith('/owner/') ? 'Мои боты' : 'Новости'} backDisabled={action.busy}
+    onBack={(): void => {void navigate(backPath(pathname, search));}}>
+    <div className={styles.page}>
+      {pathname === '/news/recovery' ? <Recovery client={source.news} /> : <>
+        {pathname === '/owner/bots' ? <Dashboard source={source} /> :
+          owner ? validId(id) ? <OwnerScreen id={id} section={owner.params['*'] ?? ''} action={action} author={author} /> :
+            <Navigate replace to="/owner/bots" /> : <ReaderScreen action={action} />}
+        {feedback}
+      </>}
+    </div>
+  </AppShell>;
+}

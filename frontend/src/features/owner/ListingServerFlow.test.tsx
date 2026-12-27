@@ -13,6 +13,7 @@ const record: ListingRecord = {
   verification: {status: 'unverified'}, moderation: {},
 };
 const root = '/api/v1/owner/listings';
+const botsPath = '/api/v1/owner/bots';
 const detail = root + '/36';
 const scrollTo = HTMLElement.prototype.scrollTo;
 beforeEach(() => {
@@ -141,12 +142,15 @@ it('creates a draft, saves a contact, waits for manual decisions, retries a fail
 
 it('paginates without per-card reads, retries list errors and loads the selected detail separately', async () => {
   let count = 0;
+  const bot = {name: draft.name, username: draft.username, application: {id: record.id, status: 'draft', verification: 'unverified'}};
   const {fetch} = open('/owner/bots', (path) => {
-    if (path === root) {
+    if (path === botsPath) {
       if (++count === 1) return Response.json({code: 'storage'}, {status: 503});
-      return Response.json({items: [record], nextCursor: '36'});
+      return Response.json({items: [bot], nextCursor: 'draft.36'});
     }
-    if (path === root + '?cursor=36') return Response.json({items: [{...record, id: '31', draft: {...draft, name: 'Второй'}}]});
+    if (path === botsPath + '?cursor=draft.36') {
+      return Response.json({items: [{...bot, name: 'Второй', application: {...bot.application, id: '31'}}]});
+    }
     return Response.json({code: 'not_found'}, {status: 404});
   });
   await screen.findByText('Не удалось загрузить ботов');
@@ -154,6 +158,7 @@ it('paginates without per-card reads, retries list errors and loads the selected
   await click('Показать ещё');
   const second = await screen.findByRole('link', {name: /Второй/});
   expect(screen.getByText(draft.name)).toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([path]) => path.startsWith(botsPath + '/'))).toHaveLength(0);
   expect(fetch.mock.calls.filter(([path]) => path.startsWith(root + '/'))).toHaveLength(0);
   fireEvent.click(second);
   await screen.findByText('Заявка не найдена.');
@@ -167,7 +172,7 @@ it('keeps the session alive after denied detail and cancels a late result on nav
   let signal: AbortSignal | undefined;
   let first = true;
   open('/owner/applications/36/edit', (path, options) => {
-    if (path === root) return Response.json({items: []});
+    if (path === botsPath) return Response.json({items: []});
     if (first) {
       first = false;
       return Response.json({code: 'forbidden'}, {status: 403});

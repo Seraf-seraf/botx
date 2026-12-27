@@ -1,3 +1,6 @@
+import type {NewsAction} from '../../shared/data/news-client';
+import type {PublicationRecord} from '../../shared/data/news-contracts';
+import form from '../owner/OwnerBotProfile.module.css';
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useBlocker, useLocation, useNavigate, useParams} from 'react-router-dom';
@@ -50,4 +53,94 @@ export function PublicationEditorPage({snapshot, source, backRef, onHeaderChange
     {!returnedMode && <label className={styles.field}>Версия<input disabled={busy} value={input.version ?? ''} onChange={(event) => update({version: event.target.value})} /></label>}<p className={styles.muted}>Алексей Морозов · {bot.name}</p>
     <div className={styles.actions}><Button disabled={busy} onClick={() => { if (!input.title.trim() || !input.body.trim()) { setErrors(true); return; } go(`${base}/${encodeURIComponent(publicationId ?? 'new')}/preview`, {draft: input}); }}>{revisionMode ? 'Проверить изменения' : 'Предпросмотр'}</Button>{!revisionMode && !returnedMode && <Button variant="secondary" busy={busy} onClick={() => void save()}>Сохранить черновик</Button>}</div>
     </section>;
+}
+
+export function canSubmit(draft: PublicationDraft): boolean {
+  return !!(draft.title.trim() && draft.body.trim() && (draft.category !== 'patchnote' || draft.version?.trim()));
+}
+
+export function PublicationFields({draft, update, disabled}: {
+  draft: PublicationDraft; update: (next: PublicationDraft) => void; disabled: boolean;
+}): ReactElement {
+  const detail = {update: 'Что изменилось', patchnote: 'Список изменений', announcement: 'Когда и где',
+    incident: 'Последствия и решение', maintenance: 'Сроки работ', integration: 'Как подключить'}[draft.category];
+  return <>
+    <label className={form.field}>Категория
+      <select value={draft.category} disabled={disabled}
+        onChange={(event): void => update({...draft, category: event.target.value as PublicationDraft['category']})}>
+        {Object.entries(categories).map(([key, title]): ReactElement => <option key={key} value={key}>{title}</option>)}
+      </select>
+    </label>
+    <label className={styles.field}>Заголовок
+      <input value={draft.title} disabled={disabled} onChange={(event): void => update({...draft, title: event.target.value})} />
+    </label>
+    <label className={styles.field}>Текст
+      <textarea value={draft.body} disabled={disabled} onChange={(event): void => update({...draft, body: event.target.value})} />
+    </label>
+    <label className={styles.field}>Версия
+      <input value={draft.version ?? ''} disabled={disabled} required={draft.category === 'patchnote'}
+        onChange={(event): void => update({...draft, version: event.target.value})} />
+    </label>
+    <label className={styles.field}>{detail}
+      <textarea value={draft.details ?? ''} disabled={disabled}
+        onChange={(event): void => update({...draft, details: event.target.value})} />
+    </label>
+    <label className={styles.field}>Ссылка
+      <input value={draft.link ?? ''} disabled={disabled}
+        onChange={(event): void => update({...draft, link: event.target.value})} />
+    </label>
+  </>;
+}
+
+interface EditorProps {
+  botId: string;
+  name: string;
+  username: string;
+  author: string;
+  post?: PublicationRecord;
+  action: NewsAction;
+}
+
+export function ConnectedEditor({botId, name, username, author, post, action}: EditorProps): ReactElement {
+  const navigate = useNavigate();
+  const base = '/owner/bots/' + botId + '/publications/';
+  const initial = post?.draft ?? {category: 'update', title: '', body: ''};
+  const [draft, setDraft] = useState<PublicationDraft>(initial);
+  const allow = useRef(false);
+  const changed = JSON.stringify(draft) !== JSON.stringify(initial);
+  const blocker = useBlocker((): boolean => !allow.current && (action.busy || changed));
+  const save = (preview: boolean): void => {
+    const open = (id: string): void => {
+      allow.current = true;
+      void navigate(base + id + (preview ? '/preview' : ''), {replace: true});
+    };
+    if (post?.status === 'draft' && !changed) open(post.publicationId);
+    else action.run(() => action.client.save(botId, draft, post), (result): void => {
+      if (result.publication) open(result.publication.publicationId);
+    });
+  };
+  if (blocker.state === 'blocked' && !action.busy) return <section className={styles.page}>
+    <h1>Есть несохранённые изменения</h1>
+    <Button onClick={blocker.reset}>Продолжить редактирование</Button>
+    <Button variant="secondary" onClick={blocker.proceed}>Выйти без сохранения</Button>
+  </section>;
+  const editable = !post || ['draft', 'changes_requested', 'published'].includes(post.status);
+  if (!editable) return <p role="alert">Эту редакцию нельзя изменить. Вернитесь к статусу публикации.</p>;
+  const complete = canSubmit(draft);
+  const reason = post?.history?.items[0]?.reason;
+  return <section className={styles.page}>
+    <strong>{name}</strong>
+    <p className={styles.muted}>@{username}</p>
+    <h1>{post?.status === 'published' ? 'Новая редакция' : post ? 'Редактировать публикацию' : 'Новая публикация'}</h1>
+    {post?.status === 'changes_requested' && reason && <p className={styles.notice}>{reason}</p>}
+    <PublicationFields draft={draft} update={setDraft} disabled={action.busy} />
+    <p className={styles.muted}>Автор · {author}</p>
+    {!complete && <p className={styles.muted}>Для отправки заполните заголовок, текст и для патчноута версию.</p>}
+    <div className={styles.actions}>
+      <Button busy={action.busy} disabled={!complete} onClick={(): void => save(true)}>Предпросмотр</Button>
+      <Button variant="secondary" disabled={action.busy || !draft.title.trim() && !draft.body.trim()}
+        onClick={(): void => save(false)}>Сохранить черновик</Button>
+    </div>
+    <p className={styles.muted}>Перед предпросмотром черновик сохранится на сервере.</p>
+  </section>;
 }

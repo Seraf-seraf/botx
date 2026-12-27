@@ -771,6 +771,9 @@ it('shows approval in My bots and opens the live market from the historical list
   };
   start('/owner/bots', ({path}: Call): Response => {
     if (path === '/owner/listings') return Response.json({items: [record]});
+    if (path === '/owner/bots') return Response.json({items: [{botId: '4', username: record.draft.username,
+      name: record.draft.name, revision: '1', profile: record.draft, application: {id: '36', status: 'approved', verification: 'verified'},
+      issue: {...record.market, marketId, symbol: 'REAL', status: 'listed', createdAt: issuedAt}}]});
     if (path === '/owner/listings/36') return Response.json(record);
     return Response.json(published);
   });

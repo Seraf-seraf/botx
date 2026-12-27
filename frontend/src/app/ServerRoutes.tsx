@@ -1,3 +1,4 @@
+import {isNewsRoute, ServerNewsRoutes} from './ServerNewsRoutes';
 import {ConnectedEconomy} from '../features/admin/AdminEconomyPage';
 import {ConnectedAudit} from '../features/admin/AdminAuditPage';
 import {TreasuryForm} from '../features/admin/AdminReservePage';
@@ -22,20 +23,21 @@ import styles from '../pages/Pages.module.css';
 function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const state = useSyncExternalStore(source.subscribe, source.snapshot);
   const navigate = useNavigate();
-  const {pathname} = useLocation();
+  const {pathname, search, key} = useLocation();
   const {state: telegram} = useTelegram();
   const active = telegram.active;
   const back = (): void => {
     void navigate(pathname.startsWith('/admin/') ? '/admin' : '/balance');
   };
   const ownerRoute = pathname.startsWith('/owner/');
+  const newsRoute = isNewsRoute(pathname) && !(pathname === '/owner/bots' && source.listing.pending);
   const adminListings = pathname === '/admin/listings' || pathname.startsWith('/admin/listings/');
   const paymentRoute = isPaymentRoute(pathname);
   const transferRoute = isTransferRoute(pathname);
   const pricingRoute = isPricingRoute(pathname);
   const ratingRoute = isRatingRoute(pathname);
   const tradingRoute = isTradingRoute(pathname);
-  useTelegramBack(ownerRoute || adminListings || paymentRoute || state.paymentRecovery || transferRoute || state.transferRecovery ||
+  useTelegramBack(newsRoute || ownerRoute || adminListings || paymentRoute || state.paymentRecovery || transferRoute || state.transferRecovery ||
     pricingRoute || ratingRoute || tradingRoute || state.tradeRecovery ? undefined : back, {enabled: pathname !== '/balance'});
   useEffect(() => {
     void source.start();
@@ -70,6 +72,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (state.paymentRecovery === true || state.paymentRecovery === 'restore' && !walletRead && !otherInvoice) {
     return <PaymentRecovery key={state.user.id} source={source} />;
   }
+  if (newsRoute) return <ServerNewsRoutes key={state.user.id + pathname + search + key} source={source} />;
   if (paymentRoute) return <ServerPaymentsRoutes key={state.user.id + pathname} source={source} />;
   if (transferRoute) return <ServerTransfersRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (ratingRoute) return <ServerRatingRoutes key={state.user.id + pathname} source={source} admin={admin} />;
@@ -103,6 +106,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
           {source.transfers.unresolved && !state.transferBusy && (
             <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить результат перевода или разрешения</Button>
           )}
+          {source.news.unresolved && <Button onClick={(): void => {void navigate('/news/recovery');}}>Проверить результат по новостям</Button>}
           {source.rating.unresolved && <Button onClick={(): void => {void navigate('/rating/recovery');}}>
             Проверить результат по оценке
           </Button>}
@@ -172,6 +176,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
             <>
               <Button variant="secondary" onClick={(): void => {void navigate('/markets');}}>Биржа</Button>
               <Button variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>Портфель</Button>
+              <Button variant="secondary" onClick={(): void => {void navigate('/news');}}>Новости</Button>
             </>
           )}
           {admin && (pathname === '/admin' || pathname === '/admin/settings') && <>

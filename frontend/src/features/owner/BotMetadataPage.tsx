@@ -1,3 +1,6 @@
+import type {NewsAction} from '../../shared/data/news-client';
+import type {BotProfile, RegisteredBot} from '../../shared/data/owner-contracts';
+import {reviewLabels} from './OwnerBotPage';
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useBlocker, useNavigate} from 'react-router-dom';
@@ -42,4 +45,50 @@ export function BotMetadataPage({bot, source, backRef}: {bot?: OwnerBot | undefi
   if (view === 'error') return <section className={styles.page}><h1>Не удалось отправить</h1><EmptyState icon="x" tone="negative" title="Проверь данные" description="Введённые сведения сохранились в форме."><Button onClick={() => setView('form')}>Вернуться к сведениям</Button></EmptyState></section>;
   const field = (key: keyof BotMetadataInput, label: string): ReactElement => <label className={styles.field}><span>{label}</span>{key === 'description' ? <textarea value={input[key]} onChange={(event) => setInput({...input, [key]: event.target.value})} disabled={busy} /> : key === 'category' ? <select value={input[key]} onChange={(event) => setInput({...input, [key]: event.target.value})} disabled={busy}><option value="">Выбрать</option><option>Игры</option><option>Образование</option><option>Развлечения</option><option>Сервисы</option><option>Другое</option></select> : <input value={input[key]} onChange={(event) => setInput({...input, [key]: event.target.value})} disabled={busy} />}</label>;
   return <section key={view} data-motion={direction} className={styles.animatedPage}><h1>Сведения о боте</h1><div className={styles.fields}>{field('username', 'Telegram username')}{field('name', 'Название')}{field('description', 'Описание')}{field('category', 'Категория')}{field('links', 'Ссылка')}</div><div className={styles.actions}><Button busy={busy} disabled={Object.keys(validateListingDraft(input)).length > 0} onClick={() => void submit()}>Отправить изменения</Button><Button variant="secondary" disabled={busy} onClick={goBot}>Отменить</Button></div></section>;
+}
+
+export function ConnectedBotMetadata({bot, action}: {bot: RegisteredBot; action: NewsAction}): ReactElement {
+  const navigate = useNavigate();
+  const {review} = bot;
+  const initial = review?.status === 'changes_requested' || review?.status === 'in_review' ? review.profile : bot.profile;
+  const [profile, setProfile] = useState<BotProfile>(initial);
+  const allow = useRef(false);
+  const changed = JSON.stringify(initial) !== JSON.stringify(profile);
+  const blocker = useBlocker((): boolean => !allow.current && (action.busy || changed));
+  const pending = review?.status === 'in_review';
+  const save = (): void => {
+    action.run(() => action.client.submitProfile(bot, profile), (): void => {
+      allow.current = true;
+      void navigate('/owner/bots/' + bot.botId, {replace: true});
+    });
+  };
+  if (blocker.state === 'blocked' && !action.busy) return <div className={styles.page}>
+    <h1>Выйти без сохранения?</h1>
+    <Button onClick={blocker.reset}>Продолжить редактирование</Button>
+    <Button variant="secondary" onClick={blocker.proceed}>Выйти без сохранения</Button>
+  </div>;
+  return <section className={styles.page}>
+    <h1>{bot.name}</h1><p>@{bot.username}</p>
+    {review && <div className={styles.info}>
+      <strong>{reviewLabels[review.status]}</strong>{review.reason && <p>{review.reason}</p>}
+    </div>}
+    <label className={styles.field}>Описание
+      <textarea disabled={pending || action.busy} value={profile.description}
+        onChange={(event): void => setProfile({...profile, description: event.target.value})} />
+    </label>
+    <label className={styles.field}>Категория
+      <select disabled={pending || action.busy} value={profile.category}
+        onChange={(event): void => setProfile({...profile, category: event.target.value})}>
+        <option value="">Выберите категорию</option>
+        {['Сервисы', 'Образование', 'Развлечения', 'Игры', 'Другое'].map((name: string): ReactElement =>
+          <option value={name} key={name}>{name}</option>)}
+      </select>
+    </label>
+    <label className={styles.field}>Ссылка
+      <input disabled={pending || action.busy} value={profile.links}
+        onChange={(event): void => setProfile({...profile, links: event.target.value})} />
+    </label>
+    {!pending && <Button busy={action.busy} disabled={!changed || !profile.category || !profile.description.trim()}
+      onClick={save}>Отправить на проверку</Button>}
+  </section>;
 }

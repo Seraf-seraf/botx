@@ -684,7 +684,7 @@ export class DemoDataSource implements AppDataSource {
         const bot = this.snapshot.owner.bots.find((entry) => entry.botId === item.botId);
         if (!bot?.symbol) return {ok: false, reason: 'conflict'};
         const existing = publicItems.find((entry) => entry.publicationId === publicationId);
-        const category = draft.category === 'update' ? 'announcement' : draft.category;
+        const category = draft.category;
         const publicItem: import('./news-contracts').NewsPublication = {publicationId, revisionId, botId: bot.symbol, category, authorId: item.authorId, authorName: 'Алексей Морозов', publishedAt: existing?.publishedAt ?? now, updatedAt: now, source: 'bot', title: draft.title, summary: draft.body, ...(draft.version === undefined ? {} : {version: draft.version}), status: 'published'};
         const version = Math.max(0, ...revisions.filter((entry) => entry.publicationId === publicationId).map((entry) => entry.version)) + 1;
         publicItems = [...publicItems.filter((entry) => entry.publicationId !== publicationId), publicItem];
@@ -730,14 +730,14 @@ export class DemoDataSource implements AppDataSource {
     return {ok: true};
   };
 
-  readonly setNewsSubscription = async (botId: Symbol, subscribed: boolean, requestId: string): Promise<NewsSubscriptionResult> => {
+  readonly setNewsSubscription = async (botId: string, subscribed: boolean, requestId: string): Promise<NewsSubscriptionResult> => {
     const run = (): NewsSubscriptionResult => {
       this.applyAccount(readAccount(this.options.storage));
       if (!this.snapshot.news.bots.some((bot) => bot.id === botId) || typeof subscribed !== 'boolean' ||
         typeof requestId !== 'string' || !requestId.trim() || requestId.length > MAX_REQUEST_ID_LENGTH) return {ok: false, reason: 'invalid'};
       const value = this.account.extras?.news;
       const data = value && typeof value === 'object' ? value as Record<string, unknown> : {};
-      const records = Array.isArray(data.records) ? data.records.filter((item): item is {requestId: string; botId: Symbol; subscribed: boolean} =>
+      const records = Array.isArray(data.records) ? data.records.filter((item): item is {requestId: string; botId: string; subscribed: boolean} =>
         item && typeof item === 'object' && typeof item.requestId === 'string' && typeof item.botId === 'string' && typeof item.subscribed === 'boolean') : [];
       const prior = records.find((record) => record.requestId === requestId);
       if (prior) return prior.botId === botId && prior.subscribed === subscribed ? {ok: true, botId, subscribed} : {ok: false, reason: 'invalid'};

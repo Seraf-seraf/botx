@@ -1,7 +1,10 @@
+import type {NewsArticle, Subscription} from '../../shared/data/news-contracts';
+import {categories} from './PublicationEditorPage';
+import form from '../owner/OwnerBotProfile.module.css';
 import {useState} from 'react';
 import type {ReactElement} from 'react';
 import {useLocation, useNavigate, useParams} from 'react-router-dom';
-import type {AppDataSource, AppSnapshot, Symbol} from '../../shared/data/contracts';
+import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {selectNews} from '../../shared/data/demo-news';
 import type {NewsCategoryFilter, NewsTab} from '../../shared/data/news-contracts';
 import {Button} from '../../shared/ui/Button';
@@ -22,7 +25,7 @@ export function NewsFeedPage({snapshot, source}: {snapshot: AppSnapshot; source:
   const rawCategory = params.get('category') ?? (scenario === 'news-quest-events' ? 'events' : 'all');
   const category: NewsCategoryFilter = rawCategory === 'patchnotes' || rawCategory === 'events' ? rawCategory : 'all';
   const bot = snapshot.news.bots.find((item) => item.id === botId);
-  const selected = (params.get('bots')?.split(',') ?? []).filter((id): id is Symbol => snapshot.news.bots.some((item) => item.id === id));
+  const selected = (params.get('bots')?.split(',') ?? []).filter((id: string): boolean => snapshot.news.bots.some((item) => item.id === id));
   const [sheet, setSheet] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
@@ -62,4 +65,78 @@ export function NewsFeedPage({snapshot, source}: {snapshot: AppSnapshot; source:
     {error && <p role="alert">Не удалось сохранить подписку. Попробуй ещё раз.</p>}
     {sheet && <BotFilterSheet bots={snapshot.news.bots} selected={selected} onClose={() => setSheet(false)} onReset={() => { setSheet(false); const next = new URLSearchParams(location.search); next.delete('bots'); next.set('tab', 'all'); void navigate(`/news?${next}`); }} onApply={(ids) => {setSheet(false); if (ids.length === 1) { const back = new URLSearchParams(location.search); back.set('bots', ids[0]!); void navigate(`/news/bots/${ids[0]}?${new URLSearchParams({from: `?${back}`})}`); } else update('bots', ids.join(','));}} />}
   </div>;
+}
+
+export function ConnectedFeed({items, system = false}: {items: NewsArticle[]; system?: boolean}): ReactElement {
+  const navigate = useNavigate();
+  const {pathname, search} = useLocation();
+  const params = new URLSearchParams(search);
+  const feed = params.get('feed') ?? 'all';
+  const selected = params.get('botId') ?? '';
+  const bots = new Map<string, string>();
+  for (const item of items) {
+    if (item.source === 'bot' && item.botId) bots.set(item.botId, item.botName ?? 'Бот №' + item.botId);
+  }
+  if (selected && !bots.has(selected)) bots.set(selected, 'Бот №' + selected);
+  const set = (key: string, value: string): void => {
+    const next = new URLSearchParams(search);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    void navigate(pathname + '?' + next);
+  };
+  const origin = new URLSearchParams({origin: pathname + search});
+  return <section className={styles.page}>
+    {!system && <>
+      <h1>Новости</h1>
+      <div className={styles.tabs} aria-label="Лента новостей">
+        {Object.entries({all: 'Все', subscriptions: 'Подписки', portfolio: 'Портфель'}).map(([key, title]): ReactElement =>
+          <button type="button" key={key} aria-pressed={key === feed} onClick={(): void => set('feed', key)}>{title}</button>)}
+      </div>
+      {bots.size > 0 && <label className={form.field}>Бот
+        <select value={selected} onChange={(event): void => set('botId', event.target.value)}>
+          <option value="">Все боты</option>
+          {Array.from(bots, ([id, name]): ReactElement => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </label>}
+      <button className={styles.navigation} type="button"
+        onClick={(): void => {void navigate('/news/system?' + origin);}}>
+        <span>Новости BOTX <Icon name="chevron-right" /></span>
+        <small>Официальные объявления команды</small>
+      </button>
+      {feed === 'subscriptions' && <Button variant="secondary"
+        onClick={(): void => {void navigate('/news/subscriptions?' + origin);}}>Мои подписки</Button>}
+    </>}
+    <label className={form.field}>Категория
+      <select value={params.get('category') ?? ''} onChange={(event): void => set('category', event.target.value)}>
+        <option value="">Все категории</option>
+        {Object.entries(categories).map(([key, label]): ReactElement => <option key={key} value={key}>{label}</option>)}
+      </select>
+    </label>
+    {items.map((item: NewsArticle): ReactElement => <PublicationCard key={item.publicationId} publication={item} />)}
+    {!items.length && <EmptyState icon="briefcase" title="Здесь пока тихо"
+      description={feed === 'subscriptions' ? 'Подпишись на ботов, чтобы видеть их обновления.' : 'Публикаций пока нет.'}>
+      <Button onClick={(): void => {void navigate('/news');}}>Все новости</Button>
+    </EmptyState>}
+    <Button variant="secondary" onClick={(): void => {void navigate(pathname + search, {replace: true});}}>Обновить</Button>
+  </section>;
+}
+
+export function ConnectedSubscriptions({items}: {items: Subscription[]}): ReactElement {
+  const navigate = useNavigate();
+  const {pathname, search} = useLocation();
+  const open = (id: string): void => {
+    const previous = new URLSearchParams(search).get('origin') ?? '';
+    const params = new URLSearchParams({feed: 'subscriptions', botId: id, origin: pathname + search});
+    const category = new URLSearchParams(previous.split('?')[1]).get('category');
+    if (category) params.set('category', category);
+    void navigate('/news?' + params);
+  };
+  return <section className={styles.page}>
+    <h1>Мои подписки</h1>
+    {!items.length && <p>Подписок пока нет.</p>}
+    {items.map((item: Subscription): ReactElement => <button key={item.botId} className={styles.botRow} type="button"
+      onClick={(): void => open(item.botId)}>
+      <span>{item.name}</span><small>@{item.username}</small>
+    </button>)}
+  </section>;
 }

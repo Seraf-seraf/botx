@@ -1,0 +1,374 @@
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import {App} from './App';
+
+const scroll = HTMLElement.prototype.scrollTo;
+const id = '9007199254740993';
+const cabinet = '/owner/bots/' + id;
+const posts = cabinet + '/publications';
+const profile = {description: 'Словарь', category: 'Образование', links: ''};
+const bot = {name: 'StudyBot', username: 'study_bot', botId: id, telegramBotId: '4', revision: '2', profile};
+const date = '2026-03-19T13:15:00Z';
+const content = {category: 'update', title: 'Уроки', body: 'Повторение слов'};
+const article = {publicationId: '11', source: 'bot', botId: id, botName: bot.name, username: bot.username,
+  authorName: 'Анна', revision: '1', content, publishedAt: date};
+const post = {publicationId: '11', source: 'bot', botId: id, botName: bot.name, username: bot.username,
+  authorName: 'Анна', authorId: '7', revision: '3', latestRevision: '1', draft: content,
+  updatedAt: date, status: 'published', activeRevision: '1', publishedAt: date, history: {items: []}};
+
+type RequestHandler = (path: string, method: string, body: Record<string, unknown>) => Response | Promise<Response>;
+function start(path: string, handler: RequestHandler, userId = '7'): ReturnType<typeof render> {
+  HTMLElement.prototype.scrollTo = vi.fn();
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit): Promise<Response> => {
+    const endpoint = url.slice('/api/v1'.length);
+    if (endpoint === '/auth/telegram') return Response.json({accessToken: 'token', user: {id: userId, roles: ['player']}});
+    if (endpoint === '/wallet') return Response.json({availableMinor: '50', lockedMinor: '0', ready: true, granted: true});
+    return handler(endpoint, options.method ?? 'GET', JSON.parse(String(options.body ?? '{}')));
+  });
+  window.location.hash = '#' + path;
+  return render(<App />);
+}
+
+async function click(name: string | RegExp, role = 'button'): Promise<void> {
+  fireEvent.click(await screen.findByRole(role, {name}));
+}
+
+afterEach((): void => {
+  HTMLElement.prototype.scrollTo = scroll;
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  sessionStorage.clear();
+  window.location.hash = '';
+});
+
+it('opens an unlisted verified bot without an application and keeps its wallet, profile and editor available', async (): Promise<void> => {
+  start('/owner/bots', (path: string): Response => {
+    if (path === '/owner/bots') return Response.json({items: [bot]});
+    if (path === cabinet) return Response.json(bot);
+    if (path === posts) return Response.json({items: []});
+    return Response.json({}, {status: 404});
+  });
+  await click(/StudyBot/, 'link');
+  expect(await screen.findByRole('heading', {name: bot.name})).toBeInTheDocument();
+  expect(screen.getByText('@study_bot')).toBeInTheDocument();
+  expect(screen.getByText('Кошелёк бота')).toBeInTheDocument();
+  expect(screen.getByText('Награды')).toBeInTheDocument();
+  expect(screen.getByText('Профиль бота')).toBeInTheDocument();
+  expect(screen.queryByText(/на бирже/i)).toBeNull();
+  await click('Публикации');
+  await click('Написать публикацию');
+  expect(await screen.findByText('StudyBot')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Заголовок'), {target: {value: 'Переводы'}});
+  await click('Назад');
+  await click('Продолжить редактирование');
+  expect(screen.getByLabelText('Заголовок')).toHaveValue('Переводы');
+});
+
+it('keeps filters through a retry, an article, subscription and back, without a fictional market', async (): Promise<void> => {
+  let subscribed = false;
+  let loads = 0;
+  const filter = '/news?feed=all&category=update&botId=' + id;
+  start(filter, (path: string, method: string, body: Record<string, unknown>): Response => {
+    if (path === filter) return ++loads === 1 ? Response.json({}, {status: 503}) : Response.json({items: [article]});
+    if (path.startsWith('/news?feed=portfolio')) return Response.json({items: []});
+    if (path === '/news/11') return Response.json(article);
+    if (path === '/me/subscriptions') return Response.json({items: subscribed ? [bot] : []});
+    if (path === '/me/subscriptions/' + id) {
+      subscribed = method === 'PUT';
+      return Response.json({...body, kind: 'subscription_set', status: 'confirmed', code: 'ok', botId: id, subscribed, createdAt: date});
+    }
+    return Response.json({}, {status: 404});
+  });
+  await click('Повторить');
+  const card = await screen.findByRole('link', {name: /StudyBot.*Уроки/});
+  expect(card).toHaveTextContent('Анна');
+  fireEvent.click(card);
+  await click('Подписаться на StudyBot');
+  expect(await screen.findByText('Отписаться от StudyBot')).toBeInTheDocument();
+  expect(screen.getByText('Анна')).toBeInTheDocument();
+  expect(document.querySelector('a[href*="/asset/"]')).toBeNull();
+  await click('Назад');
+  expect(await screen.findByText('Уроки')).toBeInTheDocument();
+  expect(window.location.hash).toBe('#' + filter);
+  await click('Портфель');
+  expect(await screen.findByText('Здесь пока тихо')).toBeInTheDocument();
+});
+
+it('saves a returned revision and submits the previewed text once even if the answer is lost', async (): Promise<void> => {
+  const saved = {...post, status: 'draft', revision: '7', latestRevision: '7', draft: {...content, title: 'Диалоги'}};
+  const submitted = {...saved, status: 'in_review', revision: '8'};
+  const returned = {...post, status: 'changes_requested', revision: '6', latestRevision: '4', history: {items: [
+    {id: '8', kind: 'publication_return', contentRevision: '4', content, actorName: 'Иван', actorId: '2',
+      reason: 'Уточните тему', createdAt: date},
+  ]}};
+  let current: object = returned;
+  const writes: Record<string, unknown>[] = [];
+  let receipt = '';
+  const view = start(posts + '/11', (path: string, method: string, body: Record<string, unknown>): Response => {
+    if (path === cabinet) return Response.json(bot);
+    if (path === '/owner/publications/11' && method === 'GET') return Response.json(current);
+    if (path === '/owner/publications/11' && method === 'PATCH') {
+      writes.push(body);
+      current = saved;
+      return Response.json({requestId: body.requestId, kind: 'publication_save', publication: saved, status: 'confirmed',
+        code: 'ok', createdAt: date, botId: id, revision: '7'});
+    }
+    if (path === '/owner/publications/11/submit') {
+      writes.push(body);
+      current = submitted;
+      receipt = String(body.requestId);
+      throw new TypeError('lost');
+    }
+    if (path === '/news/requests/' + receipt) {
+      return Response.json({requestId: receipt, kind: 'publication_submit', publication: submitted, status: 'confirmed',
+        code: 'ok', createdAt: date, botId: id, revision: '8'});
+    }
+    return Response.json({}, {status: 404});
+  });
+  expect(await screen.findByText('Уточните тему')).toBeInTheDocument();
+  await click('Исправить');
+  fireEvent.change(await screen.findByLabelText('Заголовок'), {target: {value: 'Диалоги'}});
+  await click('Предпросмотр');
+  expect(await screen.findByRole('heading', {name: 'Диалоги'})).toBeInTheDocument();
+  await click('Отправить на проверку');
+  expect(await screen.findByText('На проверке')).toBeInTheDocument();
+  expect(writes).toEqual([
+    {requestId: expect.any(String), expectedRevision: '6', content: saved.draft},
+    {requestId: receipt, expectedRevision: '7'},
+  ]);
+  expect(sessionStorage.length).toBe(0);
+  view.unmount();
+  start('/news/posts/11', (path: string): Response => Response.json(path === '/news/11' ? article : {items: []}), '9');
+  expect(await screen.findByRole('heading', {name: 'Уроки'})).toBeInTheDocument();
+  expect(screen.queryByText('Диалоги')).toBeNull();
+  expect(screen.queryByText('Уточните тему')).toBeNull();
+});
+
+it('keeps the session after loss of ownership, and does not show private data', async (): Promise<void> => {
+  const paths: string[] = [];
+  start(cabinet, (path: string): Response => {
+    paths.push(path);
+    return Response.json({}, {status: 404});
+  });
+  await waitFor((): void => expect(paths).toContain(cabinet));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/недоступ/i);
+  await click('Назад');
+  await waitFor((): void => expect(window.location.hash).toBe('#/owner/bots'));
+  expect(screen.queryByText(/через Telegram/)).toBeNull();
+});
+
+it('resends only the exact saved patchnote after a missing receipt and handles a stale submit', async (): Promise<void> => {
+  const draft = {category: 'patchnote', title: 'Новые темы', version: '2', body: 'Семья'};
+  const saved = {...post, activeRevision: undefined, draft, status: 'draft', revision: '1'};
+  const writes: Record<string, unknown>[] = [];
+  let lookup = '';
+  let missing = false;
+  start(posts + '/new', (path: string, method: string, body: Record<string, unknown>): Response => {
+    if (path === cabinet) return Response.json(bot);
+    if (path === posts && method === 'POST') {
+      writes.push(body);
+      if (writes.length === 1) throw new TypeError('no connection');
+      return Response.json({requestId: body.requestId, kind: 'publication_create', publication: saved, status: 'confirmed',
+        code: 'ok', createdAt: date, botId: id, revision: '1'});
+    }
+    if (path.startsWith('/news/requests/')) {
+      lookup = path;
+      return Response.json({}, {status: 404});
+    }
+    if (path === '/owner/publications/11') return missing ? Response.json({}, {status: 404}) : Response.json(saved);
+    if (path === '/owner/publications/11/submit') {
+      missing = true;
+      return Response.json({requestId: body.requestId, kind: 'publication_submit', status: 'rejected',
+        code: 'stale', createdAt: date}, {status: 409});
+    }
+    return Response.json({}, {status: 404});
+  });
+  fireEvent.change(await screen.findByLabelText('Категория'), {target: {value: 'patchnote'}});
+  fireEvent.change(screen.getByLabelText('Заголовок'), {target: {value: draft.title}});
+  fireEvent.change(screen.getByLabelText('Текст'), {target: {value: draft.body}});
+  expect(screen.getByText('Предпросмотр')).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Версия'), {target: {value: draft.version}});
+  await click('Предпросмотр');
+  expect(await screen.findByRole('heading', {name: draft.title})).toBeInTheDocument();
+  expect(writes).toEqual([{requestId: expect.any(String), content: draft}, writes[0]]);
+  expect(lookup).toBe('/news/requests/' + writes[0]?.requestId);
+  await click('Отправить на проверку');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Данные изменились');
+  expect(sessionStorage.length).toBe(0);
+  await click('Обновить данные');
+  expect(await screen.findByRole('alert')).toHaveTextContent('недоступен');
+  expect(screen.queryByText(draft.title)).toBeNull();
+});
+
+it('shows a returned profile next to unchanged approved data and submits only the editable fields', async (): Promise<void> => {
+  const change = {...profile, description: 'Словарь с озвучкой'};
+  const corrected = {...change, description: 'Карточки слов с озвучкой'};
+  const request = vi.fn();
+  let current = {...bot, review: {profile: change, status: 'changes_requested', updatedAt: date, reason: 'Опишите формат'}};
+  start(cabinet + '/profile', (path: string, method: string, body: Record<string, unknown>): Response => {
+    if (path === cabinet) return Response.json(current);
+    if (path === cabinet + '/profile' && method === 'PATCH') {
+      request(body);
+      const review = {profile: corrected, status: 'in_review', updatedAt: date, reason: ''};
+      current = {...bot, review, revision: '3'};
+      return Response.json({requestId: body.requestId, kind: 'profile_submit', review, status: 'confirmed',
+        code: 'ok', createdAt: date, botId: id, revision: '3'});
+    }
+    return Response.json({}, {status: 404});
+  });
+  expect(await screen.findByText('Опишите формат')).toBeInTheDocument();
+  expect(screen.getByLabelText('Описание')).toHaveValue(change.description);
+  fireEvent.change(screen.getByLabelText('Описание'), {target: {value: corrected.description}});
+  await click('Отправить на проверку');
+  expect(await screen.findByText('Сведения на проверке')).toBeInTheDocument();
+  expect(screen.getByText(profile.description)).toBeInTheDocument();
+  expect(request).toHaveBeenCalledWith({requestId: expect.any(String), expectedRevision: bot.revision, profile: corrected});
+  await click('Профиль бота');
+  expect(await screen.findByLabelText('Описание')).toBeDisabled();
+});
+
+it('restores a receipt for its account only, without persisting or reconstructing the draft', async (): Promise<void> => {
+  let key = '';
+  const writes = vi.fn();
+  const view = start(posts + '/new', (path: string, method: string, body: Record<string, unknown>): Response => {
+    if (path === cabinet) return Response.json(bot);
+    if (method === 'POST') {
+      writes();
+      key = String(body.requestId);
+    }
+    return Response.json({}, {status: 503});
+  });
+  fireEvent.change(await screen.findByLabelText('Заголовок'), {target: {value: 'Личные заметки'}});
+  await click('Сохранить черновик');
+  expect(await screen.findByRole('alert')).toHaveTextContent('пока неизвестен');
+  const marker = sessionStorage.getItem('botx.pending.news');
+  expect(JSON.parse(marker!)).toEqual({userId: '7', kind: 'publication_create', requestId: key});
+  view.unmount();
+  const checks: string[] = [];
+  const restore = start('/balance', (path: string, method: string): Response => {
+    if (method !== 'GET') writes();
+    checks.push(path);
+    return Response.json({}, {status: 404});
+  });
+  await click('Проверить результат по новостям');
+  await click('Проверить результат');
+  expect(await screen.findByRole('alert')).toHaveTextContent('пока неизвестен');
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(checks).toEqual(['/news/requests/' + key]);
+  restore.unmount();
+  start('/balance', (path: string): Response => {
+    checks.push(path);
+    return Response.json({}, {status: 403});
+  }, '8');
+  expect(await screen.findByText('Мои боты')).toBeInTheDocument();
+  expect(screen.queryByText('Проверить результат по новостям')).toBeNull();
+  expect(sessionStorage.length).toBe(0);
+  expect(checks).toHaveLength(1);
+});
+
+it('uses only the public system credit, including in history', async (): Promise<void> => {
+  const item = {publicationId: '12', source: 'system', authorName: 'Команда BOTX', revision: '1', publishedAt: date,
+    content: {...content, title: 'Версия приложения'}};
+  start('/news/system', (path: string): Response => {
+    if (path === '/news/12') return Response.json(item);
+    if (path === '/news?feed=system' || path === '/news/12/history') return Response.json({items: [item]});
+    return Response.json({}, {status: 404});
+  });
+  await click(/Версия приложения/, 'link');
+  expect(await screen.findByText('Команда BOTX')).toBeInTheDocument();
+  expect(screen.queryByText(/Подписаться/)).toBeNull();
+  await click('История изменений');
+  expect(await screen.findByRole('heading', {name: item.content.title})).toBeInTheDocument();
+  expect(screen.getByText('Команда BOTX')).toBeInTheDocument();
+  await click('Назад');
+  await click('Назад');
+  expect(await screen.findByRole('heading', {name: 'Новости BOTX'})).toBeInTheDocument();
+});
+
+it('ignores a late response from the previous feed and refreshes the active version', async (): Promise<void> => {
+  let finish!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve: (response: Response) => void): void => {finish = resolve;});
+  const first = vi.fn();
+  let active = article;
+  start('/news?feed=portfolio', (path: string): Response | Promise<Response> => {
+    if (path === '/news?feed=portfolio') {
+      first();
+      return delayed;
+    }
+    if (path === '/news?feed=all') return Response.json({items: [active]});
+    return Response.json({}, {status: 404});
+  });
+  await waitFor((): void => expect(first).toHaveBeenCalledOnce());
+  window.location.hash = '#/news?feed=all';
+  expect(await screen.findByText('Уроки')).toBeInTheDocument();
+  await act(async (): Promise<void> => {
+    finish(Response.json({items: []}));
+    await delayed;
+  });
+  expect(screen.getByText('Уроки')).toBeInTheDocument();
+  active = {...article, revision: '4', content: {...content, title: 'Новые уроки'}};
+  await click('Обновить');
+  expect(await screen.findByText('Новые уроки')).toBeInTheDocument();
+  expect(screen.queryByText('Уроки')).toBeNull();
+});
+
+it('creates a new version of a published post and preserves the active reader edition', async (): Promise<void> => {
+  const edited = {...content, body: 'Новый материал'};
+  const draft = {...post, revision: '4', latestRevision: '4', status: 'draft', draft: edited};
+  let saved = false;
+  const amend = vi.fn();
+  start(posts + '/11', (path: string, method: string, body: Record<string, unknown>): Response => {
+    if (path !== '/owner/publications/11') return Response.json({}, {status: 404});
+    if (method === 'GET') return Response.json(saved ? draft : post);
+    amend(method, body);
+    saved = true;
+    return Response.json({requestId: body.requestId, kind: 'publication_save', publication: draft, status: 'confirmed',
+      code: 'ok', createdAt: date, botId: id, revision: '4'});
+  });
+  await click('Новая редакция');
+  fireEvent.change(await screen.findByLabelText('Текст'), {target: {value: edited.body}});
+  await click('Сохранить черновик');
+  expect(await screen.findByText(/Читатели видят редакцию 1/)).toBeInTheDocument();
+  expect(amend).toHaveBeenCalledWith('PATCH', {requestId: expect.any(String), expectedRevision: '3', content: edited});
+  expect(screen.getByText(edited.body)).toBeInTheDocument();
+});
+
+it('keeps the approved application separate from the live market and earlier rejection', async (): Promise<void> => {
+  const registered = {...bot, application: {id: '8', status: 'approved', verification: 'verified'},
+    issue: {marketId: '44', symbol: 'STUDY2', status: 'delisted', basePriceMinor: '300', issuedQuantity: '321', createdAt: date}};
+  start('/owner/bots', (path: string): Response => {
+    if (path === '/owner/bots') return Response.json({items: [registered]});
+    if (path === '/owner/listings') return Response.json({items: [{
+      botId: id, id: '2', ownerId: '7', revision: '6', status: 'rejected', draft: {...profile, username: bot.username, name: bot.name},
+      moderation: {}, verification: {status: 'verified'}, updatedAt: date,
+    }]});
+    if (path === cabinet) return Response.json(registered);
+    return Response.json({}, {status: 404});
+  });
+  expect(await screen.findByRole('link', {name: /Одобрен.*STUDY2/})).toHaveAttribute('href', '#/owner/applications/8/status');
+  expect(await screen.findByRole('link', {name: /Заявка отклонена/})).toHaveAttribute('href', '#/owner/applications/2/status');
+  await click(/StudyBot/, 'link');
+  expect(await screen.findByText('Снят с торгов · STUDY2')).toBeInTheDocument();
+  expect(screen.queryByText('На бирже')).toBeNull();
+  expect(screen.getByText('Публикации')).toBeInTheDocument();
+});
+
+it('keeps the filtered subscriptions as the return destination when browsing a single bot', async (): Promise<void> => {
+  const feed = '/news?feed=subscriptions&category=update';
+  start(feed, (path: string): Response => {
+    if (path === '/me/subscriptions') return Response.json({items: [bot]});
+    if (path.startsWith('/news?feed=subscriptions')) return Response.json({items: [article]});
+    return Response.json({}, {status: 404});
+  });
+  await click('Мои подписки');
+  await click(/StudyBot/);
+  expect(await screen.findByText('Уроки')).toBeInTheDocument();
+  expect(window.location.hash).toContain('botId=' + id);
+  await click('Назад');
+  expect(await screen.findByRole('heading', {name: 'Мои подписки'})).toBeInTheDocument();
+  await click('Назад');
+  expect(await screen.findByText('Уроки')).toBeInTheDocument();
+  expect(window.location.hash).toBe('#' + feed);
+});

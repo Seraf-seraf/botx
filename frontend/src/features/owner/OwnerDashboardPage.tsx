@@ -1,7 +1,10 @@
+import type {BotApplication, OwnedBot} from '../../shared/data/owner-contracts';
+import {Card} from '../../shared/ui/Card';
+import formStyles from './ListingForm.module.css';
 import {Fragment} from 'react';
 import {positiveId} from '../../shared/data/listing-contracts';
 import type {ReactElement} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {Link, useNavigate} from 'react-router-dom';
 import type {ListingDashboard, OwnerListingSource} from '../../shared/data/listing-contracts';
 import {Button} from '../../shared/ui/Button';
 import {EmptyState} from '../../shared/ui/EmptyState';
@@ -34,5 +37,49 @@ export function OwnerDashboardPage({owner, source, now, readOnly}: {owner: Listi
   return <section className={styles.page}><h1>Мои боты</h1>{!allListed && <p className={styles.muted}>{source.server ? 'Заявки на листинг' : 'Публикации, баланс и заявки'}</p>}{entries}
     {!source.server && !allListed && <button className={styles.navigation} type="button" disabled><span>Публикации<Icon name="chevron-right" /></span></button>}
     {!readOnly && <div className={styles.actions}><Button onClick={add}>Добавить бота</Button></div>}
+  </section>;
+}
+
+export function ApplicationLink({item, symbol, children}: {
+  item: BotApplication; symbol?: string | undefined; children?: ReactElement | undefined;
+}): ReactElement {
+  const page = item.status !== 'draft' ? 'status' : item.verification === 'unverified' ? 'edit' : 'verification';
+  const draft = {unverified: 'Черновик заявки', pending: 'Проверяем управление', failed: 'Нужно подтверждение',
+    verified: 'Управление подтверждено'}[item.verification];
+  const label = {draft, pending: 'На рассмотрении', revision: 'Нужны изменения', rejected: 'Заявка отклонена',
+    approved: symbol ? 'Одобрен · ' + symbol : 'Одобрен'}[item.status];
+  return <Link to={'/owner/applications/' + item.id + '/' + page}>{children}{label} · Заявка №{item.id}</Link>;
+}
+
+export function ConnectedOwnerDashboard({bots}: {bots: OwnedBot[]}): ReactElement {
+  const navigate = useNavigate();
+  const add = (): void => {void navigate('/owner/applications/new');};
+  if (!bots.length) return <section className={styles.page}><h1>Мои боты</h1>
+    <div className={styles.feedback}><EmptyState icon="briefcase" title="Добавь своего бота"
+      description="Подтверди управление, чтобы публиковать новости и выдавать награды.">
+      <Button onClick={add}>Подать заявку</Button>
+    </EmptyState></div>
+  </section>;
+  return <section className={styles.page}>
+    <h1>Мои боты</h1>
+    {bots.map((bot: OwnedBot): ReactElement => {
+      const account = 'botId' in bot ? bot : undefined;
+      const path = '/owner/bots/' + account?.botId;
+      const name = <div className={styles.identity}>
+        <span className={styles.robot}><Icon name="robot" size={32} /></span>
+        <div><strong>{bot.name || 'Новый бот'}</strong>{bot.username && <span>@{bot.username}</span>}</div>
+      </div>;
+      return <Card className={styles.botCard ?? ''} key={account ? path : 'application-' + bot.application?.id}>
+        {account && <Link className={formStyles.cardLink} to={path}>{name}</Link>}
+        {bot.application && <ApplicationLink item={bot.application} symbol={account?.issue?.symbol}>
+          {account ? undefined : name}
+        </ApplicationLink>}
+        {account && <>
+          <Button onClick={(): void => {void navigate(path);}}>В кабинет бота</Button>
+          <Button variant="secondary" onClick={(): void => {void navigate(path + '/wallet');}}>Кошелёк @{bot.username}</Button>
+        </>}
+      </Card>;
+    })}
+    <Button onClick={add}>Добавить бота</Button>
   </section>;
 }

@@ -1,18 +1,18 @@
-import type {AppSnapshot, Symbol} from './contracts';
+import type {AppSnapshot} from './contracts';
 import type {NewsCategoryFilter, NewsPublication, NewsState, NewsTab, PublicationReadResult} from './news-contracts';
 
-export function selectNews(snapshot: AppSnapshot, tab: NewsTab, botIds: readonly Symbol[] = [], category: NewsCategoryFilter = 'all'): readonly NewsPublication[] {
+export function selectNews(snapshot: AppSnapshot, tab: NewsTab, botIds: readonly string[] = [], category: NewsCategoryFilter = 'all'): readonly NewsPublication[] {
   return snapshot.news.publications.filter((item) => item.status === 'published' &&
     (!botIds.length || item.botId !== undefined && botIds.includes(item.botId)) &&
-    (tab === 'all' || item.botId !== undefined && (tab === 'following' ? snapshot.news.subscribedBotIds.includes(item.botId) : Boolean(snapshot.holdings[item.botId]?.quantity))) &&
+    (tab === 'all' || item.botId !== undefined && (tab === 'following' ? snapshot.news.subscribedBotIds.includes(item.botId) : snapshot.quotes.some((quote) => quote.symbol === item.botId && snapshot.holdings[quote.symbol]?.quantity))) &&
     (category === 'all' || category === 'patchnotes' && item.category === 'patchnote' ||
       category === 'events' && (item.category === 'announcement' || item.category === 'incident')));
 }
 
-export function newsSubscriptions(value: unknown, fallback: readonly Symbol[], bots: NewsState['bots']): readonly Symbol[] {
+export function newsSubscriptions(value: unknown, fallback: readonly string[], bots: NewsState['bots']): readonly string[] {
   if (!value || typeof value !== 'object' || !('subscribedBotIds' in value) || !Array.isArray(value.subscribedBotIds) ||
     !value.subscribedBotIds.every((id: unknown) => typeof id === 'string' && bots.some((bot) => bot.id === id))) return fallback;
-  return [...new Set(value.subscribedBotIds)] as Symbol[];
+  return [...new Set(value.subscribedBotIds)] as string[];
 }
 
 export function readPublication(news: NewsState, publicationId: string, revisionId: string): PublicationReadResult {
