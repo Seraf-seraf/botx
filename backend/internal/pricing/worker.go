@@ -1,0 +1,88 @@
+package pricing
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	tickInterval     = 15 * time.Second
+	tickBatchMarkets = 100
+)
+
+func nextTick(at time.Time) time.Time { return at.UTC().Truncate(tickInterval).Add(tickInterval) }
+
+func tickMarket(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
+	if _, err := lockMarket(ctx, tx, id); err != nil {
+		return err
+	}
+	prior, err := loadQuote(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if !at.After(prior.AsOf) {
+		return nil
+	}
+	f, err := marketFrame(ctx, tx, prior, Order{MarketID: id}, at)
+	if err != nil {
+		return err
+	}
+	p, err := (PriceStrategyV1{}).Evaluate(f.input)
+	if err != nil {
+		return err
+	}
+	q := Quote{Projection: p, Revision: f.revision + 1, T24h: f.activity.trades,
+		TurnoverMinor: f.activity.turnover, LastGrowthAt: f.lastGrowth, SourceStatus: f.source, ActivityTrusted: true}
+	return saveQuote(ctx, tx, id, "tick", at.Format(time.RFC3339Nano), &prior.Input, q)
+}
+
+func (s *Service) tick(ctx context.Context) error {
+	at := s.instant().Truncate(tickInterval)
+	var cursor int64
+	var failures error
+	for {
+		rows, err := s.pool.Query(ctx, `SELECT market_id FROM market_price_state
+ WHERE market_id>$1 ORDER BY market_id LIMIT $2`, cursor, tickBatchMarkets)
+		if err != nil {
+			return errors.Join(failures, err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return errors.Join(failures, err)
+		}
+		for _, id := range ids {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return tickMarket(ctx, tx, id, at) })
+			if err != nil {
+				failures = errors.Join(failures, err)
+			}
+			cursor = id
+		}
+		if len(ids) < tickBatchMarkets {
+			return failures
+		}
+	}
+}
+
+// Run publishes the current slot on startup and advances without client reads.
+func (s *Service) Run(ctx context.Context) {
+	for ctx.Err() == nil {
+		if err := s.tick(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("market quote tick failed")
+		}
+		at := s.now()
+		timer := time.NewTimer(nextTick(at).Sub(at))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
