@@ -124,6 +124,11 @@ func (l *ledger) record(r *Result) error {
 	if l.kind == "grant" {
 		initiator = "BOTX"
 	}
-	return l.tx.QueryRow(l.ctx, `INSERT INTO operations(actor_id,initiator,request_id,kind,amount_minor,fee_minor,total_minor,revision,reason,status,code)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,created_at`, l.actor, initiator, l.key, l.kind, r.Amount, r.Fee, r.Total, l.revision, l.reason, r.Status, r.Code).Scan(&r.OperationID, &r.Created)
+	return l.recordAs(r, initiator, nil, nil)
+}
+
+func (l *ledger) recordAs(r *Result, initiator string, rate *string, at *time.Time) error {
+	return l.tx.QueryRow(l.ctx, `INSERT INTO operations(actor_id,initiator,request_id,kind,amount_minor,fee_minor,total_minor,revision,reason,status,code,rate,created_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text::numeric,COALESCE($13,clock_timestamp())) RETURNING id,created_at`,
+		l.actor, initiator, l.key, l.kind, r.Amount, r.Fee, r.Total, l.revision, l.reason, r.Status, r.Code, rate, at).Scan(&r.OperationID, &r.Created)
 }

@@ -1,0 +1,293 @@
+//go:build integration
+
+package trading
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/Seraf-seraf/botx/backend/internal/economy"
+	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/pricing"
+)
+
+func trade(t *testing.T, s *Service, p identity.Principal, key string, o Order) Receipt {
+	t.Helper()
+	q := quoted(t, s, p, o)
+	r, err := s.Execute(t.Context(), p, TradeCommand{RequestID: key, QuoteID: q.QuoteID})
+	must(t, err)
+	if r.Status != "confirmed" || r.Receipt == nil || r.Receipt.Terms != q.Terms {
+		t.Fatal(r)
+	}
+	return *r.Receipt
+}
+
+func checkTrades(t *testing.T, s *Service, count int) {
+	t.Helper()
+	ctx := t.Context()
+	var receipts, fills, quotes, operations, postings, adminEvents, brokenMarkets int
+	must(t, s.db.QueryRow(ctx, `SELECT (SELECT count(*) FROM trade_receipts),(SELECT count(*) FROM market_fills),
+ (SELECT count(*) FROM quote_history WHERE event_kind='fill'),
+ (SELECT count(*) FROM operations WHERE kind IN ('buy','sell')),
+ (SELECT count(*) FROM postings p JOIN operations o ON o.id=p.operation_id WHERE o.kind IN ('buy','sell')),
+ (SELECT count(*) FROM admin_audit WHERE kind IN ('trade','buy','sell')),
+ (SELECT count(*) FROM trading_markets t JOIN markets m ON m.id=t.market_id
+ WHERE t.reserve_quantity+COALESCE((SELECT sum(quantity) FROM positions WHERE market_id=t.market_id),0)<>m.issued_quantity)`).Scan(
+		&receipts, &fills, &quotes, &operations, &postings, &adminEvents, &brokenMarkets))
+	if receipts != count || fills != count || quotes != count || operations != count || postings != count*2 || adminEvents != 0 || brokenMarkets != 0 {
+		t.Fatal(receipts, fills, quotes, operations, postings, adminEvents, brokenMarkets)
+	}
+	summary, err := economy.NewService(s.db).GetEconomy(ctx, admin())
+	must(t, err)
+	if summary.Supply != 1000000 {
+		t.Fatal(summary)
+	}
+}
+
+func TestExecuteAndRecover(t *testing.T) {
+	s, set := tradingFixture(t)
+	ctx, p := t.Context(), player(2)
+	q := quoted(t, s, p, Order{1, "buy", 3})
+	c := TradeCommand{RequestID: "buy", QuoteID: q.QuoteID}
+	if _, err := s.Execute(ctx, identity.Principal{}, c); !errors.Is(err, identity.ErrForbidden) {
+		t.Error("anonymous", err)
+	}
+	if _, err := s.Execute(ctx, player(3), c); !errors.Is(err, economy.ErrMissing) {
+		t.Error("foreign quote", err)
+	}
+	if _, err := s.Execute(ctx, p, TradeCommand{"start", q.QuoteID}); !errors.Is(err, economy.ErrConflict) {
+		t.Error("grant key reused", err)
+	}
+	set(q.IssuedAt.Add(15 * time.Second))
+	settings(t, s, map[string]string{"rewardRate": "9"})
+	bought, err := s.Execute(ctx, p, c)
+	must(t, err)
+	b := bought.Receipt
+	if bought.Status != "confirmed" || b == nil || b.ID == 0 || b.OperationID == 0 || b.QuoteID != q.QuoteID || b.Terms != q.Terms ||
+		b.BalanceMinor != 224779 || b.PositionQuantity != 3 || b.ReserveQuantity != 39 || b.ExecutedAt != s.now() {
+		t.Fatal(bought, b)
+	}
+	s.db.Reset()
+	s = NewService(s.db, s.now)
+	set(q.ExpiresAt.Add(time.Second))
+	status, err := s.Lookup(ctx, p, c.RequestID)
+	must(t, err)
+	repeated, err := s.Execute(ctx, p, c)
+	must(t, err)
+	if !reflect.DeepEqual(repeated, bought) || !reflect.DeepEqual(status, bought) {
+		t.Fatal(status, repeated, bought)
+	}
+	if _, err = s.Lookup(ctx, player(3), c.RequestID); !errors.Is(err, economy.ErrMissing) {
+		t.Fatal(err)
+	}
+	if _, err = s.Execute(ctx, p, TradeCommand{c.RequestID, "incorrect"}); !errors.Is(err, economy.ErrConflict) {
+		t.Fatal(err)
+	}
+	sold := trade(t, s, p, "sell", Order{1, "sell", 3})
+	if sold.PriceMinor != 24000 || sold.BalanceMinor != 289579 || sold.PositionQuantity != 0 || sold.ReserveQuantity != 42 {
+		t.Fatal(sold)
+	}
+	m, err := s.prices.Current(ctx, 1)
+	must(t, err)
+	if m.Quote.N != 0 || m.Quote.Q != 0 || m.Quote.T24h != 2 || m.Quote.U24h != 1 || !m.Quote.ActivityTrusted {
+		t.Fatal(m.Quote)
+	}
+	checkTrades(t, s, 2)
+}
+
+func TestExecuteReconfirmation(t *testing.T) {
+	for _, reason := range []string{"expiry", "rate", "price", "limit", "pause"} {
+		t.Run(reason, func(t *testing.T) {
+			s, set := tradingFixture(t)
+			ctx, p := t.Context(), player(2)
+			q := quoted(t, s, p, Order{1, "buy", 3})
+			code := "quote_changed"
+			count := 0
+			switch reason {
+			case "expiry":
+				set(q.ExpiresAt)
+				code = "quote_expired"
+			case "rate":
+				settings(t, s, map[string]string{"buyRate": "0"})
+			case "price":
+				trade(t, s, player(3), "other", Order{1, "buy", 3})
+				count++
+			case "limit":
+				settings(t, s, map[string]string{"tradeLimitMinor": "100000"})
+			case "pause":
+				_, err := s.Suspend(ctx, admin(), 1, command("pause", 2))
+				must(t, err)
+				code = "market_suspended"
+			}
+			c := TradeCommand{RequestID: "first", QuoteID: q.QuoteID}
+			first, err := s.Execute(ctx, p, c)
+			must(t, err)
+			if first.Status != "rejected" || first.Code != code || first.Receipt != nil {
+				t.Fatal(first)
+			}
+			w, err := economy.NewService(s.db).Wallet(ctx, p)
+			must(t, err)
+			if w.Available != 328000 {
+				t.Fatal(w)
+			}
+			checkTrades(t, s, count)
+			if reason != "pause" {
+				next := first.Quote
+				if next == nil || next.QuoteID == "" || next.QuoteID == q.QuoteID || next.Order != q.Order ||
+					reason == "rate" && next.FeeMinor != 0 || reason == "price" && next.PriceMinor <= q.PriceMinor {
+					t.Fatal(next, q)
+				}
+				confirmed, err := s.Execute(ctx, p, TradeCommand{"accept", next.QuoteID})
+				must(t, err)
+				if confirmed.Status != "confirmed" || confirmed.Receipt.Terms != next.Terms {
+					t.Fatal(confirmed)
+				}
+			}
+			again, err := s.Execute(ctx, p, c)
+			must(t, err)
+			if !reflect.DeepEqual(again, first) {
+				t.Fatal(again, first)
+			}
+			other, err := s.Execute(ctx, p, TradeCommand{"again", q.QuoteID})
+			must(t, err)
+			if other.Code != "quote_used" {
+				t.Fatal(other)
+			}
+		})
+	}
+}
+
+type attempt struct {
+	actor   identity.Principal
+	command TradeCommand
+}
+
+func raceTrades(t *testing.T, s *Service, a, b attempt, want string) {
+	t.Helper()
+	type outcome struct {
+		r   Result
+		err error
+	}
+	gate := make(chan struct{})
+	done := make(chan outcome, 2)
+	for _, cmd := range []attempt{a, b} {
+		go func() {
+			<-gate
+			r, err := s.Execute(t.Context(), cmd.actor, cmd.command)
+			done <- outcome{r, err}
+		}()
+	}
+	close(gate)
+	left, right := <-done, <-done
+	must(t, left.err)
+	must(t, right.err)
+	if left.r.Status != "confirmed" {
+		left, right = right, left
+	}
+	if left.r.Receipt == nil || left.r.Status != "confirmed" {
+		t.Fatal(left.r, right.r)
+	}
+	if want == "" {
+		if !reflect.DeepEqual(left.r, right.r) {
+			t.Fatal("different receipts", left.r, right.r)
+		}
+	} else if right.r.Status != "rejected" || right.r.Code != want || right.r.Receipt != nil {
+		t.Fatal(left.r, right.r)
+	}
+}
+
+func TestExecuteRaces(t *testing.T) {
+	for _, scenario := range []string{"same", "quote", "shares", "position", "wallet", "reserve"} {
+		t.Run(scenario, func(t *testing.T) {
+			s, _ := tradingFixture(t)
+			p := player(2)
+			prepare := func(p identity.Principal, key string, o Order) attempt {
+				return attempt{p, TradeCommand{key, quoted(t, s, p, o).QuoteID}}
+			}
+			var a, b attempt
+			code := ""
+			count := 1
+			switch scenario {
+			case "same", "quote":
+				a = prepare(p, "one", Order{1, "buy", 1})
+				b = a
+				if scenario == "quote" {
+					b.command.RequestID = "two"
+					code = "quote_used"
+				}
+			case "shares":
+				open(t, s, approve(t, s, 2, "BOT", 24000, 1), "second")
+				a, b = prepare(p, "one", Order{2, "buy", 1}), prepare(player(3), "two", Order{2, "buy", 1})
+				code = "insufficient_reserve_shares"
+			case "position":
+				trade(t, s, p, "initial", Order{1, "buy", 1})
+				count++
+				a, b = prepare(p, "one", Order{1, "sell", 1}), prepare(p, "two", Order{1, "sell", 1})
+				code = "insufficient_shares"
+			case "wallet":
+				open(t, s, approve(t, s, 2, "BOT", 24000, 42), "second")
+				a, b = prepare(p, "one", Order{1, "buy", 6}), prepare(p, "two", Order{2, "buy", 6})
+				code = "insufficient_funds"
+			case "reserve":
+				open(t, s, approve(t, s, 2, "BOT", 24000, 42), "second")
+				trade(t, s, p, "initial", Order{1, "buy", 3})
+				trade(t, s, player(3), "initial", Order{2, "buy", 3})
+				count += 2
+				adjustReserve(t, s, 64800)
+				a, b = prepare(p, "one", Order{1, "sell", 3}), prepare(player(3), "two", Order{2, "sell", 3})
+				code = "insufficient_reserve"
+			}
+			raceTrades(t, s, a, b, code)
+			checkTrades(t, s, count)
+		})
+	}
+}
+
+func adjustReserve(t *testing.T, s *Service, left economy.Amount) {
+	t.Helper()
+	ctx := t.Context()
+	e := economy.NewService(s.db)
+	v, err := e.GetEconomy(ctx, admin())
+	must(t, err)
+	order := economy.Order{Kind: "adjust", Target: "user", Owner: 1, Amount: v.Reserve - left}
+	view, err := e.Preview(ctx, admin(), order)
+	must(t, err)
+	r, err := e.Submit(ctx, admin(), economy.TreasuryCommand{Order: order, RequestID: "adjust", Confirmed: true, Reason: "fund test", Confirmation: view.Confirmation})
+	must(t, err)
+	if r.Status != "confirmed" {
+		t.Fatal(r)
+	}
+}
+
+func TestExecuteRollback(t *testing.T) {
+	s, _ := tradingFixture(t)
+	ctx, p := t.Context(), player(2)
+	q := quoted(t, s, p, Order{1, "buy", 3})
+	c := TradeCommand{"buy", q.QuoteID}
+	_, err := s.db.Exec(ctx, "ALTER TABLE market_fills RENAME TO unavailable")
+	must(t, err)
+	if _, err = s.Execute(ctx, p, c); !errors.Is(err, pricing.ErrActivity) {
+		t.Error("untrusted history", err)
+	}
+	_, err = s.db.Exec(ctx, `ALTER TABLE unavailable RENAME TO market_fills;
+ CREATE TRIGGER reject_fill BEFORE INSERT ON market_fills FOR EACH STATEMENT EXECUTE FUNCTION reject_ledger_edit()`)
+	must(t, err)
+	if _, err = s.Execute(ctx, p, c); err == nil {
+		t.Error("fill failure ignored")
+	}
+	if _, err = s.Lookup(ctx, p, c.RequestID); !errors.Is(err, economy.ErrMissing) {
+		t.Error("request persisted", err)
+	}
+	checkPreview(t, s, 1, 0, 328000)
+	checkTrades(t, s, 0)
+	_, err = s.db.Exec(ctx, "DROP TRIGGER reject_fill ON market_fills")
+	must(t, err)
+	r, err := s.Execute(ctx, p, c)
+	must(t, err)
+	if r.Status != "confirmed" {
+		t.Fatal(r)
+	}
+	checkTrades(t, s, 1)
+}
