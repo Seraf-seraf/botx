@@ -5,7 +5,7 @@ import type {AppSnapshot, OperationResult, PaymentRequest, PaymentResult, Pendin
 import {useNavigate} from 'react-router-dom';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
-import {minorUnits} from '../../shared/data/transfers-client';
+import {minorUnits, trimWalletText} from '../../shared/data/transfers-client';
 import {validMarketId as validId} from '../../shared/data/pricing-client';
 import {AmountField, useWalletData, WalletChooser, walletError, walletName, WalletPair, WalletScreen} from '../wallet/WalletPage';
 import fields from '../wallet/TransferEntry.module.css';
@@ -226,13 +226,13 @@ export function ConnectedInvoiceForm({source, botId}: {source: ServerSource; bot
   const amountMinor = minorUnits(amount);
   const ownWallet = payer?.kind === 'bot' && payer.id === botId;
   const validTime = /^[1-9]\d{0,8}$/.test(minutes);
-  const valid = data && payer && !ownWallet && amountMinor && purpose.trim() && validTime;
+  const valid = data && payer && !ownWallet && amountMinor && trimWalletText(purpose) && validTime;
   const create = async (): Promise<void> => {
     if (!valid || !amountMinor || !payer || busy) return;
     const expiresAt = new Date(Date.now() + Number(minutes) * 60000).toISOString();
     try {
       const outcome = await source.payment({kind: 'payment_create', botId, amountMinor, expiresAt,
-        purpose: purpose.trim(), payer: {kind: payer.kind, id: payer.id}});
+        purpose, payer: {kind: payer.kind, id: payer.id}});
       if (outcome.status === 'confirmed') setResult(outcome);
       else setError(invoiceMessage(outcome.code));
     } catch (failure: unknown) {

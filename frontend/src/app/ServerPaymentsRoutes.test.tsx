@@ -220,17 +220,20 @@ it('blocks payment for a shortfall', async (): Promise<void> => {
   expect(screen.queryByRole('button', {name: 'Оплатить'})).toBeNull();
 });
 
-it('accepts two rewards against the live wallet and shows the outgoing receipt in bot history', async (): Promise<void> => {
+it.each([false, true])('confirms a trimmed reward once and permits the next, lost reply=%s', async (lost): Promise<void> => {
   const reward = {
     sender: bot, recipient: {kind: 'user', id: customer.id}, amountMinor: '5000', message: 'Успехи',
     initiator: 'owner', initiatorId: '1', rate: '0', feeMinor: '0', totalMinor: '5000',
   };
   let available = 1250000;
   let today = 3000000;
+  let saved: Response | undefined;
+  let lookup = '';
   const items: object[] = [];
   const calls = start(ownerPath + '/wallet', ({path, method, body}: Call): Response => {
     if (path === ownerPath + '/wallet') return Response.json(account);
     if (path === '/recipients?q=%40student') return Response.json({items: [customer, {...bot, username: 'student_bot'}]});
+    if (path === lookup && saved) return saved.clone();
     if (path !== ownerPath + '/rewards') throw Error(path);
     if (method === 'GET') return Response.json({...account, availableMinor: String(available), todayMinor: String(today),
       rewardRate: '0', enabled: true, items});
@@ -240,20 +243,27 @@ it('accepts two rewards against the live wallet and shows the outgoing receipt i
     const afterMinor = String(available);
     const operationId = String(items.length + 1);
     items.unshift({operationId, createdAt, amountMinor: '-5000', kind: 'reward', afterMinor, transfer: reward});
-    return Response.json({requestId: body.requestId, kind: 'reward', status: 'confirmed', createdAt, operationId,
+    lookup = '/requests/' + body.requestId;
+    saved = Response.json({requestId: body.requestId, kind: 'reward', status: 'confirmed', createdAt, operationId,
       quote: {...reward, availableMinor, afterMinor, confirmation: 'confirmed'}});
+    if (lost && items.length === 1) throw Error('lost');
+    return saved.clone();
   });
   await click('Награды');
   expect(await screen.findByText('30 000,00 BC')).toBeVisible();
   expect(screen.queryByText(/лимит|квота/i)).toBeNull();
-  for (const balance of ['12 450,00 BC', '12 400,00 BC']) {
+  for (const [index, balance] of ['12 450,00 BC', '12 400,00 BC'].entries()) {
     await click('Выдать награду');
     await selectCustomer();
     await enter(/Сумма награды/, '50');
-    await enter(/За что/, reward.message);
+    await enter(/За что/, index === 0 ? '\u0085' + reward.message + '\u0085' : reward.message);
     await click('Продолжить');
+    expect.soft(screen.getByText(/Успехи/).textContent).toBe(reward.message);
     await click('Подтвердить награду');
     expect(await screen.findByRole('heading', {name: 'Награда выдана'})).toBeVisible();
+    expect(screen.getByRole('button', {name: 'Открыть чек'})).toBeVisible();
+    expect(sessionStorage.getItem('botx.pending.payments')).toBeNull();
+    expect(items).toHaveLength(index + 1);
     expect(screen.getByText(balance)).toBeVisible();
     await click('К наградам');
   }
@@ -262,6 +272,9 @@ it('accepts two rewards against the live wallet and shows the outgoing receipt i
   expect(await screen.findAllByText('Успехи')).toHaveLength(2);
   const writes = calls.filter((c: Call): boolean => c.method === 'POST');
   expect(writes).toHaveLength(2);
+  expect(writes[0]?.body.reason).toBe(reward.message);
+  expect(calls.filter((c: Call): boolean => c.path.startsWith('/requests/')).map((c: Call): string => c.path))
+    .toEqual(lost ? ['/requests/' + writes[0]?.body.requestId] : []);
   expect(writes[1]?.body).toMatchObject({confirmed: true, expectedRate: '0', recipientId: '2', amountMinor: '5000', reason: 'Успехи'});
   expect(writes[1]?.body.requestId).not.toBe(writes[0]?.body.requestId);
 });
@@ -440,4 +453,38 @@ it('keeps an incoming invoice readable on reload with an unrelated pending rewar
   await screen.findByText('Результат пока неизвестен');
   expect(calls.every((c: Call): boolean => c.method === 'GET')).toBe(true);
   expect(sessionStorage.getItem('botx.pending.payments')).toBe(marker);
+});
+
+it('normalizes the invoice purpose before issue and accepts the corresponding stored result', async (): Promise<void> => {
+  const purpose = 'Урок\u0085английского';
+  const calls = start(ownerPath + '/payment-requests/new', ({path, body}: Call): Response => {
+    if (path === ownerPath + '/wallet') return Response.json(account);
+    if (path === '/recipients?q=%40student') return Response.json({items: [customer]});
+    if (path === ownerPath + '/payment-requests') return Response.json({
+      kind: 'payment_create', status: 'confirmed', requestId: body.requestId, createdAt,
+      payment: {...invoice, purpose, payer: {kind: 'user', id: customer.id}, expiresAt: body.expiresAt},
+    });
+    throw Error(path);
+  });
+  await selectCustomer();
+  await enter(/Сумма/, '50');
+  await enter(/Назначение/, '\u0085 ' + purpose + ' \u0085');
+  await click('Создать счёт');
+  expect(await screen.findByRole('heading', {name: 'Счёт выставлен'})).toBeVisible();
+  expect(calls.filter((c: Call): boolean => c.method === 'POST')).toMatchObject([{body: {purpose}}]);
+  expect(sessionStorage.getItem('botx.pending.payments')).toBeNull();
+});
+
+it.each([true, false])('disables whitespace-only text using the server character set, reward=%s', async (reward): Promise<void> => {
+  start(ownerPath + (reward ? '/rewards/new' : '/payment-requests/new'), ({path}: Call): Response =>
+    path === '/recipients?q=%40student' ? Response.json({items: [customer]}) :
+      Response.json({...account, rewardRate: '0', enabled: true, todayMinor: '0', items: []}));
+  await selectCustomer();
+  await enter(/Сумма/, '50');
+  const label = reward ? /За что/ : /Назначение/;
+  await enter(label, '\u0085\u00a0\u3000\u0085');
+  const action = screen.getByRole('button', {name: reward ? 'Продолжить' : 'Создать счёт'});
+  expect(action).toBeDisabled();
+  await enter(label, '\ufeff');
+  expect(action).toBeEnabled();
 });

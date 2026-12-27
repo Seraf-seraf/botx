@@ -1,7 +1,7 @@
 import type {EconomyClient} from './economy-client';
 import {count, instant, record, validMarketId as id} from './pricing-client';
 import {
-  botBalance, invalidWalletData, sameWallet, WalletCommands, walletEntry, walletHeader, walletPage,
+  botBalance, invalidWalletData, sameWallet, trimWalletText, WalletCommands, walletEntry, walletHeader, walletPage,
   walletQuote, walletRate, walletReceipt, walletRef,
 } from './transfers-client';
 import type {Invoice, PaymentAction, PaymentOutcome, RewardPage, WalletEntry, WalletQuote} from './wallet-contracts';
@@ -74,14 +74,16 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
   submit(action: PaymentAction): Promise<PaymentOutcome> {
     const {kind} = action;
     if (kind === 'payment_create') {
-      const {botId, payer, amountMinor, purpose, expiresAt} = action;
+      const {botId, payer, amountMinor, expiresAt} = action;
+      const purpose = trimWalletText(action.purpose);
       return this.execute(kind, 'POST', '/owner/bots/' + botId + '/payment-requests', {payer, amountMinor, purpose, expiresAt},
         (r: PaymentOutcome): boolean => 'payment' in r && r.payment.providerBotId === botId &&
           sameWallet(r.payment.payer, payer) && r.payment.amountMinor === amountMinor && r.payment.purpose === purpose &&
           Date.parse(r.payment.expiresAt) === Date.parse(expiresAt));
     }
     if (kind === 'reward') {
-      const {botId, recipientId, amountMinor, reason, expectedRate} = action;
+      const {botId, recipientId, amountMinor, expectedRate} = action;
+      const reason = trimWalletText(action.reason);
       return this.execute(kind, 'POST', '/owner/bots/' + botId + '/rewards',
         {recipientId, amountMinor, reason, expectedRate, confirmed: true},
         (r: PaymentOutcome): boolean => 'quote' in r && r.quote.sender.id === botId && r.quote.recipient.id === recipientId &&

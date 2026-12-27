@@ -208,7 +208,7 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
               <span className={styles.inputWrap}><input value={message} onChange={(event): void => setMessage(event.target.value)} /></span>
             </label>
             <Button disabled={!amountMinor} onClick={(): void => {
-              if (amountMinor) setDraft({recipient, amountMinor, message: message.trim()});
+              if (amountMinor) setDraft({recipient, amountMinor, message});
             }}>Рассчитать</Button>
           </> : <>
             <h2>Получатель</h2>

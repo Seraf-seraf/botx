@@ -190,7 +190,7 @@ async function fundBot({page}: Account, botId: string): Promise<void> {
   await choose(page);
   await page.getByLabel(/Сумма получателю/).fill('12100');
   const message = page.getByLabel('Сообщение');
-  await message.fill('Поддержка языковой школы');
+  await message.fill('\u0085Поддержка языковой школы\u0085');
   await page.setViewportSize({width: 320, height: 480});
   await message.focus();
   await page.keyboard.press('Tab');
@@ -203,6 +203,7 @@ async function fundBot({page}: Account, botId: string): Promise<void> {
   const result: WalletReceipt = await (await pending).json();
   expect(result).toMatchObject({kind: 'transfer', status: 'confirmed', quote: {
     recipient: {kind: 'bot', id: botId}, amountMinor: '1210000', feeMinor: '6050', totalMinor: '1216050',
+    message: 'Поддержка языковой школы',
   }});
   await heading(page, 'Перевод выполнен');
   await click(page, 'К балансу');
@@ -258,14 +259,14 @@ async function createInvoice(owner: Account, player: Account, botId: string): Pr
   await expect(page.getByText('12 400,00 BC', {exact: true})).toBeVisible();
   await click(page, 'Выставить счёт');
   await choose(page, player.session.user.id);
-  await page.getByLabel('Назначение').fill(purpose);
+  await page.getByLabel('Назначение').fill('\u0085' + purpose + '\u0085');
   await page.getByLabel(/Сумма/).fill('100');
   await capture(page, 'invoice-form', page.getByText('BC', {exact: true}));
   const pending = response(page, botPath + botId + '/payment-requests', 'POST');
   await click(page, 'Создать счёт');
   const result: InvoiceResult = await (await pending).json();
   expect(result).toMatchObject({kind: 'payment_create', status: 'confirmed', payment: {
-    status: 'open', amountMinor: '10000', payer: {kind: 'user', id: player.session.user.id}, providerBotId: botId,
+    status: 'open', purpose, amountMinor: '10000', payer: {kind: 'user', id: player.session.user.id}, providerBotId: botId,
   }});
   await heading(page, 'Счёт выставлен');
   const link = await page.getByLabel('Ссылка для плательщика').inputValue();
@@ -354,21 +355,39 @@ async function issueRewards(owner: Account, player: Account, botId: string): Pro
     await click(page, 'Выдать награду');
     await choose(page, player.session.user.id);
     await page.getByLabel(/Сумма награды/).fill('50');
-    await page.getByLabel('За что').fill('Практика №' + (index + 1));
+    const reason = 'Практика №' + (index + 1);
+    await page.getByLabel('За что').fill('\u0085' + reason + '\u0085');
     await click(page, 'Продолжить');
     await heading(page, 'Подтверждение награды');
     await expect(page.getByText(/квота|лимит/i)).toHaveCount(0);
+    await expect(page.getByText(reason, {exact: true})).toBeVisible();
     if (index === 1) await capture(page, 'reward-confirm');
-    const pending = response(page, botPath + botId + '/rewards', 'POST');
+    const path = botPath + botId + '/rewards';
+    let original: WalletReceipt | undefined;
+    if (index === 0) {
+      // The server posts the first reward, then the browser loses the reply.
+      await page.route('**/api/v1' + path, async (route: Route): Promise<void> => {
+        expect(route.request().postDataJSON().reason).toBe(reason);
+        const reply = await route.fetch();
+        expect(reply.status()).toBe(200);
+        original = await reply.json();
+        await route.abort('failed');
+      }, {times: 1});
+    }
+    const pending = index === 0 ? page.waitForResponse((reply: Response): boolean =>
+      !!original && reply.request().method() === 'GET' && reply.url().endsWith('/api/v1/requests/' + original.requestId)) :
+      response(page, path, 'POST');
     await click(page, 'Подтвердить награду');
     const receipt: WalletReceipt = await (await pending).json();
+    if (index === 0) expect(receipt).toEqual(original);
     expect(receipt).toMatchObject({kind: 'reward', status: 'confirmed', quote: {
       sender: {kind: 'bot', id: botId}, recipient: {kind: 'user', id: player.session.user.id},
-      amountMinor: '5000', totalMinor: '5000', feeMinor: '0', afterMinor: amount,
+      amountMinor: '5000', totalMinor: '5000', feeMinor: '0', afterMinor: amount, message: reason,
     }});
     expect(receipt.operationId).not.toBe(last);
     last = receipt.operationId!;
     await heading(page, 'Награда выдана');
+    expect(await page.evaluate((): string | null => sessionStorage.getItem('botx.pending.payments'))).toBeNull();
     if (index === 1) {
       await capture(page, 'reward-result');
       expect(await api(owner, botPath + botId + '/rewards', (await pending).request().postDataJSON())).toEqual(receipt);

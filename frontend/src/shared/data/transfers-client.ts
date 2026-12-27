@@ -15,6 +15,17 @@ export function invalidWalletData(): never {
   throw new Error('Invalid wallet response');
 }
 
+// Match Go strings.TrimSpace. JS trim omits U+0085 and strips U+FEFF.
+const walletSpace = /\p{White_Space}/u;
+
+export function trimWalletText(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && walletSpace.test(value.charAt(start))) start++;
+  while (end > start && walletSpace.test(value.charAt(end - 1))) end--;
+  return value.slice(start, end);
+}
+
 export function minorUnits(value: string): string | undefined {
   const match = /^(0|[1-9]\d{0,16})(?:[.,](\d{1,2}))?$/.exec(value.trim());
   if (!match) return;
@@ -268,8 +279,9 @@ export class TransfersClient extends WalletCommands<TransferOutcome> {
   }
 
   async quote(
-    recipient: WalletRef, amountMinor: string, message: string, botId: string, signal: AbortSignal,
+    recipient: WalletRef, amountMinor: string, rawMessage: string, botId: string, signal: AbortSignal,
   ): Promise<WalletQuote> {
+    const message = trimWalletText(rawMessage);
     const sender: WalletRef = botId ? {kind: 'bot', id: botId} : {kind: 'user', id: this.userId};
     const body = {recipient, amountMinor, message, ...(botId ? {sourceBotId: botId} : {})};
     let value: unknown;

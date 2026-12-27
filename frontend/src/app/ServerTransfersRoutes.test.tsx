@@ -512,3 +512,24 @@ it('keeps a direct permission link readable on reload with an unresolved transfe
   expect(calls.every((c: Call): boolean => c.method === 'GET')).toBe(true);
   expect(sessionStorage.getItem(storageKey)).toBe(marker);
 });
+
+it.each(['Урок\u0085школы', '\ufeffУрок\ufeff', ''])('uses the server-trimmed message in the quote and transfer: %s', async (message): Promise<void> => {
+  const priced = {...quote, message};
+  const calls = start('/balance', ({path, body}: Call): Response => {
+    if (path === '/transfers/quote') return Response.json(priced);
+    if (path === '/transfers') return Response.json({requestId: body.requestId, kind: 'transfer',
+      status: 'confirmed', quote: priced, operationId: '23', createdAt});
+    return missing();
+  });
+  await click('Перевести BC');
+  await choose();
+  await enter(/Сумма получателю/, '250');
+  await enter(/Сообщение/, '\u0085\u00a0' + message + '\u3000\u0085');
+  await click('Рассчитать');
+  await click('Подтвердить перевод');
+  expect(await screen.findByText('Перевод выполнен')).toBeVisible();
+  expect(calls.filter((c: Call): boolean => c.method === 'POST')).toMatchObject([
+    {path: '/transfers/quote', body: {message}}, {path: '/transfers', body: {message}},
+  ]);
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
+});

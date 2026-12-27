@@ -14,7 +14,7 @@ import {RewardConfirmation} from './RewardConfirmation';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import {rewardFee} from '../../shared/data/payments-client';
-import {minorUnits} from '../../shared/data/transfers-client';
+import {minorUnits, trimWalletText} from '../../shared/data/transfers-client';
 import {validMarketId} from '../../shared/data/pricing-client';
 import {AmountField, useWalletData, WalletChooser, walletError, walletName, WalletScreen} from './WalletPage';
 import {ConnectedRewardResult} from './RewardResultPage';
@@ -126,12 +126,13 @@ export function ConnectedRewardForm({source, botId}: {source: ServerSource; botI
   const fee = rewardFee(amountMinor ?? '0', data.rewardRate);
   const total = BigInt(amountMinor ?? '0') + BigInt(fee);
   const after = BigInt(data.availableMinor) - total;
-  const valid = recipient && amountMinor && reason.trim() && validMarketId(String(total)) && after >= 0n;
+  const normalizedReason = trimWalletText(reason);
+  const valid = recipient && amountMinor && normalizedReason && validMarketId(String(total)) && after >= 0n;
   const submit = async (): Promise<void> => {
     if (!confirm || !valid || !recipient || !amountMinor || busy) return;
     try {
       const result = await source.payment({kind: 'reward', botId, amountMinor, recipientId: recipient.id,
-        reason: reason.trim(), expectedRate: data.rewardRate});
+        reason, expectedRate: data.rewardRate});
       if (!('quote' in result)) return;
       if (result.code === 'quote_changed' || result.code === 'insufficient_funds' || result.code === 'reward_disabled') {
         setError(result.code === 'quote_changed' ? 'Комиссия изменилась. Проверьте сумму ещё раз.' :
@@ -157,7 +158,7 @@ export function ConnectedRewardForm({source, botId}: {source: ServerSource; botI
     {confirm && recipient && amountMinor ? <>
       <Card className={styles.card ?? ''}>
         <RewardPair label="Получатель" value={walletName(recipient)} />
-        <RewardPair label="За что" value={reason.trim()} />
+        <RewardPair label="За что" value={normalizedReason} />
         <RewardPair label="Награда" value={bc(amountMinor)} />
         <RewardPair label={'Комиссия · ' + data.rewardRate.replace('.', ',') + '%'} value={bc(fee)} />
         <RewardPair label="Спишется у бота" value={bc(String(total))} />
