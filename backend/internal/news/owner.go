@@ -40,14 +40,15 @@ type Command struct {
 }
 
 type Result struct {
-	RequestID string    `json:"requestId"`
-	Kind      string    `json:"kind"`
-	Status    string    `json:"status"`
-	Code      string    `json:"code"`
-	CreatedAt time.Time `json:"createdAt"`
-	BotID     int64     `json:"botId,string,omitempty"`
-	Revision  int64     `json:"revision,string,omitempty"`
-	Review    *Review   `json:"review,omitempty"`
+	RequestID   string       `json:"requestId"`
+	Kind        string       `json:"kind"`
+	Status      string       `json:"status"`
+	Code        string       `json:"code"`
+	CreatedAt   time.Time    `json:"createdAt"`
+	BotID       int64        `json:"botId,string,omitempty"`
+	Revision    int64        `json:"revision,string,omitempty"`
+	Review      *Review      `json:"review,omitempty"`
+	Publication *Publication `json:"publication,omitempty"`
 }
 
 type Page[T any] struct {
@@ -296,11 +297,15 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key string,
 		return Result{}, err
 	}
 	if r.Status == "confirmed" {
+		var publicationID, contentRevision int64
+		if r.Publication != nil {
+			publicationID, contentRevision = r.Publication.PublicationID, r.Publication.LatestRevision
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO news_events(actor_id,actor_name,roles,request_id,kind,bot_id,
- reason,parameters,previous,result,created_at)
+ reason,parameters,previous,result,created_at,publication_id,content_revision)
  SELECT id,COALESCE(NULLIF(username,''),'Игрок '||id),$2,$3,$4,NULLIF($5::bigint,0),
- $6,$7,COALESCE($8::jsonb,'{}'),$9,$10 FROM users WHERE id=$1`,
-			p.ID, p.Roles, key, a.Kind, r.BotID, ch.reason, data, ch.previous, r, now)
+ $6,$7,COALESCE($8::jsonb,'{}'),$9,$10,NULLIF($11::bigint,0),NULLIF($12::bigint,0) FROM users WHERE id=$1`,
+			p.ID, p.Roles, key, a.Kind, r.BotID, ch.reason, data, ch.previous, r, now, publicationID, contentRevision)
 		if err != nil {
 			return Result{}, err
 		}
