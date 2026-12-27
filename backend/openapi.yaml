@@ -1,12 +1,13 @@
 openapi: 3.0.3
 info:
-  title: BOTX BC, листинг, котировки и торги
-  version: 1.3.0
+  title: BOTX BC, листинг, котировки, торги и рейтинг
+  version: 1.4.0
   description: >
     Денежные поля Minor в сотых BC. Ставки в процентах. Вход через
     POST /api/v1/auth/telegram. Для финансовых и торговых команд проверяйте GET /requests/{key}.
     Для команд листинга используйте GET /listing/requests/{requestId}.
-    Сессия определяет владельца и права доступа. Все ответы листинга и торгов имеют
+    Для голосования и модерации используйте GET /rating/requests/{requestId}.
+    Сессия определяет владельца и права доступа. Все ответы листинга, торгов и рейтинга имеют
     Cache-Control no-store. Команды принимают один объект JSON до 64 КиБ,
     без null, повторов и неизвестных полей. Имена полей чувствительны к регистру.
     Для каждой новой команды создайте UUID. Ключ действует в пределах пользователя.
@@ -338,25 +339,192 @@ paths:
         '415': {$ref: '#/components/responses/ListingUnsupported'}
         '422': {$ref: '#/components/responses/MarketResultRejection'}
         '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /markets/{id}/vote:
+    parameters:
+    - $ref: '#/components/parameters/MarketID'
+    get:
+      summary: Личная оценка и состояние запрета
+      description: Требуется votes.read.self. Начальная ревизия равна нулю. Изменения видны сразу.
+      responses:
+        '200':
+          description: Личная оценка и состояние запрета
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnVote'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/RatingMissing'}
+        '405': {$ref: '#/components/responses/RatingMethod'}
+        '503': {$ref: '#/components/responses/RatingUnavailable'}
+    put:
+      summary: Оценить бота или заменить свою оценку
+      description: Требуется votes.write.self. Возьмите expectedRevision из GET этой пары. Владение акциями не требуется. Публичный рейтинг обновится в следующей публикации.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/VoteCommand'}
+      responses:
+        '200': {$ref: '#/components/responses/RatingSuccess'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/RatingCommandMissing'}
+        '405': {$ref: '#/components/responses/RatingMethod'}
+        '409': {$ref: '#/components/responses/RatingConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/RatingRejected'}
+        '429': {$ref: '#/components/responses/RatingBusy'}
+        '503': {$ref: '#/components/responses/RatingUnavailable'}
+  /admin/votes:
+    get:
+      summary: Голоса и ограничения
+      description: Требуется votes.moderate. До 20 строк по убыванию ID. Возвращаются последняя оценка и текущее число действующих оценок рынка.
+      parameters:
+      - {name: marketId, in: query, schema: {$ref: '#/components/schemas/ListingPositive'}}
+      - {name: voteId, in: query, schema: {$ref: '#/components/schemas/ListingPositive'}}
+      - {name: userId, in: query, schema: {$ref: '#/components/schemas/ListingPositive'}}
+      - {name: status, in: query, schema: {type: string, enum: [active, blocked, excluded, deleted]}}
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Голоса и ограничения
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VotePage'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '405': {$ref: '#/components/responses/RatingMethod'}
+        '503': {$ref: '#/components/responses/RatingUnavailable'}
+  /admin/votes/{id}/exclude:
+    parameters:
+    - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/ListingPositive'}}
+    post:
+      summary: Исключить голос за нарушение
+      description: Требуется votes.moderate. Передайте id и revision голоса. Запрет действует до ручной отмены только для этого игрока и бота.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/VoteModerationCommand'}
+      responses:
+        '200': {$ref: '#/components/responses/RatingSuccess'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/RatingCommandMissing'}
+        '405': {$ref: '#/components/responses/RatingMethod'}
+        '409': {$ref: '#/components/responses/RatingConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/RatingRejected'}
+        '429': {$ref: '#/components/responses/RatingBusy'}
+        '503': {$ref: '#/components/responses/RatingUnavailable'}
+  /admin/vote-restrictions/{id}/revoke:
+    parameters:
+    - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/ListingPositive'}}
+    post:
+      summary: Снять запрет
+      description: Требуется votes.moderate. Передайте restrictionId и текущую revision голоса. Старая оценка останется исключённой.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/VoteModerationCommand'}
+      responses:
+        '200': {$ref: '#/components/responses/RatingSuccess'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/RatingCommandMissing'}
+        '405': {$ref: '#/components/responses/RatingMethod'}
+        '409': {$ref: '#/components/responses/RatingConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/RatingRejected'}
+        '429': {$ref: '#/components/responses/RatingBusy'}
+        '503': {$ref: '#/components/responses/RatingUnavailable'}
+  /admin/users/{id}/exclude-deleted-votes:
+    parameters:
+    - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/ListingPositive'}}
+    post:
+      summary: Исключить голоса удалённого аккаунта
+      description: Требуется votes.moderate. Передайте userId и userRevision в expectedRevision. Подтвердите удаление аккаунта отдельно. Отсутствие username не означает удаление.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/VoteModerationCommand'}
+      responses:
+        '200': {$ref: '#/components/responses/RatingSuccess'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/RatingCommandMissing'}
+        '405': {$ref: '#/components/responses/RatingMethod'}
+        '409': {$ref: '#/components/responses/RatingConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/RatingRejected'}
+        '429': {$ref: '#/components/responses/RatingBusy'}
+        '503': {$ref: '#/components/responses/RatingUnavailable'}
+  /rating/requests/{requestId}:
+    get:
+      summary: Изначальный результат своей команды рейтинга
+      description: Требуется votes.read.self и для решений модератора также votes.moderate. Возвращает сохранённое подтверждение или отказ с HTTP 200.
+      parameters:
+      - {name: requestId, in: path, required: true, schema: {$ref: '#/components/schemas/RatingKey'}}
+      responses:
+        '200':
+          description: Изначальный результат своей команды рейтинга
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RatingResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/RatingMissing'}
+        '405': {$ref: '#/components/responses/RatingMethod'}
+        '503': {$ref: '#/components/responses/RatingUnavailable'}
   /markets:
     get:
       summary: Опубликованные рынки
-      description: Требуется markets.read. Список по убыванию цены, затем по возрастанию ID рынка. До 25 записей.
+      description: >
+        Требуется markets.read. До 25 записей. Без top и direction возвращается текущий список
+        по убыванию цены. При указании хотя бы одного из этих параметров выдаётся топ
+        по последнему полному срезу. Публикация каждые 15 минут UTC. При сбое сохраняется
+        предыдущий срез с его временем. Цена без комиссии. T24h считает успешные сделки
+        за 24 часа, U24h — уникальных участников. При равной цене или числе сделок первым
+        идёт меньший ID рынка. При равной точной оценке приоритет получает рынок, раньше
+        достигший её без перерыва, далее сравнивается ID. Места не меняются при обратной
+        сортировке. Рынки без места идут в конце топа голосов по возрастанию ID.
+        После завершения исключения рынок сразу исчезает из обоих списков.
       parameters:
+      - {name: top, in: query, schema: {type: string, enum: [price, trades, votes], default: price}}
+      - {name: direction, in: query, schema: {type: string, enum: [asc, desc], default: desc}}
       - in: query
         name: search
         description: Часть имени бота с необязательным @, часть тикера или полный ID бота.
         schema: {type: string, minLength: 1, maxLength: 65}
       - in: query
         name: cursor
-        description: Передайте nextCursor предыдущей страницы с тем же поиском.
-        schema: {$ref: '#/components/schemas/MarketCursor'}
+        description: Передайте nextCursor предыдущей страницы с тем же поиском и сортировкой.
+        schema:
+          oneOf:
+          - $ref: '#/components/schemas/MarketCursor'
+          - $ref: '#/components/schemas/LeaderboardCursor'
       responses:
         '200':
           description: Чтение последнего состояния без изменения рынка или балансов.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/MarketPage'}
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/MarketPage'
+                - $ref: '#/components/schemas/LeaderboardPage'
         '400': {$ref: '#/components/responses/MarketInvalid'}
         '401': {$ref: '#/components/responses/MarketSession'}
         '403': {$ref: '#/components/responses/MarketForbidden'}
@@ -365,7 +533,10 @@ paths:
   /markets/{id}:
     get:
       summary: Последняя опубликованная котировка
-      description: Требуется markets.read. Суммарные показатели рынка без личных позиций.
+      description: >
+        Требуется markets.read. Суммарные показатели рынка без личных позиций.
+        После исключения рынка последняя котировка и история доступны по ID.
+        При tradingStatus=delisted торги и голосование закрыты, voteSummary отсутствует.
       parameters:
       - $ref: '#/components/parameters/MarketID'
       responses:
@@ -1069,6 +1240,72 @@ components:
         enum: [verification, moderation, all]
         default: all
   responses:
+    RatingSuccess:
+      description: Решение сохранено. Точный повтор возвращает первый исход.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RatingResult'}
+    RatingMethod:
+      description: Поддерживаемые методы перечислены в Allow.
+      headers:
+        Allow:
+          schema: {type: string, enum: [GET, POST, 'GET, PUT']}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: method_not_allowed}
+    RatingMissing:
+      description: Объект не найден или скрыт от текущего игрока. Отсутствие квитанции не подтверждает отказ.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: not_found}
+    RatingCommandMissing:
+      description: Цель недоступна. Этот отказ сохранён.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RatingResult'}
+          example: {requestId: vote_1, kind: set_vote, status: rejected, createdAt: '2026-12-27T13:04:00Z', code: not_found}
+    RatingConflict:
+      description: Ревизия устарела либо ключ занят другой командой.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/Error'
+            - $ref: '#/components/schemas/RatingResult'
+          examples:
+            different:
+              value: {code: idempotency_conflict}
+            stale:
+              value: {requestId: vote_3, kind: set_vote, status: rejected, createdAt: '2026-12-27T13:05:00Z', code: stale}
+    RatingRejected:
+      description: Недопустимое действие. Отказ окончателен для этого ключа.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RatingResult'}
+          examples:
+            blocked:
+              value: {requestId: vote_4, kind: set_vote, status: rejected, createdAt: '2026-12-27T13:06:00Z', code: blocked}
+            reason:
+              value: {requestId: ban_2, kind: exclude_vote, status: rejected, createdAt: '2026-12-27T13:07:00Z', code: reason_required}
+    RatingBusy:
+      description: >
+        За секунду процесс принимает до 10 разных ключей команд рейтинга на игрока.
+        Повторите ту же команду после паузы. Сверка результата доступна сразу.
+      headers:
+        Retry-After:
+          schema: {type: integer, example: 1}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: too_many_requests}
+    RatingUnavailable:
+      description: Временный сбой. Сверьте результат по GET /rating/requests/{requestId} перед точным повтором.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: unavailable}
     TradingMissing:
       description: Ресурс отсутствует или скрыт от текущего игрока.
       content:
@@ -1276,6 +1513,142 @@ components:
       type: http
       scheme: bearer
   schemas:
+    RatingKey:
+      type: string
+      pattern: '^[a-zA-Z0-9_-]{1,128}$'
+      description: Ключ команды рейтинга в пределах аккаунта. Для нового действия используйте новый ключ.
+    VoteSummary:
+      type: object
+      required: [score, rank, n, publishedAt]
+      properties:
+        score:
+          type: string
+          pattern: '^[1-5]\.[0-9]{2}$'
+          description: Отображение (сумма оценок + 15) / (n + 5). Порядок задаётся точной дробью.
+        rank:
+          type: string
+          nullable: true
+          pattern: '^[1-9][0-9]{0,18}$'
+          description: Место в опубликованном топе по убыванию. При n меньше трёх возвращается null.
+        n: {$ref: '#/components/schemas/MarketCount'}
+        publishedAt: {type: string, format: date-time}
+      example: {score: '3.38', rank: '1', n: '3', publishedAt: '2026-12-27T13:15:00Z'}
+    LeaderboardCursor:
+      type: string
+      pattern: '^[A-Za-z0-9_-]+$'
+      description: Непрозрачный курсор для неизменных top, direction, search и поколения.
+    LeaderboardPage:
+      type: object
+      required: [items, publishedAt]
+      properties:
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Срез в UTC. До первой публикации здесь null и список пуст.
+        items:
+          type: array
+          maxItems: 25
+          items:
+            type: object
+            required: [marketId, botId, username, ticker, priceMinor, T24h, U24h, voteSummary]
+            properties:
+              marketId: {$ref: '#/components/schemas/ListingPositive'}
+              botId: {$ref: '#/components/schemas/ListingPositive'}
+              username: {type: string}
+              ticker: {type: string}
+              priceMinor: {$ref: '#/components/schemas/ListingPositive'}
+              T24h: {$ref: '#/components/schemas/MarketCount'}
+              U24h: {$ref: '#/components/schemas/MarketCount'}
+              voteSummary: {$ref: '#/components/schemas/VoteSummary'}
+        nextCursor: {$ref: '#/components/schemas/LeaderboardCursor'}
+    VoteCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, value]
+      properties:
+        requestId: {$ref: '#/components/schemas/RatingKey'}
+        expectedRevision: {$ref: '#/components/schemas/MarketCount'}
+        value: {type: integer, minimum: 1, maximum: 5}
+      example: {requestId: vote_1, expectedRevision: '0', value: 5}
+    VoteModerationCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, reason, confirmed]
+      properties:
+        requestId: {$ref: '#/components/schemas/RatingKey'}
+        expectedRevision: {$ref: '#/components/schemas/MarketCount'}
+        reason: {type: string, minLength: 1, description: Причина обязательна после удаления крайних пробелов.}
+        confirmed: {type: boolean, description: Для исполнения требуется явное подтверждение true.}
+      example: {requestId: exclude_1, expectedRevision: '1', reason: Нарушение подтверждено, confirmed: true}
+    OwnVote:
+      type: object
+      required: [marketId, revision, blocked]
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        marketId: {$ref: '#/components/schemas/ListingPositive'}
+        revision: {$ref: '#/components/schemas/MarketCount'}
+        value: {type: integer, minimum: 1, maximum: 5, description: Передаётся только для действующей оценки.}
+        updatedAt: {type: string, format: date-time}
+        blocked: {type: boolean}
+        deleted: {type: boolean}
+        reason: {type: string}
+      example: {marketId: '1', id: '7', revision: '2', blocked: true, reason: Нарушение подтверждено}
+    AdminVote:
+      type: object
+      required: [id, revision, marketId, ticker, userId, userRevision, telegramId, value, updatedAt, status, n]
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        marketId: {$ref: '#/components/schemas/ListingPositive'}
+        ticker: {type: string}
+        userId: {$ref: '#/components/schemas/ListingPositive'}
+        userRevision: {$ref: '#/components/schemas/ListingPositive'}
+        telegramId: {$ref: '#/components/schemas/ListingPositive'}
+        username: {type: string}
+        value: {type: integer, minimum: 1, maximum: 5}
+        updatedAt: {type: string, format: date-time}
+        status: {type: string, enum: [active, blocked, excluded, deleted]}
+        restrictionId: {$ref: '#/components/schemas/ListingPositive'}
+        reason: {type: string}
+        n: {$ref: '#/components/schemas/MarketCount'}
+    VotePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/AdminVote'}
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+    VoteModerationResult:
+      type: object
+      required: [userId, excluded]
+      properties:
+        userId: {$ref: '#/components/schemas/ListingPositive'}
+        marketId: {$ref: '#/components/schemas/ListingPositive'}
+        voteId: {$ref: '#/components/schemas/ListingPositive'}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        restrictionId: {$ref: '#/components/schemas/ListingPositive'}
+        n: {$ref: '#/components/schemas/MarketCount'}
+        excluded: {$ref: '#/components/schemas/MarketCount'}
+      description: >
+        excluded — число голосов, исключённых этой командой. Для одного рынка
+        n уже содержит число действующих оценок после команды.
+    RatingResult:
+      type: object
+      required: [requestId, kind, status, createdAt]
+      properties:
+        requestId: {$ref: '#/components/schemas/RatingKey'}
+        kind: {type: string, enum: [set_vote, exclude_vote, revoke_restriction, exclude_deleted]}
+        status: {type: string, enum: [confirmed, rejected]}
+        code:
+          type: string
+          enum: [not_found, stale, invalid_value, blocked, account_deleted, inactive, reason_required, confirmation_required]
+        createdAt: {type: string, format: date-time}
+        vote: {$ref: '#/components/schemas/OwnVote'}
+        moderation: {$ref: '#/components/schemas/VoteModerationResult'}
+      description: При успехе игрок получает vote, модератор получает moderation. При отказе передаётся code.
     TradeKey:
       type: string
       pattern: '^[a-zA-Z0-9_-]{1,128}$'
@@ -1595,6 +1968,7 @@ components:
       type: object
       required: [marketId, botId, username, ticker, issuedQuantity]
       properties:
+        voteSummary: {$ref: '#/components/schemas/VoteSummary'}
         tradingStatus: {$ref: '#/components/schemas/TradingStatus'}
         marketRevision: {$ref: '#/components/schemas/ListingPositive'}
         deadline: {type: string, format: date-time}
@@ -1667,6 +2041,7 @@ components:
         availableToBuy: '0'
     MarketPage:
       type: object
+      additionalProperties: false
       required: [items]
       properties:
         items:

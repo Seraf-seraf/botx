@@ -16,7 +16,7 @@ import (
 
 func TestPricingReadOnlyAndAuth(t *testing.T) {
 	mux := http.NewServeMux()
-	RegisterPricing(mux, &identity.Service{}, &pricing.Service{}, &pricing.Source{}, time.Now)
+	RegisterPricing(mux, &identity.Service{}, &pricing.Service{}, &pricing.Source{}, nil, time.Now)
 	for _, path := range []string{"markets", "markets/1", "markets/1/history?range=1h", "admin/markets/1/metrics", "admin/quote-source"} {
 		for _, tc := range []struct {
 			method string
@@ -85,5 +85,18 @@ func TestPublishedDataFreshness(t *testing.T) {
 	q.AsOf = at
 	if marketView(m, at.Add(30*time.Second-time.Nanosecond)).DataStatus != "fresh" || marketView(m, at.Add(30*time.Second)).DataStatus != "stale" {
 		t.Error("missed quote ticks did not expire")
+	}
+}
+
+func TestMarketTopQueries(t *testing.T) {
+	for _, query := range []string{"?top=price", "?direction=asc", "?top=trades&direction=desc&cursor=version", "?top=votes&direction=asc&search=BOT"} {
+		if _, err := parseMarketQuery(httptest.NewRequest("GET", marketsPath+query, nil), marketsPath); err != nil {
+			t.Errorf("%s: %v", query, err)
+		}
+	}
+	for _, query := range []string{"?top=score", "?top=trades&top=price", "?direction=ASC", "?cursor=unknown", "?top=price&cursor="} {
+		if _, err := parseMarketQuery(httptest.NewRequest("GET", marketsPath+query, nil), marketsPath); err == nil {
+			t.Errorf("accepted %s", query)
+		}
 	}
 }

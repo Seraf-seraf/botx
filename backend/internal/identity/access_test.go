@@ -93,3 +93,20 @@ func TestTradingPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestRatingPermissions(t *testing.T) {
+	user := User{ID: 1, TelegramID: 123}
+	player, admin := NewPolicy(nil).player(user), NewPolicy([]int64{123}).player(user)
+	for permission, self := range map[Permission]bool{"votes.read.self": true, "votes.write.self": true, "votes.moderate": false} {
+		if Can(player, permission) != self || !Can(admin, permission) {
+			t.Errorf("unexpected access to %s", permission)
+		}
+		for _, kind := range []string{"system", "bot", ""} {
+			p := admin
+			p.Kind = kind
+			if Can(p, permission) {
+				t.Errorf("%q can use %s", kind, permission)
+			}
+		}
+	}
+}

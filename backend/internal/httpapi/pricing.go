@@ -13,6 +13,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
+	"github.com/Seraf-seraf/botx/backend/internal/rating"
 )
 
 const (
@@ -35,13 +36,14 @@ var (
 type pricingAPI struct {
 	markets *pricing.Service
 	source  *pricing.Source
+	ratings *rating.Service
 	now     func() time.Time
 }
 
 // RegisterPricing checks the current session on every request, including
 // pagination and diagnostics for markets which have not opened yet.
-func RegisterPricing(mux *http.ServeMux, auth *identity.Service, markets *pricing.Service, source *pricing.Source, now func() time.Time) {
-	api := pricingAPI{markets, source, now}
+func RegisterPricing(mux *http.ServeMux, auth *identity.Service, markets *pricing.Service, source *pricing.Source, ratings *rating.Service, now func() time.Time) {
+	api := pricingAPI{markets, source, ratings, now}
 	for path, permission := range map[string]identity.Permission{
 		marketsPath: identity.ReadMarkets, marketPath: identity.ReadMarkets, marketHistory: identity.ReadMarkets,
 		marketMetrics: identity.ReadMarketMetrics, quoteSource: identity.ReadQuoteSource,
@@ -67,10 +69,12 @@ func RegisterPricing(mux *http.ServeMux, auth *identity.Service, markets *pricin
 				authError(w, identity.ErrForbidden)
 				return
 			}
-			result, err := api.read(r, path)
+			result, err := api.read(r, path, p)
 			switch {
-			case errors.Is(err, errMarketQuery):
+			case errors.Is(err, errMarketQuery), errors.Is(err, rating.ErrInvalid):
 				failure(w, 400, "invalid_request")
+			case errors.Is(err, identity.ErrForbidden):
+				failure(w, 403, "forbidden")
 			case errors.Is(err, pricing.ErrClosed):
 				failure(w, 404, "not_found")
 			case err != nil:
@@ -94,6 +98,7 @@ type marketQuery struct {
 	id           int64
 	search, span string
 	cursor       pricing.Cursor
+	top          rating.Query
 }
 
 func parseMarketQuery(r *http.Request, path string) (marketQuery, error) {
@@ -108,6 +113,9 @@ func parseMarketQuery(r *http.Request, path string) (marketQuery, error) {
 			return q, err
 		}
 	}
+	if path == marketsPath && (values.Has("top") || values.Has("direction")) {
+		q.top = rating.Query{Top: "price", Direction: "desc"}
+	}
 	for name, fields := range values {
 		if len(fields) != 1 || fields[0] == "" {
 			return q, errMarketQuery
@@ -119,7 +127,21 @@ func parseMarketQuery(r *http.Request, path string) (marketQuery, error) {
 				return q, errMarketQuery
 			}
 			q.search = raw
+		case path == marketsPath && name == "top":
+			if raw != "price" && raw != "trades" && raw != "votes" {
+				return q, errMarketQuery
+			}
+			q.top.Top = raw
+		case path == marketsPath && name == "direction":
+			if raw != "asc" && raw != "desc" {
+				return q, errMarketQuery
+			}
+			q.top.Direction = raw
 		case path == marketsPath && name == "cursor":
+			if q.top.Top != "" {
+				q.top.Cursor = raw
+				continue
+			}
 			price, id, ok := strings.Cut(raw, ":")
 			minor, err := marketNumber(price)
 			if !ok || err != nil {
@@ -142,7 +164,7 @@ func parseMarketQuery(r *http.Request, path string) (marketQuery, error) {
 	return q, nil
 }
 
-func (api pricingAPI) read(r *http.Request, path string) (any, error) {
+func (api pricingAPI) read(r *http.Request, path string, p identity.Principal) (any, error) {
 	ctx := r.Context()
 	q, err := parseMarketQuery(r, path)
 	if err != nil {
@@ -150,14 +172,28 @@ func (api pricingAPI) read(r *http.Request, path string) (any, error) {
 	}
 	switch path {
 	case marketsPath:
+		if q.top.Top != "" {
+			q.top.Search = q.search
+			return api.ratings.Leaderboard(ctx, p, q.top)
+		}
 		page, err := api.markets.List(ctx, q.search, q.cursor)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]int64, len(page.Markets))
+		for i, m := range page.Markets {
+			ids[i] = m.ID
+		}
+		summaries, err := api.ratings.Summaries(ctx, p, ids)
 		if err != nil {
 			return nil, err
 		}
 		result := marketPage{Items: make([]marketDTO, 0, len(page.Markets))}
 		at := api.now()
 		for _, m := range page.Markets {
-			result.Items = append(result.Items, marketView(m, at))
+			view := marketView(m, at)
+			view.Votes = summaries[m.ID]
+			result.Items = append(result.Items, view)
 		}
 		if c := page.Next; c != nil {
 			result.NextCursor = strconv.FormatInt(int64(c.PriceMinor), 10) + ":" + strconv.FormatInt(c.MarketID, 10)
@@ -168,7 +204,13 @@ func (api pricingAPI) read(r *http.Request, path string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return marketView(m, api.now()), nil
+		summaries, err := api.ratings.Summaries(ctx, p, []int64{m.ID})
+		if err != nil {
+			return nil, err
+		}
+		view := marketView(m, api.now())
+		view.Votes = summaries[m.ID]
+		return view, nil
 	case marketHistory:
 		series, err := api.markets.History(ctx, q.id, historyRanges[q.span])
 		if err != nil {
@@ -184,7 +226,16 @@ func (api pricingAPI) read(r *http.Request, path string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return metricsView(m, api.now())
+		v, err := metricsView(m, api.now())
+		if err != nil || m.Quote == nil {
+			return v, err
+		}
+		summaries, err := api.ratings.Summaries(ctx, p, []int64{m.ID})
+		if err != nil {
+			return nil, err
+		}
+		v.Votes = summaries[m.ID]
+		return v, nil
 	case quoteSource:
 		s, err := api.source.Snapshot(ctx)
 		if err != nil {
@@ -201,16 +252,17 @@ type marketPage struct {
 }
 
 type marketDTO struct {
-	MarketID       int64      `json:"marketId,string"`
-	BotID          int64      `json:"botId,string"`
-	Username       string     `json:"username"`
-	Ticker         string     `json:"ticker"`
-	Status         string     `json:"status"`
-	IssuedQuantity int64      `json:"issuedQuantity,string"`
-	TradingStatus  string     `json:"tradingStatus,omitempty"`
-	MarketRevision int64      `json:"marketRevision,string,omitempty"`
-	Deadline       *time.Time `json:"deadline,omitempty"`
-	ServerTime     time.Time  `json:"serverTime,omitzero"`
+	Votes          *rating.VoteSummary `json:"voteSummary,omitempty"`
+	MarketID       int64               `json:"marketId,string"`
+	BotID          int64               `json:"botId,string"`
+	Username       string              `json:"username"`
+	Ticker         string              `json:"ticker"`
+	Status         string              `json:"status"`
+	IssuedQuantity int64               `json:"issuedQuantity,string"`
+	TradingStatus  string              `json:"tradingStatus,omitempty"`
+	MarketRevision int64               `json:"marketRevision,string,omitempty"`
+	Deadline       *time.Time          `json:"deadline,omitempty"`
+	ServerTime     time.Time           `json:"serverTime,omitzero"`
 	*publishedQuote
 }
 

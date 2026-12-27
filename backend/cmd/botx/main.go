@@ -104,7 +104,9 @@ func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, no
 	httpapi.RegisterEconomy(mux, svc, economy.NewService(pool), trades)
 	httpapi.RegisterTrading(mux, svc, trades)
 	httpapi.RegisterListing(mux, svc, listing.NewService(pool))
-	httpapi.RegisterPricing(mux, svc, pricing.NewService(pool, now), pricing.NewSource(pool, now), now)
+	ratings := rating.NewService(pool, now)
+	httpapi.RegisterRating(mux, svc, ratings, now)
+	httpapi.RegisterPricing(mux, svc, pricing.NewService(pool, now), pricing.NewSource(pool, now), ratings, now)
 	mux.Handle("/api/v1/", httpapi.NewAuthHandler(svc))
 	mux.Handle("/", healthHandler(cfg, pool))
 	return mux

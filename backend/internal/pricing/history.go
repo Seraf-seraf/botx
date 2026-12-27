@@ -186,7 +186,7 @@ func (s *Service) Current(ctx context.Context, id int64) (Market, error) {
 func (s *Service) List(ctx context.Context, search string, after Cursor) (Page, error) {
 	search = strings.TrimPrefix(strings.TrimSpace(search), "@")
 	rows, err := s.pool.Query(ctx, readMarket+`
- WHERE h.market_id IS NOT NULL AND
+ WHERE h.market_id IS NOT NULL AND t.status IS DISTINCT FROM 'delisted' AND
  (strpos(lower(b.username),lower($1))>0 OR strpos(lower(m.ticker),lower($1))>0 OR m.bot_id::text=$1)
  AND ($2::bigint=0 OR h.price_minor<$3 OR (h.price_minor=$3 AND m.id>$2))
  ORDER BY h.price_minor DESC,m.id LIMIT $4`, search, after.MarketID, after.PriceMinor, marketPageSize+1)
