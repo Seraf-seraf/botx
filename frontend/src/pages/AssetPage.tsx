@@ -215,12 +215,26 @@ const chartScale = 1_000_000n;
 interface ConnectedAssetProps {
   asset: AssetData;
   admin: boolean;
+  requestedAt: number;
   viewedAt: number;
   changeRange: (range: MarketRange) => void;
 }
 
-export function ConnectedAssetPage({asset, admin, viewedAt, changeRange}: ConnectedAssetProps): ReactElement {
+export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, changeRange}: ConnectedAssetProps): ReactElement {
+  const navigate = useNavigate();
   const {quote, series} = asset;
+  const [ended, setEnded] = useState('');
+  const sellOnly = quote.tradingStatus === 'sell_only';
+  const {deadline, serverTime} = quote;
+  // The remaining server interval may have elapsed in transit.
+  const sellUntil = deadline && serverTime ? requestedAt + (Date.parse(deadline) - Date.parse(serverTime)) : 0;
+  const canSell = quote.sellEnabled && (!sellOnly || (viewedAt < sellUntil && ended !== deadline));
+  useEffect((): (() => void) | undefined => {
+    if (!deadline || !sellOnly || !canSell) return;
+    const timer = window.setTimeout((): void => setEnded(deadline), Math.max(0, sellUntil - Date.now()));
+    return (): void => window.clearTimeout(timer);
+  }, [deadline, sellOnly, canSell, sellUntil]);
+  const trade = (side: TradeSide): void => {void navigate('/asset/' + quote.marketId + '/' + side, {state: {fromTrading: true}});};
   const {points, range} = series;
   const first = points[0]!;
   const last = points[points.length - 1]!;
@@ -265,10 +279,21 @@ export function ConnectedAssetPage({asset, admin, viewedAt, changeRange}: Connec
       </div>
     </>}
     <div className={styles.actions}>
-      <Button disabled={!quote.tradingEnabled}>Купить</Button>
-      <Button disabled={!quote.tradingEnabled} variant="secondary">Продать</Button>
+      <Button disabled={!quote.buyEnabled} onClick={(): void => trade('buy')}>Купить</Button>
+      <Button disabled={!canSell} variant="secondary" onClick={(): void => trade('sell')}>Продать</Button>
     </div>
-    <p className={styles.disclaimer}>Покупка и продажа пока недоступны.</p>
+    {quote.availableToBuy !== undefined && <p className={styles.compactCaption}>
+      Доступно для покупки · {BigInt(quote.availableToBuy).toLocaleString('ru-RU')} шт.
+    </p>}
+    {sellOnly && quote.deadline && <p className={styles.disclaimer}>
+      {canSell ? 'Только продажа до ' + new Date(quote.deadline).toLocaleString('ru-RU') : 'Продажа недоступна. Покупки закрыты.'}
+    </p>}
+    {!sellOnly && !quote.tradingEnabled && <p className={styles.disclaimer}>
+      {quote.tradingStatus === 'suspended' ? 'Торги приостановлены.' : quote.tradingStatus === 'delisted' ? 'Рынок исключён из торгов.' :
+        quote.tradingStatus === 'settled' ? 'Выкуп завершён.' : 'Покупка и продажа пока недоступны.'}
+    </p>}
+    <Link className={styles.compactLink} state={{fromTrading: true}} to={'/trades?marketId=' + quote.marketId}>Мои сделки с {quote.ticker} <span>›</span></Link>
+    {admin && <Link className={styles.compactLink} state={{fromTrading: true}} to={'/admin/markets/' + quote.marketId}>Управление торгами <span>›</span></Link>}
     <Card><Link className={styles.compactLink} state={{fromPricing: true}} to={'/asset/' + quote.marketId + '/metrics'}>
       <Icon name="chart-line" size={20} /> Показатели рынка <span>›</span>
     </Link></Card>

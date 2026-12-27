@@ -1,3 +1,6 @@
+import {bc} from '../../shared/data/economy-client';
+import {validMarketId} from '../../shared/data/pricing-client';
+import {parseSetting} from './EconomySettingsForm';
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
@@ -85,4 +88,28 @@ export function AdminMarketLimitsPage({snapshot, source, backRef, onPendingChang
     {step === 'conflict' && <><h1>Данные изменились</h1><div className={styles.state}><span className={styles.symbol}><Icon name="help-circle" size={28} /></span><h2>Не удалось сохранить</h2><p>Ограничения изменились после открытия формы. Обновите данные и проверьте значения.</p></div>{error && <p role="alert" className={styles.error}>{error}</p>}<div className={styles.actions}><Button busy={pending} onClick={() => { void refresh(); }}>Обновить</Button><Button variant="secondary" disabled={pending} onClick={home}>К администрированию</Button></div></>}
     {step === 'success' && event && <><h1>Ограничения сохранены</h1><div className={styles.state}><span className={`${styles.symbol} ${styles.success}`}><Icon name="check" size={28} /></span><h2>Готово</h2><p>Максимум сделки — {formatBc(Number(event.after.limitMinor))}. Изменение записано в аудит.</p></div><Card className={styles.card ?? ''}><strong>Событие {event.id}</strong><Pair label="Администратор" value={event.actorName} /><Pair label="Сохранено" value={savedTime} /><Pair label="Было" value={oldValue} /><Pair label="Стало" value={formatBc(Number(event.after.limitMinor))} /></Card><Button className={styles.action} onClick={home}>К администрированию</Button></>}
   </section>;
+}
+
+export function parseMarketLimit(value: string): string | undefined {
+  const minor = parseSetting('bc', value);
+  return validMarketId(minor) ? minor : undefined;
+}
+
+export function ConnectedLimitFields({value, clear, current, change, toggle}: {
+  value: string;
+  clear: boolean;
+  current: string | undefined;
+  change: (value: string) => void;
+  toggle: (clear: boolean) => void;
+}): ReactElement {
+  return <>
+    <p>Текущий лимит · {current ? bc(current) : 'Не задан'}</p>
+    <label className={styles.label}>Максимум одной сделки, BC
+      <input inputMode="decimal" disabled={clear} value={value} maxLength={24}
+        onChange={(event): void => change(event.currentTarget.value)} />
+    </label>
+    {!clear && value && !parseMarketLimit(value) && <p role="alert">Введите положительную сумму до сотых BC.</p>}
+    {current && <label><input type="checkbox" checked={clear}
+      onChange={(event): void => toggle(event.currentTarget.checked)} /> Снять лимит рынка</label>}
+  </>;
 }

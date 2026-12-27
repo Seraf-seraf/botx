@@ -1,4 +1,4 @@
-import type {ListingApplication, MarketIdentity, PendingFinancialOperation, PublishedMarket} from './contracts';
+import type {ListingApplication, MarketIdentity, PendingFinancialOperation, PublishedMarket, TradingPage, TradingStatus, TradeTerms} from './contracts';
 import type {TransferPermission} from './wallet-contracts';
 import type {Operation, Symbol} from './contracts';
 
@@ -136,3 +136,86 @@ export type QuoteSourceInfo = {
   readonly gramAt: string;
   readonly lastSuccessAt: string;
 });
+
+export interface TradingMarket {
+  marketId: string;
+  ticker: string;
+  status: TradingStatus;
+  revision: string;
+  issuedQuantity: string;
+  reserveQuantity: string;
+  maxOrderGrossMinor?: string;
+  openingPriceMinor?: string;
+  openingCapitalizationMinor?: string;
+  openedAt?: string;
+  deadline?: string;
+  runId?: string;
+}
+export type MarketAction = 'open' | 'suspend' | 'resume' | 'limits' | 'delisting/start' | 'delisting/finish';
+export interface MarketCommand {
+  marketId: string;
+  action: MarketAction;
+  expectedRevision: string;
+  reason: string;
+  maxOrderGrossMinor?: string;
+  clear?: true;
+}
+export interface MarketResult {
+  requestId: string;
+  kind: 'market_open' | 'market_suspend' | 'market_resume' | 'market_limits' | 'market_delisting_start' | 'market_delisting_finish';
+  status: 'confirmed' | 'rejected';
+  createdAt: string;
+  code?: string;
+  market: TradingMarket;
+}
+export interface MarketEvent {
+  id: string;
+  actorId: string;
+  marketId: string;
+  requestId: string;
+  createdAt: string;
+  kind: string;
+  reason: string;
+  previous: TradingMarket;
+  result: TradingMarket;
+}
+export interface MarketTrade extends TradeTerms {
+  operationId: string;
+  playerId?: string;
+  players: string;
+  initiator: 'user' | 'agent' | 'admin';
+  runId?: string;
+  executedAt: string;
+}
+export interface MarketTrades extends TradingPage<MarketTrade> {
+  count: string;
+  players: string;
+  grossMinor: string;
+  feeMinor: string;
+  buyMinor: string;
+  sellMinor: string;
+}
+export interface Payout {
+  playerId: string;
+  receiptId: string;
+  quantity: string;
+  grossMinor: string;
+  feeMinor: string;
+  netMinor: string;
+}
+export interface Delisting extends TradingPage<Payout> {
+  market: TradingMarket;
+  status: 'none' | 'scheduled' | 'pending_reserve' | 'settled';
+  actorId?: string;
+  reason?: string;
+  startedAt?: string;
+  settledAt?: string;
+  deficitMinor: string;
+  operationId?: string;
+  calculation?: TradeTerms & {
+    beforePriceMinor: string;
+    afterPriceMinor: string;
+    version: string;
+    calculatedAt: string;
+  };
+}

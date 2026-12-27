@@ -40,6 +40,7 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    readonly details?: unknown,
   ) {
     super(code);
   }
@@ -78,9 +79,9 @@ export class EconomyClient {
     if ((response.status === 401 || (response.status === 403 && !options.keepSessionOnForbidden)) && token) this.expired();
     if (response.status === 204) return undefined as T;
     const result = await response.json();
-    if (response.ok && token !== this.token) throw new ApiError(401, 'expired');
+    if ((response.ok || response.status === 422) && token !== this.token) throw new ApiError(401, 'expired');
     if (!response.ok && !(result.status === 'rejected' && result.requestId))
-      throw new ApiError(response.status, result.code);
+      throw new ApiError(response.status, result.code, response.status === 422 ? result : undefined);
     return result as T;
   }
 }

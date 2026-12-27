@@ -1,3 +1,10 @@
+import {useNavigate} from 'react-router-dom';
+import {ApiError, bc} from '../../shared/data/economy-client';
+import {validMarketId} from '../../shared/data/pricing-client';
+import type {ExecutionQuote} from '../../shared/data/contracts';
+import type {ServerSource} from '../../shared/data/server-source';
+import {Icon} from '../../shared/ui/Icon';
+import ui from '../../shared/ui/ui.module.css';
 import {useEffect, useId, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {MAX_TRADE_QUANTITY} from '../../shared/data/contracts';
@@ -218,4 +225,176 @@ export function TradeSheet({quote, side, balance, held, fees, unknownTradeId, un
       </form>
     </Sheet>
   );
+}
+
+const rejection: Record<string, string> = {
+  quote_changed: 'Условия изменились. Проверьте сумму и подтвердите сделку заново.',
+  quote_expired: 'Срок истёк. Проверьте новый расчёт.',
+  quote_used: 'Расчёт уже использован. Сверьте историю сделок.',
+  insufficient_funds: 'Недостаточно BC для покупки.',
+  insufficient_shares: errorMessages.shares,
+  insufficient_reserve_shares: errorMessages['reserve-shares'],
+  insufficient_reserve: errorMessages['reserve-bc'],
+  trade_limit: 'Превышен общий лимит сделки.',
+  market_limit: 'Превышен лимит сделки на этом рынке.',
+  market_suspended: 'Торги приостановлены.',
+  market_closed: 'Торги закрыты.',
+  sell_only: 'Доступна только продажа.',
+  trading_disabled: 'Торги отключены.',
+  not_configured: 'Системный резерв пока не настроен.',
+  overflow: 'Сумма слишком велика. Уменьшите количество акций.',
+};
+
+function quoteMessage(q: ExecutionQuote): string {
+  if (q.code === 'insufficient_funds') {
+    const shortage = BigInt(q.netMinor) - BigInt(q.availableMinor);
+    if (shortage > 0n) return 'Не хватает ' + bc(String(shortage)) + '. Уменьшите количество акций.';
+  }
+  return rejection[q.code ?? ''] ?? 'Сделка недоступна.';
+}
+
+function Calculation({quote: q}: {quote: ExecutionQuote}): ReactElement {
+  const buying = q.side === 'buy';
+  return <dl className={styles.summary}>
+    <div><dt>Цена акции</dt><dd>{bc(q.priceMinor)}</dd></div>
+    <div><dt>Стоимость акций</dt><dd>{bc(q.grossMinor)}</dd></div>
+    <div><dt>Комиссия ({q.rate.replace('.', ',')}%)</dt><dd>{bc(q.feeMinor)}</dd></div>
+    <div><dt>{buying ? 'К списанию' : 'К зачислению'}</dt><dd>{bc(q.netMinor)}</dd></div>
+    <div><dt>Доступно</dt><dd>{bc(q.availableMinor)}</dd></div>
+    {!q.code && <div><dt>Баланс после сделки</dt><dd>
+      {bc(String(BigInt(q.availableMinor) + BigInt(q.netMinor) * (buying ? -1n : 1n)))}
+    </dd></div>}
+    <div><dt>У вас</dt><dd>{q.positionQuantity} шт.</dd></div>
+    <div><dt>В резерве акций</dt><dd>{q.reserveQuantity} шт.</dd></div>
+    {q.tradeLimitMinor && <div><dt>Общий лимит</dt><dd>{bc(q.tradeLimitMinor)}</dd></div>}
+    {q.maxOrderGrossMinor && <div><dt>Лимит рынка</dt><dd>{bc(q.maxOrderGrossMinor)}</dd></div>}
+  </dl>;
+}
+
+interface PreviewState {
+  quote?: ExecutionQuote;
+  until: number;
+  message?: string;
+}
+
+function previewState(quote: ExecutionQuote, requested: number, message = ''): PreviewState {
+  // Start counting at dispatch so network latency cannot extend consent.
+  const expiry = quote.expiresAt ? Date.parse(quote.expiresAt) : 0;
+  const end = quote.deadline ? Math.min(Date.parse(quote.deadline), expiry) : expiry;
+  return {quote, message, until: requested + end - Date.parse(quote.issuedAt)};
+}
+
+function requestError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 403) return 'Недостаточно прав.';
+    if (error.status === 404) return 'Рынок или расчёт недоступен.';
+    if (error.status === 409) return 'Ключ уже использован. Сверьте историю сделок.';
+  }
+  return 'Не удалось получить расчёт. Повторите запрос.';
+}
+
+export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; id: string; side: TradeSide}): ReactElement {
+  const buying = side === 'buy';
+  const navigate = useNavigate();
+  const input = useId();
+  const [quantity, setQuantity] = useState(String(START_QUANTITY));
+  const [attempt, setAttempt] = useState(0);
+  const [preview, setPreview] = useState<PreviewState>();
+  const [now, setNow] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const valid = validMarketId(quantity);
+  const q = preview?.quote;
+  const remaining = Math.ceil(((preview?.until ?? 0) - now) / 1000);
+  useEffect((): (() => void) | undefined => {
+    if (!valid || !validMarketId(id)) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    const timer = window.setTimeout((): void => {
+      const dispatched = Date.now();
+      void source.trading.quote(id, side, quantity, signal).then((value: ExecutionQuote): void => {
+        if (signal.aborted) return;
+        setNow(Date.now());
+        setPreview(previewState(value, dispatched));
+      }).catch((error: unknown): void => {
+        if (!signal.aborted) setPreview({until: 0, message: requestError(error)});
+      });
+    }, 180);
+    return (): void => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [source, id, side, valid, quantity, attempt]);
+
+  useEffect((): (() => void) | undefined => {
+    if (!q?.quoteId || !preview) return;
+    const refresh = (): void => setNow(Date.now());
+    const timer = window.setInterval(refresh, 250);
+    document.addEventListener('visibilitychange', refresh);
+    return (): void => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [preview, q]);
+
+  function change(value: string): void {
+    if (quantity === value || busy) return;
+    setPreview(undefined);
+    setQuantity(value);
+  }
+
+  async function submit(): Promise<void> {
+    const dispatched = Date.now();
+    if (busy || !preview || !q?.quoteId || q.quantity !== quantity || dispatched >= preview.until) {
+      setNow(dispatched);
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await source.trade({quote: q});
+      if (result.kind !== 'trade') return;
+      if (result.receipt) {
+        void navigate('/trades/' + result.receipt.id, {replace: true});
+        return;
+      }
+      const message = rejection[result.code ?? ''] ?? 'Сделка отклонена.';
+      setNow(Date.now());
+      setPreview(result.quote ? previewState(result.quote, dispatched, result.quote.code ? '' : message) : {until: 0, message});
+    } catch (error: unknown) {
+      setPreview({until: 0, message: requestError(error)});
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className={styles.trade} aria-labelledby="trade-title">
+    <div className={styles.body} style={{paddingInline: 0}}>
+      <h1 id="trade-title">{buying ? 'Покупка' : 'Продажа'} {q?.ticker ?? 'акций'}</h1>
+      <p className={styles.caption}>Расчёт на весь объём. Срок действия — 30 секунд.</p>
+      <div className={styles.quantity}>
+        <label htmlFor={input}>Количество акций</label>
+        <div className={ui.stepper} style={{inlineSize: '100%', gridTemplateColumns: '48px minmax(0, 1fr) 48px'}}>
+          <button type="button" aria-label="Уменьшить количество" disabled={busy || !valid || quantity === '1'}
+            onClick={(): void => change(String(BigInt(quantity) - 1n))}><Icon name="minus" size={22} /></button>
+          <input id={input} inputMode="numeric" value={quantity} disabled={busy} aria-invalid={!valid}
+            onChange={(event): void => change(event.currentTarget.value)} />
+          <button type="button" aria-label="Увеличить количество" disabled={busy || quantity === '9223372036854775807'}
+            onClick={(): void => change(valid ? String(BigInt(quantity) + 1n) : '1')}><Icon name="plus" size={22} /></button>
+        </div>
+      </div>
+      {!valid ? <p role="alert">Введите целое число акций больше нуля.</p> :
+        !preview ? <p role="status">Получаем расчёт…</p> : <>
+          {preview.message && <p className={styles.reprice} role="alert">{preview.message}</p>}
+          {q && q.priceMinor !== '0' && <Calculation quote={q} />}
+          {q?.deadline && <p className={styles.caption}>Продажи до {new Date(q.deadline).toLocaleString('ru-RU')}</p>}
+          {q?.code && <p className={styles.loss} role="alert">{quoteMessage(q)}</p>}
+          {q?.quoteId && <p className={styles.caption}>{remaining > 0 ? 'Осталось ' + remaining + ' с' : 'Срок расчёта истёк.'}</p>}
+          <div className={styles.action}>
+            {q?.quoteId && (remaining > 0 || busy) ? <Button busy={busy} onClick={(): void => {void submit();}}>
+              {buying ? 'Подтвердить покупку' : 'Подтвердить продажу'}
+            </Button> : <Button onClick={(): void => {setPreview(undefined); setAttempt(attempt + 1);}}>Обновить расчёт</Button>}
+            <Button disabled={busy} variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>В портфель</Button>
+          </div>
+        </>}
+    </div>
+  </section>;
 }

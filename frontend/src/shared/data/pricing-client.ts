@@ -1,5 +1,5 @@
 import type {MarketDiagnostics, QuoteSourceInfo} from './admin-contracts';
-import type {MarketIdentity, MarketPageData, MarketPoint, MarketRange, MarketSeries, PublishedMarket, SourceStatus} from './contracts';
+import type {MarketIdentity, MarketPageData, MarketPoint, MarketRange, MarketSeries, PublishedMarket, SourceStatus, TradingStatus} from './contracts';
 import type {EconomyClient} from './economy-client';
 
 const maxInt64 = 9_223_372_036_854_775_807n;
@@ -7,11 +7,11 @@ const maxMarketItems = 25;
 const maxHistoryPoints = 480;
 const maxSnapshotAttempts = 2;
 
-function record(value: unknown): value is Record<string, unknown> {
+export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function count(value: unknown): value is string {
+export function count(value: unknown): value is string {
   return typeof value === 'string' && /^(0|[1-9]\d{0,18})$/.test(value) && BigInt(value) <= maxInt64;
 }
 
@@ -19,11 +19,11 @@ export function validMarketId(value: unknown): value is string {
   return count(value) && value !== '0';
 }
 
-function decimal(value: unknown): value is string {
+export function decimal(value: unknown): value is string {
   return typeof value === 'string' && /^-?(0|[1-9]\d*)(\.\d+)?$/.test(value);
 }
 
-function instant(value: unknown): value is string {
+export function instant(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
 }
 
@@ -41,13 +41,32 @@ function point(v: unknown): v is MarketPoint {
   return record(v) && validMarketId(v.revision) && validMarketId(v.priceMinor) && instant(v.asOf);
 }
 
+export function tradingStatus(v: unknown): v is TradingStatus {
+  return v === 'awaiting_open' || v === 'listed' || v === 'suspended' || v === 'sell_only' ||
+    v === 'settled' || v === 'delisted';
+}
+
+function availability(v: Record<string, unknown>, issued: string, held: string): boolean {
+  // A published pre-trading snapshot may have no administrative revision.
+  if (v.tradingStatus === undefined) return v.tradingEnabled === false && !v.buyEnabled && !v.sellEnabled;
+  if (!tradingStatus(v.tradingStatus) || !validMarketId(v.marketRevision) || !instant(v.serverTime) ||
+      typeof v.buyEnabled !== 'boolean' || typeof v.sellEnabled !== 'boolean' || !count(v.availableToBuy) ||
+      (v.deadline !== undefined && !instant(v.deadline))) return false;
+  const listed = v.tradingStatus === 'listed';
+  const sale = v.tradingStatus === 'sell_only' && instant(v.deadline);
+  return v.tradingEnabled === (v.buyEnabled || v.sellEnabled) && (!v.buyEnabled || listed) &&
+    (!v.sellEnabled || listed || sale) && (v.tradingStatus !== 'sell_only' || sale) &&
+    BigInt(v.availableToBuy) === (v.buyEnabled ? BigInt(issued) - BigInt(held) : 0n);
+}
+
 function published(v: unknown): v is PublishedMarket {
-  return record(v) && identity(v) && point(v) && v.status === 'open' && v.tradingEnabled === false &&
+  return record(v) && identity(v) && point(v) && v.status === 'open' && typeof v.tradingEnabled === 'boolean' &&
     validMarketId(v.capitalizationMinor) && count(v.turnoverMinor) && count(v.N) && count(v.Q) && count(v.T24h) &&
     count(v.U24h) && decimal(v.L) && typeof v.activityTrusted === 'boolean' && sourceStatus(v.sourceStatus) &&
     (v.activityTrusted ? sourceStatus(v.dataStatus) : v.dataStatus === 'untrusted') &&
     BigInt(v.priceMinor) * BigInt(v.issuedQuantity) === BigInt(v.capitalizationMinor) &&
-    BigInt(v.N) <= BigInt(v.Q) && BigInt(v.Q) <= BigInt(v.issuedQuantity) && BigInt(v.U24h) <= BigInt(v.T24h);
+    BigInt(v.N) <= BigInt(v.Q) && BigInt(v.Q) <= BigInt(v.issuedQuantity) && (v.T24h === '0') === (v.U24h === '0') &&
+    availability(v, v.issuedQuantity, v.Q);
 }
 
 function diagnostics(v: unknown): v is MarketDiagnostics {

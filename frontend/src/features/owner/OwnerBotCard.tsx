@@ -20,9 +20,12 @@ export function OwnerBotCard({bot, application, now}: {bot: OwnerCard; applicati
   const balance = bot.balanceMinor === undefined ? '' : `${(bot.balanceMinor / 100).toLocaleString('ru-RU')} BC`;
   const listed = application.listedAt === undefined ? 'Торги открыты' : new Date(application.listedAt).toDateString() === new Date(now).toDateString()
     ? 'Торги открыты сегодня' : `Торги открыты ${new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long'}).format(application.listedAt)}`;
+  const approved = application.terms && 'id' in application.terms
+    ? 'Заявка ' + (application.applicationNumber ?? application.id)
+    : 'Торги ещё не открыты';
   const meta = application.status === 'draft' && application.managementVerification === 'pending' ? `Запрос ${application.applicationNumber ?? ''}${dateSuffix}`.trim() :
     application.status === 'draft' ? changed : application.status === 'pending' ? `Заявка ${application.applicationNumber ?? ''}${dateSuffix}`.trim() :
-    application.status === 'approved' ? 'Торги ещё не открыты' : application.status === 'suspended' ? [balance, 'Акции и история сохранены'].filter(Boolean).join(' · ') :
+    application.status === 'approved' ? approved : application.status === 'suspended' ? [balance, 'Акции и история сохранены'].filter(Boolean).join(' · ') :
     application.status === 'listed' ? [balance, bot.publicationCount === undefined ? listed : `${bot.publicationCount} публикации`].filter(Boolean).join(' · ') :
     application.reason ?? '';
   const card = <Card className={styles.botCard ?? ''}>

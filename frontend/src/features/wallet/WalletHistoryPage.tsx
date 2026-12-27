@@ -1,7 +1,7 @@
 import {bc} from '../../shared/data/economy-client';
 import type {Entry} from '../../shared/data/economy-client';
 import type {ReactElement} from 'react';
-import {useLocation, useNavigate, useSearchParams} from 'react-router-dom';
+import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
 import type {AppSnapshot} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
 import {Icon} from '../../shared/ui/Icon';
@@ -42,13 +42,17 @@ export function ConnectedHistory({
       {items.map((item) => (
         <div key={item.operationId}>
           <h2>
-            {item.kind === 'grant' ? 'Стартовое начисление' : item.kind === 'adjust' ? 'Корректировка' : 'Эмиссия'}{' '}
+            {item.kind === 'grant' ? 'Стартовое начисление' : item.kind === 'adjust' ? 'Корректировка' :
+              item.kind === 'buy' ? 'Покупка акций' : item.kind === 'sell' ? 'Продажа или выкуп акций' : 'Эмиссия'}{' '}
             · №{item.operationId}
           </h2>
           <p>
             {bc(item.amountMinor)} · Остаток {bc(item.afterMinor)}
           </p>
           <small>{new Date(item.createdAt).toLocaleString('ru-RU')}</small>
+          {(item.kind === 'buy' || item.kind === 'sell') && <p>
+            <Link to={'/trades?operationId=' + item.operationId} state={{fromTrading: true}}>Мой чек по операции №{item.operationId}</Link>
+          </p>}
         </div>
       ))}
       {!end && !!items.length && <Button onClick={more}>Показать ещё</Button>}

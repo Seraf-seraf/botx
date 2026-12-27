@@ -1,3 +1,6 @@
+import type {PersonalReceipt} from './contracts';
+import {TradingClient} from './trading-client';
+import type {TradingCommand, TradingOutcome} from './trading-client';
 import {PricingClient} from './pricing-client';
 import {ListingClient} from './listing-client';
 import {ApiError, EconomyClient} from './economy-client';
@@ -11,6 +14,9 @@ interface State {
   error?: string;
   expired?: boolean;
   recovered?: Receipt | undefined;
+  tradeRecovery?: boolean;
+  tradeBusy?: boolean;
+  latestReceipt?: PersonalReceipt;
 }
 export class ServerSource {
   private state: State = {busy: false, pending: false};
@@ -22,6 +28,7 @@ export class ServerSource {
   readonly api = new EconomyClient(() => this.close());
   readonly listing = new ListingClient(this.api);
   readonly pricing = new PricingClient(this.api);
+  readonly trading = new TradingClient(this.api);
   constructor(private readonly initData: string) {}
   snapshot = (): State => this.state;
   subscribe = (fn: () => void): (() => void) => {
@@ -36,6 +43,7 @@ export class ServerSource {
   private close(): void {
     this.generation++;
     this.listing.close();
+    this.trading.close();
     this.api.clear();
     this.state = {expired: true, busy: false, pending: false};
     this.replay = undefined;
@@ -62,7 +70,8 @@ export class ServerSource {
     try {
       const user = await this.api.login(this.initData);
       this.listing.open(user);
-      this.update({user});
+      this.trading.open(user);
+      this.update({user, tradeRecovery: this.trading.unresolved});
       this.pendingKey = sessionStorage.getItem(this.storageKey()) ?? '';
       if (this.pendingKey) {
         this.update({pending: true});
@@ -85,6 +94,28 @@ export class ServerSource {
       if (generation === this.generation) this.update({error: 'Баланс не обновлён.'});
     }
   }
+  async trade(command?: TradingCommand): Promise<TradingOutcome> {
+    if (!this.state.user || this.state.tradeBusy) throw Error('pending');
+    this.update({tradeBusy: true});
+    try {
+      const result = command ? await this.trading.submit(command) : await this.trading.recover();
+      if (result.kind === 'trade' && result.receipt) {
+        this.update({latestReceipt: result.receipt});
+        void this.refresh();
+      }
+      return result;
+    } catch (error: unknown) {
+      this.update({tradeRecovery: this.trading.unresolved});
+      throw error;
+    } finally {
+      this.update({tradeBusy: false});
+    }
+  }
+
+  showTradeRecovery(tradeRecovery: boolean): void {
+    this.update({tradeRecovery});
+  }
+
   async grant(): Promise<void> {
     if (this.state.pending) {
       await this.recover();

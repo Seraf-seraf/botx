@@ -1,3 +1,5 @@
+import type {PersonalReceipt} from '../../shared/data/contracts';
+import {bc} from '../../shared/data/economy-client';
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
 import type {Operation, Quote} from '../../shared/data/contracts';
@@ -38,4 +40,29 @@ export function TradeReceipt({operation, quote, balance, held}: ReceiptProps): R
       <Link className={styles.cta} to={`/portfolio/after?id=${encodeURIComponent(operation.id)}`} replace>В портфель</Link>
     </section>
   );
+}
+
+export function ConnectedTradeReceipt({receipt: r}: {receipt: PersonalReceipt}): ReactElement {
+  const buying = r.side === 'buy';
+  return <section className={styles.receipt} style={{gridTemplateColumns: 'minmax(0, 1fr)'}}>
+    <div className={styles.icon}><Icon name="check" size={24} /></div>
+    <h1>{r.runId ? 'Выкуп акций' : buying ? 'Покупка исполнена' : 'Продажа исполнена'}</h1>
+    <p>{r.ticker} · {r.quantity} шт.</p>
+    <p className={styles.caption}>Чек №{r.id} · Операция №{r.operationId}<br />{new Date(r.executedAt).toLocaleString('ru-RU')}</p>
+    <Card className={styles.summary ?? ''}>
+      <dl>
+        <div><dt>Цена акции</dt><dd>{bc(r.priceMinor)}</dd></div>
+        <div><dt>Стоимость акций</dt><dd>{bc(r.grossMinor)}</dd></div>
+        <div><dt>Комиссия ({r.rate.replace('.', ',')}%)</dt><dd>{bc(r.feeMinor)}</dd></div>
+        <div className={styles.total}><dt>{buying ? 'Списано' : 'Зачислено'}</dt><dd>{bc(r.netMinor)}</dd></div>
+        <div><dt>Баланс после сделки</dt><dd>{bc(r.balanceMinor)}</dd></div>
+        <div><dt>Остаток акций</dt><dd>{r.positionQuantity} шт.</dd></div>
+        <div><dt>Себестоимость позиции</dt><dd>{bc(r.costMinor)}</dd></div>
+        {!buying && <div><dt>Результат продажи</dt><dd>{bc(r.realizedMinor)}</dd></div>}
+      </dl>
+    </Card>
+    <Link className={styles.cta} to="/portfolio" replace>В портфель</Link>
+    <Link to="/trades" replace>История сделок</Link>
+    <Link to={'/asset/' + r.marketId}>К рынку {r.ticker}</Link>
+  </section>;
 }

@@ -39,7 +39,7 @@ function DecisionResult({record}: {record: ListingRecord}): ReactElement {
         </span>
         <h1>{heading}</h1>
         <p>{draft.name} · @{draft.username}</p>
-        {market && <p>Весь выпуск в резерве. Торги ещё не открыты.</p>}
+        {market && <p>На момент одобрения весь выпуск в резерве. Торги ещё не открыты.</p>}
         {moderation.reason && <p>{moderation.reason}</p>}
         {verification.reason && <p>{verification.reason}</p>}
       </div>

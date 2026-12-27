@@ -1,3 +1,6 @@
+import type {PersonalReceipt, Portfolio, PortfolioPosition, TradingPage} from '../shared/data/contracts';
+import {bc} from '../shared/data/economy-client';
+import panel from '../features/admin/AdminInitialBalancePage.module.css';
 import {useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
@@ -101,4 +104,55 @@ export function PortfolioPage({snapshot, tradeQuote}: {snapshot: AppSnapshot; tr
       )}
     </div>
   );
+}
+
+export function ConnectedPortfolio({portfolio: pf}: {portfolio: Portfolio}): ReactElement {
+  return <section className={styles.page}>
+    <div className={styles.heading}>
+      <h1>Портфель</h1>
+      <Link to="/trades" state={{fromTrading: true}}>История сделок</Link>
+    </div>
+    <Card className={panel.card ?? ''}>
+      <span className={styles.caption}>Стоимость активов</span>
+      <strong className={styles.total}>{bc(pf.valueMinor)}</strong>
+      <div className={panel.pair}><span>Доступно</span><strong>{bc(pf.availableMinor)}</strong></div>
+      <div className={panel.pair}><span>Себестоимость</span><strong>{bc(pf.costMinor)}</strong></div>
+      <div className={panel.pair}><span>Изменение стоимости</span><strong>
+        {bc(pf.unrealizedMinor)}{pf.returnPercent && ' · ' + pf.returnPercent.replace('.', ',') + '%'}
+      </strong></div>
+      <div className={panel.pair}><span>Результат продаж</span><strong>{bc(pf.realizedMinor)}</strong></div>
+    </Card>
+    {!pf.items.length ? <EmptyState icon="briefcase" title="Пока нет акций" description="Выберите первого бота на бирже">
+      <Link to="/markets" className={styles.emptyAction}>На биржу</Link>
+    </EmptyState> : <>
+      <h2>Мои акции</h2>
+      {pf.items.map((p: PortfolioPosition): ReactElement => <Link key={p.marketId} className={panel.row}
+        to={'/asset/' + p.marketId} state={{fromPricing: true}}>
+        <span><strong>{p.ticker}</strong><strong>{bc(p.valueMinor)}</strong></span>
+        <small>@{p.username} · {p.quantity} шт. × {bc(p.priceMinor)}</small>
+        <small>Себестоимость · {bc(p.costMinor)}</small>
+        <small>Изменение · {bc(p.unrealizedMinor)}{p.returnPercent && ' · ' + p.returnPercent.replace('.', ',') + '%'}</small>
+        <small>Результат продаж · {bc(p.realizedMinor)}</small>
+        <small>В портфеле {p.sharePercent.replace('.', ',')}% · В выпуске {p.issuePercent.replace('.', ',')}%</small>
+        {p.status === 'sell_only' && <strong>Идёт исключение. Условия на странице рынка.</strong>}
+        {p.status === 'suspended' && <strong>Торги приостановлены</strong>}
+      </Link>)}
+    </>}
+  </section>;
+}
+
+export function ConnectedTrades({page}: {page: TradingPage<PersonalReceipt>}): ReactElement {
+  return <section className={styles.section}>
+    <h1>История сделок</h1>
+    {!page.items.length && <p>Сделок пока нет.</p>}
+    {page.items.map((r: PersonalReceipt): ReactElement => <Link key={r.id} to={'/trades/' + r.id}
+      state={{fromTrading: true}} className={panel.row}>
+      <span><strong>{r.runId ? 'Выкуп' : r.side === 'buy' ? 'Покупка' : 'Продажа'} · {r.ticker}</strong>
+        <strong>{r.side === 'buy' ? '−' : '+'}{bc(r.netMinor)}</strong>
+      </span>
+      <small>{r.quantity} шт. × {bc(r.priceMinor)} · комиссия {bc(r.feeMinor)}</small>
+      <small>Операция №{r.operationId} · {new Date(r.executedAt).toLocaleString('ru-RU')}</small>
+    </Link>)}
+    <Link to="/portfolio">Мой портфель</Link>
+  </section>;
 }

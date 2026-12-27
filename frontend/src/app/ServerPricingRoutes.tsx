@@ -22,11 +22,14 @@ type Request<T> = (signal: AbortSignal) => Promise<T>;
 interface Result<T> {
   request: Request<T>;
   data: T | undefined;
+  requestedAt: number;
   viewedAt: number;
   error?: string;
 }
 
-function useLivePricing<T>(request: Request<T>): {data: T | undefined; viewedAt: number; notice: ReactElement | null} {
+export function useLiveData<T>(request: Request<T>): {
+  data: T | undefined; requestedAt: number; viewedAt: number; notice: ReactElement | null;
+} {
   const {state: {active}} = useTelegram();
   const [result, setResult] = useState<Result<T>>();
   const [retry, setRetry] = useState(0);
@@ -38,9 +41,10 @@ function useLivePricing<T>(request: Request<T>): {data: T | undefined; viewedAt:
       if (document.hidden || blocked || pending) return;
       const controller = new AbortController();
       pending = controller;
+      const requestedAt = Date.now();
       try {
         const data = await request(controller.signal);
-        if (!controller.signal.aborted) setResult({request, data, viewedAt: Date.now()});
+        if (!controller.signal.aborted) setResult({request, data, requestedAt, viewedAt: Date.now()});
       } catch (error: unknown) {
         if (controller.signal.aborted) return;
         const status = error instanceof ApiError ? error.status : 0;
@@ -48,7 +52,8 @@ function useLivePricing<T>(request: Request<T>): {data: T | undefined; viewedAt:
         const message = status === 403 ? 'Недостаточно прав.' : status === 404 ? 'Рынок недоступен.' : 'Не удалось обновить данные.';
         setResult((old: Result<T> | undefined): Result<T> => ({
           request, data: !blocked && old?.request === request ? old.data : undefined,
-          viewedAt: Date.now(), error: message,
+          requestedAt: old?.request === request ? old.requestedAt : 0,
+          viewedAt: old?.request === request ? old.viewedAt : 0, error: message,
         }));
       } finally {
         if (pending === controller) pending = undefined;
@@ -75,7 +80,7 @@ function useLivePricing<T>(request: Request<T>): {data: T | undefined; viewedAt:
     <p role="alert">{current.error}{current.data ? ' Показаны последние полученные значения.' : ''}</p>
     <Button variant="secondary" onClick={(): void => setRetry(retry + 1)}>Повторить</Button>
   </div> : null;
-  return {data: current?.data, viewedAt: current?.viewedAt ?? 0, notice};
+  return {data: current?.data, requestedAt: current?.requestedAt ?? 0, viewedAt: current?.viewedAt ?? 0, notice};
 }
 
 interface ScreenProps {
@@ -89,12 +94,13 @@ function Markets({client, admin}: ScreenProps): ReactElement {
   const cursor = params.get('cursor') ?? '';
   const request = useCallback((signal: AbortSignal): Promise<MarketPageData> => client.list(search, cursor, signal),
     [client, search, cursor]);
-  const {data, viewedAt, notice} = useLivePricing(request);
+  const {data, viewedAt, notice} = useLiveData(request);
   return <section className={styles.section}>
     <ConnectedMarketPage admin={admin} search={search} cursor={cursor} data={data} viewedAt={viewedAt}
       onSearch={(term: string): void => {void setParams(term ? {q: term} : {}, {replace: true});}}>
       {notice}
     </ConnectedMarketPage>
+    {!admin && <Link to="/portfolio" state={{fromTrading: true}}>Мой портфель</Link>}
     {admin && (validMarketId(search.trim()) ?
       <Link to={'/admin/markets/' + search.trim() + '/metrics'} state={{fromPricing: true}}>Открыть рынок №{search.trim()}</Link> :
       <p className={styles.caption}>Чтобы проверить рынок до открытия, введите его ID в поиске.</p>)}
@@ -107,17 +113,17 @@ function Asset({client, admin, id}: ScreenProps & {id: string}): ReactElement {
   const selected = params.get('range');
   const range = selected === '1h' || selected === '7d' || selected === '30d' ? selected : '1d';
   const request = useCallback((signal: AbortSignal): Promise<AssetData> => client.asset(id, range, signal), [client, id, range]);
-  const {data, viewedAt, notice} = useLivePricing(request);
+  const {data, requestedAt, viewedAt, notice} = useLiveData(request);
   return <section className={styles.section}>
     {notice}
-    {data && <ConnectedAssetPage asset={data} admin={admin} viewedAt={viewedAt}
+    {data && <ConnectedAssetPage asset={data} admin={admin} requestedAt={requestedAt} viewedAt={viewedAt}
       changeRange={(next: MarketRange): void => {void setParams({range: next}, {replace: true, state});}} />}
   </section>;
 }
 
 function PlayerMetrics({client, id}: {client: PricingClient; id: string}): ReactElement {
   const request = useCallback((signal: AbortSignal): Promise<PublishedMarket> => client.market(id, signal), [client, id]);
-  const {data, viewedAt, notice} = useLivePricing(request);
+  const {data, viewedAt, notice} = useLiveData(request);
   return <section className={styles.section}>
     {notice}
     {data && <ConnectedMarketMetrics quote={data} viewedAt={viewedAt} />}
@@ -126,16 +132,19 @@ function PlayerMetrics({client, id}: {client: PricingClient; id: string}): React
 
 function AdminMetrics({client, id}: {client: PricingClient; id: string}): ReactElement {
   const request = useCallback((signal: AbortSignal): Promise<MarketDiagnostics> => client.metrics(id, signal), [client, id]);
-  const {data, viewedAt, notice} = useLivePricing(request);
+  const {data, viewedAt, notice} = useLiveData(request);
   return <section className={styles.section}>
     {notice}
-    {data && <ConnectedAdminMarket market={data} viewedAt={viewedAt} />}
+    {data && <>
+      <Link to={'/admin/markets/' + id} state={{fromTrading: true}}>Управление торгами</Link>
+      <ConnectedAdminMarket market={data} viewedAt={viewedAt} />
+    </>}
   </section>;
 }
 
 function Source({client}: {client: PricingClient}): ReactElement {
   const request = useCallback((signal: AbortSignal): Promise<QuoteSourceInfo> => client.source(signal), [client]);
-  const {data, viewedAt, notice} = useLivePricing(request);
+  const {data, viewedAt, notice} = useLiveData(request);
   return <section className={styles.section}>
     {notice}
     {data && <ConnectedQuoteSource quote={data} viewedAt={viewedAt} />}

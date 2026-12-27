@@ -109,6 +109,8 @@ export function ConnectedEconomy({source, setup = false}: {source: ServerSource;
           </Link>
         </>
       )}
+      <Link className={panel.row} to="/admin/settings/limits">Торговля и общие лимиты</Link>
+      <Link className={panel.row} to="/admin/markets">Управление рынками</Link>
       <Link className={panel.row} to="/admin/audit">
         Журнал аудита
       </Link>

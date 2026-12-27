@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
-import {Navigate, useLocation, useMatch, useNavigate} from 'react-router-dom';
+import {Link, Navigate, useLocation, useMatch, useNavigate} from 'react-router-dom';
 import {AdminListingReturnPage} from '../features/admin/AdminListingReturnPage';
 import {ListingReviewPage} from '../features/admin/ListingReviewPage';
 import {ListingsPage} from '../features/admin/ListingsPage';
@@ -320,6 +320,9 @@ function AdminScreen({client, backRef, onHeaderChange, reload}: ScreenProps): Re
       {returning
         ? <AdminListingReturnPage key={record.revision} {...props} />
         : <ListingReviewPage key={record.revision} {...props} onHeaderChange={changeHeader} />}
+      {record.market && <Link to={'/admin/markets/' + record.market.id} state={{fromTrading: true}}>
+        Управление торгами · {record.market.ticker}
+      </Link>}
       {historyFailed && (
         <div className={styles.page}>
           <p role="status">Решение сохранено. История пока недоступна.</p>

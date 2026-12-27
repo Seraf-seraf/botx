@@ -316,7 +316,14 @@ export interface PublishedMarket extends MarketIdentity, MarketPoint {
   readonly activityTrusted: boolean;
   readonly sourceStatus: SourceStatus;
   readonly dataStatus: SourceStatus | 'untrusted';
-  readonly tradingEnabled: false;
+  readonly tradingEnabled: boolean;
+  readonly tradingStatus?: TradingStatus;
+  readonly marketRevision?: string;
+  readonly serverTime?: string;
+  readonly deadline?: string;
+  readonly buyEnabled?: boolean;
+  readonly sellEnabled?: boolean;
+  readonly availableToBuy?: string;
 }
 
 export interface MarketPageData {
@@ -329,4 +336,87 @@ export interface MarketSeries {
   readonly range: MarketRange;
   readonly asOf: string;
   readonly points: readonly MarketPoint[];
+}
+
+export type TradingStatus = 'awaiting_open' | 'listed' | 'suspended' | 'sell_only' | 'settled' | 'delisted';
+
+export interface TradeTerms {
+  marketId: string;
+  ticker: string;
+  side: TradeSide;
+  quantity: string;
+  priceMinor: string;
+  grossMinor: string;
+  rate: string;
+  feeMinor: string;
+  netMinor: string;
+}
+
+export interface ExecutionQuote extends TradeTerms {
+  quoteId?: string;
+  code?: string;
+  issuedAt: string;
+  expiresAt?: string;
+  deadline?: string;
+  version?: string;
+  marketRevision: string;
+  policyRevision: string;
+  beforePriceMinor: string;
+  afterPriceMinor: string;
+  availableMinor: string;
+  positionQuantity: string;
+  reserveQuantity: string;
+  tradeLimitMinor?: string;
+  maxOrderGrossMinor?: string;
+}
+
+export interface PersonalReceipt extends TradeTerms {
+  id: string;
+  operationId: string;
+  quoteId?: string;
+  runId?: string;
+  executedAt: string;
+  balanceMinor: string;
+  costMinor: string;
+  realizedMinor: string;
+  positionQuantity: string;
+  reserveQuantity: string;
+}
+
+export interface TradeResult {
+  requestId: string;
+  kind: 'trade';
+  status: 'confirmed' | 'rejected';
+  createdAt: string;
+  receipt?: PersonalReceipt;
+  code?: string;
+  quote?: ExecutionQuote;
+}
+
+export interface TradingPage<T> {
+  items: T[];
+  nextCursor?: string;
+}
+
+export interface Valuation {
+  valueMinor: string;
+  costMinor: string;
+  unrealizedMinor: string;
+  realizedMinor: string;
+  returnPercent?: string;
+}
+
+export interface PortfolioPosition extends Valuation {
+  marketId: string;
+  ticker: string;
+  username: string;
+  status: TradingStatus;
+  quantity: string;
+  priceMinor: string;
+  sharePercent: string;
+  issuePercent: string;
+}
+
+export interface Portfolio extends TradingPage<PortfolioPosition>, Valuation {
+  availableMinor: string;
 }

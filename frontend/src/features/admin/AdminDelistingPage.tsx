@@ -1,3 +1,5 @@
+import type {Delisting, MarketAction, Payout} from '../../shared/data/admin-contracts';
+import {bc} from '../../shared/data/economy-client';
 import {useEffect, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom';
@@ -60,5 +62,46 @@ export function AdminDelistingPage({source, snapshot, backRef, onPendingChange}:
     {step === 'pending' && (action === 'finalize' ? <><h1>Исключаем бота</h1><Card className={styles.card ?? ''}><strong>Рынок</strong><div><span>Бот</span><strong>{metrics.metrics.name} · {symbol}</strong></div><div><span>У держателей</span><strong>{metrics.metrics.heldShares.toLocaleString('ru-RU')} {symbol}</strong></div></Card><Button busy>Исключаем…</Button></> : <><h1>Сохраняем изменение</h1><p role="status">Пожалуйста, подождите</p></>)}
     {step === 'unknown' && unknownView}
     {step === 'result' && result && (result.status === 'unknown' ? unknownView : <><h1>{result.status === 'confirmed' ? result.market.status === 'delisted' ? 'Бот исключён' : 'Изменение сохранено' : action === 'finalize' ? 'Не удалось исключить бота' : 'Не удалось сохранить'}</h1>{result.status === 'rejected' ? <><p role="alert" className={styles.error}>{result.reason === 'holders' ? 'У держателей ещё остались акции' : result.reason === 'denied' ? 'Недостаточно прав. Проверьте права доступа.' : result.reason === 'conflict' ? 'Состояние рынка изменилось. Проверьте состояние рынка и повторите.' : 'Проверьте состояние рынка и повторите.'}</p>{action === 'finalize' ? <><Link className={`${styles.action} ${styles.primaryAction}`} to={`/admin/markets/${encodeURIComponent(symbol)}`}>К рынку</Link><Link className={styles.action} to="/admin/markets">К рынкам</Link></> : <Button onClick={() => { setCommand(undefined); setStep('edit'); }}>Назад</Button>}</> : result.market.status === 'delisted' ? <><Card className={styles.card ?? ''}><strong>{metrics.metrics.name} · {symbol}</strong><div><span>Статус</span><strong>Исключён</strong></div><div><span>Время</span><strong>{new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}).format(result.event.time)}</strong></div><div><span>Держатели</span><strong>0</strong></div></Card><Button onClick={() => void navigate('/admin/markets')}>К рынкам</Button><Link className={styles.action} to={`/admin/markets/${encodeURIComponent(symbol)}/history`}>История операций</Link></> : <><p>{result.market.status === 'sell-only' ? 'Покупки недоступны, продажи открыты.' : 'Торги возобновлены.'}</p><Link className={styles.action} to={`/admin/markets/${encodeURIComponent(symbol)}`}>К рынку</Link></>}</>)}
+  </section>;
+}
+
+export function ConnectedDelisting({data: d, select}: {data: Delisting; select: (action: MarketAction) => void}): ReactElement {
+  const m = d.market;
+  const start = m.status === 'listed' || m.status === 'suspended';
+  const canFinish = m.status === 'settled' && d.status === 'settled' && d.deficitMinor === '0' && m.reserveQuantity === m.issuedQuantity;
+  const c = d.calculation;
+  return <section className={styles.page}>
+    <h1>Исключение и выкуп · {m.ticker}</h1>
+    <Card className={styles.card ?? ''}>
+      <strong>{m.status === 'delisted' ? 'Рынок исключён' : d.status === 'settled' ? 'Выкуп завершён' :
+        d.status === 'pending_reserve' ? 'Ожидаем пополнения резерва' : d.status === 'scheduled' ?
+          'Ожидаем выкупа' : 'Исключение не назначено'}</strong>
+      <p>Акций у игроков · {String(BigInt(m.issuedQuantity) - BigInt(m.reserveQuantity))}</p>
+      {d.reason && <p>Причина · {d.reason}</p>}
+      {d.startedAt && <p>Начало · {new Date(d.startedAt).toLocaleString('ru-RU')}</p>}
+      {m.deadline && <p>Срок продажи · до {new Date(m.deadline).toLocaleString('ru-RU')}</p>}
+      {d.settledAt && <p>Расчёт · {new Date(d.settledAt).toLocaleString('ru-RU')}</p>}
+      {d.operationId && <p>Операция №{d.operationId}</p>}
+    </Card>
+    {c && <Card className={styles.card ?? ''}>
+      <strong>{d.status === 'pending_reserve' ? 'Предварительный расчёт' : 'Общий расчёт'}</strong>
+      <p>{c.quantity} шт. × {bc(c.priceMinor)} · {bc(c.grossMinor)}</p>
+      <p>Комиссия {c.rate.replace('.', ',')}% · {bc(c.feeMinor)}</p>
+      <p>К выплате · {bc(c.netMinor)}</p>
+    </Card>}
+    {d.status === 'pending_reserve' && <>
+      <p role="alert" className={styles.error}>Не хватает {bc(d.deficitMinor)}. До пополнения выплат не будет.</p>
+      <Link to="/admin/economy" className={styles.action}>Открыть системный резерв</Link>
+    </>}
+    {d.items.map((p: Payout): ReactElement => <Card key={p.receiptId} className={styles.card ?? ''}>
+      <strong>Игрок №{p.playerId} · {p.quantity} шт.</strong>
+      <p>Стоимость · {bc(p.grossMinor)} · Комиссия · {bc(p.feeMinor)}</p>
+      <p>Выплачено · {bc(p.netMinor)} · Чек №{p.receiptId}</p>
+    </Card>)}
+    {start && <Button onClick={(): void => select('delisting/start')}>Начать исключение</Button>}
+    {m.status === 'sell_only' && <Button variant="secondary" onClick={(): void => select('resume')}>Отменить исключение</Button>}
+    {(m.status === 'sell_only' || m.status === 'settled') &&
+      <Button disabled={!canFinish} onClick={(): void => select('delisting/finish')}>Завершить исключение</Button>}
+    {m.status === 'awaiting_open' && <p>Торги ещё не открыты.</p>}
   </section>;
 }

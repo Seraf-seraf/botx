@@ -1,3 +1,8 @@
+import type {MarketAction, MarketCommand, MarketEvent, MarketTrades, TradingMarket} from '../../shared/data/admin-contracts';
+import type {TradingPage} from '../../shared/data/contracts';
+import type {ServerSource} from '../../shared/data/server-source';
+import {ApiError, bc} from '../../shared/data/economy-client';
+import {ConnectedLimitFields, parseMarketLimit} from './AdminMarketLimitsPage';
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {Link, useNavigate, useParams} from 'react-router-dom';
@@ -79,5 +84,165 @@ export function AdminMarketPage({snapshot, source, backRef, onPendingChange}: Pr
     {step === 'confirm' && <><h1>Подтвердите {paused ? 'возобновление' : 'приостановку'}</h1><Card className={styles.card ?? ''}><strong>{identity}</strong><Pair label="Действие" value={action} /><Pair label="Причина" value={reason} /></Card><div className={styles.actions}><Button onClick={() => { void submit(); }}>{paused ? 'Возобновить' : 'Приостановить'}</Button>{!paused && <Button variant="secondary" onClick={() => move('reason', true)}>Назад</Button>}</div></>}
     {step === 'pending' && <><h1>{paused ? 'Возобновляем торги' : 'Приостанавливаем торги'}</h1><div className={styles.state} role="status"><span className={styles.symbol}><Icon name="history" /></span><h2>{paused ? 'Возобновляем торги' : 'Приостанавливаем торги'}</h2><p>{identity}</p></div></>}
     {step === 'result' && event && <><h1>Торги {resultPaused ? 'приостановлены' : 'возобновлены'}</h1><div className={styles.state}><span className={`${styles.symbol} ${styles.success}`}><Icon name="check" /></span><h2>{resultPaused ? 'Готово' : 'Рынок активен'}</h2><p>Новые сделки {quote.name} {resultPaused ? 'недоступны' : 'снова доступны'}.</p></div>{resultPaused && <button className={styles.row} onClick={() => { move('detail'); setReason(''); }}><span>{identity}<Icon name="chevron-right" /></span><small>Торги приостановлены</small></button>}<Card className={styles.card ?? ''}><strong>{resultPaused ? 'Решение' : `Событие ${event.id}`}</strong><Pair label="Администратор" value={event.actorName} />{!resultPaused && <Pair label="Причина" value={event.reason} />}<Pair label="Время" value={new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(event.time)} />{resultPaused && <Pair label="Причина" value={event.reason} />}{resultPaused && <Pair label="Событие" value={event.id} />}</Card><Button className={styles.action} onClick={() => void navigate('/admin')}>К администрированию</Button></>}
+  </section>;
+}
+
+export const tradingLabels = {
+  awaiting_open: 'Ожидает открытия', listed: 'Торги открыты', suspended: 'Торги приостановлены',
+  sell_only: 'Только продажа', settled: 'Выкуп завершён', delisted: 'Рынок исключён',
+};
+
+const commands: Record<MarketAction, {label: string; confirm: string; note: string}> = {
+  open: {label: 'Открыть торги', confirm: 'Подтвердить открытие', note: 'Сервер опубликует первую цену для уже выпущенных акций.'},
+  suspend: {label: 'Приостановить торги', confirm: 'Подтвердить паузу', note: 'Покупки и продажи остановятся.'},
+  resume: {label: 'Возобновить торги', confirm: 'Подтвердить возобновление', note: 'Покупки и продажи снова будут доступны по правилам платформы.'},
+  limits: {label: 'Лимит сделки', confirm: 'Подтвердить лимит', note: 'Ограничение применяется к стоимости акций до комиссии.'},
+  'delisting/start': {label: 'Начать исключение', confirm: 'Подтвердить исключение', note: 'Покупки закроются сразу. Через 14 суток сервер выкупит оставшиеся акции, если хватит общего резерва.'},
+  'delisting/finish': {label: 'Завершить исключение', confirm: 'Подтвердить завершение', note: 'Рынок будет исключён из торгов. История сделок сохранится.'},
+};
+
+const actionErrors: Record<string, string> = {
+  stale: 'Данные рынка изменились. Сверьте новую ревизию и подтвердите заново.',
+  outstanding_shares: 'У держателей остались акции. Дождитесь выкупа.',
+  invalid_limit: 'Недопустимый лимит.',
+  invalid_transition: 'Действие недоступно при текущем статусе.',
+  overflow: 'Сумма превышает допустимую.',
+};
+
+export function ConnectedMarketAction({source, market, action, done, cancel}: {
+  source: ServerSource;
+  market: TradingMarket;
+  action: MarketAction;
+  done: (message: string) => void;
+  cancel: () => void;
+}): ReactElement {
+  const [reason, setReason] = useState('');
+  const [value, setValue] = useState('');
+  const [clear, setClear] = useState(false);
+  const [review, setReview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const limits = action === 'limits';
+  const limit = parseMarketLimit(value);
+  const valid = reason.trim() !== '' && (!limits || clear || Boolean(limit));
+  const {label, note, confirm} = commands[action];
+  const submit = async (): Promise<void> => {
+    if (!valid || busy || !review) return;
+    const cmd: MarketCommand = {marketId: market.marketId, action, reason: reason.trim(), expectedRevision: market.revision};
+    if (limits && clear) cmd.clear = true;
+    else if (limits && limit) cmd.maxOrderGrossMinor = limit;
+    setBusy(true);
+    try {
+      const result = await source.trade(cmd);
+      if (result.kind === 'trade') return;
+      done(result.status === 'confirmed' ? 'Изменение сохранено. ' + tradingLabels[result.market.status] + '.' :
+        actionErrors[result.code ?? ''] ?? 'Сервер отклонил изменение.');
+    } catch (failure: unknown) {
+      if (failure instanceof ApiError && failure.status === 403) {
+        done('Недостаточно прав.');
+        return;
+      }
+      setError('Не удалось выполнить команду. Проверьте данные и повторите.');
+      setReview(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <section className={styles.page}>
+    <h1>{label} · {market.ticker}</h1>
+    <p className={styles.caption}>Рынок №{market.marketId} · Ревизия {market.revision}</p>
+    <p className={styles.notice}>{action === 'resume' && market.status === 'sell_only' ?
+      'Возобновление отменит запланированный выкуп и исключение рынка.' : note}</p>
+    {review ? <Card className={styles.card ?? ''}>
+      <Pair label="Текущий статус" value={tradingLabels[market.status]} />
+      {limits && <Pair label="Новый лимит" value={clear ? 'Снять ограничение' : bc(limit!)} />}
+      <Pair label="Причина" value={reason.trim()} />
+    </Card> : <>
+      {limits && <ConnectedLimitFields value={value} clear={clear} current={market.maxOrderGrossMinor}
+        change={setValue} toggle={setClear} />}
+      <label className={styles.label}>Причина
+        <textarea value={reason} onChange={(event): void => setReason(event.currentTarget.value)} />
+      </label>
+    </>}
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+    <Button disabled={!valid} busy={busy} onClick={(): void => {if (review) void submit(); else setReview(true);}}>
+      {review ? confirm : 'Проверить'}
+    </Button>
+    <Button variant="secondary" disabled={busy} onClick={(): void => {if (review) setReview(false); else cancel();}}>
+      {review ? 'Изменить' : 'Отмена'}
+    </Button>
+  </section>;
+}
+
+export function ConnectedMarketManagement({market: m, select}: {
+  market: TradingMarket;
+  select: (action: MarketAction) => void;
+}): ReactElement {
+  const root = '/admin/markets/' + m.marketId;
+  return <section className={styles.page}>
+    <h1>Рынок {m.ticker}</h1>
+    <Card className={styles.card ?? ''}>
+      <strong>{tradingLabels[m.status]}</strong>
+      <Pair label="Выпуск" value={m.issuedQuantity + ' шт.'} />
+      <Pair label="Резерв акций" value={m.reserveQuantity + ' шт.'} />
+      {m.openingPriceMinor && <Pair label="Цена открытия" value={bc(m.openingPriceMinor)} />}
+      {m.openingCapitalizationMinor && <Pair label="Капитализация при открытии" value={bc(m.openingCapitalizationMinor)} />}
+      {m.openedAt && <Pair label="Открытие" value={new Date(m.openedAt).toLocaleString('ru-RU')} />}
+      <Pair label="Лимит сделки" value={m.maxOrderGrossMinor ? bc(m.maxOrderGrossMinor) : 'Не задан'} />
+      <Pair label="Ревизия" value={m.revision} />
+    </Card>
+    {m.status === 'awaiting_open' && <Button onClick={(): void => select('open')}>Открыть торги</Button>}
+    {m.status === 'listed' && <Button onClick={(): void => select('suspend')}>Приостановить торги</Button>}
+    {(m.status === 'suspended' || m.status === 'sell_only') &&
+      <Button onClick={(): void => select('resume')}>{m.status === 'sell_only' ? 'Отменить исключение' : 'Возобновить торги'}</Button>}
+    {m.status !== 'settled' && m.status !== 'delisted' && <Link className={styles.row} to={root + '/limits'}>Лимит сделки</Link>}
+    <Link className={styles.row} to={root + '/delisting'}>Исключение и выкуп</Link>
+    <Link className={styles.row} to={root + '/trades'}>Сделки рынка</Link>
+    <Link className={styles.row} to={root + '/events'}>История изменений</Link>
+    <Link className={styles.row} to={root + '/metrics'} state={{fromPricing: true}}>Диагностика рынка</Link>
+    <Link className={styles.row} to="/admin/settings/limits">Торговля и общие лимиты</Link>
+    {m.status !== 'awaiting_open' && <Link className={styles.row} to={'/asset/' + m.marketId} state={{fromPricing: true}}>Карточка на бирже</Link>}
+  </section>;
+}
+
+export function ConnectedMarketTrades({page}: {page: MarketTrades}): ReactElement {
+  return <section className={styles.page}>
+    <h1>Сделки рынка</h1>
+    <Card className={styles.card ?? ''}>
+      <Pair label="Операции" value={page.count} />
+      <Pair label="Игроки" value={page.players} />
+      <Pair label="Оборот" value={bc(page.grossMinor)} />
+      <Pair label="Комиссии" value={bc(page.feeMinor)} />
+      <Pair label="Списано за покупки" value={bc(page.buyMinor)} />
+      <Pair label="Зачислено за продажи" value={bc(page.sellMinor)} />
+    </Card>
+    {!page.items.length && <p>Сделок пока нет.</p>}
+    {page.items.map((op): ReactElement => <Card key={op.operationId} className={styles.card ?? ''}>
+      <strong>{op.runId ? 'Выкуп' : op.side === 'buy' ? 'Покупка' : 'Продажа'} №{op.operationId} · {op.ticker}</strong>
+      <p>{op.quantity} шт. × {bc(op.priceMinor)} · {new Date(op.executedAt).toLocaleString('ru-RU')}</p>
+      <Pair label="Стоимость" value={bc(op.grossMinor)} />
+      <Pair label={'Комиссия ' + op.rate.replace('.', ',') + '%'} value={bc(op.feeMinor)} />
+      <Pair label="Итого" value={bc(op.netMinor)} />
+      <p>{op.playerId ? 'Игрок №' + op.playerId : 'Участников · ' + op.players} · {op.initiator === 'agent' ? 'Агент' :
+        op.initiator === 'admin' ? 'Администратор' : 'Игрок'}</p>
+    </Card>)}
+  </section>;
+}
+
+export function ConnectedMarketEvents({page}: {page: TradingPage<MarketEvent>}): ReactElement {
+  return <section className={styles.page}>
+    <h1>История изменений</h1>
+    {!page.items.length && <p>Изменений пока нет.</p>}
+    {page.items.map((e: MarketEvent): ReactElement => <Card key={e.id} className={styles.card ?? ''}>
+      <strong>№{e.id} · {new Date(e.createdAt).toLocaleString('ru-RU')}</strong>
+      <p>Администратор №{e.actorId} · {e.reason}</p>
+      <p>{tradingLabels[e.previous.status]} → {tradingLabels[e.result.status]}</p>
+      <Pair label="Ревизия" value={e.previous.revision + ' → ' + e.result.revision} />
+      {e.kind === 'market_limits' && <Pair label="Лимит" value={
+        (e.previous.maxOrderGrossMinor ? bc(e.previous.maxOrderGrossMinor) : 'Не задан') + ' → ' +
+        (e.result.maxOrderGrossMinor ? bc(e.result.maxOrderGrossMinor) : 'Снят')} />}
+      {e.result.deadline && <Pair label="Срок" value={new Date(e.result.deadline).toLocaleString('ru-RU')} />}
+      <small>Запрос · {e.requestId}</small>
+    </Card>)}
   </section>;
 }

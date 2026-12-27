@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {Fragment, useEffect, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
 import type {ListingApplication} from '../../shared/data/contracts';
@@ -90,13 +90,16 @@ function QueueItems({client, filter}: {client: AdminListingClient; filter: Listi
         const label = verification.status === 'pending' || status === 'draft'
           ? verificationLabels[verification.status] : statusLabels[status];
         return (
-          <Link className={styles.card + ' ' + styles.listing + ' ' + styles.applicationLink} key={id} to={'/admin/listings/' + id}>
+          <Fragment key={id}>
+          <Link className={styles.card + ' ' + styles.listing + ' ' + styles.applicationLink} to={'/admin/listings/' + id}>
             <strong>{draft.name || 'Новый бот'}</strong>
             <p>{draft.username && '@' + draft.username}</p>
             <span>{label}</span>
             <span className={styles.chevron}><Icon name="chevron-right" /></span>
             <p>№{id}{item.market && ' · ' + item.market.ticker}</p>
           </Link>
+          {item.market && <Link to={'/admin/markets/' + item.market.id} state={{fromTrading: true}}>Торги · {item.market.ticker}</Link>}
+          </Fragment>
         );
       })}
       {busy && <p role="status">Загрузка заявок…</p>}

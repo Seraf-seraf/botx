@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {Link, useNavigate} from 'react-router-dom';
 import type {OwnerApplication, OwnerListingSource} from '../../shared/data/listing-contracts';
 import {bc} from '../../shared/data/economy-client';
 import {listingMessage} from '../../shared/data/listing-client';
@@ -55,10 +55,15 @@ export function ListingStatusPage({source, application, backRef, onHeaderChange}
       return source.server ? bc(minor) : bc(minor).replace(',00 BC', ' BC');
     };
     const ticker = terms?.ticker ?? item.symbol;
-    return <section className={`${styles.page} ${styles.forward}`}><h1>{item.name} {approved ? 'одобрен' : 'размещён'}</h1>{state(approved ? 'Заявка одобрена' : 'Торги открыты', approved ? 'Параметры размещения сохранены. Торги ещё не открыты.' : `${item.name} · ${item.username}`)}<Card className={styles.card ?? ''}><strong>{approved ? 'Параметры' : ticker ?? '—'}</strong>{approved && row('Тикер', ticker ?? '—')}{row(source.server ? 'Базовая цена' : approved ? 'Начальная цена' : 'Цена при открытии', money(terms?.basePriceMinor))}
+    const marketId = source.server && terms && 'id' in terms && typeof terms.id === 'string' ? terms.id : undefined;
+    return <section className={`${styles.page} ${styles.forward}`}><h1>{item.name} {approved ? 'одобрен' : 'размещён'}</h1>{state(approved ? 'Заявка одобрена' : 'Торги открыты', approved ? (source.server ? 'На момент одобрения выпуск в резерве. Торги ещё не открыты.' : 'Параметры размещения сохранены. Торги ещё не открыты.') : `${item.name} · ${item.username}`)}<Card className={styles.card ?? ''}><strong>{approved ? 'Параметры' : ticker ?? '—'}</strong>{approved && row('Тикер', ticker ?? '—')}{row(source.server ? 'Базовая цена' : approved ? 'Начальная цена' : 'Цена при открытии', money(terms?.basePriceMinor))}
       {row('Выпуск', quantity(terms?.issuedQuantity))}
       {terms?.reserveQuantity && row('В резерве', quantity(terms.reserveQuantity))}
-      {row(source.server ? 'Базовая капитализация' : 'Капитализация', money(terms?.baseCapitalizationMinor))}</Card>{!approved && <p className={styles.muted}>Параметры размещения сохранены в истории.</p>}{error && <p className={styles.error} role="alert">{error}</p>}<div className={styles.actions}>{approved && <Button busy={busy} onClick={() => { void check(); }}>Проверить статус</Button>}<Button variant={approved ? 'secondary' : 'primary'} disabled={busy} onClick={goList}>К моим ботам</Button></div></section>;
+      {row(source.server ? 'Базовая капитализация' : 'Капитализация', money(terms?.baseCapitalizationMinor))}</Card>
+      {marketId && <Link className={styles.linkRow} to={'/asset/' + marketId} state={{fromPricing: true}}>
+        Текущий статус на бирже
+      </Link>}
+      {!approved && <p className={styles.muted}>Параметры размещения сохранены в истории.</p>}{error && <p className={styles.error} role="alert">{error}</p>}<div className={styles.actions}>{approved && <Button busy={busy} onClick={() => { void check(); }}>Проверить статус</Button>}<Button variant={approved ? 'secondary' : 'primary'} disabled={busy} onClick={goList}>К моим ботам</Button></div></section>;
   }
   if (item.status === 'pending') return <section className={`${styles.page} ${styles.forward}`}><h1>Заявка отправлена</h1>{state('На рассмотрении', `${item.name} · ${item.username}`)}<Card className={styles.card ?? ''}><strong>Заявка {item.applicationNumber ?? item.id}</strong>{row('Отправлена', date(item.submittedAt))}{row('Управление', item.managementVerification === 'verified' ? 'Подтверждено' : '—')}{row('Категория', item.draft?.category ?? '—')}</Card><p className={styles.muted}>Результат проверки появится здесь. Повторно отправлять заявку не нужно.</p>
     {error && <p className={styles.error} role="alert">{error}</p>}
