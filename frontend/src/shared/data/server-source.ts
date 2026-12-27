@@ -1,3 +1,4 @@
+import {ListingClient} from './listing-client';
 import {ApiError, EconomyClient} from './economy-client';
 import type {Wallet, Receipt, Session} from './economy-client';
 
@@ -18,6 +19,7 @@ export class ServerSource {
   private pendingKey = '';
   private replay: (() => Promise<Receipt>) | undefined;
   readonly api = new EconomyClient(() => this.close());
+  readonly listing = new ListingClient(this.api);
   constructor(private readonly initData: string) {}
   snapshot = (): State => this.state;
   subscribe = (fn: () => void): (() => void) => {
@@ -31,6 +33,7 @@ export class ServerSource {
   }
   private close(): void {
     this.generation++;
+    this.listing.close();
     this.api.clear();
     this.state = {expired: true, busy: false, pending: false};
     this.replay = undefined;
@@ -56,6 +59,7 @@ export class ServerSource {
     }
     try {
       const user = await this.api.login(this.initData);
+      this.listing.open(user);
       this.update({user});
       this.pendingKey = sessionStorage.getItem(this.storageKey()) ?? '';
       if (this.pendingKey) {

@@ -39,3 +39,21 @@ func TestEconomyPermissions(t *testing.T) {
 		t.Fatal("wallet")
 	}
 }
+
+func TestListingPermissions(t *testing.T) {
+	user := User{ID: 1, TelegramID: 123}
+	player := NewPolicy(nil).player(user)
+	admin := NewPolicy([]int64{123}).player(user)
+	for _, permission := range []Permission{"listing.read.self", "listing.write.self", "listing.moderate"} {
+		if !Can(admin, permission) || Can(player, permission) != (permission != "listing.moderate") {
+			t.Errorf("unexpected access to %s for player or admin", permission)
+		}
+		for _, kind := range []string{"bot", "mcp", "unknown"} {
+			other := admin
+			other.Kind = kind
+			if Can(other, permission) {
+				t.Errorf("%s may use %s", kind, permission)
+			}
+		}
+	}
+}

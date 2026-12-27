@@ -1,4 +1,4 @@
-.page { display: flex; flex-direction: column; gap: var(--botx-space-16); }
+.page { display: flex; overflow-wrap: anywhere; flex-direction: column; gap: var(--botx-space-16); }
 .page h1, .page h2, .page p { margin: 0; }
 .page h1, .page h2 { font: var(--botx-font-heading); }
 .card { display: flex; flex-direction: column; gap: var(--botx-space-12); padding: var(--botx-space-16); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); background: var(--botx-surface); font: var(--botx-font-caption); }

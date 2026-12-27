@@ -1,4 +1,4 @@
-.page { display: grid; gap: 16px; padding-top: 2px; }
+.page { display: grid; overflow-wrap: anywhere; gap: 16px; padding-top: 2px; }
 .page h1, .page h2, .page p { margin: 0; }
 .page > button { margin-top: 8px; }
 .page h1, .page h2 { font: var(--botx-font-heading); }

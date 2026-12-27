@@ -1,7 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useBlocker, useNavigate} from 'react-router-dom';
-import type {AppDataSource, ListingApplication} from '../../shared/data/contracts';
+import type {OwnerApplication, OwnerListingSource} from '../../shared/data/listing-contracts';
+import {listingMessage} from '../../shared/data/listing-client';
 import {Button} from '../../shared/ui/Button';
 import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Icon} from '../../shared/ui/Icon';
@@ -11,12 +12,14 @@ function date(value: number | undefined): string {
   return value === undefined ? '—' : new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'UTC'}).format(value).replace(' г.', '').replace(' в ', ', ');
 }
 
-export function BotVerificationPage({source, application, backRef, onHeaderChange}: {source: AppDataSource; application?: ListingApplication | undefined; backRef: MutableRefObject<(() => void) | undefined>; onHeaderChange: (title: string) => void}): ReactElement {
+export function BotVerificationPage({source, application, backRef, onHeaderChange}: {source: OwnerListingSource; application?: OwnerApplication | undefined; backRef: MutableRefObject<(() => void) | undefined>; onHeaderChange: (title: string) => void}): ReactElement {
   const navigate = useNavigate();
   const verification = application?.verification;
   const [editing, setEditing] = useState(false);
-  const [contact, setContact] = useState(application?.draft?.contact ?? verification?.contact ?? '');
-  const [comment, setComment] = useState(application?.draft?.verificationComment ?? '');
+  const [editedContact, setContact] = useState<string>();
+  const [editedComment, setComment] = useState<string>();
+  const contact = editedContact ?? application?.draft?.contact ?? verification?.contact ?? '';
+  const comment = editedComment ?? application?.draft?.verificationComment ?? '';
   const [busy, setBusy] = useState(false);
   useScreenBackDisabled(busy);
   const [confirmExit, setConfirmExit] = useState(false);
@@ -49,39 +52,59 @@ export function BotVerificationPage({source, application, backRef, onHeaderChang
     pending.current = true; setBusy(true); setError('');
     draftRequestId.current ??= crypto.randomUUID();
     try {
-      const saved = await source.saveListingDraft(item.id, {...item.draft, contact, verificationComment: comment}, draftRequestId.current);
-      if (!saved.ok) { setError('Не удалось сохранить данные. Попробуй ещё раз.'); return; }
+      let revision = item.revision;
+      if (!source.server || changed) {
+        const saved = await source.saveListingDraft(
+          item.id, {...item.draft, contact, verificationComment: comment}, draftRequestId.current, revision,
+        );
+        if (!saved.ok) { setError('Не удалось сохранить данные. Попробуй ещё раз.'); return; }
+        revision = saved.application.revision;
+        if (source.server) {
+          setContact(undefined);
+          setComment(undefined);
+        }
+      }
       draftRequestId.current = undefined;
       if (!request) { allowExit.current = true; void navigate(destination.current === 'edit' ? `/owner/applications/${encodeURIComponent(item.id)}/edit` : '/owner/bots'); return; }
       requestId.current ??= crypto.randomUUID();
-      const result = await source.requestBotVerification(item.id, contact, requestId.current);
+      const result = await source.requestBotVerification(item.id, contact, requestId.current, revision);
       if (!result.ok) { setError('Не удалось запросить проверку. Попробуй ещё раз.'); return; }
       requestId.current = undefined;
+      if (source.server) {
+        setContact(undefined);
+        setComment(undefined);
+      }
       setEditing(false);
-    } catch { setError('Не удалось сохранить данные. Попробуй ещё раз.'); }
+    } catch (error) {
+      if (source.server) {
+        draftRequestId.current = undefined;
+        requestId.current = undefined;
+      }
+      setError(source.server ? listingMessage(error) : 'Не удалось сохранить данные. Попробуй ещё раз.');
+    }
     finally { pending.current = false; setBusy(false); }
   };
   const check = async (): Promise<void> => {
     if (!verification || pending.current) return;
     pending.current = true; setBusy(true); setError('');
     try { const result = await source.checkBotVerification(item.id, verification.requestId); if (!result.ok) setError('Не удалось проверить статус. Попробуй ещё раз.'); }
-    catch { setError('Не удалось проверить статус. Попробуй ещё раз.'); }
+    catch (error) { setError(source.server ? listingMessage(error) : 'Не удалось проверить статус. Попробуй ещё раз.'); }
     finally { pending.current = false; setBusy(false); }
   };
   const row = (label: string, value: string): ReactElement => <div className={styles.row}><span>{label}</span><strong>{value}</strong></div>;
-  if (confirmExit) return <section className={styles.page}><h1>Сохранить изменения?</h1><p>Сохрани контакт и комментарий, чтобы продолжить позже.</p>{error && <p className={styles.error} role="alert">{error}</p>}<div className={styles.actions}><Button busy={busy} onClick={() => { void save(false); }}>Сохранить и выйти</Button><Button disabled={busy} variant="secondary" onClick={() => setConfirmExit(false)}>Продолжить</Button><Button disabled={busy} variant="secondary" onClick={goDestination}>Выйти без сохранения</Button></div></section>;
+  if (confirmExit) return <section className={styles.page}><h1>Сохранить изменения?</h1><p>Сохрани контакт и комментарий, чтобы продолжить позже.</p>{error && <><p className={styles.error} role="alert">{error}</p>{source.server && <Button variant="secondary" onClick={source.reloadOwner}>Обновить заявку</Button>}</>}<div className={styles.actions}><Button busy={busy} onClick={() => { void save(false); }}>Сохранить и выйти</Button><Button disabled={busy} variant="secondary" onClick={() => setConfirmExit(false)}>Продолжить</Button><Button disabled={busy} variant="secondary" onClick={goDestination}>Выйти без сохранения</Button></div></section>;
   if (showForm) return <section key="form" className={`${styles.page} ${verification?.status === 'verified' ? styles.back : styles.forward}`}><h1>Подтверди управление</h1>
-    <button type="button" className={`${styles.card} ${styles.botCard}`} onClick={goEdit}><div className={styles.identity}><span className={styles.robot}><Icon name="robot" size={32} /></span><div><strong>{item.name}</strong><small>{item.username}</small></div></div><strong className={styles.status}>{verification?.status === 'verified' ? 'Управление подтверждено' : verification?.status === 'failed' ? 'Управление не подтверждено' : 'Проверка не начата'}</strong><small>Владелец · Алексей Морозов</small></button>
-    <div className={styles.notice}><strong>Проверка модератором</strong><span>Модератор свяжется с тобой и проверит, что ты управляешь ботом.</span></div>
+    <button type="button" className={`${styles.card} ${styles.botCard}`} onClick={goEdit}><div className={styles.identity}><span className={styles.robot}><Icon name="robot" size={32} /></span><div><strong>{item.name}</strong><small>{item.username}</small></div></div><strong className={styles.status}>{verification?.status === 'verified' ? 'Управление подтверждено' : verification?.status === 'failed' ? 'Управление не подтверждено' : 'Проверка не начата'}</strong><small>Владелец · {item.ownerName ?? '№' + item.ownerId}</small></button>
+    <div className={styles.notice}><strong>Проверка модератором</strong><span>{source.server ? 'Модератор BOTX свяжется с тобой в личных сообщениях Telegram и проверит управление ботом.' : 'Модератор свяжется с тобой и проверит, что ты управляешь ботом.'}</span></div>
     <label className={styles.field}>Контакт в Telegram<input value={contact} disabled={busy} onChange={(event) => { setContact(event.target.value); draftRequestId.current = undefined; }} /></label>
     <label className={styles.field}>Комментарий<textarea value={comment} disabled={busy} onChange={(event) => { setComment(event.target.value); draftRequestId.current = undefined; }} /></label>
-    {error && <p className={styles.error} role="alert">{error}</p>}
+    {error && <><p className={styles.error} role="alert">{error}</p>{source.server && <Button variant="secondary" onClick={source.reloadOwner}>Обновить заявку</Button>}</>}
     <div className={styles.actions}><Button busy={busy} disabled={!contact.trim() || verification?.status === 'verified'} onClick={() => { void save(true); }}>Запросить проверку</Button><Button variant="secondary" disabled={busy} onClick={() => { destination.current = 'list'; void save(false); }}>Сохранить и выйти</Button></div>
   </section>;
   if (verification.status === 'failed') return <section key="failed" className={`${styles.page} ${styles.forward}`}><h1>Нужно подтверждение</h1><div className={styles.warning}><strong>Управление не подтверждено</strong><span>{verification.reason}</span></div><div className={styles.card}><strong>{item.name}</strong>{row('Заявка', item.applicationNumber ?? '—')}{row('Проверено', date(verification.checkedAt))}</div><div className={styles.actions}><Button onClick={() => setEditing(true)}>Дополнить данные</Button></div></section>;
   const verified = verification.status === 'verified';
   return <section key={verification.status} className={`${styles.page} ${styles.forward}`}><h1>{verified ? 'Управление подтверждено' : 'Проверяем управление'}</h1><div className={styles.state}><span className={`${styles.symbol} ${verified ? styles.success : ''}`}><Icon name={verified ? 'check' : 'history'} size={28} /></span><h2>{verified ? 'Проверка пройдена' : 'Проверка началась'}</h2><p>{verified ? `Можешь отправить заявку ${item.name} на листинг.` : `Модератор проверит управление ${item.name} и сообщит результат здесь.`}</p></div>
-    <div className={styles.card}><strong>{verified ? 'Проверка' : 'Запрос'}</strong>{!verified && row('Номер', item.applicationNumber ?? '—')}{row('Бот', item.username)}{verified ? <>{row('Модератор', verification.moderator ?? '—')}{row('Подтверждено', date(verification.checkedAt))}</> : <>{row('Отправлен', date(verification.requestedAt))}{row('Контакт', verification.contact)}</>}</div>
-    {error && <p className={styles.error} role="alert">{error}</p>}<div className={styles.actions}>{verified ? <Button onClick={() => { void navigate(`/owner/applications/${encodeURIComponent(item.id)}/review`); }}>Проверить заявку</Button> : <><Button busy={busy} onClick={() => { void check(); }}>Проверить статус</Button><Button disabled={busy} variant="secondary" onClick={goList}>К моим ботам</Button></>}</div>
+    <div className={styles.card}><strong>{verified ? 'Проверка' : 'Запрос'}</strong>{!verified && row('Номер', item.applicationNumber ?? '—')}{row('Бот', item.username)}{verified ? <>{!source.server && row('Модератор', verification.moderator ?? '—')}{row('Подтверждено', date(verification.checkedAt))}</> : <>{row('Отправлен', date(verification.requestedAt))}{row('Контакт', verification.contact)}</>}</div>
+    {error && <><p className={styles.error} role="alert">{error}</p>{source.server && <Button variant="secondary" onClick={source.reloadOwner}>Обновить заявку</Button>}</>}<div className={styles.actions}>{verified ? <Button onClick={() => { void navigate(`/owner/applications/${encodeURIComponent(item.id)}/review`); }}>Проверить заявку</Button> : <><Button busy={busy} onClick={() => { void check(); }}>Проверить статус</Button><Button disabled={busy} variant="secondary" onClick={goList}>К моим ботам</Button>{source.server && <Button disabled={busy} variant="secondary" onClick={goEdit}>Изменить данные</Button>}</>}</div>
   </section>;
 }

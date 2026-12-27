@@ -44,6 +44,8 @@ export class ApiError extends Error {
     super(code);
   }
 }
+const requestTimeoutMs = 15_000;
+
 export class EconomyClient {
   private token = '';
   constructor(private readonly expired: () => void) {}
@@ -55,11 +57,15 @@ export class EconomyClient {
   clear(): void {
     this.token = '';
   }
-  async request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  async request<T>(
+    path: string, method = 'GET', body?: unknown,
+    options: {keepSessionOnForbidden?: boolean; signal?: AbortSignal} = {},
+  ): Promise<T> {
     const token = this.token;
+    const timeout = AbortSignal.timeout(requestTimeoutMs);
     const response = await fetch('/api/v1' + path, {
       method,
-      signal: AbortSignal.timeout(15000),
+      signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
       redirect: 'error',
       cache: 'no-store',
       headers: {
@@ -69,9 +75,10 @@ export class EconomyClient {
       ...(body ? {body: JSON.stringify(body)} : {}),
     });
     if (token !== this.token) throw new ApiError(401, 'expired');
-    if ((response.status === 401 || response.status === 403) && token) this.expired();
+    if ((response.status === 401 || (response.status === 403 && !options.keepSessionOnForbidden)) && token) this.expired();
     if (response.status === 204) return undefined as T;
     const result = await response.json();
+    if (response.ok && token !== this.token) throw new ApiError(401, 'expired');
     if (!response.ok && !(result.status === 'rejected' && result.requestId))
       throw new ApiError(response.status, result.code);
     return result as T;

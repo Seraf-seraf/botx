@@ -15,6 +15,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/httpapi"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/listing"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
 	"github.com/Seraf-seraf/botx/backend/internal/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -79,6 +80,7 @@ func appHandler(cfg config.Config, pool *pgxpool.Pool, token string) http.Handle
 	})
 	mux := http.NewServeMux()
 	httpapi.RegisterEconomy(mux, svc, economy.NewService(pool))
+	httpapi.RegisterListing(mux, svc, listing.NewService(pool))
 	mux.Handle("/api/v1/", httpapi.NewAuthHandler(svc))
 	mux.Handle("/", healthHandler(cfg, pool))
 	return mux

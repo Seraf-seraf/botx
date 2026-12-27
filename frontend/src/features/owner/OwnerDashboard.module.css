@@ -1,4 +1,4 @@
-.page { display: flex; flex-direction: column; gap: var(--botx-space-16); }
+.page { display: flex; overflow-wrap: anywhere; flex-direction: column; gap: var(--botx-space-16); }
 .page h1 { margin: 0; font: var(--botx-font-heading); }
 .page p { margin: 0; }
 .muted, .botCard p, .identity div span { color: var(--botx-muted); font: var(--botx-font-caption); }

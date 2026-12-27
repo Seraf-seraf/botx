@@ -1,0 +1,244 @@
+import type {ListingApplication} from './contracts';
+import type {
+  BotVerification, ListingDraftErrors, ListingDraftInput, ListingDraftResult, ManagementVerification,
+  OwnerBot, OwnerState,
+} from './owner-contracts';
+
+/** Integer amounts and revisions cross the API boundary as decimal strings. */
+export interface ListingTerms {
+  ticker: string;
+  basePriceMinor: string;
+  baseCapitalizationMinor: string;
+  issuedQuantity: string;
+  reserveQuantity?: string;
+}
+
+export interface ListingMarket extends ListingTerms {
+  id: string;
+  status: 'awaiting_open';
+  reserveQuantity: string;
+}
+
+export interface ListingEvent {
+  actorId?: string;
+  roles?: string[];
+  requestId?: string;
+  previousStatus?: string;
+  previousVerification?: ManagementVerification;
+  parameters?: {market?: ListingMarket; botId?: string; telegramBotId?: string; username?: string};
+  id: string;
+  kind: string;
+  revision: string;
+  status: string;
+  verification: ManagementVerification;
+  reason?: string;
+  createdAt: string;
+}
+
+export interface ListingRecord {
+  id: string;
+  ownerId: string;
+  botId?: string;
+  telegramBotId?: string;
+  revision: string;
+  status: 'draft' | 'revision' | 'pending' | 'rejected' | 'approved';
+  draft: ListingDraftInput;
+  verification: {
+    status: ManagementVerification;
+    requestedAt?: string;
+    decidedAt?: string;
+    reason?: string;
+  };
+  moderation: {reason?: string};
+  updatedAt: string;
+  market?: ListingMarket;
+  events?: ListingEvent[];
+}
+
+export interface ListingPage {
+  items: ListingRecord[];
+  nextCursor?: string;
+}
+
+export type ListingReceipt =
+  | {requestId: string; status: 'confirmed'; code: 'ok'; application: ListingRecord}
+  | {requestId: string; status: 'rejected'; code: string};
+
+/** Fields used by the shared demo and server owner screens. */
+export interface OwnerApplication extends Omit<ListingApplication, 'revision' | 'verification' | 'ticker'> {
+  revision?: string | number;
+  verification?: Omit<BotVerification, 'requestId'> & {requestId?: string};
+  terms?: ListingTerms;
+}
+
+export interface OwnerCard extends Pick<OwnerBot, 'name' | 'username' | 'applicationId' | 'balanceMinor' | 'publicationCount' | 'updatedAt'> {
+  botId?: string;
+  symbol?: string;
+}
+
+export interface ListingDashboard {
+  status: OwnerState['status'];
+  bots: readonly OwnerCard[];
+  applications: readonly OwnerApplication[];
+}
+
+type OwnerResult = {ok: true; application: OwnerApplication} | {ok: false; reason: string};
+type SaveResult = {ok: true; application: OwnerApplication} | Exclude<ListingDraftResult, {ok: true}>;
+
+/** No wallet, trading or demo directory access is required by these screens. */
+export interface OwnerListingSource {
+  server?: boolean;
+  validate(input: ListingDraftInput): ListingDraftErrors;
+  reloadOwner(): void;
+  saveListingDraft(id: string | null, draft: ListingDraftInput, key: string, revision?: string | number): Promise<SaveResult>;
+  requestBotVerification(id: string, contact: string, key: string, revision?: string | number): Promise<{ok: boolean}>;
+  checkBotVerification(id: string, key?: string): Promise<{ok: boolean}>;
+  submitListing(id: string, revision: string | number, key: string): Promise<OwnerResult>;
+  checkListingStatus(id: string): Promise<OwnerResult>;
+}
+
+export function ownerApplication(record: ListingRecord): OwnerApplication {
+  const {id, draft, verification, moderation, events = []} = record;
+  const latest = [...events].reverse();
+  const submitted = latest.find((event) => event.kind === 'submitted');
+  const decision = latest.find((event) => ['approved', 'rejected', 'returned'].includes(event.kind));
+  return {
+    id, draft, ownerId: record.ownerId, revision: record.revision, status: record.status,
+    name: draft.name,
+    username: draft.username && !draft.username.startsWith('@') ? '@' + draft.username : draft.username,
+    applicationNumber: '№' + id,
+    managementVerification: verification.status,
+    ...(verification.status !== 'unverified' && verification.requestedAt ? {verification: {
+      status: verification.status,
+      contact: draft.contact ?? '',
+      requestedAt: Date.parse(verification.requestedAt),
+      ...(verification.decidedAt && {checkedAt: Date.parse(verification.decidedAt)}),
+      ...(verification.reason && {reason: verification.reason}),
+    }} : {}),
+    ...(submitted && {submittedAt: Date.parse(submitted.createdAt)}),
+    ...(decision && {decisionAt: Date.parse(decision.createdAt)}),
+    ...(moderation.reason && {reason: moderation.reason}),
+    ...(record.market && {terms: record.market}),
+  };
+}
+
+export function ownerDashboard(items: ListingRecord[]): ListingDashboard {
+  const applications = items.map(ownerApplication);
+  const bots = items.map((record, index) => ({
+    applicationId: record.id,
+    name: record.draft.name,
+    username: applications[index]!.username,
+    updatedAt: Date.parse(record.updatedAt),
+    ...(record.botId && {botId: record.botId}),
+    ...(record.market && {symbol: record.market.ticker}),
+  }));
+  return {status: 'ready', applications, bots};
+}
+
+// Match the raw authority before URL decodes escapes or normalizes the host.
+// Percent escapes are allowed in user information, paths, queries and fragments.
+const linkAuthority = /^https?:\/\/(?:[a-z0-9._~!$&'()*+,;=:@%-]*@)?(?:[\p{L}\p{M}\p{N}._~!$&'()*+,;=-]+|\[[0-9a-f:.]+\])(?::\d*)?(?:[/?#]|$)/iu;
+
+export function validateOwnerDraft(input: ListingDraftInput): ListingDraftErrors {
+  const errors: ListingDraftErrors = {};
+  if (!validBotUsername(input.username)) errors.username = 'Укажи username без пробелов';
+  if (!input.name.trim()) errors.name = 'Укажи название';
+  if (!input.description.trim()) errors.description = 'Расскажи, что умеет бот.';
+  if (!input.category.trim()) errors.category = 'Выбери категорию';
+  const link = input.links.trim();
+  if (link) {
+    const url = /^t\.me\/.+/i.test(link) ? 'https://' + link : link;
+    try {
+      const {hostname} = new URL(url);
+      if (!linkAuthority.test(url) || /[\s\p{Cc}\\]|%(?![0-9a-f]{2})/iu.test(url)
+        || !hostname || hostname.startsWith('.')) throw Error();
+    } catch {
+      errors.links = 'Добавь полную ссылку или оставь поле пустым';
+    }
+  }
+  return errors;
+}
+
+export type ListingFilter = 'verification' | 'moderation' | 'all';
+export type AdminDecision =
+  | {decision: 'verified'; telegramBotId: string; username: string; reason: string}
+  | {decision: 'failed' | 'return' | 'reject'; reason: string}
+  | {decision: 'approve'; ticker: string; basePriceMinor: string; issuedQuantity: string};
+
+export interface AdminListingActions {
+  record: ListingRecord;
+  send: (decision: AdminDecision, requestId: string) => Promise<void>;
+  reload: () => void;
+}
+
+const maxInt64 = 9223372036854775807n;
+const maxIntegerDigits = String(maxInt64).length;
+const minorUnitsPerBc = 100n;
+const fractionalDigits = String(minorUnitsPerBc).length - 1;
+const maxTickerCharacters = 16;
+const maxUsernameCharacters = 64;
+export const maxReasonCodePoints = 1024;
+
+export function validReason(value: string): boolean {
+  const note = value.trim();
+  return note !== '' && [...note].length <= maxReasonCodePoints;
+}
+
+export function validBotUsername(value: string): boolean {
+  const username = value.trim().replace(/^@/, '');
+  return username.length <= maxUsernameCharacters && /^[a-zA-Z0-9_]+$/.test(username);
+}
+
+export function validTicker(value: string): boolean {
+  const symbol = value.trim();
+  return symbol.length <= maxTickerCharacters && /^[A-Za-z][A-Za-z0-9]*$/.test(symbol);
+}
+
+export function positiveId(value: string): boolean {
+  return typeof value === 'string' && value.length <= maxIntegerDigits && /^[1-9][0-9]*$/.test(value)
+    && BigInt(value) <= maxInt64;
+}
+
+/** Parse human BC amounts without rounding and check the whole initial issue. */
+export function listingTerms(symbol: string, price: string, count: string): ListingTerms | undefined {
+  const ticker = symbol.trim();
+  if (!validTicker(ticker) || !positiveId(count.trim())) return;
+  const amount = /^([0-9]+)(?:[.,]([0-9]+))?$/.exec(price.trim());
+  if (!amount) return;
+  const [, whole = '', fraction = ''] = amount;
+  if (whole.length > maxIntegerDigits - fractionalDigits || fraction.length > fractionalDigits) return;
+  const minor = BigInt(whole) * minorUnitsPerBc + BigInt(fraction.padEnd(fractionalDigits, '0'));
+  const capital = minor * BigInt(count.trim());
+  if (minor <= 0n || capital > maxInt64) return;
+  return {
+    ticker: ticker.toUpperCase(),
+    basePriceMinor: String(minor),
+    issuedQuantity: count.trim(),
+    baseCapitalizationMinor: String(capital),
+  };
+}
+
+export const verificationLabels: Record<ManagementVerification, string> = {
+  pending: 'Проверка управления', verified: 'Управление подтверждено',
+  failed: 'Управление не подтверждено', unverified: 'Проверка не начата',
+};
+
+export const statusLabels: Record<string, string> = {
+  draft: 'Черновик', revision: 'На доработке', pending: 'На модерации',
+  approved: 'Одобрена', rejected: 'Отклонена',
+};
+
+export const eventLabels: Record<string, string> = {
+  draft_created: 'Создан черновик', draft_updated: 'Обновлён черновик',
+  verification_requested: 'Запрошена проверка управления', verified: 'Управление подтверждено',
+  failed: 'Управление не подтверждено', submitted: 'Заявка отправлена', returned: 'Заявка возвращена',
+  approved: 'Заявка одобрена', rejected: 'Заявка отклонена', shares_issued: 'Акции выпущены в резерв',
+};
+
+export function adminApplication(record: ListingRecord): OwnerApplication {
+  const latest = [...(record.events ?? [])].reverse().find((event) => ['approved', 'returned', 'rejected'].includes(event.kind));
+  return {
+    ...ownerApplication(record),
+    ...(latest?.actorId && {moderator: '№' + latest.actorId}),
+  };
+}

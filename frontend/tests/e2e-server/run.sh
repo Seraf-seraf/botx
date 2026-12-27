@@ -40,7 +40,7 @@ sed -e 's/127.0.0.1:8090/127.0.0.1:18093/' -e 's/admin_telegram_ids: \[\]/admin_
 (cd ../backend && go build -o "$tmp/botx" ./cmd/botx)
 "$tmp/botx" migrate -config "$tmp/config.yaml"
 VITE_DATA_SOURCE=server npm run build -- --outDir "$BOTX_TEST_DIST"
-for scenario in 'initial economy' 'after restart'; do
+for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing'; do
   "$tmp/botx" serve -config "$tmp/config.yaml" &
   server=$!
   for _ in {1..100}; do

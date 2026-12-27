@@ -27,6 +27,7 @@ export function SettingsMenu(): ReactElement {
     <div className={styles.page}>
       <h1>Настройки платформы</h1>
       <Link className={styles.row} to="/admin/economy">Экономика и резерв</Link>
+      <Link className={styles.row} to="/admin/listings">Листинг</Link>
       <Link className={styles.row} to="/admin/audit">Журнал аудита</Link>
       {Object.values(groups).map((g) => (
         <Link className={styles.row} to={'/admin/' + g.path} key={g.path}>

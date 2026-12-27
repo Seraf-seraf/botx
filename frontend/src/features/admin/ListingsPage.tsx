@@ -1,11 +1,22 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
 import type {ListingApplication} from '../../shared/data/contracts';
+import {ApiError} from '../../shared/data/economy-client';
+import {listingMessage} from '../../shared/data/listing-client';
+import type {AdminListingClient} from '../../shared/data/listing-client';
+import {statusLabels, verificationLabels} from '../../shared/data/listing-contracts';
+import type {ListingFilter, ListingRecord} from '../../shared/data/listing-contracts';
+import {Button} from '../../shared/ui/Button';
 import {Icon} from '../../shared/ui/Icon';
 import styles from './Admin.module.css';
 
-export function ListingsPage({listings}: {listings: readonly ListingApplication[]}): ReactElement {
+export function ListingsPage(props: {listings: readonly ListingApplication[]} | {client: AdminListingClient}): ReactElement {
+  if ('client' in props) return <Queue client={props.client} />;
+  return <DemoQueue listings={props.listings} />;
+}
+
+function DemoQueue({listings}: {listings: readonly ListingApplication[]}): ReactElement {
   const [all, setAll] = useState(false);
   const decided = !listings.some((item) => item.status === 'pending');
   const visible = listings.filter((item) => decided || all || item.status === 'pending' || item.status === 'revision');
@@ -23,4 +34,79 @@ export function ListingsPage({listings}: {listings: readonly ListingApplication[
     {!decided && listings.some((item) => item.id === 'study-bot' && item.status === 'pending') && <Link className={styles.link} to="/admin/listings/study-bot">Открыть заявку</Link>}
     {decided && <Link className={styles.secondaryLink} to="/admin/fees">Комиссии</Link>}
   </section>;
+}
+
+const filters = [
+  ['verification', 'Проверка управления'], ['moderation', 'Модерация'], ['all', 'Все'],
+] as const;
+
+function Queue({client}: {client: AdminListingClient}): ReactElement {
+  const [filter, setFilter] = useState<ListingFilter>('all');
+  return (
+    <section className={styles.page}>
+      <header><h1>Листинг</h1><p>Заявки владельцев на размещение акций.</p></header>
+      <div className={styles.filters}>
+        {filters.map(([key, title]) => (
+          <button type="button" key={key} aria-pressed={key === filter} onClick={() => setFilter(key)}>{title}</button>
+        ))}
+      </div>
+      <QueueItems key={filter} client={client} filter={filter} />
+    </section>
+  );
+}
+
+function QueueItems({client, filter}: {client: AdminListingClient; filter: ListingFilter}): ReactElement {
+  const [items, setItems] = useState<ListingRecord[]>([]);
+  const [cursor, setCursor] = useState('');
+  const [next, setNext] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [error, setError] = useState<unknown>();
+  const [busy, setBusy] = useState(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    void client.list(cursor, controller.signal, filter).then((page) => {
+      if (controller.signal.aborted) return;
+      setItems((previous) => cursor ? [...previous, ...page.items] : page.items);
+      setNext(page.nextCursor ?? '');
+      setBusy(false);
+    }).catch((failure) => {
+      if (controller.signal.aborted) return;
+      setError(failure);
+      setBusy(false);
+    });
+    return () => controller.abort();
+  }, [client, cursor, filter, attempt]);
+  if (error) return (
+    <div className={styles.card}>
+      {error instanceof ApiError && error.status === 403 && <strong>Нет доступа</strong>}
+      <p role="alert">{listingMessage(error)}</p>
+      <Button onClick={() => { setError(undefined); setBusy(true); setAttempt((value) => value + 1); }}>Повторить</Button>
+    </div>
+  );
+  return (
+    <>
+      {items.map((item) => {
+        const {id, draft, status, verification} = item;
+        const label = verification.status === 'pending' || status === 'draft'
+          ? verificationLabels[verification.status] : statusLabels[status];
+        return (
+          <Link className={styles.card + ' ' + styles.listing + ' ' + styles.applicationLink} key={id} to={'/admin/listings/' + id}>
+            <strong>{draft.name || 'Новый бот'}</strong>
+            <p>{draft.username && '@' + draft.username}</p>
+            <span>{label}</span>
+            <span className={styles.chevron}><Icon name="chevron-right" /></span>
+            <p>№{id}{item.market && ' · ' + item.market.ticker}</p>
+          </Link>
+        );
+      })}
+      {busy && <p role="status">Загрузка заявок…</p>}
+      {!busy && !items.length && <p role="status">Нет заявок</p>}
+      {!busy && next && <Button variant="secondary" onClick={() => { setBusy(true); setCursor(next); }}>Показать ещё</Button>}
+      {!busy && <Button variant="secondary" onClick={() => {
+        setBusy(true);
+        setCursor('');
+        setAttempt((value) => value + 1);
+      }}>Обновить список</Button>}
+    </>
+  );
 }

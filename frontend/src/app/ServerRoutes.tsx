@@ -4,10 +4,11 @@ import {TreasuryForm} from '../features/admin/AdminReservePage';
 import {EconomySettingsForm, SettingsMenu} from '../features/admin/EconomySettingsForm';
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import type {ReactElement} from 'react';
-import {HashRouter, Routes, Route, Navigate, useLocation, useNavigate} from 'react-router-dom';
+import {createHashRouter, RouterProvider, Routes, Route, Navigate, useLocation, useNavigate} from 'react-router-dom';
 import {getTelegramApp} from '../shared/telegram/bridge';
 import {useTelegram, useTelegramBack} from '../shared/telegram/useTelegram';
 import {Button} from '../shared/ui/Button';
+import {ServerListingRoutes} from './ServerListingRoutes';
 import {ServerSource} from '../shared/data/server-source';
 import type {Entry} from '../shared/data/economy-client';
 import {ConnectedBalance} from '../pages/BalancePage';
@@ -57,7 +58,9 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const back = (): void => {
     void navigate(pathname.startsWith('/admin/') ? '/admin' : '/balance');
   };
-  useTelegramBack(back, {enabled: pathname !== '/balance'});
+  const ownerRoute = pathname.startsWith('/owner/');
+  const adminListings = pathname === '/admin/listings' || pathname.startsWith('/admin/listings/');
+  useTelegramBack(ownerRoute || adminListings ? undefined : back, {enabled: pathname !== '/balance'});
   useEffect(() => {
     void source.start();
   }, [source]);
@@ -79,6 +82,10 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (state.expired) return <p role="alert">Откройте приложение заново через Telegram.</p>;
   if (!state.user) return <p>Вход через Telegram…</p>;
   const admin = state.user.roles.includes('admin');
+  if (adminListings && !admin) return <Navigate replace to="/balance" />;
+  if (ownerRoute || adminListings) {
+    return <ServerListingRoutes key={state.user.id} client={source.listing} admin={adminListings} />;
+  }
   return (
     <div className={shell.shell}>
       <header className={shell.header}>BOTX · {state.user.id}</header>
@@ -157,6 +164,11 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
             )}
             <Route path="*" element={<Navigate replace to="/balance" />} />
           </Routes>
+          {pathname === '/balance' && (
+            <Button variant="secondary" onClick={() => void navigate('/owner/bots')}>
+              Мои боты
+            </Button>
+          )}
           {admin && pathname === '/balance' && (
             <Button variant="secondary" onClick={() => void navigate('/admin')}>
               Администрирование
@@ -172,9 +184,12 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
 }
 export function ServerRoutes(): ReactElement {
   const [source] = useState(() => new ServerSource(getTelegramApp(window)?.initData ?? ''));
-  return (
-    <HashRouter>
-      <SessionRoutes source={source} />
-    </HashRouter>
-  );
+  const [router, setRouter] = useState<ReturnType<typeof createHashRouter>>();
+  useEffect(() => {
+    const instance = createHashRouter([{path: '*', element: <SessionRoutes source={source} />}]);
+    // oxlint-disable-next-line react/set-state-in-effect -- Router creation and disposal are coupled.
+    setRouter(instance);
+    return () => instance.dispose();
+  }, [source]);
+  return <>{router && <RouterProvider router={router} />}</>;
 }

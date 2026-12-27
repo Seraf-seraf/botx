@@ -1,11 +1,13 @@
 import {StrictMode} from 'react';
-import {render, screen} from '@testing-library/react';
+import {render, screen, fireEvent} from '@testing-library/react';
 import {afterEach, it, expect, vi} from 'vitest';
 import {App} from './App';
 afterEach((): void => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   localStorage.clear();
+  sessionStorage.clear();
+  window.location.hash = '';
 });
 it('does not fall back to demo or repeat Telegram login under StrictMode', async (): Promise<void> => {
   vi.stubEnv('VITE_DATA_SOURCE', 'server');
@@ -43,4 +45,24 @@ it('shows a restored admin receipt before allowing another command', async () =>
   window.location.hash = '#/balance';
   render(<App />);
   expect(await screen.findByText(/Восстановлен результат.*34/)).toBeInTheDocument();
+});
+
+it('opens real owner listings from balance and preserves wallet and admin navigation', async () => {
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});
+  vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
+    if (path === '/api/v1/auth/telegram')
+      return Response.json({accessToken: 'token', user: {id: '1', roles: ['admin', 'player']}});
+    if (path === '/api/v1/owner/listings') return Response.json({items: []});
+    return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+  });
+  window.location.hash = '#/balance';
+  render(<App />);
+  expect(await screen.findByText(/123,00 BC/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: 'Мои боты'}));
+  expect(await screen.findByText('Добавь своего бота')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
+  expect(await screen.findByText('Администрирование')).toBeInTheDocument();
+  expect(screen.getByText('Выйти')).toBeInTheDocument();
+  expect(localStorage.length).toBe(0);
 });

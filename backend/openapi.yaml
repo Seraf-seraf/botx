@@ -1,10 +1,18 @@
 openapi: 3.0.3
 info:
-  title: BOTX BC
-  version: 1.0.0
-  description: Денежные поля Minor в сотых BC. Ставки в процентах. Для неизвестного
-    исхода проверить GET /requests/{key} и повторить с тем же requestId и теми же
-    параметрами. Вход через POST /api/v1/auth/telegram.
+  title: BOTX BC и листинг
+  version: 1.1.0
+  description: >
+    Денежные поля Minor в сотых BC. Ставки в процентах. Вход через
+    POST /api/v1/auth/telegram. Для финансовых команд проверяйте GET /requests/{key}.
+    Для команд листинга используйте GET /listing/requests/{requestId}.
+    Сессия определяет владельца и права доступа. Все ответы листинга имеют
+    Cache-Control no-store. Команды принимают один объект JSON до 64 КиБ,
+    без null, повторов и неизвестных полей. Имена полей чувствительны к регистру.
+    Для каждой новой команды создайте UUID. Ключ действует в пределах пользователя.
+    Повторяйте только ту же операцию с теми же параметрами и ревизией.
+    При неопределённом исходе проверьте квитанцию. Если её ещё нет и исходные
+    параметры потеряны, сверьте состояние и историю вместо создания новой команды.
 servers:
 - url: /api/v1
 security:
@@ -392,12 +400,608 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/Command'
+  /owner/listings:
+    get:
+      summary: Свои заявки по убыванию ID
+      description: Требуется listing.read.self.
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200': {$ref: '#/components/responses/ListingList'}
+        '400': {$ref: '#/components/responses/ListingInvalid'}
+        '401': {$ref: '#/components/responses/ListingUnauthenticated'}
+        '403': {$ref: '#/components/responses/ListingForbidden'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+    post:
+      summary: Создать личный черновик, в том числе пустой
+      description: Требуется listing.write.self.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListingCreate'
+      responses:
+        '200': {$ref: '#/components/responses/ListingSuccess'}
+        '400': {$ref: '#/components/responses/ListingInvalid'}
+        '401': {$ref: '#/components/responses/ListingUnauthenticated'}
+        '403': {$ref: '#/components/responses/ListingForbidden'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/ListingConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/ListingRefused'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /owner/listings/{id}:
+    parameters:
+    - $ref: '#/components/parameters/ListingID'
+    get:
+      summary: Своя заявка с доступной владельцу историей
+      description: Требуется listing.read.self.
+      responses:
+        '200': {$ref: '#/components/responses/ListingDetail'}
+        '400': {$ref: '#/components/responses/ListingInvalid'}
+        '401': {$ref: '#/components/responses/ListingUnauthenticated'}
+        '403': {$ref: '#/components/responses/ListingForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+    patch:
+      summary: Заменить поля черновика в состоянии draft или revision
+      description: Требуется listing.write.self.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListingUpdate'
+      responses:
+        '200': {$ref: '#/components/responses/ListingSuccess'}
+        '400': {$ref: '#/components/responses/ListingInvalid'}
+        '401': {$ref: '#/components/responses/ListingUnauthenticated'}
+        '403': {$ref: '#/components/responses/ListingForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/ListingConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/ListingRefused'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /owner/listings/{id}/verification:
+    parameters:
+    - $ref: '#/components/parameters/ListingID'
+    post:
+      summary: Запросить ручную проверку управления в личных сообщениях
+      description: Требуется listing.write.self.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListingCheck'
+      responses:
+        '200': {$ref: '#/components/responses/ListingSuccess'}
+        '400': {$ref: '#/components/responses/ListingInvalid'}
+        '401': {$ref: '#/components/responses/ListingUnauthenticated'}
+        '403': {$ref: '#/components/responses/ListingForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/ListingConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/ListingRefused'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /owner/listings/{id}/submit:
+    parameters:
+    - $ref: '#/components/parameters/ListingID'
+    post:
+      summary: Отправить проверенную заявку на модерацию
+      description: Требуется listing.write.self.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListingSubmit'
+      responses:
+        '200': {$ref: '#/components/responses/ListingSuccess'}
+        '400': {$ref: '#/components/responses/ListingInvalid'}
+        '401': {$ref: '#/components/responses/ListingUnauthenticated'}
+        '403': {$ref: '#/components/responses/ListingForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/ListingConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/ListingRefused'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /admin/listings:
+    get:
+      summary: Очередь проверок, модерации или вся доступная история
+      description: Требуется listing.moderate.
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      - $ref: '#/components/parameters/ListingFilter'
+      responses:
+        '200': {$ref: '#/components/responses/ListingList'}
+        '400': {$ref: '#/components/responses/ListingInvalid'}
+        '401': {$ref: '#/components/responses/ListingUnauthenticated'}
+        '403': {$ref: '#/components/responses/ListingForbidden'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /admin/listings/{id}:
+    parameters:
+    - $ref: '#/components/parameters/ListingID'
+    get:
+      summary: Детали заявки с закрытым журналом действий
+      description: Требуется listing.moderate.
+      responses:
+        '200': {$ref: '#/components/responses/ListingDetail'}
+        '400': {$ref: '#/components/responses/ListingInvalid'}
+        '401': {$ref: '#/components/responses/ListingUnauthenticated'}
+        '403': {$ref: '#/components/responses/ListingForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /admin/listings/{id}/verification:
+    parameters:
+    - $ref: '#/components/parameters/ListingID'
+    post:
+      summary: Зафиксировать результат ручной проверки управления
+      description: Требуется listing.moderate.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListingVerificationDecision'
+      responses:
+        '200': {$ref: '#/components/responses/ListingSuccess'}
+        '400': {$ref: '#/components/responses/ListingInvalid'}
+        '401': {$ref: '#/components/responses/ListingUnauthenticated'}
+        '403': {$ref: '#/components/responses/ListingForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/ListingConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/ListingRefused'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /admin/listings/{id}/decision:
+    parameters:
+    - $ref: '#/components/parameters/ListingID'
+    post:
+      summary: Вернуть, отклонить или одобрить заявку и создать резерв акций
+      description: Требуется listing.moderate.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListingDecision'
+      responses:
+        '200': {$ref: '#/components/responses/ListingSuccess'}
+        '400': {$ref: '#/components/responses/ListingInvalid'}
+        '401': {$ref: '#/components/responses/ListingUnauthenticated'}
+        '403': {$ref: '#/components/responses/ListingForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/ListingConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/ListingRefused'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /listing/requests/{requestId}:
+    parameters:
+    - $ref: '#/components/parameters/ListingRequestID'
+    get:
+      summary: Сохранённый результат своей команды листинга
+      description: Требуется listing.read.self, для решения модератора также listing.moderate.
+      responses:
+        '200': {$ref: '#/components/responses/ListingReceipt'}
+        '400': {$ref: '#/components/responses/ListingInvalid'}
+        '401': {$ref: '#/components/responses/ListingUnauthenticated'}
+        '403': {$ref: '#/components/responses/ListingForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
 components:
+  parameters:
+    ListingID:
+      in: path
+      name: id
+      required: true
+      schema: {$ref: '#/components/schemas/ListingPositive'}
+    ListingRequestID:
+      in: path
+      name: requestId
+      required: true
+      schema: {$ref: '#/components/schemas/ListingKey'}
+    ListingCursor:
+      in: query
+      name: cursor
+      description: Последний ID предыдущей страницы. Без cursor возвращается первая страница.
+      schema: {$ref: '#/components/schemas/ListingPositive'}
+    ListingFilter:
+      in: query
+      name: filter
+      description: >
+        verification выбирает ожидающие ручной проверки, moderation выбирает
+        поданные на модерацию. all включает историю заявок, поступавших на проверку
+        или модерацию. Личные черновики без запроса проверки исключены.
+      schema:
+        type: string
+        enum: [verification, moderation, all]
+        default: all
+  responses:
+    ListingList:
+      description: Страница из 0–20 заявок без истории событий. Для следующей страницы передайте nextCursor в cursor.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ListingPage'}
+    ListingDetail:
+      description: Сохранённая заявка и упорядоченная история. Состав событий зависит от прав.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ListingApplication'}
+    ListingSuccess:
+      description: Команда подтверждена. Точный повтор возвращает изначальный результат.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ListingConfirmed'}
+    ListingReceipt:
+      description: Изначальная квитанция своей команды, включая окончательный предметный отказ.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ListingResult'}
+    ListingInvalid:
+      description: Неверные параметры, формат JSON, обязательные поля, UUID или представление целого числа.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ListingUnauthenticated:
+      description: Сессия отсутствует или истекла.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ListingForbidden:
+      description: Нет текущих прав на действие или квитанцию модератора.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ListingMissing:
+      description: Ресурс не найден или недоступен. Отсутствие квитанции не подтверждает отказ команды.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ListingMethod:
+      description: Метод не поддерживается. Заголовок Allow содержит доступные методы.
+      headers:
+        Allow:
+          schema: {type: string}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ListingConflict:
+      description: Устаревшая ревизия (stale), занятый Telegram ID или тикер (duplicate), либо повтор ключа с другими параметрами (idempotency_conflict).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ListingConflictBody'}
+    ListingTooLarge:
+      description: Тело превышает 64 КиБ.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ListingUnsupported:
+      description: Требуется единственный заголовок Content-Type со значением application/json.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ListingRefused:
+      description: Недопустимый переход, неверные данные или переполнение. Отказ сохранён.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ListingRejected'}
+    ListingUnavailable:
+      description: Хранилище недоступно или подтверждение записи не получено. Сверьте результат по requestId.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
   securitySchemes:
     session:
       type: http
       scheme: bearer
   schemas:
+    ListingPositive:
+      type: string
+      pattern: '^[1-9][0-9]{0,18}$'
+      description: Положительное десятичное целое без ведущих нулей, максимум 9223372036854775807.
+    ListingKey:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      example: '00000000-0000-4000-8000-000000000001'
+    ListingDraft:
+      type: object
+      additionalProperties: false
+      description: >
+        Любые поля можно опустить при сохранении. PATCH заменяет объект целиком.
+        Для проверки и отправки требуются username из ASCII-букв, цифр и подчёркиваний,
+        непустые name, description, category и при наличии корректная ссылка.
+        При сохранении удаляются крайние пробелы. Допустимый username приводится
+        к нижнему регистру без начального @. Смена username требует повторного
+        подтверждения того же Telegram ID. Изменение контакта сбрасывает ожидающую проверку.
+      properties:
+        username: {type: string, description: До 64 символов после нормализации, example: '@example_bot'}
+        name: {type: string, maxLength: 256}
+        description: {type: string, maxLength: 4096}
+        category:
+          type: string
+          enum: ['', Образование, Развлечения, Сервисы, Другое]
+        links:
+          type: string
+          maxLength: 2048
+          description: Одна ссылка http://, https:// или t.me/ либо пустое значение.
+        contact: {type: string, maxLength: 256}
+        verificationComment: {type: string, maxLength: 1024}
+    ListingReason:
+      type: string
+      minLength: 1
+      maxLength: 1024
+      description: Непустая краткая причина или служебная заметка без переписки.
+    ListingCreate:
+      type: object
+      additionalProperties: false
+      required: [requestId, draft]
+      properties:
+        requestId: {$ref: '#/components/schemas/ListingKey'}
+        draft: {$ref: '#/components/schemas/ListingDraft'}
+      example:
+        requestId: '00000000-0000-4000-8000-000000000001'
+        draft: {username: '@example_bot', name: Помощник, description: Поиск курсов, category: Образование}
+    ListingUpdate:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, draft]
+      properties:
+        requestId: {$ref: '#/components/schemas/ListingKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        draft: {$ref: '#/components/schemas/ListingDraft'}
+    ListingCheck:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, contact]
+      description: >
+        Для заполненной заявки draft или revision после unverified или failed.
+        Контакт и необязательный комментарий из черновика видны владельцу и модератору.
+      properties:
+        requestId: {$ref: '#/components/schemas/ListingKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        contact: {type: string, minLength: 1, maxLength: 256, example: '@owner'}
+    ListingSubmit:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision]
+      description: Заполненная заявка draft или revision с проверкой verified переходит в pending. Редактирование блокируется.
+      properties:
+        requestId: {$ref: '#/components/schemas/ListingKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+    ListingVerificationDecision:
+      description: >
+        Только для ожидающей проверки. При подтверждении модератор указывает
+        проверенный постоянный Telegram ID бота и фактический username.
+        Username должен совпадать с заявкой после нормализации.
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [requestId, expectedRevision, decision, reason, telegramBotId, username]
+        properties:
+          requestId: {$ref: '#/components/schemas/ListingKey'}
+          expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+          decision: {type: string, enum: [verified]}
+          reason: {$ref: '#/components/schemas/ListingReason'}
+          telegramBotId: {$ref: '#/components/schemas/ListingPositive'}
+          username: {type: string, minLength: 1}
+      - type: object
+        additionalProperties: false
+        required: [requestId, expectedRevision, decision, reason]
+        properties:
+          requestId: {$ref: '#/components/schemas/ListingKey'}
+          expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+          decision: {type: string, enum: [failed]}
+          reason: {$ref: '#/components/schemas/ListingReason'}
+    ListingDecision:
+      description: >
+        Только для pending с проверкой verified. return переводит в revision,
+        reject завершает заявку как rejected, approve создаёт рынок awaiting_open.
+        Базовая цена в сотых BC и выпуск в целых акциях положительны.
+        Их произведение должно помещаться в int64.
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [requestId, expectedRevision, decision, reason]
+        properties:
+          requestId: {$ref: '#/components/schemas/ListingKey'}
+          expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+          decision: {type: string, enum: [return, reject]}
+          reason: {$ref: '#/components/schemas/ListingReason'}
+      - type: object
+        additionalProperties: false
+        required: [requestId, expectedRevision, decision, ticker, basePriceMinor, issuedQuantity]
+        properties:
+          requestId: {$ref: '#/components/schemas/ListingKey'}
+          expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+          decision: {type: string, enum: [approve]}
+          ticker:
+            type: string
+            description: После удаления крайних пробелов от 1 до 16 ASCII-букв и цифр с первой буквой. Регистр не учитывается.
+          basePriceMinor: {$ref: '#/components/schemas/ListingPositive'}
+          issuedQuantity: {$ref: '#/components/schemas/ListingPositive'}
+      example:
+        requestId: '00000000-0000-4000-8000-000000000005'
+        expectedRevision: '4'
+        decision: approve
+        ticker: EXM
+        basePriceMinor: '10000'
+        issuedQuantity: '10000'
+    ListingMarket:
+      type: object
+      additionalProperties: false
+      required: [id, status, ticker, basePriceMinor, issuedQuantity, reserveQuantity, baseCapitalizationMinor]
+      description: >
+        Весь первичный выпуск находится в резерве акций. Капитализация по базовой
+        цене равна произведению basePriceMinor и issuedQuantity. Торги не открыты,
+        актуальных котировок нет. Баланс BC при одобрении не меняется.
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        status: {type: string, enum: [awaiting_open]}
+        ticker: {type: string, pattern: '^[A-Z][A-Z0-9]{0,15}$'}
+        basePriceMinor: {$ref: '#/components/schemas/ListingPositive'}
+        issuedQuantity: {$ref: '#/components/schemas/ListingPositive'}
+        reserveQuantity: {$ref: '#/components/schemas/ListingPositive'}
+        baseCapitalizationMinor: {$ref: '#/components/schemas/ListingPositive'}
+    ListingStatus:
+      type: string
+      enum: [draft, revision, pending, approved, rejected]
+    ListingCheckStatus:
+      type: string
+      enum: [unverified, pending, verified, failed]
+    ListingVerification:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: {$ref: '#/components/schemas/ListingCheckStatus'}
+        requestedAt: {type: string, format: date-time}
+        decidedAt: {type: string, format: date-time}
+        reason:
+          type: string
+          description: При failed видна заявителю. При verified доступна только модератору.
+      example:
+        status: failed
+        requestedAt: '2026-12-25T13:00:00Z'
+        decidedAt: '2026-12-25T13:15:00Z'
+        reason: Не удалось подтвердить управление
+    ListingEvent:
+      type: object
+      additionalProperties: false
+      required: [id, revision, kind, status, verification, createdAt]
+      description: >
+        События упорядочены по ID. Только модератору доступны actorId, roles,
+        requestId и parameters. Владелец видит причины failed, returned и rejected.
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        kind:
+          type: string
+          enum: [draft_created, draft_updated, verification_requested, verified, failed, submitted, returned, rejected, approved, shares_issued]
+        createdAt: {type: string, format: date-time}
+        previousStatus: {$ref: '#/components/schemas/ListingStatus'}
+        status: {$ref: '#/components/schemas/ListingStatus'}
+        previousVerification: {$ref: '#/components/schemas/ListingCheckStatus'}
+        verification: {$ref: '#/components/schemas/ListingCheckStatus'}
+        reason: {$ref: '#/components/schemas/ListingReason'}
+        actorId: {$ref: '#/components/schemas/ListingPositive'}
+        roles:
+          type: array
+          items: {type: string, enum: [player, admin]}
+        requestId: {$ref: '#/components/schemas/ListingKey'}
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            botId: {$ref: '#/components/schemas/ListingPositive'}
+            telegramBotId: {$ref: '#/components/schemas/ListingPositive'}
+            username: {type: string}
+            market: {$ref: '#/components/schemas/ListingMarket'}
+    ListingApplication:
+      type: object
+      additionalProperties: false
+      required: [id, ownerId, revision, status, draft, verification, moderation, updatedAt]
+      description: >
+        botId и telegramBotId видны при verified, market появляется при approved.
+        Полная история events загружается в деталях. Время в UTC.
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        ownerId: {$ref: '#/components/schemas/ListingPositive'}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        telegramBotId: {$ref: '#/components/schemas/ListingPositive'}
+        status: {$ref: '#/components/schemas/ListingStatus'}
+        draft:
+          allOf:
+          - $ref: '#/components/schemas/ListingDraft'
+          - type: object
+            required: [username, name, description, category, links]
+        verification: {$ref: '#/components/schemas/ListingVerification'}
+        moderation:
+          type: object
+          additionalProperties: false
+          properties:
+            reason: {$ref: '#/components/schemas/ListingReason'}
+        market: {$ref: '#/components/schemas/ListingMarket'}
+        updatedAt: {type: string, format: date-time}
+        events:
+          type: array
+          items: {$ref: '#/components/schemas/ListingEvent'}
+      example:
+        id: '1'
+        ownerId: '2'
+        revision: '5'
+        botId: '3'
+        telegramBotId: '1234567890'
+        status: approved
+        draft: {username: example_bot, name: Помощник, description: Поиск курсов, category: Образование, links: '', contact: '@owner'}
+        verification: {status: verified, requestedAt: '2026-12-25T13:00:00Z', decidedAt: '2026-12-25T13:15:00Z'}
+        moderation: {}
+        market:
+          id: '1'
+          status: awaiting_open
+          ticker: EXM
+          basePriceMinor: '10000'
+          issuedQuantity: '10000'
+          reserveQuantity: '10000'
+          baseCapitalizationMinor: '100000000'
+        updatedAt: '2026-12-25T14:00:00Z'
+    ListingPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/ListingApplication'}
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+    ListingConfirmed:
+      type: object
+      additionalProperties: false
+      required: [requestId, status, code, application]
+      properties:
+        requestId: {$ref: '#/components/schemas/ListingKey'}
+        status: {type: string, enum: [confirmed]}
+        code: {type: string, enum: [ok]}
+        application: {$ref: '#/components/schemas/ListingApplication'}
+    ListingRejected:
+      type: object
+      additionalProperties: false
+      required: [requestId, status, code]
+      properties:
+        requestId: {$ref: '#/components/schemas/ListingKey'}
+        status: {type: string, enum: [rejected]}
+        code:
+          type: string
+          enum: [stale, duplicate, invalid_draft, invalid_transition, invalid_contact, invalid_reason, invalid_verification, identity_mismatch, not_verified, invalid_decision, invalid_ticker, invalid_market, overflow]
+      example: {requestId: '00000000-0000-4000-8000-000000000008', status: rejected, code: stale}
+    ListingResult:
+      oneOf:
+      - $ref: '#/components/schemas/ListingConfirmed'
+      - $ref: '#/components/schemas/ListingRejected'
+    ListingConflictBody:
+      oneOf:
+      - $ref: '#/components/schemas/ListingRejected'
+      - $ref: '#/components/schemas/Error'
     Order:
       type: object
       additionalProperties: false

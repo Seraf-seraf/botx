@@ -1,18 +1,17 @@
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
-import type {ListingApplication} from '../../shared/data/contracts';
-import type {OwnerBot} from '../../shared/data/owner-contracts';
+import type {OwnerApplication, OwnerCard} from '../../shared/data/listing-contracts';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import styles from './OwnerDashboard.module.css';
 import formStyles from './ListingForm.module.css';
 
-export function OwnerBotCard({bot, application, now}: {bot: OwnerBot; application: ListingApplication; now: number}): ReactElement {
+export function OwnerBotCard({bot, application, now}: {bot: OwnerCard; application: OwnerApplication; now: number}): ReactElement {
   const suffix = bot.symbol ? ` · ${bot.symbol}` : '';
   const status = application.status === 'draft' && application.managementVerification === 'pending' ? 'Проверяем управление' : application.status === 'draft' && application.managementVerification === 'verified' ? 'Управление подтверждено' : application.status === 'draft' && application.managementVerification === 'failed' ? 'Нужно подтверждение' : ({
     draft: 'Черновик заявки', pending: 'На рассмотрении', revision: 'Нужны изменения', approved: `Одобрен${suffix}`,
     listed: `Размещён${suffix}`, rejected: 'Заявка отклонена', suspended: `Торги приостановлены${suffix}`, delisted: 'Снят с торгов',
-  } satisfies Record<ListingApplication['status'], string>)[application.status];
+  } satisfies Record<OwnerApplication['status'], string>)[application.status];
   const date = application.submittedAt === undefined ? '' : new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', timeZone: 'UTC'}).format(application.submittedAt);
   const dateSuffix = date ? ` · ${date}` : '';
   const changed = bot.updatedAt === undefined ? '' : new Date(bot.updatedAt).toDateString() === new Date(now).toDateString()
@@ -31,6 +30,6 @@ export function OwnerBotCard({bot, application, now}: {bot: OwnerBot; applicatio
     <strong className={styles.status}>{status}</strong>
     {meta && <p>{meta}</p>}
   </Card>;
-  if (['listed', 'suspended', 'delisted'].includes(application.status)) return <Link to={`/owner/bots/${encodeURIComponent(bot.botId)}`} className={formStyles.cardLink}>{card}</Link>;
+  if (bot.botId && ['listed', 'suspended', 'delisted'].includes(application.status)) return <Link to={`/owner/bots/${encodeURIComponent(bot.botId)}`} className={formStyles.cardLink}>{card}</Link>;
   return application.status === 'draft' ? <Link to={`/owner/applications/${encodeURIComponent(application.id)}/${application.verification ? 'verification' : 'edit'}`} className={formStyles.cardLink}>{card}</Link> : (['pending', 'revision', 'rejected', 'approved'].includes(application.status) || application.status === 'listed' && Boolean(application.input)) ? <Link to={`/owner/applications/${encodeURIComponent(application.id)}/status`} className={formStyles.cardLink}>{card}</Link> : card;
 }

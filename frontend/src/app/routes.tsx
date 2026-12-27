@@ -63,12 +63,14 @@ import {BalancePage} from '../pages/BalancePage';
 import {MarketPage} from '../pages/MarketPage';
 import {PortfolioPage} from '../pages/PortfolioPage';
 import {ProfilePage} from '../pages/ProfilePage';
+import {demoOwnerApplication, demoOwnerSource} from '../shared/data/listing-demo-adapter';
 import {useAppSnapshot} from '../shared/data/useAppSnapshot';
 import type {AppDataSource, Symbol} from '../shared/data/contracts';
 import type {PublicationDraft} from '../shared/data/news-contracts';
 import {AppShell} from '../shared/ui/AppShell';
 
 export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
+  const ownerSource = demoOwnerSource(source);
   const {snapshot, trade, claimBonus, payService, cancelPayment, checkPayment} = useAppSnapshot(source);
   const [paymentPending, setPaymentPending] = useState(false);
   const [paymentConfirmation, setPaymentConfirmation] = useState(false);
@@ -399,11 +401,11 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
         <Route path="/news/system" element={<SystemNewsPage snapshot={snapshot} source={source} />} />
         <Route path="/news/bots/:botId" element={<NewsFeedPage snapshot={snapshot} source={source} />} />
         <Route path="/profile" element={<ProfilePage />} />
-        <Route path="/owner/applications/new" element={<ListingFormPage source={source} initialDraft={snapshot.owner.initialDraft} backRef={ownerFormBack} onHeaderChange={setOwnerFormHeader} />} />
-        <Route path="/owner/applications/:applicationId/edit" element={<ListingFormPage key={ownerEdit?.params.applicationId} source={source} applicationId={ownerEdit?.params.applicationId} application={snapshot.owner.applications.find((item) => item.id === ownerEdit?.params.applicationId)} backRef={ownerFormBack} onHeaderChange={setOwnerFormHeader} />} />
-        <Route path="/owner/applications/:applicationId/verification" element={<BotVerificationPage key={ownerVerification?.params.applicationId} source={source} application={snapshot.owner.applications.find((item) => item.id === ownerVerification?.params.applicationId)} backRef={ownerFormBack} onHeaderChange={setOwnerFormHeader} />} />
-        <Route path="/owner/applications/:applicationId/review" element={<ListingSubmissionPage key={ownerReview?.params.applicationId} source={source} application={snapshot.owner.applications.find((item) => item.id === ownerReview?.params.applicationId)} backRef={ownerFormBack} onHeaderChange={setOwnerFormHeader} />} />
-        <Route path="/owner/applications/:applicationId/status" element={<ListingStatusPage key={ownerStatus?.params.applicationId} source={source} application={snapshot.owner.applications.find((item) => item.id === ownerStatus?.params.applicationId)} backRef={ownerFormBack} onHeaderChange={setOwnerFormHeader} />} />
+        <Route path="/owner/applications/new" element={<ListingFormPage source={ownerSource} initialDraft={snapshot.owner.initialDraft} backRef={ownerFormBack} onHeaderChange={setOwnerFormHeader} />} />
+        <Route path="/owner/applications/:applicationId/edit" element={<ListingFormPage key={ownerEdit?.params.applicationId} source={ownerSource} applicationId={ownerEdit?.params.applicationId} application={demoOwnerApplication(snapshot.owner.applications.find((item) => item.id === ownerEdit?.params.applicationId))} backRef={ownerFormBack} onHeaderChange={setOwnerFormHeader} />} />
+        <Route path="/owner/applications/:applicationId/verification" element={<BotVerificationPage key={ownerVerification?.params.applicationId} source={ownerSource} application={demoOwnerApplication(snapshot.owner.applications.find((item) => item.id === ownerVerification?.params.applicationId))} backRef={ownerFormBack} onHeaderChange={setOwnerFormHeader} />} />
+        <Route path="/owner/applications/:applicationId/review" element={<ListingSubmissionPage key={ownerReview?.params.applicationId} source={ownerSource} application={demoOwnerApplication(snapshot.owner.applications.find((item) => item.id === ownerReview?.params.applicationId))} backRef={ownerFormBack} onHeaderChange={setOwnerFormHeader} />} />
+        <Route path="/owner/applications/:applicationId/status" element={<ListingStatusPage key={ownerStatus?.params.applicationId} source={ownerSource} application={demoOwnerApplication(snapshot.owner.applications.find((item) => item.id === ownerStatus?.params.applicationId))} backRef={ownerFormBack} onHeaderChange={setOwnerFormHeader} />} />
         <Route path="/owner/bots/:botId/publications" element={<OwnerPublicationsPage snapshot={snapshot} />} />
         <Route path="/owner/bots/:botId/publications/new" element={<PublicationEditorPage key="new" snapshot={snapshot} source={source} backRef={publicationBack} onHeaderChange={setPublicationHeader} draftCache={publicationDrafts} onDraftCacheChange={updatePublicationDraft} />} />
         <Route path="/owner/bots/:botId/publications/:publicationId/edit" element={<PublicationEditorPage key={ownerPublicationEdit?.params.publicationId} snapshot={snapshot} source={source} backRef={publicationBack} onHeaderChange={setPublicationHeader} draftCache={publicationDrafts} onDraftCacheChange={updatePublicationDraft} />} />
@@ -420,7 +422,7 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
         <Route path="/owner/bots/:botId/edit" element={<BotMetadataPage key={ownerBotId} bot={snapshot.owner.bots.find((item) => item.botId === ownerBotId)} source={source} backRef={ownerBotBack} />} />
         <Route path="/owner/bots/:botId/listing" element={<ListingParametersPage bot={snapshot.owner.bots.find((item) => item.botId === ownerBotId)} />} />
         <Route path="/owner/bots/:botId/connections" element={<BotConnectionsPage snapshot={snapshot} botId={ownerBotId} />} />
-        <Route path="/owner/bots" element={<OwnerDashboardPage owner={snapshot.owner} source={source} now={snapshot.now} />} />
+        <Route path="/owner/bots" element={<OwnerDashboardPage owner={snapshot.owner} source={ownerSource} now={snapshot.now} />} />
         <Route path="/integrations/mcp" element={<McpAccessPage snapshot={snapshot} source={source} backRef={integrationBack} onHeaderChange={setIntegrationHeader} />} />
         <Route path="/integrations/api" element={<ApiAccessPage snapshot={snapshot} source={source} backRef={integrationBack} onHeaderChange={setIntegrationHeader} />} />
         <Route path="/admin/users/:userId/adjustment" element={<AdminAdjustmentPage snapshot={snapshot} source={source} backRef={adminAdjustmentBack} onPendingChange={setAdminAdjustmentPending} />} />

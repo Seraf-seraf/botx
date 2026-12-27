@@ -3,17 +3,20 @@ package identity
 type Permission string
 
 const (
-	ReadWallet    Permission = "wallet.read.self"
-	RequestGrant  Permission = "wallet.grant.self"
-	ReadEconomy   Permission = "economy.read"
-	ReadAudit     Permission = "economy.audit"
-	WriteSettings Permission = "economy.settings"
-	SetReserve    Permission = "economy.reserve"
-	Issue         Permission = "economy.issue"
-	Adjust        Permission = "economy.adjust"
-	ReadSelf      Permission = "profile.read.self"
-	RevokeSelf    Permission = "session.revoke.self"
-	AdminAccess   Permission = "admin.access"
+	ReadListings     Permission = "listing.read.self"
+	WriteListings    Permission = "listing.write.self"
+	ModerateListings Permission = "listing.moderate"
+	ReadWallet       Permission = "wallet.read.self"
+	RequestGrant     Permission = "wallet.grant.self"
+	ReadEconomy      Permission = "economy.read"
+	ReadAudit        Permission = "economy.audit"
+	WriteSettings    Permission = "economy.settings"
+	SetReserve       Permission = "economy.reserve"
+	Issue            Permission = "economy.issue"
+	Adjust           Permission = "economy.adjust"
+	ReadSelf         Permission = "profile.read.self"
+	RevokeSelf       Permission = "session.revoke.self"
+	AdminAccess      Permission = "admin.access"
 )
 
 type Principal struct {
@@ -41,12 +44,12 @@ func (p Policy) player(u User) Principal {
 }
 
 var permissions = map[string]map[Permission]bool{
-	"player": {ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true},
-	"admin":  {AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true},
+	"player": {ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true, ReadListings: true, WriteListings: true},
+	"admin":  {AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true, ModerateListings: true},
 }
 
-// Can checks the permission. Self operations derive their target from the
-// authenticated session and never accept a target ID from the caller.
+// Can checks the permission. Self operations derive the owner ID from
+// the authenticated session and scope resource IDs to that owner.
 func Can(p Principal, permission Permission) bool {
 	if p.Kind != "player" || p.ID <= 0 || p.TelegramID <= 0 {
 		return false
