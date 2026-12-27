@@ -449,3 +449,23 @@ export interface PortfolioPosition extends Valuation {
 export interface Portfolio extends TradingPage<PortfolioPosition>, Valuation {
   availableMinor: string;
 }
+
+// HTTP identifiers and minor units stay decimal strings across the UI boundary.
+export interface WalletRef {
+  kind: 'user' | 'bot';
+  id: string;
+}
+export interface WalletRecipient extends WalletRef {
+  username: string;
+}
+export interface WalletPageData<T> {
+  items: T[];
+  nextCursor?: string;
+}
+export interface WalletResultHeader {
+  requestId: string;
+  kind: string;
+  status: 'confirmed' | 'rejected';
+  code?: string;
+  createdAt: string;
+}

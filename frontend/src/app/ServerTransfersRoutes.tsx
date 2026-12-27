@@ -1,0 +1,80 @@
+import {useCallback, useEffect, useRef, useState} from 'react';
+import type {ReactElement} from 'react';
+import {Navigate, useBlocker, useLocation, useMatch, useNavigate, useSearchParams} from 'react-router-dom';
+import {ConnectedAdminPermissions} from '../features/admin/AdminPermissionsPage';
+import {ConnectedTransferForm} from '../features/wallet/TransferFormPage';
+import {PermissionResult, TransferPermissionsPage} from '../features/wallet/TransferPermissionsPage';
+import {ConnectedTransferResult} from '../features/wallet/TransferResultPage';
+import {ConnectedHistory, ConnectedOperation} from '../features/wallet/WalletHistoryPage';
+import {WalletScreen} from '../features/wallet/WalletPage';
+import {validMarketId as validId} from '../shared/data/pricing-client';
+import type {ServerSource} from '../shared/data/server-source';
+import type {TransferOutcome} from '../shared/data/wallet-contracts';
+import {Button} from '../shared/ui/Button';
+
+export function isTransferRoute(path: string): boolean {
+  return ['/transfers/new', '/wallet/history', '/wallet/permissions', '/admin/permissions'].includes(path) ||
+    path.startsWith('/operations/');
+}
+
+export function TransferRecovery({source}: {source: ServerSource}): ReactElement {
+  const navigate = useNavigate();
+  const [result, setResult] = useState<TransferOutcome>();
+  const started = useRef(false);
+  const busy = Boolean(source.snapshot().transferBusy);
+  useBlocker((): boolean => Boolean(source.snapshot().transferBusy));
+  const check = useCallback(async (): Promise<void> => {
+    try {
+      setResult(await source.transfer());
+    } catch {
+      // The reference is still unresolved. A fresh key could duplicate the debit.
+    }
+  }, [source]);
+  useEffect((): void => {
+    if (started.current || !source.transfers.restored) return;
+    started.current = true;
+    void check();
+  }, [source, check]);
+  const leave = (path: string): void => {
+    source.showTransferRecovery(false);
+    void navigate(path, {replace: true});
+  };
+  const home = (): void => leave('/balance');
+  return <WalletScreen back={home} busy={busy}>
+    {busy ? <p role="status">Проверяем результат…</p> : result ? (
+      'quote' in result ? <ConnectedTransferResult receipt={result} leave={leave} /> :
+        <PermissionResult receipt={result} done={(): void => leave(result.kind === 'permission_admin_revoke'
+          ? '/admin/permissions' : '/wallet/permissions')} />
+    ) : <>
+      <h1>Результат пока неизвестен</h1>
+      <p>Проверьте статус перед новой командой. Сверить операции можно в истории кошелька.</p>
+      <Button onClick={(): void => {void check();}}>Проверить статус</Button>
+      <Button variant="secondary" onClick={(): void => leave('/wallet/history')}>История операций</Button>
+      <Button variant="secondary" onClick={home}>К балансу</Button>
+    </>}
+  </WalletScreen>;
+}
+
+export function ServerTransfersRoutes({source, admin}: {source: ServerSource; admin: boolean}): ReactElement {
+  const {pathname} = useLocation();
+  const [params] = useSearchParams();
+  const botId = params.get('botId') ?? '';
+  const operation = useMatch('/operations/:id');
+  const navigate = useNavigate();
+  const state = source.snapshot();
+  useBlocker((): boolean => Boolean(source.snapshot().transferBusy));
+  if (params.has('botId') && (!validId(botId) || params.getAll('botId').length !== 1)) return <Navigate to="/balance" replace />;
+  if (pathname === '/wallet/history') return <ConnectedHistory source={source} botId={botId} />;
+  if (operation && validId(operation.params.id)) {
+    return <ConnectedOperation source={source} operationId={operation.params.id} botId={botId} />;
+  }
+  if (pathname === '/admin/permissions' && !admin) return <Navigate to="/balance" replace />;
+  if (source.transfers.unresolved && !state.transferBusy) return <WalletScreen back={(): void => {void navigate('/balance');}}>
+    <h1>Результат пока неизвестен</h1>
+    <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить статус</Button>
+  </WalletScreen>;
+  if (pathname === '/admin/permissions') return <ConnectedAdminPermissions source={source} />;
+  if (pathname === '/wallet/permissions') return <TransferPermissionsPage source={source} />;
+  if (pathname === '/transfers/new') return <ConnectedTransferForm key={botId} source={source} botId={botId} />;
+  return <Navigate to="/balance" replace />;
+}

@@ -1,4 +1,4 @@
-import type {Operation, PendingFinancialOperation} from './contracts';
+import type {Operation, PendingFinancialOperation, WalletPageData, WalletRef, WalletResultHeader} from './contracts';
 import type {Account} from './storage';
 
 export type WalletOperationKind = 'transfer' | 'reward' | 'emission' | 'adjustment';
@@ -66,3 +66,80 @@ export type RewardResult = {readonly status: 'confirmed' | 'unknown'; readonly r
 export interface RewardRecord { readonly command: RewardCommand; readonly result: RewardResult }
 
 export interface WalletHistoryItem { readonly id: string; readonly kind: 'transfer' | 'reward'; readonly status: 'confirmed' | 'unknown'; readonly number: string; readonly amountMinor: number; readonly createdAt: number; readonly label: string; readonly recipientKind?: 'user' | 'bot'; readonly description: string }
+
+export interface WalletTerms {
+  sender: WalletRef;
+  recipient: WalletRef;
+  amountMinor: string;
+  message: string;
+  rate: string;
+  feeMinor: string;
+  totalMinor: string;
+  initiator: 'user' | 'owner' | 'bot' | '';
+  initiatorId: string;
+  paymentId?: string;
+}
+export interface WalletQuote extends WalletTerms {
+  availableMinor: string;
+  afterMinor: string;
+  shortfallMinor?: string;
+  code?: string;
+  confirmation?: string;
+}
+export interface WalletReceipt extends WalletResultHeader {
+  kind: 'transfer' | 'reward' | 'payment';
+  quote: WalletQuote;
+  operationId?: string;
+}
+export interface WalletEntry {
+  operationId: string;
+  kind: string;
+  amountMinor: string;
+  feeMinor?: string;
+  afterMinor: string;
+  createdAt: string;
+  transfer?: WalletTerms;
+}
+export interface BotBalance {
+  botId: string;
+  username: string;
+  availableMinor: string;
+  lockedMinor: string;
+  revision: string;
+}
+export interface BotPermission {
+  id: string;
+  userId: string;
+  botId: string;
+  username: string;
+  perTransferMinor: string;
+  budgetMinor: string;
+  spentMinor: string;
+  remainingMinor: string;
+  revision: string;
+  status: 'active' | 'revoked' | '';
+  updatedAt: string;
+}
+export interface BotPermissions extends WalletPageData<BotPermission> {
+  total: string;
+  active: string;
+}
+export interface PermissionReceipt extends WalletResultHeader {
+  kind: 'permission_grant' | 'permission_update' | 'permission_revoke' | 'permission_admin_revoke';
+  permission: BotPermission;
+}
+export interface PermissionEvent {
+  id: string;
+  actorId: string;
+  permissionId: string;
+  createdAt: string;
+  reason: string;
+  previous: BotPermission;
+  result: PermissionReceipt;
+}
+export type TransferOutcome = WalletReceipt | PermissionReceipt;
+export type TransferAction =
+  | {kind: 'transfer'; quote: WalletQuote}
+  | {kind: 'permission_grant' | 'permission_update'; botId: string; expectedRevision: string; perTransferMinor: string; budgetMinor: string}
+  | {kind: 'permission_revoke'; botId: string; expectedRevision: string}
+  | {kind: 'permission_admin_revoke'; id: string; expectedRevision: string; reason: string};

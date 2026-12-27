@@ -53,13 +53,19 @@ export function AdminEconomyPage({source}: Props): ReactElement {
   return <section className={styles.page}><h1>Экономика</h1>{metric('BC в обращении', view.totalSupplyMinor)}<Details title="За последние 24 часа"><Pair label="Оборот торгов" value={formatBc(turnover.tradeTotalMinor)} /><Pair label="Собрано комиссий" value={formatBc(turnover.feesTotalMinor)} /></Details><Row title="Оборот и комиссии" meta="Разбивка по операциям" to="/admin/economy/turnover" /><Row title="Резервы" meta="Системный кошелёк и рынки" to="/admin/economy/reserves" /><Row title="Стартовый баланс" meta={source.getSnapshot().admin.initialBalance ? `${formatBc(source.getSnapshot().admin.initialBalance!.amountMinor)} новым пользователям` : 'Значение недоступно'} to="/admin/economy/initial-balance" /><Row title="Источники и лимиты" meta="Эмиссия, переводы и награды" to="/admin/economy/sources" /><Row title="Выпустить BC" meta="На разрешённый счёт" to="/admin/economy/mint" /></section>;
 }
 
+interface PaymentSummary extends TreasurySummary {
+  transfersMinor: string;
+  paymentsMinor: string;
+  rewardsMinor: string;
+}
+
 export function ConnectedEconomy({source, setup = false}: {source: ServerSource; setup?: boolean}): ReactElement {
-  const [data, setData] = useState<TreasurySummary>();
+  const [data, setData] = useState<PaymentSummary>();
   const [error, setError] = useState(false);
   useEffect(() => {
     let current = true;
     void source.api
-      .request<TreasurySummary>('/admin/economy')
+      .request<PaymentSummary>('/admin/economy')
       .then((v) => {
         if (current) setData(v);
       })
@@ -94,6 +100,9 @@ export function ConnectedEconomy({source, setup = false}: {source: ServerSource;
         <p>Выпущено · {bc(data.supplyMinor)}</p>
         <p>Оборот · {bc(data.turnoverMinor)}</p>
         <p>Комиссии · {bc(data.feesMinor)}</p>
+        <p>Переводы · {bc(data.transfersMinor)}</p>
+        <p>Оплаты услуг · {bc(data.paymentsMinor)}</p>
+        <p>Награды · {bc(data.rewardsMinor)}</p>
       </Card>
       {!data.configured ? (
         <Link className={panel.row} to="/admin/settings/reserve">
@@ -109,6 +118,7 @@ export function ConnectedEconomy({source, setup = false}: {source: ServerSource;
           </Link>
         </>
       )}
+      <Link className={panel.row} to="/admin/permissions">Разрешения ботам</Link>
       <Link className={panel.row} to="/admin/settings/limits">Торговля и общие лимиты</Link>
       <Link className={panel.row} to="/admin/markets">Управление рынками</Link>
       <Link className={panel.row} to="/admin/audit">

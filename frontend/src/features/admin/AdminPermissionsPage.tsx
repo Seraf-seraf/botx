@@ -1,7 +1,12 @@
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom';
-import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
+import type {AppDataSource, AppSnapshot, WalletPageData} from '../../shared/data/contracts';
+import {bc} from '../../shared/data/economy-client';
+import type {ServerSource} from '../../shared/data/server-source';
+import type {BotPermission, PermissionEvent} from '../../shared/data/wallet-contracts';
+import {useWalletData} from '../wallet/WalletPage';
+import {permissionLabels, TransferPermissionsPage} from '../wallet/TransferPermissionsPage';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
@@ -69,4 +74,34 @@ export function AdminPermissionsPage({snapshot, source, view, backRef, onPending
   return <section key={event ? 'result' : confirm ? 'confirm' : 'detail'} className={`${styles.page} ${backwards ? styles.back : styles.forward}`}>
     {event ? <><h1>Разрешение отозвано</h1><div className={styles.success}><span className={styles.symbol}><Icon name="check" size={28} /></span><h2>Доступ отозван</h2><p>Новые операции по разрешению недоступны.</p></div><Card className={styles.card ?? ''}><strong>Событие {event.id}</strong><Pair label="Владелец средств" value={owner.name} /><Pair label="Право" value={`Переводы для ${bot.name}`} /><Pair label="Администратор" value={event.actorName} /><Pair label="Причина" value={event.reason} /><Pair label="Время" value={date} /></Card><Button className={styles.action} onClick={home}>К администрированию</Button></> : confirm ? <><h1>Отозвать разрешение</h1><label className={styles.label}>Причина<textarea value={reason} onChange={(e) => { setReason(e.target.value); setError(''); }} /></label><div className={styles.notice}><strong>После отзыва</strong><span>Новые операции по разрешению будут отклонены.</span></div>{error && <p role="alert" className={styles.error}>{error}</p>}<Button className={styles.action} busy={pending} onClick={() => { void submit(); }}>Подтвердить отзыв</Button></> : <><h1>Разрешение {bot.name}</h1><Card className={styles.card ?? ''}><strong>Разрешение {owner.id} → {bot.name}</strong><Pair label="Владелец средств" value={owner.name} /><Pair label="Получатель права" value={bot.name} /><Pair label="Действие" value="Переводы" /><Pair label="Лимит операции" value={formatBc(permission.maxAmountMinor)} /><Pair label="Общий бюджет" value={formatBc(permission.remainingBudgetMinor)} /><Pair label="Статус" value={permission.status === 'active' ? 'Действует' : 'Отозвано'} /></Card><Button className={styles.action} disabled={permission.status !== 'active'} onClick={() => { request.current = undefined; setBaselineRevision(permission.revision); setBackwards(false); setConfirm(true); }}>Отозвать</Button></>}
   </section>;
+}
+
+function PermissionAudit({source, id}: {source: ServerSource; id: string}): ReactElement {
+  const [cursor, setCursor] = useState('');
+  const read = useCallback((signal: AbortSignal): Promise<WalletPageData<PermissionEvent>> =>
+    source.transfers.audit(id, cursor, signal), [source, id, cursor]);
+  const {data, notice} = useWalletData(read);
+  return <>
+    <h2>Журнал разрешения</h2>
+    {notice}
+    {data && !data.items.length && <p>Событий пока нет</p>}
+    {data?.items.map((event: PermissionEvent): ReactElement => {
+      const {previous, result} = event;
+      return <Card className={styles.card ?? ''} key={event.id}>
+        <strong>№{event.id} · {result.status === 'confirmed' ? permissionLabels[result.kind] : 'Отказ'}</strong>
+        <Pair label="Инициатор" value={'№' + event.actorId} />
+        <Pair label="Время" value={new Date(event.createdAt).toLocaleString('ru-RU')} />
+        {event.reason && <Pair label="Причина" value={event.reason} />}
+        {previous.status && <Pair label="Бюджет до изменения" value={bc(previous.budgetMinor)} />}
+        <Pair label="Бюджет после" value={bc(result.permission.budgetMinor)} />
+      </Card>;
+    })}
+    {data?.nextCursor && <Button onClick={(): void => setCursor(data.nextCursor ?? '')}>Следующая страница</Button>}
+    {cursor && <Button variant="secondary" onClick={(): void => setCursor('')}>В начало журнала</Button>}
+  </>;
+}
+
+export function ConnectedAdminPermissions({source}: {source: ServerSource}): ReactElement {
+  return <TransferPermissionsPage source={source} audit={(permission: BotPermission): ReactElement =>
+    <PermissionAudit source={source} id={permission.id} />} />;
 }

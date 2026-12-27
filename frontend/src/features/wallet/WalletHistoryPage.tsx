@@ -1,8 +1,13 @@
 import {bc} from '../../shared/data/economy-client';
-import type {Entry} from '../../shared/data/economy-client';
+import {useCallback, useState} from 'react';
+import type {WalletEntry} from '../../shared/data/wallet-contracts';
+import type {ServerSource} from '../../shared/data/server-source';
+import {Card} from '../../shared/ui/Card';
+import {useWalletData, WalletPair, WalletScreen, walletName} from './WalletPage';
+import {TransferTerms} from './TransferResultPage';
 import type {ReactElement} from 'react';
 import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
-import type {AppSnapshot} from '../../shared/data/contracts';
+import type {AppSnapshot, WalletPageData} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
 import {Icon} from '../../shared/ui/Icon';
 import {formatTransferBc as formatBc} from './TransferConfirmation';
@@ -26,36 +31,114 @@ export function WalletHistoryPage({snapshot}: {snapshot: AppSnapshot}): ReactEle
   </div>;
 }
 
-export function ConnectedHistory({
-  items,
-  more,
-  end,
-}: {
-  items: Entry[];
-  more: () => void;
-  end: boolean;
+const historyLabels: Record<string, string> = {
+  grant: 'Стартовое начисление', issuance: 'Эмиссия', adjust: 'Корректировка',
+  buy: 'Покупка акций', sell: 'Продажа или выкуп акций', transfer: 'Перевод', reward: 'Награда', payment: 'Оплата услуги',
+};
+
+function WalletEntries({source, botId, kind, direction}: {
+  source: ServerSource;
+  botId: string;
+  kind: string;
+  direction: string;
 }): ReactElement {
-  return (
-    <div className={styles.page}>
-      <h1>История операций</h1>
-      {!items.length && <p>Операций пока нет</p>}
-      {items.map((item) => (
-        <div key={item.operationId}>
-          <h2>
-            {item.kind === 'grant' ? 'Стартовое начисление' : item.kind === 'adjust' ? 'Корректировка' :
-              item.kind === 'buy' ? 'Покупка акций' : item.kind === 'sell' ? 'Продажа или выкуп акций' : 'Эмиссия'}{' '}
-            · №{item.operationId}
-          </h2>
-          <p>
-            {bc(item.amountMinor)} · Остаток {bc(item.afterMinor)}
-          </p>
-          <small>{new Date(item.createdAt).toLocaleString('ru-RU')}</small>
-          {(item.kind === 'buy' || item.kind === 'sell') && <p>
-            <Link to={'/trades?operationId=' + item.operationId} state={{fromTrading: true}}>Мой чек по операции №{item.operationId}</Link>
-          </p>}
-        </div>
-      ))}
-      {!end && !!items.length && <Button onClick={more}>Показать ещё</Button>}
+  const navigate = useNavigate();
+  const {search} = useLocation();
+  const [cursor, setCursor] = useState('');
+  const [previous, setPrevious] = useState<WalletEntry[]>([]);
+  const read = useCallback((signal: AbortSignal): Promise<WalletPageData<WalletEntry>> =>
+    source.transfers.history(botId, kind, direction, cursor, signal), [source, botId, kind, direction, cursor]);
+  const {data, notice} = useWalletData(read);
+  const items = data ? [...previous, ...data.items] : previous;
+  return <>
+    {data && !items.length && <p>Операций пока нет</p>}
+    {items.map((item: WalletEntry): ReactElement => {
+      const title = (historyLabels[item.kind] ?? 'Операция') + ' · №' + item.operationId;
+      const incoming = !item.amountMinor.startsWith('-');
+      const amount = (incoming ? '+' : '') + bc(item.amountMinor);
+      const time = new Date(item.createdAt).toLocaleString('ru-RU');
+      if (item.transfer) return <button type="button" className={styles.row} key={item.operationId}
+        onClick={(): void => {void navigate('/operations/' + item.operationId + search, {state: {fromWallet: true}});}}>
+        <span>{title}<Icon name="chevron-right" /></span>
+        <span>{amount} · {incoming ? 'Отправитель' : 'Получатель'} · {walletName(incoming ? item.transfer.sender : item.transfer.recipient)}</span>
+        <small className={styles.caption}>{time}</small>
+      </button>;
+      return <div key={item.operationId}>
+        <h2>{title}</h2>
+        <p>{amount} · Остаток {bc(item.afterMinor)}</p>
+        <small>{time}</small>
+        {(item.kind === 'buy' || item.kind === 'sell') && <p>
+          <Link to={'/trades?operationId=' + item.operationId} state={{fromTrading: true}}>Мой чек по операции №{item.operationId}</Link>
+        </p>}
+      </div>;
+    })}
+    {notice}
+    {data?.nextCursor && <Button onClick={(): void => {
+      setPrevious(items);
+      setCursor(data.nextCursor ?? '');
+    }}>Показать ещё</Button>}
+  </>;
+}
+
+const kinds = [['', 'Все'], ['transfer', 'Переводы'], ['payment', 'Оплаты'], ['reward', 'Награды']] as const;
+const directions = [['', 'Оба'], ['incoming', 'Входящие'], ['outgoing', 'Исходящие']] as const;
+
+export function ConnectedHistory({source, botId}: {source: ServerSource; botId: string}): ReactElement {
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const kind = params.get('kind') ?? '';
+  const direction = params.get('direction') ?? '';
+  const select = (name: string, value: string): void => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(name, value);
+    else next.delete(name);
+    void setParams(next, {replace: true});
+  };
+  return <WalletScreen back={(): void => {void navigate(botId ? '/owner/bots/' + botId + '/wallet' : '/balance');}}>
+    <h1>История операций</h1>
+    {botId && <p>Кошелёк бота №{botId}</p>}
+    <div className={styles.filters} role="group" aria-label="Вид операции">
+      {kinds.map(([key, label]): ReactElement => <button key={key} type="button" aria-pressed={kind === key}
+        onClick={(): void => select('kind', key)}>{label}</button>)}
     </div>
-  );
+    <div className={styles.filters} role="group" aria-label="Направление">
+      {directions.map(([key, label]): ReactElement => <button key={key} type="button" aria-pressed={direction === key}
+        onClick={(): void => select('direction', key)}>{label}</button>)}
+    </div>
+    <WalletEntries key={kind + '/' + direction + '/' + botId} source={source} botId={botId} kind={kind} direction={direction} />
+  </WalletScreen>;
+}
+
+export function ConnectedOperation({source, operationId, botId}: {
+  source: ServerSource;
+  operationId: string;
+  botId: string;
+}): ReactElement {
+  const navigate = useNavigate();
+  const {state, search} = useLocation();
+  const read = useCallback((signal: AbortSignal): Promise<WalletEntry> =>
+    source.transfers.receipt(operationId, botId, signal), [source, operationId, botId]);
+  const {data, notice} = useWalletData(read);
+  const terms = data?.transfer;
+  const history = (): void => {void navigate('/wallet/history' + search, {replace: true});};
+  return <WalletScreen back={(): void => {if (state?.fromWallet) void navigate(-1); else history();}}>
+    {notice}
+    {data && <>
+      <h1>Чек №{data.operationId}</h1>
+      <h2>{historyLabels[data.kind] ?? 'Операция'}</h2>
+      <p className={styles.caption}>{new Date(data.createdAt).toLocaleString('ru-RU')}</p>
+      <Card className={styles.group ?? ''}>
+        {terms && <>
+          <TransferTerms terms={terms} />
+          <WalletPair label="Инициатор" value={(terms.initiator === 'bot' ? 'Бот' : terms.initiator === 'owner' ?
+            'Владелец бота' : 'Игрок') + ' №' + terms.initiatorId} />
+          {terms.paymentId && <WalletPair label="Счёт" value={'№' + terms.paymentId} />}
+        </>}
+        <WalletPair label="Изменение баланса" value={bc(data.amountMinor)} />
+        <WalletPair label="Остаток после операции" value={bc(data.afterMinor)} />
+      </Card>
+      <Button onClick={history}>История операций</Button>
+    </>}
+    <Button variant="secondary" onClick={(): void => {void navigate('/balance');}}>К балансу</Button>
+  </WalletScreen>;
 }

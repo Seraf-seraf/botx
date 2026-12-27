@@ -1,0 +1,382 @@
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import {App} from './App';
+
+const scroll = HTMLElement.prototype.scrollTo;
+const createdAt = '2026-12-27T13:16:00Z';
+const user = {kind: 'user', id: '1'};
+const bot = {kind: 'bot', id: '9007199254740993'};
+const recipient = {...bot, username: 'service_bot'};
+const query = '/recipients?q=%40service_bot';
+const terms = {
+  sender: user, recipient: bot, amountMinor: '25000', message: 'Урок', initiator: 'user', initiatorId: '1',
+  rate: '0.5', feeMinor: '125', totalMinor: '25125',
+};
+const quote = {...terms, availableMinor: '328000', afterMinor: '302875', confirmation: 'quote_1'};
+const changed = {...quote, rate: '1', feeMinor: '250', totalMinor: '25250', afterMinor: '302750', confirmation: 'quote_2'};
+const permission = {
+  id: '7', userId: '1', botId: bot.id, username: recipient.username, perTransferMinor: '30000', budgetMinor: '100000',
+  spentMinor: '30150', remainingMinor: '69850', revision: '2', updatedAt: createdAt, status: 'active',
+};
+const restoredId = '00000000-0000-4000-8000-000000000001';
+const storageKey = 'botx.pending.transfers';
+interface Call {
+  path: string;
+  method: string;
+  body: Record<string, unknown>;
+}
+type Reply = (call: Call) => Response | Promise<Response>;
+function start(path: string, reply: Reply, admin = false, userId = '1'): Call[] {
+  const calls: Call[] = [];
+  HTMLElement.prototype.scrollTo = vi.fn();
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {initData: 'signed', platform: 'web'}});
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit): Promise<Response> => {
+    if (input.endsWith('/auth/telegram')) {
+      return Response.json({accessToken: 'secret', user: {id: userId, roles: admin ? ['admin', 'player'] : ['player']}});
+    }
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer secret');
+    const call = {path: input.slice('/api/v1'.length), method: init.method!, body: init.body ? JSON.parse(String(init.body)) : {}};
+    calls.push(call);
+    if (call.path === '/wallet') return Response.json({granted: true, ready: true, availableMinor: '328000', lockedMinor: '0'});
+    if (call.path === query) return Response.json({items: [{...user, username: 'service_bot'}, recipient]});
+    return reply(call);
+  });
+  window.location.hash = '#' + path;
+  render(<App />);
+  return calls;
+}
+
+afterEach((): void => {
+  HTMLElement.prototype.scrollTo = scroll;
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+  window.location.hash = '';
+});
+
+function missing(): Response {
+  return Response.json({code: 'not_found'}, {status: 404});
+}
+async function click(name: string | RegExp): Promise<void> {
+  fireEvent.click(await screen.findByRole('button', {name}));
+}
+async function enter(label: RegExp, value: string): Promise<void> {
+  fireEvent.change(await screen.findByLabelText(label), {target: {value}});
+}
+async function choose(): Promise<void> {
+  await enter(/Username или ID/, '@service_bot');
+  await click('Найти');
+  await click(/@service_bot.*Бот/);
+}
+async function draft(): Promise<void> {
+  await click('Перевести BC');
+  await choose();
+  await enter(/Сумма получателю/, '250,00');
+  await enter(/Сообщение/, 'Урок');
+  await click('Рассчитать');
+}
+
+it('requires new consent for a changed quote and checks the original key on a lost response', async (): Promise<void> => {
+  let key = '';
+  const calls = start('/balance', ({path, body}: Call): Response => {
+    if (path === '/transfers/quote') return Response.json(quote);
+    if (path === '/transfers') {
+      if (body.confirmation === quote.confirmation) return Response.json({
+        requestId: body.requestId, kind: 'transfer', status: 'rejected', code: 'quote_changed', quote: changed, createdAt,
+      }, {status: 409});
+      key = String(body.requestId);
+      throw new Error('lost');
+    }
+    if (path === '/requests/' + key) return Response.json({
+      requestId: key, kind: 'transfer', status: 'confirmed', quote: changed, createdAt, operationId: '96',
+    });
+    if (path === '/operations/96') return Response.json({
+      kind: 'transfer', operationId: '96', amountMinor: '-25250', feeMinor: '250', afterMinor: '302750', createdAt,
+      transfer: {...terms, rate: '1', feeMinor: '250', totalMinor: '25250'},
+    });
+    return missing();
+  });
+  await draft();
+  expect(await screen.findByText('251,25 BC')).toBeInTheDocument();
+  expect(screen.getByText('3 028,75 BC')).toBeInTheDocument();
+  await click('Подтвердить перевод');
+  expect(await screen.findByText('Условия изменились')).toBeInTheDocument();
+  expect(screen.getByText('252,50 BC')).toBeInTheDocument();
+  expect(calls.filter((c: Call): boolean => c.path === '/transfers')).toHaveLength(1);
+  await click('Подтвердить новые условия');
+  expect(await screen.findByText('Перевод выполнен')).toBeInTheDocument();
+  expect(calls.filter((c: Call): boolean => c.path === '/transfers').map((c: Call): object => c.body)).toEqual([
+    {requestId: expect.any(String), recipient: bot, amountMinor: '25000', message: 'Урок', confirmed: true, confirmation: 'quote_1'},
+    {requestId: key, recipient: bot, amountMinor: '25000', message: 'Урок', confirmed: true, confirmation: 'quote_2'},
+  ]);
+  expect(calls.find((c: Call): boolean => c.path === '/transfers')?.body.requestId).not.toBe(key);
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
+  await click('Открыть чек');
+  expect(await screen.findByText('Чек №96')).toBeInTheDocument();
+  expect(screen.getByText('Урок')).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(/quote_2|secret/);
+});
+
+it('limits BC input to integer hundredths, shows a shortfall and lets the user correct it', async (): Promise<void> => {
+  const calls = start('/transfers/new', ({path}: Call): Response => path === '/transfers/quote'
+    ? Response.json({...quote, availableMinor: '25000', afterMinor: '0', confirmation: undefined,
+        code: 'insufficient_funds', shortfallMinor: '125'}, {status: 422})
+    : missing());
+  await choose();
+  for (const value of ['0', '1.001', '-5', '92233720368547758.08', '1e10']) {
+    await enter(/Сумма получателю/, value);
+    expect(screen.getByRole('button', {name: 'Рассчитать'})).toBeDisabled();
+  }
+  await enter(/Сумма получателю/, '250');
+  await enter(/Сообщение/, 'Урок');
+  await click('Рассчитать');
+  expect(await screen.findByText(/Не хватает 1,25 BC/)).toBeInTheDocument();
+  await click('Изменить сумму');
+  await enter(/Сумма получателю/, '0.01');
+  expect(screen.getByRole('button', {name: 'Рассчитать'})).toBeEnabled();
+  expect(calls.filter((c: Call): boolean => c.path === '/transfers')).toHaveLength(0);
+});
+
+it('replays only the exact live command after 404, then restores by key only and separates accounts', async (): Promise<void> => {
+  const calls = start('/balance', ({path}: Call): Response => {
+    if (path === '/transfers/quote') return Response.json(quote);
+    if (path === '/transfers') throw new Error('lost');
+    return missing();
+  });
+  await draft();
+  await click('Подтвердить перевод');
+  expect(await screen.findByText('Результат пока неизвестен')).toBeInTheDocument();
+  const posts = calls.filter((c: Call): boolean => c.path === '/transfers');
+  expect(posts).toHaveLength(2);
+  expect(posts[0]).toEqual(posts[1]);
+  const requestId = posts[0]!.body.requestId;
+  expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual({userId: '1', requestId, kind: 'transfer'});
+  cleanup();
+  const reloaded = start('/balance', missing);
+  expect(await screen.findByText('Результат пока неизвестен')).toBeInTheDocument();
+  expect(reloaded.some((c: Call): boolean => c.path === '/requests/' + requestId)).toBe(true);
+  expect(reloaded.some((c: Call): boolean => c.method !== 'GET')).toBe(false);
+  cleanup();
+  const other = start('/balance', missing, false, '2');
+  await screen.findByText('Баланс');
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
+  expect(other.some((c: Call): boolean => c.path.startsWith('/requests/'))).toBe(false);
+});
+
+it('restores a permission from the nonfinancial area and never reads the key as a financial operation', async (): Promise<void> => {
+  sessionStorage.setItem(storageKey, JSON.stringify({userId: '1', requestId: restoredId, kind: 'permission_update'}));
+  const calls = start('/balance', ({path}: Call): Response =>
+    path === '/payments/requests/' + restoredId ? Response.json({
+      requestId: restoredId, kind: 'permission_update', status: 'confirmed', createdAt, permission,
+    }) : missing());
+  expect(await screen.findByText('Лимиты изменены')).toBeInTheDocument();
+  expect(screen.getByText('698,50 BC')).toBeInTheDocument();
+  expect(calls.some((c: Call): boolean => c.path === '/requests/' + restoredId)).toBe(false);
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
+});
+
+it('grants one bot, preserves spend on edit, handles stale state and confirms revocation', async (): Promise<void> => {
+  const route = '/me/transfer-permissions';
+  let actual = {...permission, revision: '0'};
+  const calls = start('/balance', ({method, path, body}: Call): Response => {
+    if (path === route) return Response.json({
+      items: actual.revision === '0' ? [] : [actual], active: actual.status === 'active' ? '1' : '0', total: '1',
+    });
+    if (path !== route + '/' + bot.id) return missing();
+    const kind = method === 'DELETE' ? 'permission_revoke' : 'permission_' + String(body.action);
+    const stale = body.action === 'update' && body.expectedRevision === '2';
+    if (kind === 'permission_grant') actual = {...permission};
+    if (stale) actual = {...actual, revision: '3'};
+    else if (method === 'DELETE') actual = {...actual, revision: '5', status: 'revoked'};
+    else if (kind === 'permission_update') actual = {...actual, budgetMinor: '90000', remainingMinor: '59850', revision: '4'};
+    return Response.json({kind, requestId: body.requestId, status: stale ? 'rejected' : 'confirmed', createdAt,
+      permission: actual, ...(stale ? {code: 'stale'} : {})}, {status: stale ? 409 : 200});
+  });
+  await click('Разрешения ботам');
+  await click('Выдать разрешение');
+  await choose();
+  expect(screen.queryByText(/сброс.*каждый день/i)).toBeNull();
+  await enter(/За один перевод/, '300');
+  await enter(/Общий бюджет/, '1000');
+  await click('Продолжить');
+  expect(calls.some((c: Call): boolean => c.method === 'PUT')).toBe(false);
+  await click('Подтвердить выдачу');
+  expect(await screen.findByText('Разрешение выдано')).toBeInTheDocument();
+  expect(screen.getByText('698,50 BC')).toBeInTheDocument();
+  await click('К разрешениям');
+  await click(/@service_bot/);
+  await click('Изменить лимиты');
+  await enter(/Общий бюджет/, '200');
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeDisabled();
+  await enter(/Общий бюджет/, '900');
+  await click('Продолжить');
+  await click('Подтвердить изменение');
+  expect(await screen.findByText(/Разрешение изменилось/)).toBeInTheDocument();
+  await click('К разрешениям');
+  await click(/@service_bot/);
+  await click('Изменить лимиты');
+  await enter(/Общий бюджет/, '900');
+  await click('Продолжить');
+  await click('Подтвердить изменение');
+  expect(await screen.findByText('Лимиты изменены')).toBeInTheDocument();
+  expect(await screen.findByText('598,50 BC')).toBeInTheDocument();
+  await click('К разрешениям');
+  await click(/@service_bot/);
+  await click('Отозвать');
+  await click('Подтвердить отзыв');
+  expect(await screen.findByText('Разрешение отозвано')).toBeInTheDocument();
+  expect(calls.filter((c: Call): boolean => c.method !== 'GET').map((c: Call): unknown[] =>
+    [c.method, c.path, c.body.expectedRevision, c.body.action, c.body.perTransferMinor, c.body.budgetMinor])).toEqual([
+    ['PUT', route + '/' + bot.id, '0', 'grant', '30000', '100000'],
+    ['PUT', route + '/' + bot.id, '2', 'update', '30000', '90000'],
+    ['PUT', route + '/' + bot.id, '3', 'update', '30000', '90000'],
+    ['DELETE', route + '/' + bot.id, '4', undefined, undefined, undefined],
+  ]);
+});
+
+it('limits the admin to actual totals, the audit and revocation with a reason', async (): Promise<void> => {
+  const calls = start('/admin', ({path, body}: Call): Response => {
+    if (path === '/admin/transfer-permissions') return Response.json({items: [permission], active: '3', total: '9'});
+    if (path === '/admin/economy/audit?scope=permissions&permissionId=7') return Response.json({items: []});
+    if (path === '/admin/transfer-permissions/7/revoke') return Response.json({
+      kind: 'permission_admin_revoke', requestId: body.requestId, status: 'confirmed', createdAt,
+      permission: {...permission, status: 'revoked', revision: '3'},
+    });
+    return missing();
+  }, true, '4');
+  await click('Разрешения ботам');
+  expect(await screen.findByText(/Действуют.*3.*Всего.*9/)).toBeInTheDocument();
+  expect(screen.queryByText('Выдать разрешение')).toBeNull();
+  await click(/@service_bot/);
+  expect(await screen.findByText('Журнал разрешения')).toBeInTheDocument();
+  expect(screen.queryByText('Изменить лимиты')).toBeNull();
+  await click('Отозвать');
+  expect(screen.getByRole('button', {name: 'Подтвердить отзыв'})).toBeDisabled();
+  await enter(/Причина/, 'Нарушение условий');
+  await click('Подтвердить отзыв');
+  expect(await screen.findByText('Разрешение отозвано')).toBeInTheDocument();
+  expect(calls.find((c: Call): boolean => c.method === 'POST')?.body).toEqual({
+    requestId: expect.any(String), expectedRevision: '2', reason: 'Нарушение условий',
+  });
+});
+
+it('guards admin navigation for players', async (): Promise<void> => {
+  const calls = start('/admin/permissions', missing);
+  expect(await screen.findByText('Баланс')).toBeInTheDocument();
+  expect(calls.some((c: Call): boolean => c.path.startsWith('/admin'))).toBe(false);
+});
+
+it('loads both kinds of transfers, follows cursors and keeps private fields out of incoming receipts', async (): Promise<void> => {
+  const entry = {
+    kind: 'transfer', operationId: '51', amountMinor: '25000', afterMinor: '35000', feeMinor: '125', createdAt,
+    transfer: {...terms, sender: bot, recipient: user, initiator: 'owner', initiatorId: '8'},
+    confirmation: 'hide_this', auth: 'private_token',
+  };
+  const calls = start('/wallet/history', ({path}: Call): Response => {
+    if (path === '/wallet/history') return Response.json({items: []});
+    if (path === '/wallet/history?kind=transfer') return Response.json({items: [entry]});
+    if (path === '/wallet/history?kind=transfer&direction=incoming') return Response.json({items: [entry], nextCursor: '51'});
+    if (path.endsWith('&cursor=51')) return Response.json({items: [{...entry, operationId: '38'}]});
+    if (path === '/operations/38') return Response.json({...entry, operationId: '38'});
+    return missing();
+  });
+  expect(await screen.findByText('Операций пока нет')).toBeInTheDocument();
+  await click('Переводы');
+  await click('Входящие');
+  await click('Показать ещё');
+  await click(/Перевод.*№38/);
+  expect(await screen.findByText('Чек №38')).toBeInTheDocument();
+  expect(screen.getByText('Урок')).toBeInTheDocument();
+  expect(screen.getByText('350,00 BC')).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(/hide_this|private_token|secret/);
+  expect(calls.some((c: Call): boolean => c.path === '/wallet/history?kind=transfer&direction=incoming&cursor=51')).toBe(true);
+});
+
+it('retries failed searches, drops stale responses and respects an expired session', async (): Promise<void> => {
+  let resolve!: (response: Response) => void;
+  let retried = false;
+  const calls = start('/transfers/new', ({path}: Call): Response | Promise<Response> => {
+    if (path === '/recipients?q=a') return new Promise((done): void => {resolve = done;});
+    if (path === '/recipients?q=b') {
+      if (retried) return Response.json({items: []});
+      retried = true;
+      return Response.json({code: 'unavailable'}, {status: 503});
+    }
+    return Response.json({code: 'unauthorized'}, {status: 401});
+  });
+  await enter(/Username или ID/, 'a');
+  await click('Найти');
+  await waitFor((): void => {expect(calls.some((c: Call): boolean => c.path.endsWith('q=a'))).toBe(true);});
+  await enter(/Username или ID/, 'b');
+  await click('Найти');
+  await click('Повторить');
+  await act(async (): Promise<void> => {resolve(Response.json({items: [recipient]}));});
+  expect(await screen.findByText('Никого не нашли')).toBeInTheDocument();
+  expect(screen.queryByText(/@service_bot/)).toBeNull();
+  await enter(/Username или ID/, 'c');
+  await click('Найти');
+  expect(await screen.findByText(/заново через Telegram/)).toBeInTheDocument();
+});
+
+it('does not expose a stale response for a different wallet', async (): Promise<void> => {
+  start('/operations/19', (): Response => Response.json({
+    kind: 'transfer', operationId: '19', amountMinor: '-25125', afterMinor: '500', feeMinor: '125', createdAt,
+    transfer: {...terms, sender: {kind: 'user', id: '2'}, message: 'private_message'},
+  }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Не удалось получить данные/);
+  expect(document.body).not.toHaveTextContent('private_message');
+});
+
+it('keeps owner and recipient distinct and submits the largest valid integer amount without rounding', async (): Promise<void> => {
+  const max = '9223372036854775807';
+  const sender = {kind: 'bot', id: '17'};
+  const ownerQuote = {...quote, sender, initiator: 'owner', amountMinor: max, feeMinor: '0',
+    availableMinor: max, totalMinor: max, afterMinor: '0', rate: '0', message: ''};
+  const calls = start('/transfers/new?botId=17', ({path, body}: Call): Response => {
+    if (path === '/owner/bots/17/wallet') return Response.json({
+      botId: '17', username: 'owner_bot', availableMinor: max, lockedMinor: '0', revision: '2',
+    });
+    if (path === '/transfers/quote') return Response.json(ownerQuote);
+    if (path === '/transfers') return Response.json({kind: 'transfer', status: 'confirmed', quote: ownerQuote,
+      requestId: body.requestId, operationId: '48', createdAt});
+    return missing();
+  });
+  await choose();
+  await enter(/Сумма получателю/, '92233720368547758,07');
+  await click('Рассчитать');
+  await click('Подтвердить перевод');
+  expect(await screen.findByText('Перевод выполнен')).toBeInTheDocument();
+  expect(calls.find((c: Call): boolean => c.path === '/transfers')?.body).toMatchObject({
+    sourceBotId: '17', recipient: bot, amountMinor: max, confirmed: true,
+  });
+});
+
+it('never changes the source to a personal wallet after an owner lookup fails', async (): Promise<void> => {
+  const calls = start('/transfers/new?botId=17', missing);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Данные недоступны');
+  expect(screen.queryByText('Личный кошелёк')).toBeNull();
+  expect(calls.some((c: Call): boolean => c.method === 'POST')).toBe(false);
+  await click('Назад');
+  expect(await screen.findByText('Баланс')).toBeInTheDocument();
+});
+
+it('leaves the amount editable on self-transfer and never sends a debit', async (): Promise<void> => {
+  const calls = start('/transfers/new', ({path}: Call): Response => {
+    if (path === '/transfers/quote') return Response.json({
+      ...quote, recipient: user, rate: '', feeMinor: '0', totalMinor: '0', availableMinor: '0',
+      afterMinor: '0', message: '', confirmation: undefined, code: 'self_transfer',
+    }, {status: 422});
+    return missing();
+  });
+  await enter(/Username или ID/, '@service_bot');
+  await click('Найти');
+  await click(/@service_bot.*Игрок/);
+  await enter(/Сумма получателю/, '250');
+  await click('Рассчитать');
+  expect(await screen.findByText(/тот же кошелёк/)).toBeInTheDocument();
+  expect(screen.queryByText('Подтвердить перевод')).toBeNull();
+  await click('Назад');
+  expect(await screen.findByDisplayValue('250')).toBeInTheDocument();
+  expect(calls.some((c: Call): boolean => c.path === '/transfers')).toBe(false);
+});

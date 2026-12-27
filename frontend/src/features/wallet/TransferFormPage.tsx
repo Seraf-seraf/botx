@@ -1,11 +1,16 @@
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
 import {formatTransferBc, TransferConfirmation} from './TransferConfirmation';
 import type {TransferDraft} from './TransferConfirmation';
-import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
-import type {Recipient, TransferPreviewResult, TransferResult} from '../../shared/data/wallet-contracts';
+import type {AppDataSource, AppSnapshot, WalletRecipient} from '../../shared/data/contracts';
+import type {BotBalance, Recipient, TransferPreviewResult, TransferResult, WalletQuote, WalletReceipt} from '../../shared/data/wallet-contracts';
 import {parseTransferAmount} from '../../shared/data/wallet-operations';
+import {bc} from '../../shared/data/economy-client';
+import type {ServerSource} from '../../shared/data/server-source';
+import {minorUnits} from '../../shared/data/transfers-client';
+import {AmountField, WalletChooser, WalletScreen, useWalletData, walletError, walletName} from './WalletPage';
+import {ConnectedTransferResult, QuoteDetails, TransferRefusal} from './TransferResultPage';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
@@ -100,4 +105,118 @@ export function TransferFormPage({source, snapshot, backRef, onPendingChange}: {
     {!funds && <Button disabled={!quote || amountMinor === null} onClick={() => { if (quote && amountMinor !== null) setConfirmation({recipient, input: {recipientId: recipient.id, amountMinor, message}, quote}); }}>Продолжить</Button>}
     {(funds || invalidAmount) && <Button variant={funds ? "primary" : "secondary"} onClick={() => amountInput.current?.focus()}>Изменить сумму</Button>}
   </div>;
+}
+
+interface ServerDraft {
+  recipient: WalletRecipient;
+  amountMinor: string;
+  message: string;
+}
+
+export function ConnectedTransferForm({source, botId}: {source: ServerSource; botId: string}): ReactElement {
+  const navigate = useNavigate();
+  const [recipient, setRecipient] = useState<WalletRecipient>();
+  const [amount, setAmount] = useState('');
+  const [message, setMessage] = useState('');
+  const [draft, setDraft] = useState<ServerDraft>();
+  const [result, setResult] = useState<WalletReceipt>();
+  const [error, setError] = useState('');
+  const amountMinor = minorUnits(amount);
+  const state = source.snapshot();
+  const busy = Boolean(state.transferBusy);
+  const readBot = useCallback((signal: AbortSignal): Promise<BotBalance> => source.transfers.bot(botId, signal), [botId, source]);
+  const bot = useWalletData(botId ? readBot : undefined);
+  const funds = botId ? bot.data : state.wallet;
+  const read = useCallback((signal: AbortSignal): Promise<WalletQuote> => {
+    if (!draft) throw Error('missing draft');
+    const {id, kind} = draft.recipient;
+    return source.transfers.quote({id, kind}, draft.amountMinor, draft.message, botId, signal);
+  }, [source, draft, botId]);
+  const {data, notice} = useWalletData(draft ? read : undefined);
+  const changed = result?.code === 'quote_changed' && result.quote.confirmation && !result.quote.code;
+  const quote = changed ? result.quote : data;
+  const leave = (path: string): void => {
+    if (path === '/transfers/new' + (botId ? '?botId=' + botId : '')) {
+      setAmount('');
+      setMessage('');
+      setDraft(undefined);
+      setRecipient(undefined);
+      setResult(undefined);
+      setError('');
+    } else void navigate(path, {replace: true});
+  };
+  const back = (): void => {
+    if (busy) return;
+    setError('');
+    if (result && !changed) leave('/balance');
+    else if (draft) {
+      setResult(undefined);
+      setDraft(undefined);
+    } else if (recipient) setRecipient(undefined);
+    else leave(bot.data ? '/owner/bots/' + botId + '/wallet' : '/balance');
+  };
+  const send = async (): Promise<void> => {
+    if (busy || !quote?.confirmation || quote.code) return;
+    setError('');
+    try {
+      const completed = await source.transfer({kind: 'transfer', quote});
+      if ('quote' in completed) setResult(completed);
+    } catch (reason: unknown) {
+      setError(walletError(reason));
+    }
+  };
+
+  return <WalletScreen back={back} busy={busy}>
+    {busy ? <h1 role="status">Отправляем перевод…</h1> :
+      result && !changed ? <ConnectedTransferResult receipt={result} leave={leave} /> :
+      draft ? <>
+        <h1>{changed ? 'Условия изменились' : 'Подтверждение перевода'}</h1>
+        {notice}
+        {changed && data && <p className={styles.notice}>
+          Средства не списаны. Было {bc(data.totalMinor)} с комиссией {data.rate.replace('.', ',')}%. Проверьте новый расчёт.
+        </p>}
+        {quote?.code ? <>
+          <TransferRefusal quote={quote} code={quote.code} />
+          <Button onClick={back}>Изменить сумму</Button>
+        </> : quote && <>
+          {draft.recipient.username && <strong>@{draft.recipient.username}</strong>}
+          <QuoteDetails quote={quote} />
+          {error && <p role="alert">{error}</p>}
+          <Button onClick={(): void => {void send();}}>
+            {changed ? 'Подтвердить новые условия' : 'Подтвердить перевод'}
+          </Button>
+          <Button variant="secondary" onClick={back}>Изменить</Button>
+        </>}
+      </> : <>
+        <h1>Новый перевод</h1>
+        {bot.notice}
+        {funds ? <>
+          <Card className={styles.card ?? ''}>
+            <span className={styles.caption}>{bot.data ? '@' + bot.data.username + ' · Бот №' + botId : 'Личный кошелёк'}</span>
+            <strong className={styles.amount}>Доступно {bc(funds.availableMinor)}</strong>
+            <span className={styles.caption}>Заблокировано · {bc(funds.lockedMinor)}</span>
+          </Card>
+          {recipient ? <>
+            <button type="button" className={styles.row} onClick={back}>
+              <span>{recipient.username && '@' + recipient.username + ' · '}{walletName(recipient)}</span>
+              <span className={styles.caption}>Изменить получателя</span>
+            </button>
+            <AmountField label="Сумма получателю" value={amount} change={setAmount} />
+            {amount && !amountMinor && <p role="alert">Введите положительную сумму до сотых BC.</p>}
+            <label className={styles.field}>Сообщение · необязательно
+              <span className={styles.inputWrap}><input value={message} onChange={(event): void => setMessage(event.target.value)} /></span>
+            </label>
+            <Button disabled={!amountMinor} onClick={(): void => {
+              if (amountMinor) setDraft({recipient, amountMinor, message: message.trim()});
+            }}>Рассчитать</Button>
+          </> : <>
+            <h2>Получатель</h2>
+            <WalletChooser source={source} select={setRecipient} />
+          </>}
+        </> : !botId && (state.error ? <>
+          <p role="alert">{state.error}</p>
+          <Button onClick={(): void => {void source.refresh();}}>Обновить баланс</Button>
+        </> : <p role="status">Обновляем баланс…</p>)}
+      </>}
+  </WalletScreen>;
 }

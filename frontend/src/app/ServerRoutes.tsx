@@ -13,45 +13,11 @@ import {ServerListingRoutes} from './ServerListingRoutes';
 import {isPricingRoute, ServerPricingRoutes} from './ServerPricingRoutes';
 import {isRatingRoute, ServerRatingRoutes} from './ServerRatingRoutes';
 import {ServerSource} from '../shared/data/server-source';
-import type {Entry} from '../shared/data/economy-client';
+import {isTransferRoute, ServerTransfersRoutes, TransferRecovery} from './ServerTransfersRoutes';
 import {ConnectedBalance} from '../pages/BalancePage';
-import {ConnectedHistory} from '../features/wallet/WalletHistoryPage';
 import shell from '../shared/ui/AppShell.module.css';
 import styles from '../pages/Pages.module.css';
 
-function History({source}: {source: ServerSource}): ReactElement {
-  const [items, setItems] = useState<Entry[]>([]);
-  const [cursor, setCursor] = useState('');
-  const [error, setError] = useState(false);
-  const [end, setEnd] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    void source.api
-      .request<{items: Entry[]}>('/wallet/history' + (cursor ? '?cursor=' + cursor : ''))
-      .then((page) => {
-        if (alive) {
-          setItems((prev) => (cursor ? [...prev, ...page.items] : page.items));
-          setEnd(page.items.length < 20);
-        }
-      })
-      .catch(() => {
-        if (alive) setError(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [source, cursor]);
-  if (error) return <p role="alert">История недоступна</p>;
-  return (
-    <ConnectedHistory
-      items={items}
-      end={end}
-      more={() => {
-        if (!end) setCursor(items.at(-1)?.operationId ?? '');
-      }}
-    />
-  );
-}
 function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const state = useSyncExternalStore(source.subscribe, source.snapshot);
   const navigate = useNavigate();
@@ -63,10 +29,11 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   };
   const ownerRoute = pathname.startsWith('/owner/');
   const adminListings = pathname === '/admin/listings' || pathname.startsWith('/admin/listings/');
+  const transferRoute = isTransferRoute(pathname);
   const pricingRoute = isPricingRoute(pathname);
   const ratingRoute = isRatingRoute(pathname);
   const tradingRoute = isTradingRoute(pathname);
-  useTelegramBack(ownerRoute || adminListings || pricingRoute || ratingRoute || tradingRoute || state.tradeRecovery ? undefined : back, {enabled: pathname !== '/balance'});
+  useTelegramBack(ownerRoute || adminListings || transferRoute || state.transferRecovery || pricingRoute || ratingRoute || tradingRoute || state.tradeRecovery ? undefined : back, {enabled: pathname !== '/balance'});
   useEffect(() => {
     void source.start();
   }, [source]);
@@ -89,6 +56,8 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (!state.user) return <p>Вход через Telegram…</p>;
   const admin = state.user.roles.includes('admin');
   if (state.tradeRecovery) return <TradingRecovery key={state.user.id} source={source} />;
+  if (state.transferRecovery) return <TransferRecovery key={state.user.id} source={source} />;
+  if (transferRoute) return <ServerTransfersRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (ratingRoute) return <ServerRatingRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (tradingRoute) return <ServerTradingRoutes key={state.user.id} source={source} admin={admin} />;
   if (pricingRoute) return <ServerPricingRoutes key={state.user.id} client={source.pricing} admin={admin} />;
@@ -114,6 +83,9 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
             </p>
           )}
           {state.error && <p role="alert">{state.error}</p>}
+          {source.transfers.unresolved && !state.transferBusy && (
+            <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить результат перевода или разрешения</Button>
+          )}
           {source.rating.unresolved && <Button onClick={(): void => {void navigate('/rating/recovery');}}>
             Проверить результат по оценке
           </Button>}
@@ -124,7 +96,6 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
             <Button onClick={() => void source.recover()}>Проверить результат операции</Button>
           )}
           <Routes>
-            <Route path="/wallet/history" element={<History source={source} />} />
             <Route
               path="/balance"
               element={
@@ -188,6 +159,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
           )}
           {admin && (pathname === '/admin' || pathname === '/admin/settings') && <>
             <Button variant="secondary" onClick={(): void => {void navigate('/admin/markets');}}>Рынки</Button>
+            <Button variant="secondary" onClick={(): void => {void navigate('/admin/permissions');}}>Разрешения ботам</Button>
             <Button variant="secondary" onClick={(): void => {void navigate('/admin/votes');}}>Голоса</Button>
             <Button variant="secondary" onClick={(): void => {void navigate('/admin/settings/quotes');}}>Криптокотировки</Button>
           </>}

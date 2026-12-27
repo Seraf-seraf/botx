@@ -1,7 +1,11 @@
-import type {ReactElement} from 'react';
+import {useCallback, useEffect, useState} from 'react';
+import type {ReactElement, ReactNode} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
-import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
+import type {AppDataSource, AppSnapshot, WalletPageData, WalletRecipient, WalletRef} from '../../shared/data/contracts';
 import type {WalletHistoryItem} from '../../shared/data/wallet-contracts';
+import {ApiError} from '../../shared/data/economy-client';
+import type {ServerSource} from '../../shared/data/server-source';
+import {AppShell} from '../../shared/ui/AppShell';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
@@ -31,4 +35,116 @@ export function WalletPage({snapshot, source}: {snapshot: AppSnapshot; source: A
       {pending ? <Button onClick={() => void navigate(`/transfers/${encodeURIComponent(pending.id)}`, {state: {walletOrigin: location.state?.origin}})}>Проверить статус</Button> : <Button onClick={() => { void navigate('/transfers/new', {state: {next: Boolean(latest), walletOrigin: location.state?.origin}}); }}>{latest ? 'Новый перевод' : 'Перевести BC'}</Button>}
     </>}
   </div>;
+}
+
+export function WalletScreen({back, busy = false, children}: {
+  back: () => void;
+  busy?: boolean;
+  children: ReactNode;
+}): ReactElement {
+  return <AppShell onBack={back} backDisabled={busy}>
+    <section className={styles.page} style={{overflowWrap: 'anywhere', gridTemplateColumns: 'minmax(0, 1fr)'}}>
+      {children}
+    </section>
+  </AppShell>;
+}
+
+type Read<T> = (signal: AbortSignal) => Promise<T>;
+
+export function walletError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 403) return 'Недостаточно прав.';
+    if (error.status === 404) return 'Данные недоступны для этого аккаунта.';
+    if (error.status === 400) return 'Проверьте введённые данные.';
+    if (error.status === 409) return 'Запрос уже использован с другими параметрами. Проверьте историю.';
+  }
+  return 'Не удалось получить данные. Попробуйте ещё раз.';
+}
+
+// Never expose the previous request's data while the search, wallet or cursor changes.
+export function useWalletData<T>(read: Read<T> | undefined): {
+  data: T | undefined;
+  notice: ReactElement | null;
+  refresh: () => void;
+} {
+  const [version, setVersion] = useState(0);
+  const [result, setResult] = useState<{read: Read<T>; version: number; data?: T; error?: string}>();
+  useEffect((): (() => void) | undefined => {
+    if (!read) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    void read(signal).then((data: T): void => {
+      if (!signal.aborted) setResult({read, version, data});
+    }).catch((error: unknown): void => {
+      if (!signal.aborted) setResult({read, version, error: walletError(error)});
+    });
+    return (): void => controller.abort();
+  }, [read, version]);
+  const refresh = (): void => setVersion((previous: number): number => previous + 1);
+  const current = result?.read === read && result?.version === version ? result : undefined;
+  const notice = !read ? null : !current ? <p role="status">Загружаем данные…</p> : current.error ? <>
+    <p role="alert">{current.error}</p>
+    <Button variant="secondary" onClick={refresh}>Повторить</Button>
+  </> : null;
+  return {data: current?.data, notice, refresh};
+}
+
+export function walletName(ref: WalletRef): string {
+  return (ref.kind === 'bot' ? 'Бот №' : 'Игрок №') + ref.id;
+}
+
+export function WalletPair({label, value}: {label: string; value: string}): ReactElement {
+  return <div className={styles.pair}><span>{label}</span><strong>{value}</strong></div>;
+}
+
+export function AmountField({label, value, change}: {
+  label: string;
+  value: string;
+  change: (value: string) => void;
+}): ReactElement {
+  return <label className={styles.field}>{label}
+    <span className={styles.inputWrap}>
+      <input inputMode="decimal" autoComplete="off" placeholder="0,00" value={value}
+        onChange={(event): void => change(event.target.value)} />
+      <span>BC</span>
+    </span>
+  </label>;
+}
+
+export function WalletChooser({source, kind, select}: {
+  source: ServerSource;
+  kind?: WalletRef['kind'];
+  select: (recipient: WalletRecipient) => void;
+}): ReactElement {
+  const [query, setQuery] = useState('');
+  const [lookup, setLookup] = useState({query: '', cursor: ''});
+  const read = useCallback((signal: AbortSignal): Promise<WalletPageData<WalletRecipient>> =>
+    source.transfers.recipients(lookup.query, lookup.cursor, signal), [source, lookup]);
+  const {data, notice} = useWalletData(lookup.query ? read : undefined);
+  const matches = data?.items.filter((r: WalletRecipient): boolean => !kind || r.kind === kind);
+  return <>
+    <form className={styles.page} onSubmit={(event): void => {
+      event.preventDefault();
+      if (query.trim()) setLookup({query: query.trim(), cursor: ''});
+    }}>
+      <label className={styles.field}>Username или ID
+        <span className={styles.inputWrap}>
+          <input value={query} autoComplete="off" autoCapitalize="none" onChange={(event): void => {
+            setQuery(event.target.value);
+            setLookup({query: '', cursor: ''});
+          }} />
+        </span>
+      </label>
+      <Button type="submit" disabled={!query.trim()}>Найти</Button>
+    </form>
+    {notice}
+    {matches?.length === 0 && <p role="status">Никого не нашли</p>}
+    {matches?.map((r: WalletRecipient): ReactElement =>
+      <button key={r.kind + r.id} className={styles.row} type="button" onClick={(): void => select(r)}>
+        <span>{r.username ? '@' + r.username : 'Без username'} · {walletName(r)}<Icon name="chevron-right" /></span>
+      </button>)}
+    {data?.nextCursor && <Button variant="secondary" onClick={(): void => {
+      setLookup({query: lookup.query, cursor: data.nextCursor ?? ''});
+    }}>Следующая страница</Button>}
+  </>;
 }

@@ -2,7 +2,9 @@ import {useEffect, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useLocation, useNavigate, useParams} from 'react-router-dom';
 import type {AppDataSource} from '../../shared/data/contracts';
-import type {Recipient, TransferResult} from '../../shared/data/wallet-contracts';
+import type {Recipient, TransferResult, WalletQuote, WalletReceipt, WalletTerms} from '../../shared/data/wallet-contracts';
+import {bc} from '../../shared/data/economy-client';
+import {WalletPair, walletName} from './WalletPage';
 import {Button} from '../../shared/ui/Button';
 import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Card} from '../../shared/ui/Card';
@@ -39,4 +41,70 @@ export function TransferResultPage({source, backRef}: {source: AppDataSource; ba
   if (result.status === 'confirmed') return <div className={styles.page}><h1>Перевод выполнен</h1><div className={styles.center}><span className={`${styles.symbol} ${styles.success}`}><Icon name="check" size={28} /></span><h2>{formatTransferBc(result.receipt.input.amountMinor)} отправлены</h2><p className={styles.caption}>{name}</p></div><OperationReceipt receipt={result.receipt} recipient={recipient?.kind === 'bot' ? `${recipient.label} · Бот` : name} /><Button onClick={() => void navigate('/wallet', {state: {transferId: requestId, origin: location.state?.walletOrigin}})}>К балансу</Button></div>;
   if (result.status === 'unknown') return <div className={styles.page}><h1>Проверяем перевод</h1><div className={styles.center}><span className={`${styles.symbol} ${styles.neutral}`}><Icon name="help-circle" size={28} /></span><h2>Ответ задерживается</h2><p className={styles.caption}>Перевод мог выполниться. Проверь его статус перед новой отправкой.</p></div><Card className={styles.card ?? ''}><strong>Операция</strong><div className={styles.pair}><span>Номер</span><strong>{result.receipt.number}</strong></div><div className={styles.pair}><span>Получатель</span><strong>{name}</strong></div><div className={styles.pair}><span>Сумма с комиссией</span><strong>{formatTransferBc(result.receipt.debitMinor)}</strong></div></Card>{checkError && <p role="alert" className={styles.caption}>Не удалось проверить статус. Попробуй ещё раз.</p>}<Button busy={checking} onClick={() => { setChecking(true); setCheckError(false); void source.checkTransfer(requestId).then((checked) => { if (checked.status === 'unknown' || checked.status === 'rejected' && checked.reason === 'storage') setCheckError(true); else setResult(checked); }).catch(() => setCheckError(true)).finally(() => setChecking(false)); }}>Проверить статус</Button><Button variant="secondary" onClick={() => void navigate('/wallet/history', {state: {origin: 'wallet', walletOrigin: location.state?.walletOrigin}})}>К истории</Button></div>;
   return <div className={styles.page}><h1>Перевод не выполнен</h1><div className={styles.center}><span className={`${styles.symbol} ${styles.negative}`}><Icon name="x" size={28} /></span><h2>Сумма не списана</h2><p className={styles.caption}>{result.status === 'blocked' ? 'Сначала проверь незавершённую операцию.' : 'reason' in result && result.reason === 'recipient' ? 'Получатель временно не принимает переводы. Проверь данные перед новой попыткой.' : 'Не удалось выполнить перевод. Проверь данные перед новой попыткой.'}</p></div><Card className={styles.card ?? ''}><strong>Операция</strong>{'number' in result && result.number && <div className={styles.pair}><span>Номер</span><strong>{result.number}</strong></div>}<div className={styles.pair}><span>Статус</span><strong>Отклонена</strong></div><div className={styles.pair}><span>Списано</span><strong>0 BC</strong></div><div className={styles.pair}><span>Комиссия</span><strong>0 BC</strong></div></Card><Button onClick={back}>Изменить перевод</Button></div>;
+}
+
+export function TransferTerms({terms}: {terms: WalletTerms}): ReactElement {
+  return <>
+    <WalletPair label="Отправитель" value={walletName(terms.sender)} />
+    <WalletPair label="Получатель" value={walletName(terms.recipient)} />
+    <WalletPair label="Сумма получателю" value={bc(terms.amountMinor)} />
+    <WalletPair label={'Комиссия · ' + terms.rate.replace('.', ',') + '%'} value={bc(terms.feeMinor)} />
+    <WalletPair label="Сумма с комиссией" value={bc(terms.totalMinor)} />
+    {terms.message && <WalletPair label="Сообщение" value={terms.message} />}
+  </>;
+}
+
+export function QuoteDetails({quote, completed = false}: {quote: WalletQuote; completed?: boolean}): ReactElement {
+  return <Card className={styles.card ?? ''}>
+    <TransferTerms terms={quote} />
+    <WalletPair label={completed ? 'Остаток после операции' : 'Останется доступно'} value={bc(quote.afterMinor)} />
+  </Card>;
+}
+
+const refusals: Record<string, string> = {
+  self_transfer: 'Нельзя перевести средства на тот же кошелёк.',
+  invalid_recipient: 'Получатель недоступен.',
+  transfer_disabled: 'Переводы временно отключены.',
+  transfer_limit: 'Сумма превышает лимит перевода.',
+  transfer_budget: 'Исчерпан доступный бюджет переводов.',
+  overflow: 'Сумма с комиссией слишком велика.',
+  insufficient_funds: 'Недостаточно средств.',
+  quote_changed: 'Условия изменились. Нужен новый расчёт.',
+};
+
+export function TransferRefusal({quote, code}: {quote: WalletQuote; code: string}): ReactElement {
+  return <div className={styles.termsNotice} role="alert">
+    <strong>{refusals[code] ?? 'Перевод недоступен.'}</strong>
+    {quote.shortfallMinor && <>
+      <WalletPair label="Доступно" value={bc(quote.availableMinor)} />
+      <WalletPair label="Нужно с комиссией" value={bc(quote.totalMinor)} />
+      <span>Не хватает {bc(quote.shortfallMinor)}</span>
+    </>}
+    <span>Средства не списаны.</span>
+  </div>;
+}
+
+export function ConnectedTransferResult({receipt, leave}: {
+  receipt: WalletReceipt;
+  leave: (path: string) => void;
+}): ReactElement {
+  const {quote, operationId} = receipt;
+  const query = quote.sender.kind === 'bot' ? '?botId=' + quote.sender.id : '';
+  return <>
+    {receipt.status === 'confirmed' ? <>
+      <div className={styles.center}>
+        <span className={`${styles.symbol} ${styles.success}`}><Icon name="check" size={28} /></span>
+        <h1>Перевод выполнен</h1>
+        <p>Операция №{operationId} · {new Date(receipt.createdAt).toLocaleString('ru-RU')}</p>
+      </div>
+      <QuoteDetails quote={quote} completed />
+      <Button onClick={(): void => leave('/operations/' + operationId + query)}>Открыть чек</Button>
+    </> : <>
+      <h1>Перевод не выполнен</h1>
+      <TransferRefusal quote={quote} code={receipt.code ?? ''} />
+    </>}
+    <Button variant="secondary" onClick={(): void => leave('/transfers/new' + query)}>Новый перевод</Button>
+    <Button variant="secondary" onClick={(): void => leave('/wallet/history' + query)}>История операций</Button>
+    <Button variant="secondary" onClick={(): void => leave('/balance')}>К балансу</Button>
+  </>;
 }
