@@ -1,5 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {createHmac, randomUUID} from 'node:crypto';
+import {readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {expect, test} from '@playwright/test';
 import type {Browser, Page} from '@playwright/test';
@@ -101,7 +102,12 @@ function economySnapshot(grants: ReadonlySet<string> = new Set()): string {
 }
 
 function expectListingDatabase(): void {
-  expect(query('SELECT string_agg(version::text,\',\' ORDER BY version) FROM schema_migrations')).toBe('1,2,3,4');
+  const files = readdirSync('../backend/internal/migrate/sql').filter((name: string): boolean => name.endsWith('.sql')).sort();
+  const versions = files.map((name: string): number => Number(name.slice(0, 4)));
+  expect(versions.slice(0, 5)).toEqual([1, 2, 3, 4, 5]);
+  expect(query('SELECT version,name FROM schema_migrations ORDER BY version')).toBe(
+    files.map((name: string, index: number): string => (index + 1) + '|' + name).join('\n'),
+  );
   expect(query('SELECT count(*) FROM bots')).toBe('1');
   expect(query('SELECT count(*) FROM markets')).toBe('1');
   expect(query(`SELECT b.telegram_id, b.username, u.telegram_id, m.ticker, m.base_price_minor,
