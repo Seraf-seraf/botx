@@ -358,6 +358,13 @@ it('uses the refreshed contact and comment after a concurrent contact edit cance
   expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body))).toMatchObject({contact: '@newcontact', expectedRevision: '2'});
 });
 
+function draftRegistry(item: ListingRecord): Response {
+  const {name, username} = item.draft;
+  return Response.json({items: [{name, username, application: {
+    id: item.id, status: item.status, verification: item.verification.status,
+  }}]});
+}
+
 it.each(['lookup', 'submit'])('stays on another draft when a delayed %s confirms the first application', async (step) => {
   let requestId: string = crypto.randomUUID();
   const first = {...record, id: '43', verification: {status: 'verified', requestedAt: now, decidedAt: now}};
@@ -367,6 +374,7 @@ it.each(['lookup', 'submit'])('stays on another draft when a delayed %s confirms
   let finish!: (response: Response) => void;
   const delayed = new Promise<Response>((resolve) => { finish = resolve; });
   const {fetch} = open(lookup ? '/owner/bots' : '/owner/applications/43/review', (path, options) => {
+    if (path === botsPath) return draftRegistry(other);
     if (path === root) return Response.json({items: [other]});
     if (path === root + '/44') return Response.json(other);
     if (path === root + '/43') return Response.json(first);
@@ -397,6 +405,7 @@ it('keeps the owner list and unrelated detail readable while a restored update r
   sessionStorage.setItem('botx.listing.owner.48', JSON.stringify({requestId, kind: 'update', target: '43'}));
   const other = {...record, id: '44', draft: {...draft, name: 'Другая заявка'}};
   const {fetch} = open('/owner/bots', (path) => {
+    if (path === botsPath) return draftRegistry(other);
     if (path === root) return Response.json({items: [other]});
     if (path === root + '/44') return Response.json(other);
     if (path === root + '/43') return Response.json({...record, id: '43'});

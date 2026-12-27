@@ -1,6 +1,7 @@
-import {useEffect, useEffectEvent, useRef, useState} from 'react';
+import {useCallback, useEffect, useEffectEvent, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link, Navigate, useLocation, useMatch, useNavigate} from 'react-router-dom';
+import {ListingRecovery} from './ServerListingRoutes';
 import {ConnectedFeed, ConnectedSubscriptions} from '../features/news/NewsFeedPage';
 import {ConnectedOwnerPublications} from '../features/news/OwnerPublicationsPage';
 import {ConnectedEditor} from '../features/news/PublicationEditorPage';
@@ -157,9 +158,11 @@ function Recovery({client}: {client: NewsClient}): ReactElement {
 }
 
 function Dashboard({source}: {source: ServerSource}): ReactElement {
-  return <NewsList errorTitle="Не удалось загрузить ботов" load={(cursor, signal) => source.news.bots(cursor, signal)}>
+  const [refresh, setRefresh] = useState(0);
+  const reload = useCallback((): void => setRefresh((value: number): number => value + 1), []);
+  const registry = <NewsList errorTitle="Не удалось загрузить ботов" load={(cursor, signal) => source.news.bots(cursor, signal)}>
     {(bots): ReactElement => <>
-      <ConnectedOwnerDashboard bots={bots} />
+      <ConnectedOwnerDashboard bots={bots} listingPending={Boolean(source.listing.pending)} />
       {bots.some((bot) => 'botId' in bot && bot.application) &&
         <NewsList load={(cursor, signal) => source.listing.list(cursor, signal)}>
           {(items): ReactElement => <>
@@ -170,6 +173,10 @@ function Dashboard({source}: {source: ServerSource}): ReactElement {
         </NewsList>}
     </>}
   </NewsList>;
+  if (!source.listing.pending) return registry;
+  return <ListingRecovery key={refresh} client={source.listing} reload={reload} auto id={undefined}>
+    {registry}
+  </ListingRecovery>;
 }
 
 function OwnerScreen({id, section, action, author}: {

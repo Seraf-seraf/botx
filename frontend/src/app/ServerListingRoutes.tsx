@@ -8,11 +8,10 @@ import {BotVerificationPage} from '../features/owner/BotVerificationPage';
 import {ListingFormPage} from '../features/owner/ListingFormPage';
 import {ListingStatusPage} from '../features/owner/ListingStatusPage';
 import {ListingSubmissionPage} from '../features/owner/ListingSubmissionPage';
-import {OwnerDashboardPage} from '../features/owner/OwnerDashboardPage';
 import {ApiError} from '../shared/data/economy-client';
 import {listingMessage, serverOwnerSource} from '../shared/data/listing-client';
 import type {ListingClient, ListingCommands} from '../shared/data/listing-client';
-import {eventLabels, ownerApplication, ownerDashboard, positiveId, statusLabels, verificationLabels} from '../shared/data/listing-contracts';
+import {eventLabels, ownerApplication, positiveId, statusLabels, verificationLabels} from '../shared/data/listing-contracts';
 import type {AdminDecision, ListingRecord, OwnerApplication, OwnerListingSource} from '../shared/data/listing-contracts';
 import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';
@@ -26,13 +25,11 @@ interface ScreenProps {
   reload: () => void;
 }
 
-function OwnerList({client, reload, inspect}: {
+function OwnerList({client, inspect}: {
   client: ListingCommands;
-  reload: () => void;
-  inspect?: (id: string) => void;
+  inspect: (id: string) => void;
 }): ReactElement {
   const [items, setItems] = useState<ListingRecord[]>([]);
-  const [now] = useState(Date.now);
   const [cursor, setCursor] = useState('');
   const [next, setNext] = useState('');
   const [busy, setBusy] = useState(true);
@@ -51,25 +48,17 @@ function OwnerList({client, reload, inspect}: {
     });
     return () => controller.abort();
   }, [client, cursor]);
-  const denied = error instanceof ApiError && error.status === 403;
-  const owner = ownerDashboard(items);
-  if (error) owner.status = denied ? 'denied' : 'error';
-  else if (busy && !cursor) owner.status = 'loading';
   return (
     <div className={styles.page}>
-      {inspect ? (
-        <>
-          <h2>Текущие заявки</h2>
-          {busy && <p role="status">Загрузка…</p>}
-          {Boolean(error) && <p role="alert">{listingMessage(error)}</p>}
-          {!error && !busy && !items.length && <p>Пока нет заявок.</p>}
-          {items.map((item) => (
-            <Button key={item.id} variant="secondary" onClick={() => inspect(item.id)}>
-              №{item.id} · {item.draft.name || 'Новый бот'}
-            </Button>
-          ))}
-        </>
-      ) : <OwnerDashboardPage owner={owner} now={now} readOnly={Boolean(client.pending)} source={{server: true, reloadOwner: reload}} />}
+      <h2>Текущие заявки</h2>
+      {busy && <p role="status">Загрузка…</p>}
+      {Boolean(error) && <p role="alert">{listingMessage(error)}</p>}
+      {!error && !busy && !items.length && <p>Пока нет заявок.</p>}
+      {items.map((item: ListingRecord): ReactElement => (
+        <Button key={item.id} variant="secondary" onClick={(): void => inspect(item.id)}>
+          №{item.id} · {item.draft.name || 'Новый бот'}
+        </Button>
+      ))}
       {next && !error && (
         <Button busy={busy} variant="secondary" onClick={() => {
           setBusy(true);
@@ -109,7 +98,7 @@ function CompareDetail({client, id}: {client: ListingCommands; id: string}): Rea
 }
 
 /** A missing receipt is inconclusive, even when the last visible revision is a draft. */
-function Recovery({client, reload, auto, id, children}: {
+export function ListingRecovery({client, reload, auto, id, children}: {
   client: ListingCommands;
   reload: () => void;
   auto: boolean;
@@ -188,7 +177,7 @@ function Recovery({client, reload, auto, id, children}: {
               <CompareDetail client={client} id={target} />
               {!pending?.target && <Button variant="secondary" onClick={() => setTarget(undefined)}>{pathname === listPath ? 'К списку заявок' : 'К текущим заявкам'}</Button>}
             </>
-          ) : <OwnerList client={client} reload={reload} inspect={setTarget} />)}
+          ) : <OwnerList client={client} inspect={setTarget} />)}
         </>
       )}
       <Button variant="secondary" onClick={() => void navigate(client.scope === 'admin' ? '/admin' : '/balance')}>
@@ -224,12 +213,7 @@ function OwnerScreen({client, backRef, onHeaderChange, reload}: ScreenProps): Re
     });
     return () => controller.abort();
   }, [client, id, create, recovery, reload]);
-  if (recovery) return (
-    <Recovery client={client} reload={reload} auto={recovery === 'auto'} id={id}>
-      {pathname === '/owner/bots' && <OwnerList client={client} reload={reload} />}
-    </Recovery>
-  );
-  if (pathname === '/owner/bots') return <OwnerList client={client} reload={reload} />;
+  if (recovery) return <ListingRecovery client={client} reload={reload} auto={recovery === 'auto'} id={id} />;
   if (!create && (!page || !['edit', 'verification', 'review', 'status'].includes(page))) {
     return <Navigate to="/owner/bots" replace />;
   }
@@ -284,9 +268,9 @@ function AdminScreen({client, backRef, onHeaderChange, reload}: ScreenProps): Re
     return () => controller.abort();
   }, [admin, id, recovery]);
   if (recovery) return (
-    <Recovery client={admin} reload={reload} auto={recovery === 'auto'} id={id}>
+    <ListingRecovery client={admin} reload={reload} auto={recovery === 'auto'} id={id}>
       {pathname === '/admin/listings' && <ListingsPage client={admin} />}
-    </Recovery>
+    </ListingRecovery>
   );
   if (pathname === '/admin/listings') return <ListingsPage client={admin} />;
   if (!id) return <Navigate replace to="/admin/listings" />;
@@ -351,11 +335,11 @@ export function ServerListingRoutes({client, admin}: {client: ListingClient; adm
   const back = (): void => {
     if (backRef.current) backRef.current();
     else if (admin) void navigate(pathname === '/admin/listings' ? '/admin' : '/admin/listings');
-    else void navigate(pathname === '/owner/bots' ? '/balance' : '/owner/bots');
+    else void navigate('/owner/bots');
   };
   const Screen = admin ? AdminScreen : OwnerScreen;
   return (
-    <AppShell title={pathname === '/owner/bots' || pathname === '/admin/listings' ? 'BOTX' : title} onBack={back}>
+    <AppShell title={pathname === '/admin/listings' ? 'BOTX' : title} onBack={back}>
       <Screen key={pathname + ':' + refresh} client={client} backRef={backRef} onHeaderChange={setTitle} reload={reload} />
     </AppShell>
   );

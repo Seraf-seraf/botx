@@ -51,13 +51,13 @@ export function ApplicationLink({item, symbol, children}: {
   return <Link to={'/owner/applications/' + item.id + '/' + page}>{children}{label} · Заявка №{item.id}</Link>;
 }
 
-export function ConnectedOwnerDashboard({bots}: {bots: OwnedBot[]}): ReactElement {
+export function ConnectedOwnerDashboard({bots, listingPending}: {bots: OwnedBot[]; listingPending: boolean}): ReactElement {
   const navigate = useNavigate();
   const add = (): void => {void navigate('/owner/applications/new');};
   if (!bots.length) return <section className={styles.page}><h1>Мои боты</h1>
     <div className={styles.feedback}><EmptyState icon="briefcase" title="Добавь своего бота"
       description="Подтверди управление, чтобы публиковать новости и выдавать награды.">
-      <Button onClick={add}>Подать заявку</Button>
+      {!listingPending && <Button onClick={add}>Подать заявку</Button>}
     </EmptyState></div>
   </section>;
   return <section className={styles.page}>
@@ -80,6 +80,6 @@ export function ConnectedOwnerDashboard({bots}: {bots: OwnedBot[]}): ReactElemen
         </>}
       </Card>;
     })}
-    <Button onClick={add}>Добавить бота</Button>
+    {!listingPending && <Button onClick={add}>Добавить бота</Button>}
   </section>;
 }

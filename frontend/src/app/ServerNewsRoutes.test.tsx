@@ -421,6 +421,37 @@ it.each([
     expect(sessionStorage.getItem('botx.pending.news')).toBe(marker);
   });
 
+it('keeps the confirmed cabinet and publications available while another listing creation is unresolved',
+  async (): Promise<void> => {
+    const requestId = crypto.randomUUID();
+    const marker = JSON.stringify({requestId, kind: 'create'});
+    sessionStorage.setItem('botx.listing.owner.7', marker);
+    const calls: string[] = [];
+    const registered = {...bot, application: {id: '36', status: 'draft', verification: 'verified'}};
+    start('/owner/bots', (path: string, method: string): Response => {
+      calls.push(method + ' ' + path);
+      if (path === '/owner/bots') return Response.json({items: [registered]});
+      if (path === '/owner/listings') return Response.json({items: [{
+        id: '36', ownerId: '7', botId: id, status: 'draft', revision: '3', updatedAt: date,
+        draft: {...profile, username: bot.username, name: bot.name}, verification: {status: 'verified'}, moderation: {},
+      }]});
+      if (path === cabinet) return Response.json(registered);
+      if (path === posts) return Response.json({items: [post]});
+      return Response.json({code: 'not_found'}, {status: 404});
+    });
+    await screen.findByText(/Результат пока неизвестен/);
+    await screen.findByText('StudyBot');
+    expect(screen.getAllByText('StudyBot')).toHaveLength(1);
+    expect(screen.queryByText('Добавить бота')).toBeNull();
+    await click('В кабинет бота');
+    await click('Публикации');
+    await screen.findByText(content.title);
+    expect(calls).toContain('GET /listing/requests/' + requestId);
+    expect(calls).toContain('GET /owner/bots');
+    expect(calls.every((call: string): boolean => call.startsWith('GET '))).toBe(true);
+    expect(sessionStorage.getItem('botx.listing.owner.7')).toBe(marker);
+  });
+
 it('retains a second lost command independently and lets the account reconcile either request after reopening',
   async (): Promise<void> => {
     const first = crypto.randomUUID();

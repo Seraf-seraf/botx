@@ -33,7 +33,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   };
   const ownerRoute = pathname.startsWith('/owner/');
   const editorialRoute = isEditorialRoute(pathname);
-  const newsRoute = isNewsRoute(pathname) && !(pathname === '/owner/bots' && source.listing.pending);
+  const newsRoute = isNewsRoute(pathname);
   const adminListings = pathname === '/admin/listings' || pathname.startsWith('/admin/listings/');
   const paymentRoute = isPaymentRoute(pathname);
   const transferRoute = isTransferRoute(pathname);
