@@ -49,6 +49,7 @@ type Result struct {
 	Revision    int64        `json:"revision,string,omitempty"`
 	Review      *Review      `json:"review,omitempty"`
 	Publication *Publication `json:"publication,omitempty"`
+	Subscribed  *bool        `json:"subscribed,omitempty"`
 }
 
 type Page[T any] struct {

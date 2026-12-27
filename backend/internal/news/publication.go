@@ -102,12 +102,12 @@ func (d Content) complete() bool {
 	return d.valid() && d.Title != "" && d.Body != "" && (d.Category != "patchnote" || d.Version != "")
 }
 
-const publicationSelect = `SELECT p.id,p.source,p.bot_id,b.name,b.username,p.author_id,
+const publicationSelect = `SELECT p.id,p.source,COALESCE(p.bot_id,0),COALESCE(b.name,''),COALESCE(b.username,''),p.author_id,
  COALESCE(NULLIF(u.username,''),'Игрок '||u.id),
  p.revision,p.latest_revision,COALESCE(p.active_revision,0),p.status,r.content,p.updated_at,p.published_at
  FROM publications p
  JOIN publication_revisions r ON r.publication_id=p.id AND r.revision=p.latest_revision
- JOIN news_bots b ON b.id=p.bot_id JOIN users u ON u.id=p.author_id`
+ LEFT JOIN news_bots b ON b.id=p.bot_id JOIN users u ON u.id=p.author_id`
 
 func scanPublication(row pgx.Row) (Publication, error) {
 	var pub Publication
@@ -306,7 +306,7 @@ func (s *Service) detail(ctx context.Context, owner, id int64, cursor string) (P
 	}
 	defer tx.Rollback(ctx)
 	pub, err := scanPublication(tx.QueryRow(ctx, publicationSelect+`
- WHERE p.id=$1 AND (b.owner_user_id=$2 OR ($2=0 AND p.status<>'draft'))`, id, owner))
+ WHERE p.id=$1 AND p.source='bot' AND (b.owner_user_id=$2 OR ($2=0 AND p.status<>'draft'))`, id, owner))
 	if err != nil {
 		return Publication{}, err
 	}
@@ -331,7 +331,7 @@ func (s *Service) detail(ctx context.Context, owner, id int64, cursor string) (P
 }
 
 const articleColumns = `p.id,p.source,COALESCE(b.id,0),COALESCE(b.name,''),COALESCE(b.username,''),COALESCE(m.ticker,''),
- COALESCE(NULLIF(u.username,''),'Игрок '||u.id),r.revision,r.content`
+ CASE WHEN p.source='system' THEN 'Команда BOTX' ELSE COALESCE(NULLIF(u.username,''),'Игрок '||u.id) END,r.revision,r.content`
 
 const articleJoins = ` JOIN users u ON u.id=r.author_id
  LEFT JOIN news_bots b ON b.id=p.bot_id LEFT JOIN markets m ON m.bot_id=b.id`
@@ -374,7 +374,7 @@ func (s *Service) History(ctx context.Context, p identity.Principal, id int64, c
 	rows, err := s.db.Query(ctx, "SELECT "+articleColumns+`,e.created_at
  FROM publications p JOIN news_events e ON e.publication_id=p.id
  JOIN publication_revisions r ON r.publication_id=p.id AND r.revision=e.content_revision`+articleJoins+`
- WHERE p.id=$1 AND p.active_revision IS NOT NULL AND e.kind='publication_approve'
+ WHERE p.id=$1 AND p.active_revision IS NOT NULL AND e.kind IN ('publication_approve','system_publish')
  AND ($2::bigint=0 OR r.revision<$2) ORDER BY r.revision DESC LIMIT $3`, id, after, pageSize+1)
 	if err != nil {
 		return Page[Article]{}, err
