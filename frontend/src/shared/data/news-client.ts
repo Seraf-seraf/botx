@@ -7,9 +7,16 @@ import {count, instant, record, validMarketId as validId} from './pricing-client
 const storageKey = 'botx.pending.news';
 const options = {keepSessionOnForbidden: true};
 
-interface Pending {
+interface NewsReference {
   requestId: string;
   kind: string;
+}
+
+interface Pending extends NewsReference {
+  key: string;
+  reference: string;
+  path?: string;
+  busy?: boolean;
   send?: () => Promise<NewsReceipt>;
 }
 
@@ -50,8 +57,7 @@ export function newsMessage(error: unknown): string {
 
 export class NewsClient {
   private userId = '';
-  private pending: Pending | undefined;
-  private running = false;
+  private pending: Pending[] = [];
 
   constructor(private readonly api: EconomyClient) {}
 
@@ -59,24 +65,42 @@ export class NewsClient {
     this.close();
     this.userId = user.id;
     try {
-      const marker: unknown = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
-      if (record(marker) && marker.userId === user.id && typeof marker.kind === 'string' &&
-        typeof marker.requestId === 'string' && /^[a-f0-9-]{36}$/.test(marker.requestId)) {
-        this.pending = {requestId: marker.requestId, kind: marker.kind};
-      } else sessionStorage.removeItem(storageKey);
+      for (const key of Object.keys(sessionStorage)) {
+        if (key === storageKey || key.startsWith(storageKey + '.')) this.restore(key);
+      }
     } catch {
       // Reads are still available when session storage is disabled.
     }
   }
 
+  private restore(key: string): void {
+    const reference = sessionStorage.getItem(key);
+    if (!reference) return;
+    let marker: unknown;
+    try {
+      marker = JSON.parse(reference);
+    } catch {
+      sessionStorage.removeItem(key);
+      return;
+    }
+    if (record(marker) && marker.userId === this.userId && typeof marker.kind === 'string' &&
+      typeof marker.requestId === 'string' && /^[a-f0-9-]{36}$/.test(marker.requestId) &&
+      (key === storageKey || key === storageKey + '.' + marker.requestId)) {
+      this.pending.push({key, reference, requestId: marker.requestId, kind: marker.kind});
+    } else sessionStorage.removeItem(key);
+  }
+
   close(): void {
-    this.pending = undefined;
+    this.pending = [];
     this.userId = '';
-    this.running = false;
   }
 
   get unresolved(): boolean {
-    return !!this.pending;
+    return this.pending.length > 0;
+  }
+
+  get references(): NewsReference[] {
+    return this.pending.map(({requestId, kind}: Pending): NewsReference => ({requestId, kind}));
   }
 
   get<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -163,13 +187,12 @@ export class NewsClient {
   }
 
   private clear(pending: Pending): void {
-    if (pending !== this.pending) return;
-    this.pending = undefined;
-    sessionStorage.removeItem(storageKey);
+    if (sessionStorage.getItem(pending.key) === pending.reference) sessionStorage.removeItem(pending.key);
+    this.pending = this.pending.filter((item: Pending): boolean => item !== pending);
   }
 
   private settle(pending: Pending, receipt: NewsReceipt): NewsReceipt {
-    if (pending !== this.pending || receipt.requestId !== pending.requestId || receipt.kind !== pending.kind ||
+    if (!this.pending.includes(pending) || receipt.requestId !== pending.requestId || receipt.kind !== pending.kind ||
       !instant(receipt.createdAt) || !['confirmed', 'rejected'].includes(receipt.status)) throw Error('receipt');
     if (receipt.status === 'confirmed') {
       if (pending.kind === 'subscription_set') {
@@ -186,52 +209,59 @@ export class NewsClient {
     return receipt;
   }
 
-  private async send(pending: Pending): Promise<NewsReceipt> {
-    if (!pending.send || pending !== this.pending) throw Error('unknown');
-    try {
-      return this.settle(pending, await pending.send());
-    } catch (error) {
-      if (error instanceof ApiError && error.status < 500) this.clear(pending);
-      throw error;
-    }
-  }
-
   private async lookup(pending: Pending): Promise<NewsReceipt> {
     try {
       const receipt = await this.api.request<NewsReceipt>('/news/requests/' + pending.requestId, 'GET', undefined, options);
       return this.settle(pending, receipt);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 404 && pending.send) return this.send(pending);
-      throw error;
+      if (!(error instanceof ApiError) || error.status !== 404 || !this.pending.includes(pending) || !pending.send) throw error;
+      // Only a live command retains the exact body. A later loss of rights cannot disprove the first write.
+      try {
+        return this.settle(pending, await pending.send());
+      } catch (failure) {
+        if (failure instanceof ApiError && [400, 413, 415].includes(failure.status)) this.clear(pending);
+        throw failure;
+      }
     }
   }
 
-  async recover(): Promise<NewsReceipt> {
-    if (this.running || !this.pending) throw Error('pending');
-    this.running = true;
+  async recover(requestId?: string): Promise<NewsReceipt> {
+    const pending = requestId ? this.pending.find((item: Pending): boolean => item.requestId === requestId) : this.pending[0];
+    if (!pending || pending.busy) throw Error('pending');
+    pending.busy = true;
     try {
-      return await this.lookup(this.pending);
+      return await this.lookup(pending);
     } finally {
-      this.running = false;
+      pending.busy = false;
     }
   }
 
   async command(kind: string, path: string, method: string, data: object): Promise<NewsReceipt> {
-    if (this.pending || this.running || !this.userId) throw Error('pending');
+    if (!this.userId || this.pending.some((item: Pending): boolean => item.kind === kind && item.path === path)) {
+      throw Error('pending');
+    }
     const requestId = crypto.randomUUID();
     const body = structuredClone({...data, requestId});
-    // Only the account-scoped receipt reference survives a reload. Never replay a reconstructed draft.
-    sessionStorage.setItem(storageKey, JSON.stringify({userId: this.userId, requestId, kind}));
-    const pending: Pending = {requestId, kind, send: (): Promise<NewsReceipt> => this.api.request(path, method, body, options)};
-    this.pending = pending;
-    this.running = true;
+    // Independent actions must not replace an earlier, still inconclusive receipt.
+    const key = this.unresolved ? storageKey + '.' + requestId : storageKey;
+    const reference = JSON.stringify({userId: this.userId, requestId, kind});
+    sessionStorage.setItem(key, reference);
+    const send = (): Promise<NewsReceipt> => this.api.request(path, method, body, options);
+    const pending = {key, reference, requestId, kind, path, send, busy: true};
+    this.pending.unshift(pending);
     try {
-      return await this.send(pending);
+      return this.settle(pending, await send());
     } catch (error) {
-      if (pending !== this.pending) throw error;
+      // A direct 401 closes the session before the refusal reaches this client.
+      if (error instanceof ApiError && error.status < 500 && (this.pending.includes(pending) ||
+        error.status === 401 && error.code === 'unauthorized')) {
+        this.clear(pending);
+        throw error;
+      }
+      if (!this.pending.includes(pending)) throw error;
       return await this.lookup(pending);
     } finally {
-      this.running = false;
+      pending.busy = false;
     }
   }
 }

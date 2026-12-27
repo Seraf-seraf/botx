@@ -99,7 +99,7 @@ export function useNewsAction(client: NewsClient): {action: NewsAction; feedback
     });
   };
   const action = {client, busy, run};
-  if (!busy && client.unresolved) return {action, feedback: <>
+  if (!busy && client.unresolved && !(error instanceof ApiError && error.status < 500)) return {action, feedback: <>
     <p role="alert">Результат действия пока неизвестен.</p>
     <Button onClick={(): void => {void navigate('/news/recovery');}}>Проверить результат</Button>
   </>};
@@ -125,20 +125,30 @@ function Recovery({client}: {client: NewsClient}): ReactElement {
   const [result, setResult] = useState<NewsReceipt>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const check = async (): Promise<void> => {
+  const references = client.references;
+  const check = async (requestId: string): Promise<void> => {
     setBusy(true);
+    setResult(undefined);
     setError('');
     try {
-      setResult(await client.recover());
+      setResult(await client.recover(requestId));
     } catch (failure) {
-      setError(client.unresolved ? 'Итог пока неизвестен. Проверьте результат позднее.' : newsMessage(failure));
+      const unknown = client.references.some((item): boolean => item.requestId === requestId);
+      setError(unknown && !(failure instanceof ApiError && failure.status === 403)
+        ? 'Итог пока неизвестен. Проверьте результат позднее.' : newsMessage(failure));
     } finally {
       setBusy(false);
     }
   };
   return <section className={styles.page}>
     <h1>Результат действия</h1>
-    {client.unresolved && <Button busy={busy} onClick={(): void => {void check();}}>Проверить результат</Button>}
+    {references.map(({requestId, kind}, index: number): ReactElement => {
+      const name = kind === 'subscription_set' ? 'Подписка' : kind === 'system_publish' ? 'Новости BOTX' :
+        kind.startsWith('profile_') ? 'Профиль бота' : 'Публикация';
+      return <Button key={requestId} busy={busy} onClick={(): void => {void check(requestId);}}>
+        Проверить результат{references.length > 1 && ' · ' + name + ' №' + (index + 1)}
+      </Button>;
+    })}
     {error && <p role="alert">{error}</p>}
     {result && <p role="status">Выполнено · {new Date(result.createdAt).toLocaleString('ru-RU')}</p>}
     {result && receiptLink(result)}

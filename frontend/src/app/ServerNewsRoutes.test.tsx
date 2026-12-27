@@ -372,3 +372,83 @@ it('keeps the filtered subscriptions as the return destination when browsing a s
   expect(await screen.findByText('Уроки')).toBeInTheDocument();
   expect(window.location.hash).toBe('#' + feed);
 });
+
+it('clears only a directly refused draft when the server closes the session', async (): Promise<void> => {
+  const writes = vi.fn();
+  start(posts + '/new', (path: string, method: string): Response => {
+    if (path === cabinet) return Response.json(bot);
+    writes(path, method);
+    return Response.json({code: 'unauthorized'}, {status: 401});
+  });
+  fireEvent.change(await screen.findByLabelText('Заголовок'), {target: {value: 'Черновик'}});
+  await click('Сохранить черновик');
+  await screen.findByText(/Откройте приложение заново/);
+  expect(writes).toHaveBeenCalledExactlyOnceWith(posts, 'POST');
+  expect(sessionStorage.getItem('botx.pending.news')).toBeNull();
+});
+
+it.each([
+  ['publication_create', 404],
+  ['system_publish', 403],
+] as const)('can subscribe after an inconclusive %s check without losing or replaying the old request',
+  async (kind: string, status: number): Promise<void> => {
+    const requestId = crypto.randomUUID();
+    const marker = JSON.stringify({userId: '7', requestId, kind});
+    sessionStorage.setItem('botx.pending.news', marker);
+    const writes = vi.fn();
+    const checks = vi.fn();
+    start('/balance', (path: string, method: string, body: Record<string, unknown>): Response => {
+      if (path === '/news/requests/' + requestId) {
+        checks(method);
+        return Response.json({}, {status});
+      }
+      if (path === '/news?feed=all') return Response.json({items: [article]});
+      if (path === '/news/11') return Response.json(article);
+      if (path === '/me/subscriptions') return Response.json({items: []});
+      writes(method, path, body.requestId);
+      return Response.json({...body, kind: 'subscription_set', status: 'confirmed', code: 'ok', botId: id,
+        subscribed: true, createdAt: date});
+    });
+    await click('Проверить результат по новостям');
+    await click('Проверить результат');
+    await screen.findByRole('alert');
+    await click('К новостям', 'link');
+    await click(/StudyBot.*Уроки/, 'link');
+    await click('Подписаться на StudyBot');
+    await screen.findByText('Отписаться от StudyBot');
+    expect(checks).toHaveBeenCalledExactlyOnceWith('GET');
+    expect(writes).toHaveBeenCalledExactlyOnceWith('PUT', '/me/subscriptions/' + id, expect.not.stringMatching(requestId));
+    expect(sessionStorage.getItem('botx.pending.news')).toBe(marker);
+  });
+
+it('retains a second lost command independently and lets the account reconcile either request after reopening',
+  async (): Promise<void> => {
+    const first = crypto.randomUUID();
+    const marker = JSON.stringify({userId: '7', kind: 'publication_create', requestId: first});
+    sessionStorage.setItem('botx.pending.news', marker);
+    let second = '';
+    const view = start('/news/posts/11', (path: string, method: string, body: Record<string, unknown>): Response => {
+      if (path === '/news/11') return Response.json(article);
+      if (path === '/me/subscriptions') return Response.json({items: []});
+      if (method === 'PUT') second = String(body.requestId);
+      return Response.json({}, {status: 503});
+    });
+    await click('Подписаться на StudyBot');
+    await waitFor((): void => {expect(sessionStorage.length).toBe(2);});
+    expect(second).not.toBe('');
+    view.unmount();
+    const checks: string[] = [];
+    start('/news/recovery', (path: string, method: string): Response => {
+      checks.push(method + ' ' + path);
+      if (path === '/news/requests/' + second) return Response.json({requestId: second, kind: 'subscription_set',
+        status: 'confirmed', code: 'ok', botId: id, subscribed: true, createdAt: date});
+      return Response.json({}, {status: 404});
+    });
+    await click(/Проверить.*подписк/i);
+    await screen.findByText(/Выполнено/);
+    expect(sessionStorage.getItem('botx.pending.news')).toBe(marker);
+    expect(sessionStorage.length).toBe(1);
+    await click('Проверить результат');
+    await screen.findByRole('alert');
+    expect(checks).toEqual(['GET /news/requests/' + second, 'GET /news/requests/' + first]);
+  });
