@@ -23,9 +23,9 @@ export function TransferRecovery({source}: {source: ServerSource}): ReactElement
   const started = useRef(false);
   const busy = Boolean(source.snapshot().transferBusy);
   useBlocker((): boolean => Boolean(source.snapshot().transferBusy));
-  const check = useCallback(async (): Promise<void> => {
+  const check = useCallback(async (requestId?: string): Promise<void> => {
     try {
-      setResult(await source.transfer());
+      setResult(await source.transfer(undefined, requestId));
     } catch {
       // The reference is still unresolved. A fresh key could duplicate the debit.
     }
@@ -48,7 +48,10 @@ export function TransferRecovery({source}: {source: ServerSource}): ReactElement
     ) : <>
       <h1>Результат пока неизвестен</h1>
       <p>Проверьте статус перед новой командой. Сверить операции можно в истории кошелька.</p>
-      <Button onClick={(): void => {void check();}}>Проверить статус</Button>
+      {source.transfers.references.length > 1 ? source.transfers.references.map(({kind, requestId}, index) =>
+        <Button key={requestId} onClick={(): void => {void check(requestId);}}>
+          {kind === 'transfer' ? 'Проверить перевод' : 'Проверить изменение разрешения №' + (index + 1)}
+        </Button>) : <Button onClick={(): void => {void check();}}>Проверить статус</Button>}
       <Button variant="secondary" onClick={(): void => leave('/wallet/history')}>История операций</Button>
       <Button variant="secondary" onClick={home}>К балансу</Button>
     </>}
@@ -69,12 +72,12 @@ export function ServerTransfersRoutes({source, admin}: {source: ServerSource; ad
     return <ConnectedOperation source={source} operationId={operation.params.id} botId={botId} />;
   }
   if (pathname === '/admin/permissions' && !admin) return <Navigate to="/balance" replace />;
+  if (pathname === '/admin/permissions') return <ConnectedAdminPermissions source={source} />;
+  if (pathname === '/wallet/permissions') return <TransferPermissionsPage source={source} />;
   if (source.transfers.unresolved && !state.transferBusy) return <WalletScreen back={(): void => {void navigate('/balance');}}>
     <h1>Результат пока неизвестен</h1>
     <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить статус</Button>
   </WalletScreen>;
-  if (pathname === '/admin/permissions') return <ConnectedAdminPermissions source={source} />;
-  if (pathname === '/wallet/permissions') return <TransferPermissionsPage source={source} />;
   if (pathname === '/transfers/new') return <ConnectedTransferForm key={botId} source={source} botId={botId} />;
   return <Navigate to="/balance" replace />;
 }

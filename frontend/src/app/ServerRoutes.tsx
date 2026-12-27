@@ -59,8 +59,17 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (!state.user) return <p>Вход через Telegram…</p>;
   const admin = state.user.roles.includes('admin');
   if (state.tradeRecovery) return <TradingRecovery key={state.user.id} source={source} />;
-  if (state.transferRecovery) return <TransferRecovery key={state.user.id} source={source} />;
-  if (state.paymentRecovery) return <PaymentRecovery key={state.user.id} source={source} />;
+  // A restored reference should not hide an independent read or the ability to revoke access.
+  // An explicit check and a lost payment on its own screen still take precedence.
+  const walletRead = transferRoute && pathname !== '/transfers/new';
+  const invoiceRead = pathname.startsWith('/payments/');
+  if (state.transferRecovery === true || state.transferRecovery === 'restore' && !walletRead && !invoiceRead) {
+    return <TransferRecovery key={state.user.id} source={source} />;
+  }
+  const otherInvoice = invoiceRead && source.payments.references[0]?.kind === 'reward';
+  if (state.paymentRecovery === true || state.paymentRecovery === 'restore' && !walletRead && !otherInvoice) {
+    return <PaymentRecovery key={state.user.id} source={source} />;
+  }
   if (paymentRoute) return <ServerPaymentsRoutes key={state.user.id + pathname} source={source} />;
   if (transferRoute) return <ServerTransfersRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (ratingRoute) return <ServerRatingRoutes key={state.user.id + pathname} source={source} admin={admin} />;

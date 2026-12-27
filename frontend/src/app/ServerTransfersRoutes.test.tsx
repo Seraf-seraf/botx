@@ -414,3 +414,101 @@ it('refreshes the bot wallet before another transfer, including load failure and
   expect(await screen.findByText('Доступно 49,75 BC')).toBeVisible();
   expect(reads).toBe(3);
 });
+
+it('allows correction after a lost response, missing key and definitive payload rejection', async (): Promise<void> => {
+  let writes = 0;
+  const calls = start('/balance', ({path}: Call): Response => {
+    if (path === '/transfers/quote') return Response.json(quote);
+    if (path !== '/transfers') return missing();
+    if (++writes === 1) throw Error('lost');
+    return Response.json({code: 'payload_too_large'}, {status: 413});
+  });
+  await draft();
+  await click('Подтвердить перевод');
+  await waitFor((): void => expect(writes).toBe(2));
+  const posts = calls.filter((c: Call): boolean => c.path === '/transfers');
+  expect(posts[0]).toEqual(posts[1]);
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Сократите текст');
+  await click('Изменить');
+  expect(await screen.findByLabelText(/Сообщение/)).toHaveValue('Урок');
+});
+
+it.each([false, true])('keeps revocation available with a lost transfer, admin=%s', async (admin): Promise<void> => {
+  const userId = admin ? '4' : user.id;
+  const marker = JSON.stringify({userId, requestId: restoredId, kind: 'transfer'});
+  sessionStorage.setItem(storageKey, marker);
+  const permissions = (admin ? '/admin' : '/me') + '/transfer-permissions';
+  const revoke = permissions + (admin ? '/7/revoke' : '/' + bot.id);
+  const calls = start('/balance', ({path, body}: Call): Response => {
+    if (path === permissions) return Response.json({items: [permission], active: '1', total: '1'});
+    if (path === '/admin/economy/audit?scope=permissions&permissionId=7') return Response.json({items: []});
+    if (path === revoke) return Response.json({
+      kind: admin ? 'permission_admin_revoke' : 'permission_revoke', requestId: body.requestId, status: 'confirmed', createdAt,
+      permission: {...permission, status: 'revoked', revision: '3'},
+    });
+    return missing();
+  }, admin, userId);
+  await screen.findByText('Результат пока неизвестен');
+  await click('К балансу');
+  if (admin) await click('Администрирование');
+  await click('Разрешения ботам');
+  await click(/@service_bot/);
+  await click('Отозвать');
+  if (admin) await enter(/Причина/, 'Запрос игрока');
+  await click('Подтвердить отзыв');
+  expect(await screen.findByText('Разрешение отозвано')).toBeVisible();
+  expect(calls.filter((c: Call): boolean => c.method !== 'GET')).toMatchObject([{
+    path: revoke, method: admin ? 'POST' : 'DELETE', body: {expectedRevision: '2', requestId: expect.not.stringMatching(restoredId)},
+  }]);
+  expect(sessionStorage.getItem(storageKey)).toBe(marker);
+  cleanup();
+  const recovered = start('/balance', missing, admin, userId);
+  await screen.findByText('Результат пока неизвестен');
+  expect(recovered.some((c: Call): boolean => c.path === '/requests/' + restoredId)).toBe(true);
+  expect(recovered.every((c: Call): boolean => c.method === 'GET')).toBe(true);
+});
+
+it('restores a lost revocation independently without replaying the unresolved debit', async (): Promise<void> => {
+  const marker = JSON.stringify({userId: '1', requestId: restoredId, kind: 'transfer'});
+  sessionStorage.setItem(storageKey, marker);
+  let revokeId = '';
+  const calls = start('/balance', ({path, method, body}: Call): Response => {
+    if (path === '/me/transfer-permissions') return Response.json({items: [permission], active: '1', total: '1'});
+    if (method === 'DELETE') {
+      revokeId = String(body.requestId);
+      throw Error('lost');
+    }
+    if (path === '/payments/requests/' + revokeId) return Response.json({code: 'unavailable'}, {status: 503});
+    return missing();
+  });
+  await screen.findByText('Результат пока неизвестен');
+  await click('К балансу');
+  await click('Разрешения ботам');
+  await click(/@service_bot/);
+  await click('Отозвать');
+  await click('Подтвердить отзыв');
+  await screen.findByText('Результат пока неизвестен');
+  expect(calls.filter((c: Call): boolean => c.method !== 'GET')).toHaveLength(1);
+  expect(sessionStorage.getItem(storageKey)).toBe(marker);
+  cleanup();
+  const recovered = start('/balance', ({path}: Call): Response => path === '/payments/requests/' + revokeId
+    ? Response.json({requestId: revokeId, status: 'confirmed', kind: 'permission_revoke', createdAt,
+      permission: {...permission, status: 'revoked', revision: '3'}}) : missing());
+  expect(await screen.findByText('Разрешение отозвано')).toBeVisible();
+  expect(recovered.every((c: Call): boolean => c.method === 'GET')).toBe(true);
+  expect(sessionStorage.getItem(storageKey)).toBe(marker);
+  expect(sessionStorage.length).toBe(1);
+});
+
+it('keeps a direct permission link readable on reload with an unresolved transfer', async (): Promise<void> => {
+  const marker = JSON.stringify({userId: '1', requestId: restoredId, kind: 'transfer'});
+  sessionStorage.setItem(storageKey, marker);
+  const calls = start('/wallet/permissions', ({path}: Call): Response => path === '/me/transfer-permissions'
+    ? Response.json({items: [permission], active: '1', total: '1'}) : missing());
+  await click(/@service_bot/);
+  expect(screen.getByRole('button', {name: 'Отозвать'})).toBeEnabled();
+  expect(screen.queryByRole('button', {name: 'Изменить лимиты'})).toBeNull();
+  expect(calls.every((c: Call): boolean => c.method === 'GET')).toBe(true);
+  expect(sessionStorage.getItem(storageKey)).toBe(marker);
+});

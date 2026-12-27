@@ -98,7 +98,12 @@ function permissionReceipt(v: unknown): v is PermissionReceipt {
       v.kind === 'permission_admin_revoke') && (v.status === 'rejected' || !!v.permission.status);
 }
 
+function isRevocation(kind: string): boolean {
+  return kind === 'permission_revoke' || kind === 'permission_admin_revoke';
+}
+
 interface Pending<R> {
+  storageKey: string;
   reference: string;
   requestId: string;
   kind: string;
@@ -109,7 +114,7 @@ interface Pending<R> {
 // Only the account, command type and UUID survive a reload. The immutable
 // request body for a 404 replay lives in the active session only.
 export class WalletCommands<R extends WalletResultHeader> {
-  private pending: Pending<R> | undefined;
+  private pending: Pending<R>[] = [];
   protected userId = '';
 
   constructor(
@@ -120,41 +125,61 @@ export class WalletCommands<R extends WalletResultHeader> {
   ) {}
 
   get unresolved(): boolean {
-    return !!this.pending;
+    return this.pending.length > 0;
   }
 
   get restored(): boolean {
-    return !!this.pending && !this.pending.send;
+    return this.unresolved && !this.pending[0]?.send;
+  }
+
+  get references(): {kind: string; requestId: string}[] {
+    return this.pending.map(({kind, requestId}) => ({kind, requestId}));
   }
 
   open(user: Session['user']): void {
     this.close();
     this.userId = user.id;
     try {
-      const reference = sessionStorage.getItem(this.storageKey);
-      if (!reference) return;
-      const marker: unknown = JSON.parse(reference);
-      if (record(marker) && marker.userId === user.id && typeof marker.requestId === 'string' &&
-          uuid.test(marker.requestId) && typeof marker.kind === 'string' && this.kinds.includes(marker.kind)) {
-        this.pending = {reference, kind: marker.kind, requestId: marker.requestId};
-      } else sessionStorage.removeItem(this.storageKey);
+      this.restore(this.storageKey);
+      const prefix = this.storageKey + '.revoke.';
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith(prefix)) this.restore(key);
+      }
     } catch {
       // Read-only screens remain available when storage is disabled.
     }
   }
 
+  private restore(storageKey: string): void {
+    const reference = sessionStorage.getItem(storageKey);
+    if (!reference) return;
+    let marker: unknown;
+    try {
+      marker = JSON.parse(reference);
+    } catch {
+      sessionStorage.removeItem(storageKey);
+      return;
+    }
+    if (record(marker) && marker.userId === this.userId && typeof marker.requestId === 'string' &&
+        uuid.test(marker.requestId) && typeof marker.kind === 'string' && this.kinds.includes(marker.kind) &&
+        (storageKey === this.storageKey || isRevocation(marker.kind) &&
+          storageKey === this.storageKey + '.revoke.' + marker.requestId)) {
+      this.pending.unshift({storageKey, reference, kind: marker.kind, requestId: marker.requestId});
+    } else sessionStorage.removeItem(storageKey);
+  }
+
   close(): void {
     this.userId = '';
-    this.pending = undefined;
+    this.pending = [];
   }
 
   private clear(command: Pending<R>): void {
-    if (sessionStorage.getItem(this.storageKey) === command.reference) sessionStorage.removeItem(this.storageKey);
-    if (this.pending === command) this.pending = undefined;
+    if (sessionStorage.getItem(command.storageKey) === command.reference) sessionStorage.removeItem(command.storageKey);
+    this.pending = this.pending.filter((item): boolean => item !== command);
   }
 
   private finish(value: unknown, command: Pending<R>): R {
-    if (command !== this.pending || !this.validate(value) || value.requestId !== command.requestId ||
+    if (!this.pending.includes(command) || !this.validate(value) || value.requestId !== command.requestId ||
         value.kind !== command.kind || command.matches && !command.matches(value)) invalidWalletData();
     this.clear(command);
     return value;
@@ -163,38 +188,50 @@ export class WalletCommands<R extends WalletResultHeader> {
   protected async execute(
     kind: R['kind'], method: string, path: string, input: object, matches: (result: R) => boolean,
   ): Promise<R> {
-    if (!this.userId || this.pending) invalidWalletData();
+    if (!this.userId || this.unresolved && !isRevocation(kind)) invalidWalletData();
     const requestId = crypto.randomUUID();
     const reference = JSON.stringify({userId: this.userId, requestId, kind});
     const body = structuredClone({...input, requestId});
-    sessionStorage.setItem(this.storageKey, reference);
+    // Revoking access must stay possible while a debit is unresolved.
+    // Keep an independent reference so a lost revocation is recoverable too.
+    const storageKey = this.unresolved ? this.storageKey + '.revoke.' + requestId : this.storageKey;
+    sessionStorage.setItem(storageKey, reference);
     const send = (): Promise<unknown> => this.api.request(path, method, body, {keepSessionOnForbidden: true});
-    const command = {requestId, reference, kind, send, matches};
-    this.pending = command;
+    const command = {storageKey, requestId, reference, kind, send, matches};
+    this.pending.unshift(command);
     try {
       return this.finish(await send(), command);
     } catch (error: unknown) {
-      if (error instanceof ApiError && error.status < 500 && (this.pending === command ||
+      if (error instanceof ApiError && error.status < 500 && (this.pending.includes(command) ||
           error.status === 401 && error.code === 'unauthorized')) {
         this.clear(command);
         throw error;
       }
-      if (this.pending !== command) throw error;
-      return this.recover();
+      if (!this.pending.includes(command)) throw error;
+      return this.recover(requestId);
     }
   }
 
-  async recover(): Promise<R> {
-    const command = this.pending;
+  async recover(requestId?: string): Promise<R> {
+    const command = requestId ? this.pending.find((item): boolean => item.requestId === requestId) : this.pending[0];
     if (!command) invalidWalletData();
     const path = ['transfer', 'reward', 'payment'].includes(command.kind) ? '/requests/' : '/payments/requests/';
     try {
       return this.finish(await this.read(path + command.requestId), command);
     } catch (error: unknown) {
-      if (error instanceof ApiError && error.status === 404 && command === this.pending && command.send) {
+      if (!(error instanceof ApiError) || error.status !== 404 || !this.pending.includes(command) || !command.send) throw error;
+      try {
         return this.finish(await command.send(), command);
+      } catch (failure: unknown) {
+        // These deterministic format errors reject the same body before execution.
+        // Auth changes, storage errors or another lost reply leave the outcome unknown.
+        if (failure instanceof ApiError && (
+          failure.status === 400 && failure.code === 'invalid_request' ||
+          failure.status === 413 && failure.code === 'payload_too_large' ||
+          failure.status === 415 && failure.code === 'unsupported_media_type'
+        )) this.clear(command);
+        throw failure;
       }
-      throw error;
     }
   }
 

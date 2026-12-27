@@ -68,6 +68,7 @@ export function TransferPermissionsPage({source, audit}: {
   const navigate = useNavigate();
   const admin = Boolean(audit);
   const busy = Boolean(source.snapshot().transferBusy);
+  const pending = source.transfers.unresolved && !busy;
   const [cursor, setCursor] = useState('');
   const [step, setStep] = useState<Step>('list');
   const [current, setCurrent] = useState<BotPermission>();
@@ -141,7 +142,7 @@ export function TransferPermissionsPage({source, audit}: {
   else if (step === 'details' && current) content = <>
     <h1>Разрешение на переводы</h1>
     <PermissionDetails permission={current} />
-    {!admin && <Button onClick={(): void => edit(current)}>
+    {!admin && !pending && <Button onClick={(): void => edit(current)}>
       {granting ? 'Выдать заново' : 'Изменить лимиты'}
     </Button>}
     {!granting && <Button variant="secondary" onClick={(): void => setStep('revoke')}>Отозвать</Button>}
@@ -198,7 +199,11 @@ export function TransferPermissionsPage({source, audit}: {
         </button>)}
       {data.nextCursor && <Button variant="secondary" onClick={(): void => setCursor(data.nextCursor ?? '')}>Следующая страница</Button>}
       {cursor && <Button variant="secondary" onClick={(): void => setCursor('')}>В начало списка</Button>}
-      {!admin && <Button onClick={(): void => setStep('choose')}>Выдать разрешение</Button>}
+      {!admin && !pending && <Button onClick={(): void => setStep('choose')}>Выдать разрешение</Button>}
+      {pending && <>
+        <p>Пока результат предыдущей команды неизвестен, разрешения можно просматривать и отзывать.</p>
+        <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить статус</Button>
+      </>}
       <Button variant="secondary" onClick={refresh}>Обновить</Button>
     </>}
   </>;

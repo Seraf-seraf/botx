@@ -22,8 +22,8 @@ interface State {
   tradeBusy?: boolean;
   transferBusy?: boolean;
   paymentBusy?: boolean;
-  paymentRecovery?: boolean;
-  transferRecovery?: boolean;
+  paymentRecovery?: boolean | 'restore';
+  transferRecovery?: boolean | 'restore';
   latestReceipt?: PersonalReceipt;
 }
 export class ServerSource {
@@ -88,8 +88,8 @@ export class ServerSource {
       this.transfers.open(user);
       this.payments.open(user);
       this.rating.open(user);
-      this.update({user, tradeRecovery: this.trading.unresolved, transferRecovery: this.transfers.unresolved,
-        paymentRecovery: this.payments.unresolved});
+      this.update({user, tradeRecovery: this.trading.unresolved, transferRecovery: this.transfers.unresolved && 'restore',
+        paymentRecovery: this.payments.unresolved && 'restore'});
       this.pendingKey = sessionStorage.getItem(this.storageKey()) ?? '';
       if (this.pendingKey) {
         this.update({pending: true});
@@ -112,11 +112,11 @@ export class ServerSource {
       if (generation === this.generation) this.update({error: 'Баланс не обновлён.'});
     }
   }
-  async transfer(command?: TransferAction): Promise<TransferOutcome> {
+  async transfer(command?: TransferAction, recoveryId?: string): Promise<TransferOutcome> {
     if (!this.state.user || this.state.transferBusy) throw Error('pending');
     this.update({transferBusy: true});
     try {
-      const result = command ? await this.transfers.submit(command) : await this.transfers.recover();
+      const result = command ? await this.transfers.submit(command) : await this.transfers.recover(recoveryId);
       if (result.kind === 'transfer' && result.status === 'confirmed') void this.refresh();
       return result;
     } catch (error: unknown) {
