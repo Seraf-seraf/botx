@@ -1,14 +1,15 @@
 openapi: 3.0.3
 info:
-  title: BOTX BC, листинг, котировки, торги, рейтинг и платежи
-  version: 1.5.0
+  title: BOTX BC, листинг, котировки, торги, рейтинг, платежи и новости
+  version: 1.6.0
   description: >
     Денежные поля Minor в сотых BC. Ставки в процентах. Вход через
     POST /api/v1/auth/telegram. Для финансовых и торговых команд проверяйте GET /requests/{key}.
     Для команд управления разрешениями, создания и отмены счёта используйте GET /payments/requests/{key}.
     Для команд листинга используйте GET /listing/requests/{requestId}.
     Для голосования и модерации используйте GET /rating/requests/{requestId}.
-    Сессия определяет владельца и права доступа. Все ответы листинга, торгов, рейтинга и платежей имеют
+    Для кабинета, подписок и публикаций используйте GET /news/requests/{requestId}.
+    Сессия определяет владельца и права доступа. Все ответы листинга, торгов, рейтинга, платежей и новостей имеют
     Cache-Control no-store. Команды принимают один объект JSON до 64 КиБ,
     без null, повторов и неизвестных полей. Имена полей чувствительны к регистру.
     Для каждой новой команды создайте UUID. Ключ действует в пределах пользователя.
@@ -20,6 +21,467 @@ servers:
 security:
 - session: []
 paths:
+  /owner/bots:
+    get:
+      summary: Мои боты и заявки
+      description: Требуется bots.read.owner. Сначала подтверждённые боты по убыванию botId, затем неподтверждённые заявки. У заявки без подтверждения отсутствует botId.
+      parameters:
+      - $ref: '#/components/parameters/OwnerCursor'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsBots'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /owner/bots/{botId}:
+    get:
+      summary: Кабинет подтверждённого бота
+      description: Требуется bots.read.owner. Выпуск и заявка могут отсутствовать. Последняя проверка сведений видна владельцу.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsBot'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /owner/bots/{botId}/profile:
+    patch:
+      summary: Передать сведения на проверку
+      description: Требуется bot-profiles.write.owner. Заменяет описание, категорию и ссылку только после одобрения. Номер из revision карточки.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsProfileCommand'}
+      responses:
+        '200':
+          description: Результат сохранён. Точный повтор возвращает исходную квитанцию.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/NewsConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/NewsRejected'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /admin/bot-profiles:
+    get:
+      summary: Сведения ботов на проверке
+      description: Требуется bot-profiles.moderate. Текущий профиль хранится в profile, предложенные сведения в review.profile.
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsBots'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /admin/bot-profiles/{id}/decision:
+    post:
+      summary: Принять решение по сведениям бота
+      description: Требуется bot-profiles.moderate. ID бота в пути. Версия должна совпадать с открытой карточкой.
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsProfileDecision'}
+      responses:
+        '200':
+          description: Результат сохранён. Точный повтор возвращает исходную квитанцию.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/NewsConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/NewsRejected'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /owner/bots/{botId}/publications:
+    get:
+      summary: Мои публикации выбранного бота
+      description: Требуется publications.read.owner. Включает приватные черновики владельца.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsPublications'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+    post:
+      summary: Создать черновик
+      description: Требуется publications.write.owner. Автора определяет сессия. Источник определяется по botId. Допустим незавершённый текст.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsCreate'}
+      responses:
+        '200':
+          description: Результат сохранён. Точный повтор возвращает исходную квитанцию.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/NewsConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/NewsRejected'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /owner/publications/{id}:
+    get:
+      summary: Моя публикация с закрытой историей
+      description: Требуется publications.read.owner. Курсор продолжает историю событий по убыванию их ID.
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsPublication'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+    patch:
+      summary: Сохранить новую редакцию
+      description: Требуется publications.write.owner. Разрешено в состояниях draft, changes_requested и published. Публичный текст сохраняется до одобрения новой версии.
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsSave'}
+      responses:
+        '200':
+          description: Результат сохранён. Точный повтор возвращает исходную квитанцию.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/NewsConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/NewsRejected'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /owner/publications/{id}/submit:
+    post:
+      summary: Отправить редакцию на модерацию
+      description: Требуется publications.write.owner. Требуются заголовок, текст, категория и версия для патчноута. Для возврата сначала сохраните исправления.
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsCommand'}
+      responses:
+        '200':
+          description: Результат сохранён. Точный повтор возвращает исходную квитанцию.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/NewsConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/NewsRejected'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /admin/publications:
+    get:
+      summary: Публикации на модерации
+      description: Требуется publications.moderate. Только отправленные на проверку версии.
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsPublications'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /admin/publications/{id}:
+    get:
+      summary: Публикация для модератора
+      description: Требуется publications.moderate. Показаны переданные на проверку редакции и решения. Черновики автора скрыты.
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsPublication'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /admin/publications/{id}/decision:
+    post:
+      summary: Принять решение по открытой редакции
+      description: Требуется publications.moderate. Передайте revision в expectedRevision и latestRevision в reviewedRevision. При конфликте перечитайте карточку.
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsPublicationDecision'}
+      responses:
+        '200':
+          description: Результат сохранён. Точный повтор возвращает исходную квитанцию.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/NewsConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/NewsRejected'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /admin/system-news:
+    post:
+      summary: Опубликовать новость команды BOTX из предпросмотра
+      description: Требуется news.publish.system. Сервер задаёт источник system. Читатель видит подпись команды BOTX, инициатор сохраняется в аудите.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsSystemCommand'}
+      responses:
+        '200':
+          description: Результат сохранён. Точный повтор возвращает исходную квитанцию.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/NewsConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/NewsRejected'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /news:
+    get:
+      summary: Лента новостей
+      description: Требуется news.read. Выдача по убыванию publishedAt и ID. Фильтры совместны. В portfolio участвуют только положительные позиции текущего игрока.
+      parameters:
+      - $ref: '#/components/parameters/NewsFeed'
+      - $ref: '#/components/parameters/NewsBotFilter'
+      - $ref: '#/components/parameters/NewsCategoryFilter'
+      - $ref: '#/components/parameters/FeedCursor'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsArticles'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /news/{id}:
+    get:
+      summary: Одобренная редакция публикации
+      description: Требуется news.read. Возвращается только публичный текст без причин модерации.
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsArticle'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /news/{id}/history:
+    get:
+      summary: История одобренных редакций
+      description: Требуется news.read. Курсор продолжает историю по убыванию номера редакции.
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsArticles'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /me/subscriptions:
+    get:
+      summary: Мои подписки на новости ботов
+      description: Требуется subscriptions.manage.self. По убыванию botId, включая ботов без рынка.
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsSubscriptions'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /me/subscriptions/{botId}:
+    put:
+      summary: Подписаться на бота
+      description: Требуется subscriptions.manage.self. Владение акциями не требуется. Повтор не создаёт вторую подписку.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsKeyCommand'}
+      responses:
+        '200':
+          description: Результат сохранён. Точный повтор возвращает исходную квитанцию.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/NewsConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/NewsRejected'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+    delete:
+      summary: Отписаться от бота
+      description: Требуется subscriptions.manage.self. Возвращает subscribed со значением false.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsKeyCommand'}
+      responses:
+        '200':
+          description: Результат сохранён. Точный повтор возвращает исходную квитанцию.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/NewsConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/NewsRejected'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /news/requests/{requestId}:
+    get:
+      summary: Исходный результат своей команды
+      description: Требуется news.read. Повторно проверяются текущие полномочия для исходной команды. Ответ 200 может включать сохранённый отказ.
+      parameters:
+      - $ref: '#/components/parameters/NewsRequestID'
+      responses:
+        '200':
+          description: Успешное чтение.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
   /trade/quotes:
     post:
       summary: Предварительный расчёт покупки или продажи
@@ -1585,6 +2047,38 @@ paths:
         '503': {$ref: '#/components/responses/ListingUnavailable'}
 components:
   parameters:
+    NewsID:
+      in: path
+      name: id
+      required: true
+      schema: {$ref: '#/components/schemas/ListingPositive'}
+    NewsRequestID:
+      in: path
+      name: requestId
+      required: true
+      schema: {$ref: '#/components/schemas/NewsKey'}
+    OwnerCursor:
+      in: query
+      name: cursor
+      description: Значение nextCursor из предыдущей выдачи кабинета.
+      schema: {type: string, pattern: '^(draft\.)?[1-9][0-9]*$'}
+    NewsFeed:
+      in: query
+      name: feed
+      schema: {type: string, enum: [all, system, subscriptions, portfolio], default: all}
+    NewsBotFilter:
+      in: query
+      name: botId
+      schema: {$ref: '#/components/schemas/ListingPositive'}
+    NewsCategoryFilter:
+      in: query
+      name: category
+      schema: {$ref: '#/components/schemas/NewsCategory'}
+    FeedCursor:
+      in: query
+      name: cursor
+      description: Значение nextCursor предыдущей страницы ленты с теми же фильтрами.
+      schema: {type: string, pattern: '^[1-9][0-9]*\.[1-9][0-9]*$'}
     PaymentBotID:
       in: path
       name: botId
@@ -1642,6 +2136,25 @@ components:
         enum: [verification, moderation, all]
         default: all
   responses:
+    NewsConflict:
+      description: Другие параметры под тем же ключом или устаревшая ревизия. При stale обновите карточку.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/Error'
+            - $ref: '#/components/schemas/NewsResult'
+          examples:
+            different:
+              value: {code: idempotency_conflict}
+            stale:
+              value: {requestId: edit_1, kind: publication_save, status: rejected, createdAt: '2026-12-27T13:05:00Z', code: stale}
+    NewsRejected:
+      description: Бизнес-отказ сохранён. После исправления параметров нужен новый ключ.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/NewsResult'}
+          example: {requestId: submit_1, kind: publication_submit, status: rejected, createdAt: '2026-12-27T13:05:00Z', code: invalid_content}
     RatingSuccess:
       description: Решение сохранено. Точный повтор возвращает первый исход.
       content:
@@ -2011,6 +2524,248 @@ components:
       type: http
       scheme: bearer
   schemas:
+    NewsKey:
+      type: string
+      pattern: '^[a-zA-Z0-9_-]{1,128}$'
+      description: Ключ команды кабинета или новостей в области текущего пользователя.
+    NewsCategory:
+      type: string
+      enum: [update, patchnote, announcement, incident, maintenance, integration]
+    NewsProfile:
+      type: object
+      additionalProperties: false
+      required: [description, category, links]
+      properties:
+        description: {type: string, maxLength: 4096}
+        category: {type: string, enum: ['', Образование, Развлечения, Игры, Сервисы, Другое]}
+        links: {type: string, maxLength: 2048}
+    NewsReview:
+      type: object
+      additionalProperties: false
+      required: [profile, status, updatedAt]
+      properties:
+        profile: {$ref: '#/components/schemas/NewsProfile'}
+        status: {type: string, enum: [in_review, approved, changes_requested, rejected]}
+        reason: {type: string}
+        updatedAt: {type: string, format: date-time}
+    NewsApplication:
+      type: object
+      additionalProperties: false
+      required: [id, status, verification]
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        status: {type: string, enum: [draft, pending, revision, rejected, approved]}
+        verification: {type: string, enum: [unverified, pending, verified, failed]}
+    NewsIssue:
+      type: object
+      additionalProperties: false
+      required: [marketId, symbol, status, basePriceMinor, issuedQuantity, createdAt]
+      properties:
+        marketId: {$ref: '#/components/schemas/ListingPositive'}
+        symbol: {type: string}
+        status: {type: string, enum: [awaiting_open, listed, suspended, sell_only, settled, delisted]}
+        basePriceMinor: {$ref: '#/components/schemas/ListingPositive'}
+        issuedQuantity: {$ref: '#/components/schemas/ListingPositive'}
+        createdAt: {type: string, format: date-time}
+    NewsBot:
+      type: object
+      additionalProperties: false
+      required: [username, name]
+      description: У подтверждённого бота есть botId, telegramBotId, revision и profile. До подтверждения доступна только заявка с названием и username.
+      properties:
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        telegramBotId: {$ref: '#/components/schemas/ListingPositive'}
+        name: {type: string}
+        username: {type: string}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        profile: {$ref: '#/components/schemas/NewsProfile'}
+        review: {$ref: '#/components/schemas/NewsReview'}
+        application: {$ref: '#/components/schemas/NewsApplication'}
+        issue: {$ref: '#/components/schemas/NewsIssue'}
+    NewsContent:
+      type: object
+      additionalProperties: false
+      required: [category, title, body]
+      description: Поля отображаются как текст. Черновик может содержать незаполненный заголовок или текст. Для отправки патчноута укажите version.
+      properties:
+        category: {$ref: '#/components/schemas/NewsCategory'}
+        title: {type: string}
+        body: {type: string}
+        version: {type: string}
+        details: {type: string, description: 'Уточнение по теме, например время работ или ход восстановления.'}
+        link: {type: string, maxLength: 2048, description: Ссылка HTTP(S) или t.me.}
+    NewsEvent:
+      type: object
+      additionalProperties: false
+      required: [id, actorId, actorName, kind, contentRevision, content, createdAt]
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        actorId: {$ref: '#/components/schemas/ListingPositive'}
+        actorName: {type: string}
+        kind: {type: string, enum: [publication_create, publication_save, publication_submit, publication_approve, publication_return, publication_reject]}
+        contentRevision: {$ref: '#/components/schemas/ListingPositive'}
+        content: {$ref: '#/components/schemas/NewsContent'}
+        reason: {type: string}
+        createdAt: {type: string, format: date-time}
+    NewsPublication:
+      type: object
+      additionalProperties: false
+      required: [publicationId, source, authorId, authorName, revision, latestRevision, status, draft, updatedAt]
+      description: Закрытые сведения о материале. Поле revision меняется при каждом переходе, latestRevision указывает на последний сохранённый текст, activeRevision на одобренный.
+      properties:
+        publicationId: {$ref: '#/components/schemas/ListingPositive'}
+        source: {type: string, enum: [bot, system]}
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        botName: {type: string}
+        username: {type: string}
+        authorId: {$ref: '#/components/schemas/ListingPositive'}
+        authorName: {type: string}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        latestRevision: {$ref: '#/components/schemas/ListingPositive'}
+        activeRevision: {$ref: '#/components/schemas/ListingPositive'}
+        status: {type: string, enum: [draft, in_review, published, changes_requested, rejected]}
+        draft: {$ref: '#/components/schemas/NewsContent'}
+        updatedAt: {type: string, format: date-time}
+        publishedAt: {type: string, format: date-time}
+        history: {$ref: '#/components/schemas/NewsEvents'}
+    NewsArticle:
+      type: object
+      additionalProperties: false
+      required: [publicationId, source, authorName, revision, content, publishedAt]
+      description: Публичная редакция. У материала бота указаны botId и botName. У новости BOTX источник system и подпись команды.
+      properties:
+        publicationId: {$ref: '#/components/schemas/ListingPositive'}
+        source: {type: string, enum: [bot, system]}
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        botName: {type: string}
+        username: {type: string}
+        symbol: {type: string}
+        authorName: {type: string}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        content: {$ref: '#/components/schemas/NewsContent'}
+        publishedAt: {type: string, format: date-time}
+    NewsSubscription:
+      type: object
+      additionalProperties: false
+      required: [botId, name, username]
+      properties:
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        name: {type: string}
+        username: {type: string}
+        symbol: {type: string}
+    NewsResult:
+      type: object
+      additionalProperties: false
+      required: [requestId, kind, status, createdAt, code]
+      properties:
+        requestId: {$ref: '#/components/schemas/NewsKey'}
+        kind: {type: string, enum: [profile_submit, profile_decision, publication_create, publication_save, publication_submit, publication_approve, publication_return, publication_reject, publication_decision, system_publish, subscription_set]}
+        status: {type: string, enum: [confirmed, rejected]}
+        code: {type: string, enum: [ok, stale, invalid_transition, invalid_profile, invalid_content, invalid_reason, invalid_decision]}
+        createdAt: {type: string, format: date-time}
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        review: {$ref: '#/components/schemas/NewsReview'}
+        publication: {$ref: '#/components/schemas/NewsPublication'}
+        subscribed: {type: boolean}
+    NewsBots:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/NewsBot'}}
+        nextCursor: {type: string}
+    NewsPublications:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/NewsPublication'}}
+        nextCursor: {type: string}
+    NewsEvents:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/NewsEvent'}}
+        nextCursor: {type: string}
+    NewsArticles:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/NewsArticle'}}
+        nextCursor: {type: string}
+    NewsSubscriptions:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/NewsSubscription'}}
+        nextCursor: {type: string}
+    NewsKeyCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId]
+      properties:
+        requestId: {$ref: '#/components/schemas/NewsKey'}
+    NewsCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision]
+      properties:
+        requestId: {$ref: '#/components/schemas/NewsKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+    NewsCreate:
+      type: object
+      additionalProperties: false
+      required: [requestId, content]
+      properties:
+        requestId: {$ref: '#/components/schemas/NewsKey'}
+        content: {$ref: '#/components/schemas/NewsContent'}
+    NewsSave:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, content]
+      properties:
+        requestId: {$ref: '#/components/schemas/NewsKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        content: {$ref: '#/components/schemas/NewsContent'}
+    NewsSystemCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, content, reason]
+      properties:
+        requestId: {$ref: '#/components/schemas/NewsKey'}
+        content: {$ref: '#/components/schemas/NewsContent'}
+        reason: {type: string, minLength: 1, maxLength: 1024}
+    NewsProfileCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, profile]
+      properties:
+        requestId: {$ref: '#/components/schemas/NewsKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        profile: {$ref: '#/components/schemas/NewsProfile'}
+    NewsProfileDecision:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, decision, reason]
+      properties:
+        requestId: {$ref: '#/components/schemas/NewsKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        decision: {type: string, enum: [approve, return, reject]}
+        reason: {type: string, minLength: 1, maxLength: 1024}
+    NewsPublicationDecision:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, reviewedRevision, decision, reason]
+      properties:
+        requestId: {$ref: '#/components/schemas/NewsKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        reviewedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        decision: {type: string, enum: [approve, return, reject]}
+        reason: {type: string, minLength: 1, maxLength: 1024}
     RecipientCursor:
       type: string
       pattern: '^[1-9][0-9]{0,18}:(user|bot)$'

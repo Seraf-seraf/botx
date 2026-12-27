@@ -19,7 +19,7 @@ func (s *Service) SetSubscription(ctx context.Context, p identity.Principal, bot
 	if botID <= 0 {
 		return Result{}, ErrInvalid
 	}
-	a := action{Kind: "subscription_set", Target: botID, Payload: subscribed, Permission: identity.ReadSelf}
+	a := action{Kind: "subscription_set", Target: botID, Payload: subscribed, Permission: identity.ManageSubscriptions}
 	return s.execute(ctx, p, key, a, func(tx pgx.Tx, at time.Time) (change, error) {
 		var exists bool
 		err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM bots WHERE id=$1)", botID).Scan(&exists)
@@ -48,7 +48,7 @@ func (s *Service) SetSubscription(ctx context.Context, p identity.Principal, bot
 }
 
 func (s *Service) Subscriptions(ctx context.Context, p identity.Principal, cursor string) (Page[Subscription], error) {
-	if !identity.Can(p, identity.ReadSelf) {
+	if !identity.Can(p, identity.ManageSubscriptions) {
 		return Page[Subscription]{}, identity.ErrForbidden
 	}
 	after, err := parseCursor(cursor)

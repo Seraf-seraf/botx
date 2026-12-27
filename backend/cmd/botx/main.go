@@ -18,6 +18,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
+	"github.com/Seraf-seraf/botx/backend/internal/news"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
 	"github.com/Seraf-seraf/botx/backend/internal/postgres"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
@@ -109,6 +110,7 @@ func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, no
 	httpapi.RegisterPayments(mux, svc, money)
 	httpapi.RegisterTrading(mux, svc, trades)
 	httpapi.RegisterListing(mux, svc, listing.NewService(pool))
+	httpapi.RegisterNews(mux, svc, news.NewService(pool, now))
 	ratings := rating.NewService(pool, now)
 	httpapi.RegisterRating(mux, svc, ratings, now)
 	httpapi.RegisterPricing(mux, svc, pricing.NewService(pool, now), pricing.NewSource(pool, now), ratings, now)

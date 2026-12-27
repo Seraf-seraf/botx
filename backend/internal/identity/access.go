@@ -3,6 +3,16 @@ package identity
 type Permission string
 
 const (
+	ReadOwnerBots          Permission = "bots.read.owner"
+	WriteBotProfiles       Permission = "bot-profiles.write.owner"
+	ModerateBotProfiles    Permission = "bot-profiles.moderate"
+	ReadOwnerPublications  Permission = "publications.read.owner"
+	WriteOwnerPublications Permission = "publications.write.owner"
+	ModeratePublications   Permission = "publications.moderate"
+	ReadNews               Permission = "news.read"
+	ManageSubscriptions    Permission = "subscriptions.manage.self"
+	PublishSystemNews      Permission = "news.publish.system"
+
 	ReadRecipients              Permission = "recipients.read"
 	TransferFunds               Permission = "transfers.write.self"
 	ManageTransferPermissions   Permission = "transfer-permissions.manage.self"
@@ -65,9 +75,11 @@ func (p Policy) player(u User) Principal {
 
 var permissions = map[string]map[Permission]bool{
 	"player": {
+		ReadOwnerBots: true, WriteBotProfiles: true, ReadOwnerPublications: true, WriteOwnerPublications: true, ReadNews: true, ManageSubscriptions: true,
 		ReadRecipients: true, TransferFunds: true, ManageTransferPermissions: true, ReadPayments: true, WritePayments: true, RequestPayment: true, ReadBotWallet: true, IssueReward: true,
 		ReadVote: true, WriteVote: true, ReadTrades: true, Trade: true, ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true, ReadListings: true, WriteListings: true, ReadMarkets: true},
 	"admin": {
+		ModerateBotProfiles: true, ModeratePublications: true, PublishSystemNews: true,
 		ModerateTransferPermissions: true, ModerateVotes: true, ReadMarketTrades: true, ManageMarkets: true, AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true, ModerateListings: true, ReadMarketMetrics: true, ReadQuoteSource: true},
 }
 

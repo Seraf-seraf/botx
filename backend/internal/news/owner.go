@@ -126,7 +126,7 @@ func parseCursor(cursor string) (int64, error) {
 		return 0, nil
 	}
 	n, err := strconv.ParseInt(cursor, 10, 64)
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != cursor {
 		return 0, ErrInvalid
 	}
 	return n, nil
@@ -135,7 +135,7 @@ func parseCursor(cursor string) (int64, error) {
 // ListOwnedBots shows registered bots first, then BE04 applications that
 // have not yet received a verified bot identity. The IDs are independent.
 func (s *Service) ListOwnedBots(ctx context.Context, p identity.Principal, cursor string) (Page[OwnedBot], error) {
-	if !identity.Can(p, identity.ReadListings) {
+	if !identity.Can(p, identity.ReadOwnerBots) {
 		return Page[OwnedBot]{}, identity.ErrForbidden
 	}
 	raw, drafts := strings.CutPrefix(cursor, "draft.")
@@ -176,7 +176,7 @@ func (s *Service) botPage(ctx context.Context, query string, args ...any) (Page[
 }
 
 func (s *Service) OwnedBot(ctx context.Context, p identity.Principal, id int64) (OwnedBot, error) {
-	if !identity.Can(p, identity.ReadListings) {
+	if !identity.Can(p, identity.ReadOwnerBots) {
 		return OwnedBot{}, identity.ErrForbidden
 	}
 	if id <= 0 {
@@ -226,7 +226,7 @@ func stored(ctx context.Context, q querier, p identity.Principal, key string) (R
 }
 
 func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) (Result, error) {
-	if !identity.Can(p, identity.ReadSelf) {
+	if !identity.Can(p, identity.ReadNews) {
 		return Result{}, identity.ErrForbidden
 	}
 	if !economy.ValidRequestID(key) {

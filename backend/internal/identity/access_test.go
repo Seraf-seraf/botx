@@ -137,3 +137,24 @@ func TestPaymentPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestNewsPermissions(t *testing.T) {
+	u := User{ID: 1, TelegramID: 100}
+	admin, player := NewPolicy([]int64{100}).player(u), NewPolicy(nil).player(u)
+	for permission, personal := range map[Permission]bool{
+		"bots.read.owner": true, "bot-profiles.write.owner": true, "bot-profiles.moderate": false,
+		"publications.read.owner": true, "publications.write.owner": true, "publications.moderate": false,
+		"news.read": true, "subscriptions.manage.self": true, "news.publish.system": false,
+	} {
+		if !Can(admin, permission) || Can(player, permission) != personal {
+			t.Errorf("unexpected access to %s", permission)
+		}
+		for _, kind := range []string{"bot", "owner", "mcp", "system", ""} {
+			other := admin
+			other.Kind = kind
+			if Can(other, permission) {
+				t.Errorf("%s may use %s", kind, permission)
+			}
+		}
+	}
+}

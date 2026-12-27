@@ -137,7 +137,7 @@ func (s *Service) CreateDraft(ctx context.Context, p identity.Principal, botID i
 		return Result{}, ErrInvalid
 	}
 	d = d.normalized()
-	a := action{Kind: "publication_create", Target: botID, Payload: d, Permission: identity.WriteListings, OwnerBotID: botID}
+	a := action{Kind: "publication_create", Target: botID, Payload: d, Permission: identity.WriteOwnerPublications, OwnerBotID: botID}
 	return s.execute(ctx, p, key, a, func(tx pgx.Tx, at time.Time) (change, error) {
 		if !d.valid() {
 			return reject("invalid_content"), nil
@@ -158,7 +158,7 @@ func (s *Service) CreateDraft(ctx context.Context, p identity.Principal, botID i
 
 func (s *Service) SaveRevision(ctx context.Context, p identity.Principal, id int64, c Command, d Content) (Result, error) {
 	d = d.normalized()
-	a := action{Kind: "publication_save", Target: id, ExpectedRevision: c.ExpectedRevision, Payload: d, Permission: identity.WriteListings}
+	a := action{Kind: "publication_save", Target: id, ExpectedRevision: c.ExpectedRevision, Payload: d, Permission: identity.WriteOwnerPublications}
 	return s.changePublication(ctx, p, c.RequestID, a, func(pub *Publication) string {
 		switch pub.Status {
 		case "draft", "changes_requested", "published":
@@ -174,7 +174,7 @@ func (s *Service) SaveRevision(ctx context.Context, p identity.Principal, id int
 }
 
 func (s *Service) Submit(ctx context.Context, p identity.Principal, id int64, c Command) (Result, error) {
-	a := action{Kind: "publication_submit", Target: id, ExpectedRevision: c.ExpectedRevision, Permission: identity.WriteListings}
+	a := action{Kind: "publication_submit", Target: id, ExpectedRevision: c.ExpectedRevision, Permission: identity.WriteOwnerPublications}
 	return s.changePublication(ctx, p, c.RequestID, a, func(pub *Publication) string {
 		if pub.Status != "draft" {
 			return "invalid_transition"
@@ -196,7 +196,7 @@ func (s *Service) changePublication(ctx context.Context, p identity.Principal, k
 	if a.Target <= 0 || a.ExpectedRevision <= 0 {
 		return Result{}, ErrInvalid
 	}
-	if a.Permission == identity.WriteListings {
+	if a.Permission == identity.WriteOwnerPublications {
 		err := s.db.QueryRow(ctx, "SELECT bot_id FROM publications WHERE id=$1 AND source='bot' AND author_id=$2", a.Target, p.ID).Scan(&a.OwnerBotID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Result{}, ErrMissing
@@ -269,7 +269,7 @@ func (s *Service) publicationPage(ctx context.Context, query string, args ...any
 }
 
 func (s *Service) OwnerPublications(ctx context.Context, p identity.Principal, botID int64, cursor string) (Page[Publication], error) {
-	if !identity.Can(p, identity.ReadListings) {
+	if !identity.Can(p, identity.ReadOwnerPublications) {
 		return Page[Publication]{}, identity.ErrForbidden
 	}
 	after, err := parseCursor(cursor)
@@ -289,7 +289,7 @@ func (s *Service) OwnerPublications(ctx context.Context, p identity.Principal, b
 }
 
 func (s *Service) OwnerPublication(ctx context.Context, p identity.Principal, id int64, cursor string) (Publication, error) {
-	if !identity.Can(p, identity.ReadListings) {
+	if !identity.Can(p, identity.ReadOwnerPublications) {
 		return Publication{}, identity.ErrForbidden
 	}
 	return s.detail(ctx, p.ID, id, cursor)
@@ -354,7 +354,7 @@ func scanArticle(row pgx.Row) (Article, error) {
 }
 
 func (s *Service) Article(ctx context.Context, p identity.Principal, id int64) (Article, error) {
-	if !identity.Can(p, identity.ReadSelf) {
+	if !identity.Can(p, identity.ReadNews) {
 		return Article{}, identity.ErrForbidden
 	}
 	if id <= 0 {
@@ -364,7 +364,7 @@ func (s *Service) Article(ctx context.Context, p identity.Principal, id int64) (
 }
 
 func (s *Service) History(ctx context.Context, p identity.Principal, id int64, cursor string) (Page[Article], error) {
-	if !identity.Can(p, identity.ReadSelf) {
+	if !identity.Can(p, identity.ReadNews) {
 		return Page[Article]{}, identity.ErrForbidden
 	}
 	after, err := parseCursor(cursor)

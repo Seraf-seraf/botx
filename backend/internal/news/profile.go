@@ -67,7 +67,7 @@ func (d Decision) status(approved string) (string, string) {
 }
 
 func (s *Service) ProfileQueue(ctx context.Context, p identity.Principal, cursor string) (Page[OwnedBot], error) {
-	if !identity.Can(p, identity.ModerateListings) {
+	if !identity.Can(p, identity.ModerateBotProfiles) {
 		return Page[OwnedBot]{}, identity.ErrForbidden
 	}
 	after, err := parseCursor(cursor)
@@ -83,7 +83,7 @@ func (s *Service) SubmitProfile(ctx context.Context, p identity.Principal, id in
 	profile.Category = strings.TrimSpace(profile.Category)
 	profile.Links = strings.TrimSpace(profile.Links)
 	a := action{Kind: "profile_submit", Target: id, ExpectedRevision: c.ExpectedRevision, Payload: profile,
-		Permission: identity.WriteListings, OwnerBotID: id}
+		Permission: identity.WriteBotProfiles, OwnerBotID: id}
 	return s.changeProfile(ctx, p, c.RequestID, a, func(before OwnedBot) (Review, string) {
 		if before.Review != nil && before.Review.Status == "in_review" {
 			return Review{}, "invalid_transition"
@@ -98,7 +98,7 @@ func (s *Service) SubmitProfile(ctx context.Context, p identity.Principal, id in
 func (s *Service) DecideProfile(ctx context.Context, p identity.Principal, id int64, c Command, d Decision) (Result, error) {
 	d.Reason = strings.TrimSpace(d.Reason)
 	a := action{Kind: "profile_decision", Target: id, ExpectedRevision: c.ExpectedRevision, Payload: d,
-		Permission: identity.ModerateListings}
+		Permission: identity.ModerateBotProfiles}
 	return s.changeProfile(ctx, p, c.RequestID, a, func(before OwnedBot) (Review, string) {
 		if before.Review == nil || before.Review.Status != "in_review" {
 			return Review{}, "invalid_transition"

@@ -26,7 +26,7 @@ func feedCursor(raw string) (*time.Time, int64, error) {
 		return nil, 0, ErrInvalid
 	}
 	micros, err := strconv.ParseInt(stamp, 10, 64)
-	if err != nil || micros <= 0 {
+	if err != nil || micros <= 0 || strconv.FormatInt(micros, 10) != stamp {
 		return nil, 0, ErrInvalid
 	}
 	after, err := parseCursor(key)
@@ -40,7 +40,7 @@ func feedCursor(raw string) (*time.Time, int64, error) {
 // Feed filters the active revision only. A draft can have another category
 // or text, and a bot does not need a market to publish.
 func (s *Service) Feed(ctx context.Context, p identity.Principal, f Filter) (Page[Article], error) {
-	if !identity.Can(p, identity.ReadSelf) {
+	if !identity.Can(p, identity.ReadNews) {
 		return Page[Article]{}, identity.ErrForbidden
 	}
 	at, after, err := feedCursor(f.Cursor)

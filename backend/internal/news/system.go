@@ -19,7 +19,7 @@ type SystemNews struct {
 func (s *Service) PublishSystem(ctx context.Context, p identity.Principal, key string, d SystemNews) (Result, error) {
 	d.Content = d.Content.normalized()
 	d.Reason = strings.TrimSpace(d.Reason)
-	a := action{Kind: "system_publish", Payload: d, Permission: identity.AdminAccess}
+	a := action{Kind: "system_publish", Payload: d, Permission: identity.PublishSystemNews}
 	return s.execute(ctx, p, key, a, func(tx pgx.Tx, at time.Time) (change, error) {
 		if d.Reason == "" || !validText(d.Reason, maxReasonRunes) {
 			return reject("invalid_reason"), nil

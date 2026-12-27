@@ -23,7 +23,7 @@ func (s *Service) Decide(ctx context.Context, p identity.Principal, id int64, c 
 		kind = "publication_" + d.Decision.Decision
 	}
 	a := action{Kind: kind, Target: id, ExpectedRevision: c.ExpectedRevision, Payload: d,
-		Permission: identity.ModerateListings}
+		Permission: identity.ModeratePublications}
 	return s.changePublication(ctx, p, c.RequestID, a, func(pub *Publication) string {
 		if d.ReviewedRevision != pub.LatestRevision {
 			return "stale"
@@ -45,7 +45,7 @@ func (s *Service) Decide(ctx context.Context, p identity.Principal, id int64, c 
 }
 
 func (s *Service) PublicationQueue(ctx context.Context, p identity.Principal, cursor string) (Page[Publication], error) {
-	if !identity.Can(p, identity.ModerateListings) {
+	if !identity.Can(p, identity.ModeratePublications) {
 		return Page[Publication]{}, identity.ErrForbidden
 	}
 	after, err := parseCursor(cursor)
@@ -56,7 +56,7 @@ func (s *Service) PublicationQueue(ctx context.Context, p identity.Principal, cu
 }
 
 func (s *Service) AdminPublication(ctx context.Context, p identity.Principal, id int64, cursor string) (Publication, error) {
-	if !identity.Can(p, identity.ModerateListings) {
+	if !identity.Can(p, identity.ModeratePublications) {
 		return Publication{}, identity.ErrForbidden
 	}
 	return s.detail(ctx, 0, id, cursor)
