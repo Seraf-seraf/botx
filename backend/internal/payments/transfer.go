@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -383,5 +384,113 @@ func (c commandTx) post(kind string, q Quote, confirmation string, permissionID 
 		return TransferResult{}, err
 	}
 	r.Status, r.OperationID = "confirmed", id
+	return r, nil
+}
+
+// BotPrincipal is supplied by the trusted bot adapter. A Mini App session
+// can never promote itself into a bot by providing these fields.
+type BotPrincipal struct {
+	ID     int64
+	Scopes []string
+}
+
+type DelegatedCommand struct {
+	RequestID        string            `json:"requestId"`
+	UserID           int64             `json:"userId,string"`
+	ExpectedRevision int64             `json:"expectedRevision,string"`
+	ExpectedRate     string            `json:"expectedRate"`
+	Recipient        economy.WalletRef `json:"recipient"`
+	Amount           economy.Amount    `json:"amountMinor,string"`
+	Message          string            `json:"message"`
+}
+
+func (p BotPrincipal) actor(scope string) (economy.Actor, error) {
+	if p.ID <= 0 || !slices.Contains(p.Scopes, scope) {
+		return economy.Actor{}, identity.ErrForbidden
+	}
+	return economy.Actor{BotID: p.ID}, nil
+}
+
+func authorizeBot(c commandTx) error {
+	_, err := c.actor.AuthorizeBotTx(c.ctx, c.tx, c.actor.BotID)
+	return err
+}
+
+// DelegatedTransfer spends under a standing user grant. The bot agrees to
+// the rate; it never receives the user's balance, shortfall or quote digest.
+func (s *Service) DelegatedTransfer(ctx context.Context, p BotPrincipal, cmd DelegatedCommand) (TransferResult, error) {
+	actor, err := p.actor("transfers")
+	if err != nil {
+		return TransferResult{}, err
+	}
+	cmd.Message = strings.TrimSpace(cmd.Message)
+	if cmd.UserID <= 0 || cmd.ExpectedRevision <= 0 || cmd.ExpectedRate == "" || !validText(cmd.ExpectedRate) ||
+		!cmd.Recipient.Valid() || !validText(cmd.Message) {
+		return TransferResult{}, economy.ErrInvalid
+	}
+	return execute(ctx, s, actor, cmd.RequestID, "transfer", cmd, authorizeBot, func(c commandTx) (TransferResult, error) {
+		grant, err := c.lockPermission(cmd.UserID, p.ID, 0)
+		if err != nil && !errors.Is(err, economy.ErrMissing) {
+			return TransferResult{}, err
+		}
+		terms := Terms{Sender: economy.WalletRef{Kind: "user", ID: cmd.UserID}, Recipient: cmd.Recipient,
+			Message: cmd.Message, Amount: cmd.Amount, Initiator: "bot", InitiatorID: p.ID}
+		q := Quote{Terms: terms}
+		switch {
+		case grant.Status != "active":
+			q.Code = "permission_denied"
+		case grant.Revision != cmd.ExpectedRevision:
+			q.Code = "stale"
+		case cmd.Amount > grant.PerTransfer:
+			q.Code = "permission_limit"
+		default:
+			q, err = c.quote("transfer", terms)
+			if err != nil {
+				return TransferResult{}, err
+			}
+			switch {
+			case q.Rate != "" && cmd.ExpectedRate != q.Rate:
+				q.Code = "quote_changed"
+			case q.Total > grant.Remaining:
+				q.Code = "permission_budget"
+			}
+		}
+		r, err := c.post("transfer", q, q.Confirmation, grant.ID)
+		if err != nil {
+			return TransferResult{}, err
+		}
+		r.Quote.Available, r.Quote.After, r.Quote.Shortfall, r.Quote.Confirmation = 0, 0, 0, ""
+		if r.Status == "confirmed" {
+			// Spending never changes the agreed policy revision. A pending
+			// revocation can still take effect after waiting for this debit.
+			_, err = c.tx.Exec(ctx, `UPDATE transfer_permissions SET spent_minor=spent_minor+$2,updated_at=$3 WHERE id=$1`,
+				grant.ID, q.Total, c.at)
+		}
+		return r, err
+	})
+}
+
+// BotLookup is scoped to the authenticated bot and its present capabilities.
+// A revoked grant stops new debits but cannot erase a participant's receipt.
+func (s *Service) BotLookup(ctx context.Context, p BotPrincipal, key string) (TransferResult, error) {
+	if p.ID <= 0 || len(p.Scopes) == 0 {
+		return TransferResult{}, identity.ErrForbidden
+	}
+	raw, _, err := (economy.Actor{BotID: p.ID}).Request(ctx, s.db, key)
+	if err != nil {
+		return TransferResult{}, err
+	}
+	var r TransferResult
+	if err = json.Unmarshal(raw, &r); err != nil {
+		return TransferResult{}, err
+	}
+	switch r.Kind {
+	case "transfer", "reward", "payment":
+		if _, err = p.actor(r.Kind + "s"); err != nil {
+			return TransferResult{}, err
+		}
+	default:
+		return TransferResult{}, ErrOtherRequest
+	}
 	return r, nil
 }
