@@ -59,6 +59,11 @@ func approve(ctx context.Context, tx pgx.Tx, a *Application, d ModerationDecisio
 	if err != nil {
 		return change{}, err
 	}
+	// Keep the initial issue immutable. Trading updates only its live reserve.
+	_, err = tx.Exec(ctx, "INSERT INTO trading_markets(market_id,reserve_quantity) VALUES ($1,$2)", m.ID, m.ReserveQuantity)
+	if err != nil {
+		return change{}, err
+	}
 	a.Status = "approved"
 	a.Market = &m
 	params := EventParameters{BotID: a.BotID, TelegramBotID: a.TelegramBotID, Market: &m}

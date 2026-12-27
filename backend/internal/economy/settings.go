@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/jackc/pgx/v5"
 )
 
 type Settings struct {
@@ -102,3 +103,36 @@ func (s *Service) ChangeSettings(ctx context.Context, p identity.Principal, c Ch
 		return r, err
 	})
 }
+
+// TradePolicy keeps an unset limit distinct from an explicit zero.
+type TradePolicy struct {
+	Revision            int64
+	Configured, Enabled bool
+	LimitMinor          *Amount
+	BuyRate, SellRate   string
+}
+
+// LockTradePolicyTx serializes trading commands with settings and ledger
+// writes. Read reserve initialization after waiting for a previous writer.
+func LockTradePolicyTx(ctx context.Context, tx pgx.Tx) (TradePolicy, error) {
+	var p TradePolicy
+	var values map[string]string
+	err := tx.QueryRow(ctx, "SELECT revision,values_json FROM economy_settings WHERE singleton FOR UPDATE").Scan(&p.Revision, &values)
+	if err != nil {
+		return TradePolicy{}, err
+	}
+	p.Enabled = values["tradeEnabled"] == "true"
+	p.BuyRate, p.SellRate = values["buyRate"], values["sellRate"]
+	if raw, set := values["tradeLimitMinor"]; set {
+		limit, err := minor(raw)
+		if err != nil {
+			return TradePolicy{}, err
+		}
+		p.LimitMinor = &limit
+	}
+	err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM operations WHERE kind='reserve' AND status='confirmed')").Scan(&p.Configured)
+	return p, err
+}
+
+// ValidRequestID reports whether the key belongs to the BE03 request namespace.
+func ValidRequestID(key string) bool { return requestKey.MatchString(key) }
