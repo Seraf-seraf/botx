@@ -137,6 +137,7 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
   const quote = changed ? result.quote : data;
   const leave = (path: string): void => {
     if (path === '/transfers/new' + (botId ? '?botId=' + botId : '')) {
+      if (botId) bot.refresh();
       setAmount('');
       setMessage('');
       setDraft(undefined);

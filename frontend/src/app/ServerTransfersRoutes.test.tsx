@@ -380,3 +380,37 @@ it('leaves the amount editable on self-transfer and never sends a debit', async 
   expect(await screen.findByDisplayValue('250')).toBeInTheDocument();
   expect(calls.some((c: Call): boolean => c.path === '/transfers')).toBe(false);
 });
+
+it('refreshes the bot wallet before another transfer, including load failure and retry', async (): Promise<void> => {
+  const sender = {kind: 'bot', id: '17'};
+  const ownerQuote = {...quote, sender, initiator: 'owner', amountMinor: '5000', feeMinor: '25',
+    availableMinor: '10000', totalMinor: '5025', afterMinor: '4975', message: ''};
+  let reads = 0;
+  let fail!: (value: Response) => void;
+  start('/transfers/new?botId=17', ({path, body}: Call): Response | Promise<Response> => {
+    if (path === '/owner/bots/17/wallet') {
+      if (++reads === 2) return new Promise((resolve): void => {fail = resolve;});
+      return Response.json({botId: '17', username: 'owner_bot', availableMinor: reads === 1 ? '10000' : '4975',
+        lockedMinor: '0', revision: String(reads)});
+    }
+    if (path === '/transfers/quote') return Response.json(ownerQuote);
+    if (path === '/transfers') return Response.json({kind: 'transfer', status: 'confirmed', quote: ownerQuote,
+      requestId: body.requestId, operationId: '48', createdAt});
+    return missing();
+  });
+  await choose();
+  await enter(/Сумма получателю/, '50');
+  await click('Рассчитать');
+  await click('Подтвердить перевод');
+  await screen.findByText('Перевод выполнен');
+  expect(screen.getByText('49,75 BC')).toBeVisible();
+  await click('Новый перевод');
+  expect(screen.queryByText('Доступно 100,00 BC')).toBeNull();
+  expect(await screen.findByText('Загружаем данные…')).toBeVisible();
+  fail(missing());
+  expect(await screen.findByRole('alert')).toHaveTextContent('Данные недоступны');
+  expect(screen.queryByText('Личный кошелёк')).toBeNull();
+  await click('Повторить');
+  expect(await screen.findByText('Доступно 49,75 BC')).toBeVisible();
+  expect(reads).toBe(3);
+});
