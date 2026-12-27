@@ -42,6 +42,7 @@ export BOTX_TELEGRAM_BOT_TOKEN
 export BOTX_E2E_PRICING="$tmp/pricing.json"
 export BOTX_E2E_TRADING="$tmp/trading.json"
 export BOTX_E2E_RATING="$tmp/rating.json"
+export BOTX_E2E_PAYMENTS="$tmp/payments.json" BOTX_E2E_FIXTURE="$tmp/fixture"
 export BOTX_TEST_DIST="$tmp/dist" BOTX_E2E_PREVIEW=1
 sed -e 's/127.0.0.1:8090/127.0.0.1:18093/' -e 's/admin_telegram_ids: \[\]/admin_telegram_ids: [100]/' \
   ../backend/config.example.yaml > "$tmp/config.yaml"
@@ -84,6 +85,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Seraf-seraf/botx/backend/internal/economy"
+	"github.com/Seraf-seraf/botx/backend/internal/payments"
 	"github.com/Seraf-seraf/botx/backend/internal/rating"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -162,6 +165,45 @@ func TestBE05Open(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// BE08 grants are managed by the player through the Mini App. The external
+// bot API belongs to BE10, so exercise its application entry point directly.
+func delegated(t *testing.T, key string, revision int64) payments.TransferResult {
+	t.Helper()
+	ctx := t.Context()
+	pool := fixturePool(t)
+	var userID, botID int64
+	if err := pool.QueryRow(ctx, `SELECT p.user_id,p.bot_id
+ FROM transfer_permissions p JOIN users u ON u.id=p.user_id JOIN bots b ON b.id=p.bot_id
+ WHERE u.telegram_id=300 AND b.username='lingua_be08_bot'`).Scan(&userID, &botID); err != nil {
+		t.Fatal(err)
+	}
+	svc := payments.NewService(pool, time.Now)
+	bot := payments.BotPrincipal{ID: botID, Scopes: []string{"transfers"}}
+	command := payments.DelegatedCommand{
+		RequestID: key, UserID: userID, ExpectedRevision: revision, ExpectedRate: "0.5",
+		Recipient: economy.WalletRef{Kind: "bot", ID: botID}, Amount: 30000, Message: "Разговорный клуб",
+	}
+	result, err := svc.DelegatedTransfer(ctx, bot, command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestBE08Granted(t *testing.T) {
+	result := delegated(t, "be08-granted", 2)
+	if result.Status != "confirmed" || result.Quote.Total != 30150 || result.Quote.Fee != 150 {
+		t.Fatal(result)
+	}
+}
+
+func TestBE08Revoked(t *testing.T) {
+	result := delegated(t, "be08-revoked", 3)
+	if result.Status != "rejected" || result.Code != "permission_denied" || result.OperationID != 0 {
+		t.Fatal(result)
+	}
+}
 GO
 (cd ../backend && go build -ldflags "$link" -o "$tmp/botx" ./cmd/botx &&
   go test -c -overlay "$tmp/overlay.json" -ldflags "$link" -o "$tmp/fixture" ./internal/pricing)
@@ -169,7 +211,8 @@ GO
 "$tmp/fixture" -test.run '^TestBE05Snapshot$'
 VITE_DATA_SOURCE=server npm run build -- --outDir "$BOTX_TEST_DIST"
 for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing' \
-    'be05 initial' 'be05 restart' 'be06 initial' 'be06 restart' 'be07 initial' 'be07 restart'; do
+    'be05 initial' 'be05 restart' 'be06 initial' 'be06 restart' 'be07 initial' 'be07 restart' \
+    'be08 initial' 'be08 restart'; do
   kill -0 "$provider"
   if [[ "$scenario" == 'be05 initial' ]]; then
     postings_before=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
