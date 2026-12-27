@@ -1,0 +1,154 @@
+package payments
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/Seraf-seraf/botx/backend/internal/economy"
+	"github.com/Seraf-seraf/botx/backend/internal/identity"
+)
+
+type HistoryFilter struct {
+	BotID, Cursor   int64
+	Kind, Direction string
+}
+
+type Entry struct {
+	economy.Entry
+	Transfer *Terms `json:"transfer,omitempty"`
+}
+
+type HistoryPage struct {
+	Items      []Entry `json:"items"`
+	NextCursor int64   `json:"nextCursor,string,omitempty"`
+}
+
+func (s *Service) History(ctx context.Context, p identity.Principal, f HistoryFilter) (HistoryPage, error) {
+	return s.entries(ctx, p, f, 0)
+}
+
+func (s *Service) Receipt(ctx context.Context, p identity.Principal, botID, id int64) (Entry, error) {
+	if id <= 0 {
+		return Entry{}, economy.ErrInvalid
+	}
+	page, err := s.entries(ctx, p, HistoryFilter{BotID: botID}, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	if len(page.Items) == 0 {
+		return Entry{}, economy.ErrMissing
+	}
+	return page.Items[0], nil
+}
+
+// Keep the BE03 signed posting and the individual trade fee. Only the two
+// transfer parties see its terms, never the counterparty's resulting balance.
+const entriesSQL = `SELECT o.id,o.kind,p.delta_minor,COALESCE(t.fee_minor,o.fee_minor),p.after_minor,o.created_at,
+ r.operation_id IS NOT NULL,COALESCE(src.kind,''),COALESCE(src.owner_id,0),COALESCE(dst.kind,''),COALESCE(dst.owner_id,0),
+ o.amount_minor,o.fee_minor,o.total_minor,COALESCE(o.rate::text,''),o.reason,o.initiator,COALESCE(o.actor_id,o.actor_bot_id),COALESCE(pay.id,0)
+ FROM wallets w JOIN postings p ON p.wallet_id=w.id JOIN operations o ON o.id=p.operation_id
+ LEFT JOIN trade_receipts t ON t.operation_id=o.id AND t.player_id=w.user_id
+ LEFT JOIN transfer_receipts r ON r.operation_id=o.id AND w.id IN (r.sender_wallet_id,r.recipient_wallet_id)
+ LEFT JOIN wallets src ON src.id=r.sender_wallet_id LEFT JOIN wallets dst ON dst.id=r.recipient_wallet_id
+ LEFT JOIN payment_requests pay ON pay.operation_id=r.operation_id
+ WHERE w.kind=$1 AND w.owner_id=$2 AND ($3::text='' OR o.kind=$3)
+ AND ($4::text='' OR ($4='incoming' AND p.delta_minor>0) OR ($4='outgoing' AND p.delta_minor<0))
+ AND ($5::bigint=0 OR o.id=$5)
+ AND ($6::bigint=0 OR (o.created_at,o.id)<(
+    SELECT prior.created_at,prior.id FROM operations prior JOIN postings leg ON leg.operation_id=prior.id
+    WHERE prior.id=$6 AND leg.wallet_id=w.id
+ ))
+ ORDER BY o.created_at DESC,o.id DESC LIMIT $7`
+
+func (s *Service) entries(ctx context.Context, p identity.Principal, f HistoryFilter, id int64) (HistoryPage, error) {
+	if !identity.Can(p, identity.ReadWallet) {
+		return HistoryPage{}, identity.ErrForbidden
+	}
+	if f.BotID < 0 || f.Cursor < 0 || (f.Direction != "" && f.Direction != "incoming" && f.Direction != "outgoing") {
+		return HistoryPage{}, economy.ErrInvalid
+	}
+	switch f.Kind {
+	case "", "grant", "issuance", "adjust", "buy", "sell", "transfer", "payment", "reward":
+	default:
+		return HistoryPage{}, economy.ErrInvalid
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return HistoryPage{}, err
+	}
+	defer tx.Rollback(ctx)
+	ref := senderRef(p, f.BotID)
+	if f.BotID != 0 {
+		if _, err := (economy.Actor{UserID: p.ID}).AuthorizeBotTx(ctx, tx, f.BotID); err != nil {
+			return HistoryPage{}, err
+		}
+	}
+	rows, err := tx.Query(ctx, entriesSQL, ref.Kind, ref.ID, f.Kind, f.Direction, id, f.Cursor, pageSize+1)
+	if err != nil {
+		return HistoryPage{}, err
+	}
+	defer rows.Close()
+	page := HistoryPage{Items: []Entry{}}
+	for rows.Next() {
+		var e Entry
+		var terms Terms
+		var linked bool
+		if err := rows.Scan(&e.OperationID, &e.Kind, &e.Amount, &e.Fee, &e.After, &e.Created,
+			&linked, &terms.Sender.Kind, &terms.Sender.ID, &terms.Recipient.Kind, &terms.Recipient.ID, &terms.Amount, &terms.Fee,
+			&terms.Total, &terms.Rate, &terms.Message, &terms.Initiator, &terms.InitiatorID, &terms.PaymentID); err != nil {
+			return HistoryPage{}, err
+		}
+		if len(page.Items) == pageSize {
+			page.NextCursor = page.Items[pageSize-1].OperationID
+			break
+		}
+		if linked {
+			e.Transfer = &terms
+		}
+		e.Created = e.Created.UTC()
+		page.Items = append(page.Items, e)
+	}
+	return page, rows.Err()
+}
+
+// ErrOtherRequest allows the existing BE03/BE06 status handler to decode
+// its own results. An access denial must never fall back to another reader.
+var ErrOtherRequest = errors.New("other financial request")
+
+func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) (TransferResult, error) {
+	if !identity.Can(p, identity.ReadWallet) {
+		return TransferResult{}, identity.ErrForbidden
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return TransferResult{}, err
+	}
+	defer tx.Rollback(ctx)
+	a := economy.Actor{UserID: p.ID}
+	raw, _, err := a.Request(ctx, tx, key)
+	if err != nil {
+		return TransferResult{}, err
+	}
+	var header struct {
+		Kind string `json:"kind"`
+	}
+	if err = json.Unmarshal(raw, &header); err != nil {
+		return TransferResult{}, err
+	}
+	switch header.Kind {
+	case "transfer", "payment", "reward":
+	default:
+		return TransferResult{}, ErrOtherRequest
+	}
+	var r TransferResult
+	if err = json.Unmarshal(raw, &r); err != nil {
+		return TransferResult{}, err
+	}
+	if r.Quote.Sender.Kind == "bot" {
+		if _, err := a.AuthorizeBotTx(ctx, tx, r.Quote.Sender.ID); err != nil {
+			return TransferResult{}, err
+		}
+	}
+	return r, nil
+}
