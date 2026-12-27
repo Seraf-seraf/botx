@@ -11,6 +11,7 @@ import {Button} from '../shared/ui/Button';
 import {isTradingRoute, ServerTradingRoutes, TradingRecovery} from './ServerTradingRoutes';
 import {ServerListingRoutes} from './ServerListingRoutes';
 import {isPricingRoute, ServerPricingRoutes} from './ServerPricingRoutes';
+import {isRatingRoute, ServerRatingRoutes} from './ServerRatingRoutes';
 import {ServerSource} from '../shared/data/server-source';
 import type {Entry} from '../shared/data/economy-client';
 import {ConnectedBalance} from '../pages/BalancePage';
@@ -63,8 +64,9 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const ownerRoute = pathname.startsWith('/owner/');
   const adminListings = pathname === '/admin/listings' || pathname.startsWith('/admin/listings/');
   const pricingRoute = isPricingRoute(pathname);
+  const ratingRoute = isRatingRoute(pathname);
   const tradingRoute = isTradingRoute(pathname);
-  useTelegramBack(ownerRoute || adminListings || pricingRoute || tradingRoute || state.tradeRecovery ? undefined : back, {enabled: pathname !== '/balance'});
+  useTelegramBack(ownerRoute || adminListings || pricingRoute || ratingRoute || tradingRoute || state.tradeRecovery ? undefined : back, {enabled: pathname !== '/balance'});
   useEffect(() => {
     void source.start();
   }, [source]);
@@ -87,6 +89,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (!state.user) return <p>Вход через Telegram…</p>;
   const admin = state.user.roles.includes('admin');
   if (state.tradeRecovery) return <TradingRecovery key={state.user.id} source={source} />;
+  if (ratingRoute) return <ServerRatingRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (tradingRoute) return <ServerTradingRoutes key={state.user.id} source={source} admin={admin} />;
   if (pricingRoute) return <ServerPricingRoutes key={state.user.id} client={source.pricing} admin={admin} />;
   if (adminListings && !admin) return <Navigate replace to="/balance" />;
@@ -111,6 +114,9 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
             </p>
           )}
           {state.error && <p role="alert">{state.error}</p>}
+          {source.rating.unresolved && <Button onClick={(): void => {void navigate('/rating/recovery');}}>
+            Проверить результат по оценке
+          </Button>}
           {source.trading.unresolved && !state.tradeBusy && <Button onClick={(): void => source.showTradeRecovery(true)}>
             Проверить результат торгов
           </Button>}
@@ -182,6 +188,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
           )}
           {admin && (pathname === '/admin' || pathname === '/admin/settings') && <>
             <Button variant="secondary" onClick={(): void => {void navigate('/admin/markets');}}>Рынки</Button>
+            <Button variant="secondary" onClick={(): void => {void navigate('/admin/votes');}}>Голоса</Button>
             <Button variant="secondary" onClick={(): void => {void navigate('/admin/settings/quotes');}}>Криптокотировки</Button>
           </>}
           {pathname === '/balance' && (

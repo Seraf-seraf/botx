@@ -1,9 +1,11 @@
 import type {MarketDiagnostics, QuoteSourceInfo} from './admin-contracts';
-import type {MarketIdentity, MarketPageData, MarketPoint, MarketRange, MarketSeries, PublishedMarket, SourceStatus, TradingStatus} from './contracts';
+import type {MarketIdentity, MarketOrder, MarketPageData, MarketPoint, MarketRange, MarketSeries, PublishedMarket,
+  PublishedRating, RankedMarket, SourceStatus, TradingStatus} from './contracts';
 import type {EconomyClient} from './economy-client';
 
 const maxInt64 = 9_223_372_036_854_775_807n;
 const maxMarketItems = 25;
+const minimumRankedVotes = 3n;
 const maxHistoryPoints = 480;
 const maxSnapshotAttempts = 2;
 
@@ -31,10 +33,24 @@ function sourceStatus(value: unknown): value is SourceStatus {
   return value === 'fresh' || value === 'stale' || value === 'unavailable';
 }
 
-function identity(v: unknown): v is MarketIdentity {
-  return record(v) && validMarketId(v.marketId) && validMarketId(v.botId) && validMarketId(v.issuedQuantity) &&
+function marketFields(v: Record<string, unknown>): boolean {
+  return validMarketId(v.marketId) && validMarketId(v.botId) &&
     typeof v.username === 'string' && /^[a-z0-9_]+$/.test(v.username) &&
     typeof v.ticker === 'string' && /^[A-Z][A-Z0-9]{0,15}$/.test(v.ticker);
+}
+
+function identity(v: unknown): v is MarketIdentity {
+  return record(v) && marketFields(v) && validMarketId(v.issuedQuantity);
+}
+
+function summary(v: unknown): v is PublishedRating {
+  return record(v) && count(v.n) && instant(v.publishedAt) && typeof v.score === 'string' &&
+    /^(?:[1-4]\.\d{2}|5\.00)$/.test(v.score) &&
+    (BigInt(v.n) < minimumRankedVotes ? v.rank === null : validMarketId(v.rank));
+}
+
+function leaderboard(v: unknown): v is RankedMarket {
+  return record(v) && marketFields(v) && validMarketId(v.priceMinor) && count(v.T24h) && count(v.U24h) && summary(v.voteSummary);
 }
 
 function point(v: unknown): v is MarketPoint {
@@ -66,7 +82,7 @@ function published(v: unknown): v is PublishedMarket {
     (v.activityTrusted ? sourceStatus(v.dataStatus) : v.dataStatus === 'untrusted') &&
     BigInt(v.priceMinor) * BigInt(v.issuedQuantity) === BigInt(v.capitalizationMinor) &&
     BigInt(v.N) <= BigInt(v.Q) && BigInt(v.Q) <= BigInt(v.issuedQuantity) && (v.T24h === '0') === (v.U24h === '0') &&
-    availability(v, v.issuedQuantity, v.Q);
+    availability(v, v.issuedQuantity, v.Q) && (v.voteSummary === undefined || summary(v.voteSummary));
 }
 
 function diagnostics(v: unknown): v is MarketDiagnostics {
@@ -116,19 +132,32 @@ export class PricingClient {
     return this.api.request(path, 'GET', undefined, {signal, keepSessionOnForbidden: true});
   }
 
-  async list(search: string, cursor: string, signal: AbortSignal): Promise<MarketPageData> {
+  async list(search: string, cursor: string, signal: AbortSignal, order?: MarketOrder): Promise<MarketPageData> {
     const params = new URLSearchParams();
+    if (order) {
+      params.set('top', order.top);
+      params.set('direction', order.direction);
+    }
     if (search.trim()) params.set('search', search.trim());
     if (cursor) params.set('cursor', cursor);
     const value = await this.get('/markets' + (params.size ? '?' + params : ''), signal);
-    if (!record(value) || !Array.isArray(value.items) || value.items.length > maxMarketItems || !value.items.every(published)) invalid();
-    const items = value.items;
-    if (new Set(items.map((item: PublishedMarket): string => item.marketId)).size !== items.length) invalid();
-    const next = value.nextCursor;
-    if (next === undefined) return {items};
+    if (!record(value) || !Array.isArray(value.items) || value.items.length > maxMarketItems) invalid();
+    const {items, publishedAt, nextCursor: next} = value;
+    let page: MarketPageData;
+    if (order) {
+      if (!items.every(leaderboard) || (publishedAt !== null && !instant(publishedAt)) ||
+        items.some((item: RankedMarket): boolean => item.voteSummary.publishedAt !== publishedAt)) invalid();
+      page = {items, publishedAt};
+    } else {
+      if (!items.every(published)) invalid();
+      page = {items};
+    }
+    if (new Set(page.items.map((item: PublishedMarket | RankedMarket): string => item.marketId)).size !== items.length) invalid();
+    if (next === undefined) return page;
     const last = items.at(-1);
-    if (!last || typeof next !== 'string' || next !== last.priceMinor + ':' + last.marketId || next === cursor) invalid();
-    return {items, nextCursor: next};
+    if (!last || typeof next !== 'string' || next === cursor ||
+      (order ? !/^[a-zA-Z0-9_-]+$/.test(next) : next !== last.priceMinor + ':' + last.marketId)) invalid();
+    return {...page, nextCursor: next};
   }
 
   async market(id: string, signal: AbortSignal): Promise<PublishedMarket> {

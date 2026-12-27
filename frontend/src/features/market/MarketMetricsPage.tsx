@@ -1,5 +1,5 @@
 import {bc} from '../../shared/data/economy-client';
-import type {PublishedMarket} from '../../shared/data/contracts';
+import type {PublishedMarket, PublishedRating} from '../../shared/data/contracts';
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
 import type {Quote} from '../../shared/data/contracts';
@@ -65,6 +65,27 @@ export function MarketValue({label, value}: {label: string; value: string}): Rea
   </div>;
 }
 
+export function RatingSummary({summary, viewedAt}: {summary: PublishedRating | undefined; viewedAt: number}): ReactElement {
+  return <Card className={styles.card ?? ''}>
+    <strong>Рейтинг игроков</strong>
+    {summary ? <>
+      <MarketValue label="Оценка" value={summary.rank ? summary.score.replace('.', ',') + ' из 5' : '—'} />
+      <MarketValue label="Оценок" value={summary.n} />
+      <MarketValue label="Место" value={summary.rank ? '#' + summary.rank : 'Без места'} />
+      {!summary.rank && <span className={styles.caption}>Для места в топе нужны три оценки.</span>}
+      <time className={styles.caption} dateTime={summary.publishedAt}>Срез · {quoteTime(summary.publishedAt, viewedAt)}</time>
+    </> : <span className={styles.caption}>Топ ещё не опубликован</span>}
+    <span className={styles.caption}>Топ обновляется каждые 15 минут. Оценки не влияют на цену акции.</span>
+  </Card>;
+}
+
+export function RatingLink({quote, fromMetrics = false}: {quote: PublishedMarket; fromMetrics?: boolean}): ReactElement {
+  if (quote.tradingStatus === 'delisted') return <p className={styles.caption}>Оценки закрыты.</p>;
+  return <Link className={styles.ratingLink} state={{fromRating: true, fromMetrics}} to={'/asset/' + quote.marketId + '/vote'}>
+    Оценить бота <span>›</span>
+  </Link>;
+}
+
 export function ConnectedMarketMetrics({quote, viewedAt}: {quote: PublishedMarket; viewedAt: number}): ReactElement {
   const rows = [
     ['Капитализация', bc(quote.capitalizationMinor)],
@@ -85,5 +106,7 @@ export function ConnectedMarketMetrics({quote, viewedAt}: {quote: PublishedMarke
       {rows.map(([name, value]): ReactElement => <MarketValue key={name} label={name} value={value} />)}
     </Card>
     <p className={styles.caption}>Коэффициент L зависит от числа уникальных игроков, совершивших сделки за последние 24 часа. Каждый игрок учитывается один раз.</p>
+    {quote.tradingStatus !== 'delisted' && <RatingSummary summary={quote.voteSummary} viewedAt={viewedAt} />}
+    <RatingLink quote={quote} fromMetrics />
   </article>;
 }

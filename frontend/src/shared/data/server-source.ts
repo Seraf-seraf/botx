@@ -2,6 +2,7 @@ import type {PersonalReceipt} from './contracts';
 import {TradingClient} from './trading-client';
 import type {TradingCommand, TradingOutcome} from './trading-client';
 import {PricingClient} from './pricing-client';
+import {RatingClient} from './rating-client';
 import {ListingClient} from './listing-client';
 import {ApiError, EconomyClient} from './economy-client';
 import type {Wallet, Receipt, Session} from './economy-client';
@@ -28,6 +29,7 @@ export class ServerSource {
   readonly api = new EconomyClient(() => this.close());
   readonly listing = new ListingClient(this.api);
   readonly pricing = new PricingClient(this.api);
+  readonly rating = new RatingClient(this.api);
   readonly trading = new TradingClient(this.api);
   constructor(private readonly initData: string) {}
   snapshot = (): State => this.state;
@@ -44,6 +46,7 @@ export class ServerSource {
     this.generation++;
     this.listing.close();
     this.trading.close();
+    this.rating.close();
     this.api.clear();
     this.state = {expired: true, busy: false, pending: false};
     this.replay = undefined;
@@ -71,6 +74,7 @@ export class ServerSource {
       const user = await this.api.login(this.initData);
       this.listing.open(user);
       this.trading.open(user);
+      this.rating.open(user);
       this.update({user, tradeRecovery: this.trading.unresolved});
       this.pendingKey = sessionStorage.getItem(this.storageKey()) ?? '';
       if (this.pendingKey) {

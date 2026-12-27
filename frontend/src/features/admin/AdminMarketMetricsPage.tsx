@@ -1,4 +1,4 @@
-import {MarketValue, QuoteUpdate} from '../market/MarketMetricsPage';
+import {MarketValue, QuoteUpdate, RatingSummary} from '../market/MarketMetricsPage';
 import {bc} from '../../shared/data/economy-client';
 import type {MarketDiagnostics} from '../../shared/data/admin-contracts';
 import type {ReactElement} from 'react';
@@ -89,6 +89,10 @@ export function ConnectedAdminMarket({market, viewedAt}: {market: MarketDiagnost
         <MarketValue label="Начало минуты" value={date(market.windowStart)} />
         <small>L зависит от числа уникальных игроков за сутки. Для расчёта спроса L фиксируется в начале каждой минуты.</small>
       </Card>
+      {market.tradingStatus !== 'delisted' && <RatingSummary summary={market.voteSummary} viewedAt={viewedAt} />}
+      <Link to={'/admin/votes?marketId=' + market.marketId} state={{fromRating: true}} className={styles.navigationRow}>
+        <span>Голоса за {market.ticker} <Icon name="chevron-right" /></span>
+      </Link>
       <Link to="/admin/settings/quotes" className={styles.navigationRow} state={{fromPricing: true}}>
         <span>Криптокотировки <Icon name="chevron-right" /></span>
       </Link>

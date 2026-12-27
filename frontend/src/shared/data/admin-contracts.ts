@@ -17,6 +17,38 @@ export interface ModerateVoteCommand { readonly symbol: Symbol; readonly voteId:
 export type AdminVoteReadResult = {readonly ok: true; readonly votes: readonly AdminVoteView[]} | {readonly ok: false; readonly reason: 'denied' | 'storage' | 'not-found'};
 export type ModerateVoteResult = {readonly ok: true; readonly event: AuditEvent} | {readonly ok: false; readonly reason: 'invalid' | 'denied' | 'conflict' | 'storage' | 'not-found'};
 export type AdminLoadState = 'ready' | 'loading' | 'empty' | 'error' | 'denied';
+export interface AdminVote {
+  readonly id: string;
+  readonly revision: string;
+  readonly marketId: string;
+  readonly ticker: string;
+  readonly userId: string;
+  readonly userRevision: string;
+  readonly telegramId: string;
+  readonly username?: string;
+  readonly value: number;
+  readonly updatedAt: string;
+  readonly status: 'active' | 'blocked' | 'excluded' | 'deleted';
+  readonly restrictionId?: string;
+  readonly reason?: string;
+  readonly n: string;
+}
+
+export interface VotePage {
+  readonly items: readonly AdminVote[];
+  readonly nextCursor?: string;
+}
+
+export interface VoteModerationResult {
+  userId: string;
+  marketId?: string;
+  voteId?: string;
+  revision?: string;
+  restrictionId?: string;
+  n?: string;
+  excluded: string;
+}
+
 export interface AdminContext {
   readonly actorId: string;
   readonly permissions: readonly AdminScope[];

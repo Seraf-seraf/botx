@@ -306,6 +306,7 @@ export interface MarketPoint {
 
 export interface PublishedMarket extends MarketIdentity, MarketPoint {
   readonly status: 'open';
+  readonly voteSummary?: PublishedRating;
   readonly capitalizationMinor: string;
   readonly turnoverMinor: string;
   readonly N: string;
@@ -326,8 +327,36 @@ export interface PublishedMarket extends MarketIdentity, MarketPoint {
   readonly availableToBuy?: string;
 }
 
+export interface PublishedRating {
+  readonly score: string;
+  readonly rank: string | null;
+  readonly n: string;
+  readonly publishedAt: string;
+}
+
+export interface OwnVote {
+  readonly marketId: string;
+  readonly id?: string;
+  readonly revision: string;
+  readonly value?: number;
+  readonly updatedAt?: string;
+  readonly blocked: boolean;
+  readonly deleted?: boolean;
+  readonly reason?: string;
+}
+
+export interface MarketOrder {
+  top: 'price' | 'trades' | 'votes';
+  direction: 'asc' | 'desc';
+}
+
+export interface RankedMarket extends Pick<PublishedMarket, 'marketId' | 'botId' | 'username' | 'ticker' | 'priceMinor' | 'T24h' | 'U24h'> {
+  readonly voteSummary: PublishedRating;
+}
+
 export interface MarketPageData {
-  readonly items: readonly PublishedMarket[];
+  readonly items: readonly (PublishedMarket | RankedMarket)[];
+  readonly publishedAt?: string | null;
   readonly nextCursor?: string;
 }
 

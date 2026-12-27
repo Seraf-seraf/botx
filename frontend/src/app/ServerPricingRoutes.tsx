@@ -7,7 +7,7 @@ import {ConnectedMarketMetrics} from '../features/market/MarketMetricsPage';
 import {ConnectedAssetPage} from '../pages/AssetPage';
 import {ConnectedMarketPage} from '../pages/MarketPage';
 import type {MarketDiagnostics, QuoteSourceInfo} from '../shared/data/admin-contracts';
-import type {MarketPageData, MarketRange, PublishedMarket} from '../shared/data/contracts';
+import type {MarketOrder, MarketPageData, MarketRange, PublishedMarket} from '../shared/data/contracts';
 import {ApiError} from '../shared/data/economy-client';
 import {validMarketId} from '../shared/data/pricing-client';
 import type {AssetData, PricingClient} from '../shared/data/pricing-client';
@@ -92,12 +92,20 @@ function Markets({client, admin}: ScreenProps): ReactElement {
   const [params, setParams] = useSearchParams();
   const search = params.get('q') ?? '';
   const cursor = params.get('cursor') ?? '';
-  const request = useCallback((signal: AbortSignal): Promise<MarketPageData> => client.list(search, cursor, signal),
-    [client, search, cursor]);
+  const field = params.get('top');
+  const top = field === 'price' || field === 'trades' || field === 'votes' ? field : undefined;
+  const direction = params.get('direction') === 'asc' ? 'asc' : 'desc';
+  const request = useCallback((signal: AbortSignal): Promise<MarketPageData> =>
+    client.list(search, cursor, signal, top ? {top, direction} : undefined), [client, search, cursor, top, direction]);
   const {data, viewedAt, notice} = useLiveData(request);
+  const order: MarketOrder | undefined = top ? {top, direction} : undefined;
+  const change = (term: string, next: MarketOrder | undefined): void => {
+    void setParams({...(term ? {q: term} : {}), ...next}, {replace: true});
+  };
   return <section className={styles.section}>
-    <ConnectedMarketPage admin={admin} search={search} cursor={cursor} data={data} viewedAt={viewedAt}
-      onSearch={(term: string): void => {void setParams(term ? {q: term} : {}, {replace: true});}}>
+    <ConnectedMarketPage admin={admin} search={search} cursor={cursor} data={data} viewedAt={viewedAt} order={order}
+      onOrder={(next: MarketOrder | undefined): void => change(search, next)}
+      onSearch={(term: string): void => change(term, order)}>
       {notice}
     </ConnectedMarketPage>
     {!admin && <Link to="/portfolio" state={{fromTrading: true}}>Мой портфель</Link>}

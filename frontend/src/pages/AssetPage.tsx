@@ -1,4 +1,4 @@
-import {QuotePrice, QuoteUpdate} from '../features/market/MarketMetricsPage';
+import {QuotePrice, QuoteUpdate, RatingLink} from '../features/market/MarketMetricsPage';
 import {bc} from '../shared/data/economy-client';
 import type {AssetData} from '../shared/data/pricing-client';
 import type {MarketPoint, MarketRange, PricePoint} from '../shared/data/contracts';
@@ -296,7 +296,7 @@ export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, changeR
     {admin && <Link className={styles.compactLink} state={{fromTrading: true}} to={'/admin/markets/' + quote.marketId}>Управление торгами <span>›</span></Link>}
     <Card><Link className={styles.compactLink} state={{fromPricing: true}} to={'/asset/' + quote.marketId + '/metrics'}>
       <Icon name="chart-line" size={20} /> Показатели рынка <span>›</span>
-    </Link></Card>
+    </Link><RatingLink quote={quote} /></Card>
     {admin && <Link className={styles.compactLink} state={{fromPricing: true}} to={'/admin/markets/' + quote.marketId + '/metrics'}>
       Диагностика рынка <span>›</span>
     </Link>}

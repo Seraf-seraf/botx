@@ -1,6 +1,6 @@
 import {marketNotice, quoteTime} from '../features/market/MarketMetricsPage';
 import {bc} from '../shared/data/economy-client';
-import type {MarketPageData, PublishedMarket} from '../shared/data/contracts';
+import type {MarketOrder, MarketPageData, PublishedMarket, RankedMarket} from '../shared/data/contracts';
 import {Icon} from '../shared/ui/Icon';
 import rows from '../shared/ui/QuoteRow.module.css';
 import {useLayoutEffect, useRef, useState} from 'react';
@@ -68,6 +68,8 @@ export function MarketPage({snapshot, onRetry}: {snapshot: AppSnapshot; onRetry:
 }
 
 interface ConnectedMarketProps {
+  order: MarketOrder | undefined;
+  onOrder: (order: MarketOrder | undefined) => void;
   admin: boolean;
   search: string;
   cursor: string;
@@ -77,10 +79,41 @@ interface ConnectedMarketProps {
   children: ReactElement | null;
 }
 
-export function ConnectedMarketPage({admin, search, cursor, onSearch, data, viewedAt, children}: ConnectedMarketProps): ReactElement {
+function QuoteDetail({quote, top, viewedAt}: {
+  quote: PublishedMarket | RankedMarket;
+  top: MarketOrder['top'];
+  viewedAt: number;
+}): ReactElement {
+  const price = bc(quote.priceMinor).replaceAll('\u00a0', ' ');
+  if (top === 'votes' && quote.voteSummary) {
+    const {score, rank, n} = quote.voteSummary;
+    return <span className={rows.value}>
+      <strong className={rows.amount}>{rank ? '#' + rank + ' · ' + score.replace('.', ',') : 'Без места'}</strong>
+      <span>Оценок · {n}</span>
+    </span>;
+  }
+  if (top === 'trades') return <span className={rows.value}>
+    <strong className={rows.amount}>{BigInt(quote.T24h).toLocaleString('ru-RU')}</strong><span>{price}</span>
+  </span>;
+  return <span className={rows.value}>
+    <strong className={rows.amount}>{price}</strong>
+    {'asOf' in quote && <>
+      <time dateTime={quote.asOf}>{quoteTime(quote.asOf, viewedAt)}</time>
+      {quote.dataStatus !== 'fresh' && <span style={{color: '#ffc55b'}}>{marketNotice[quote.dataStatus]}</span>}
+    </>}
+  </span>;
+}
+
+export function ConnectedMarketPage({admin, search, cursor, onSearch, order, onOrder, data, viewedAt, children}: ConnectedMarketProps): ReactElement {
   const base = admin ? '/admin/markets' : '/markets';
+  const top = order?.top ?? 'price';
+  const ascending = order?.direction === 'asc';
   const page = (next: string): string => {
     const params = new URLSearchParams();
+    if (order) {
+      params.set('top', top);
+      params.set('direction', order.direction);
+    }
     if (search) params.set('q', search);
     if (next) params.set('cursor', next);
     return base + (params.size ? '?' + params : '');
@@ -88,11 +121,25 @@ export function ConnectedMarketPage({admin, search, cursor, onSearch, data, view
   return <div className={styles.market} style={{overflowWrap: 'anywhere'}}>
     <h1>{admin ? 'Рынки' : 'Биржа'}</h1>
     <SearchField value={search} onChange={onSearch} />
+    <FilterChips label="Рейтинг биржи" options={filters} value={top}
+      onChange={(value: MarketOrder['top']): void => onOrder({top: value, direction: 'desc'})} />
+    <div className={styles.marketSort} style={{flexWrap: 'wrap', gap: 4}}>
+      <span>{top === 'trades' ? 'Сделки за 24 ч' : top === 'votes' ? 'Оценка' : order ? 'Цена акции' : 'Текущая цена'}</span>
+      <button type="button" onClick={(): void => onOrder({top, direction: ascending ? 'desc' : 'asc'})}>
+        {ascending ? 'По возрастанию' : 'По убыванию'}
+      </button>
+    </div>
+    {data?.publishedAt && <time className={styles.caption} dateTime={data.publishedAt}>
+      Срез · {quoteTime(data.publishedAt, viewedAt)}
+    </time>}
     {children}
-    {data && (data.items.length ? <>
-      <div className={styles.marketSort}><span>Акции ботов</span><span>Цена по убыванию</span></div>
+    {data && (data.publishedAt === null ?
+      <EmptyState icon="search" title="Топ ещё не опубликован" description="Топ обновляется каждые 15 минут.">
+        <Button variant="secondary" onClick={(): void => onOrder(undefined)}>К текущим ценам</Button>
+      </EmptyState> :
+      data.items.length ?
       <ul className={styles.quoteList} aria-label="Акции ботов">
-        {data.items.map((quote: PublishedMarket): ReactElement => (
+        {data.items.map((quote: PublishedMarket | RankedMarket): ReactElement => (
           <li key={quote.marketId} className={rows.row}>
             <Link to={admin ? '/admin/markets/' + quote.marketId + '/metrics' : '/asset/' + quote.marketId}
               state={{fromPricing: true}} className={rows.link} style={{gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 46%)', paddingBlock: 8}}>
@@ -103,20 +150,17 @@ export function ConnectedMarketPage({admin, search, cursor, onSearch, data, view
                   <span className={rows.caption}>@{quote.username}</span>
                 </span>
               </span>
-              <span className={rows.value}>
-                <strong className={rows.amount}>{bc(quote.priceMinor).replaceAll('\u00a0', ' ')}</strong>
-                <time dateTime={quote.asOf}>{quoteTime(quote.asOf, viewedAt)}</time>
-                {quote.dataStatus !== 'fresh' && <span style={{color: '#ffc55b'}}>{marketNotice[quote.dataStatus]}</span>}
-              </span>
+              <QuoteDetail quote={quote} top={top} viewedAt={viewedAt} />
             </Link>
           </li>
         ))}
       </ul>
-    </> : <EmptyState icon="search" title={search ? 'Бот не найден' : 'Нет опубликованных рынков'}
+     : <EmptyState icon="search" title={search ? 'Бот не найден' : 'Нет опубликованных рынков'}
       description={search ? 'Проверьте имя бота или тикер' : 'Здесь появятся котировки открытых рынков.'}>
       {search && <Button variant="secondary" onClick={(): void => onSearch('')}>Сбросить поиск</Button>}
     </EmptyState>)}
     {data?.nextCursor && <Link className={styles.balanceLink} style={{paddingBlock: 12}} to={page(data.nextCursor)}>Следующая страница</Link>}
     {cursor && <Link style={{paddingBlock: 12}} to={page('')}>В начало списка</Link>}
+    {order && data?.publishedAt !== null && <Button variant="secondary" onClick={(): void => onOrder(undefined)}>К текущим ценам</Button>}
   </div>;
 }
