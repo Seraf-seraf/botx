@@ -110,3 +110,30 @@ func TestRatingPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestPaymentPermissions(t *testing.T) {
+	u := User{ID: 1, TelegramID: 100}
+	admin, player := NewPolicy([]int64{100}).player(u), NewPolicy(nil).player(u)
+	for permission, personal := range map[Permission]bool{
+		"recipients.read":                  true,
+		"transfers.write.self":             true,
+		"transfer-permissions.manage.self": true,
+		"transfer-permissions.moderate":    false,
+		"payments.request.owner":           true,
+		"payments.read.self":               true,
+		"payments.write.self":              true,
+		"wallet.read.owner":                true,
+		"rewards.write.owner":              true,
+	} {
+		if !Can(admin, permission) || Can(player, permission) != personal {
+			t.Errorf("unexpected access to %s", permission)
+		}
+		for _, kind := range []string{"bot", "owner", "mcp", "system", ""} {
+			caller := admin
+			caller.Kind = kind
+			if Can(caller, permission) {
+				t.Fatalf("%s may use %s", kind, permission)
+			}
+		}
+	}
+}

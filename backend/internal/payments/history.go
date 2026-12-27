@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
@@ -142,6 +143,8 @@ func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) 
 		return TransferResult{}, err
 	}
 	switch header.Kind {
+	case "permission_grant", "permission_update", "permission_revoke", "permission_admin_revoke", "payment_create", "payment_cancel":
+		return TransferResult{}, economy.ErrMissing
 	case "transfer", "payment", "reward":
 	default:
 		return TransferResult{}, ErrOtherRequest
@@ -156,4 +159,50 @@ func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) 
 		}
 	}
 	return r, nil
+}
+
+type PermissionEvent struct {
+	ID           int64            `json:"id,string"`
+	PermissionID int64            `json:"permissionId,string"`
+	ActorID      int64            `json:"actorId,string"`
+	RequestID    string           `json:"requestId"`
+	Kind         string           `json:"kind"`
+	Reason       string           `json:"reason"`
+	Parameters   json.RawMessage  `json:"parameters"`
+	Previous     Permission       `json:"previous"`
+	Result       PermissionResult `json:"result"`
+	CreatedAt    time.Time        `json:"createdAt"`
+}
+
+type PermissionAudit struct {
+	Items      []PermissionEvent `json:"items"`
+	NextCursor int64             `json:"nextCursor,string,omitempty"`
+}
+
+func (s *Service) PermissionAudit(ctx context.Context, p identity.Principal, cursor, id, permissionID int64) (PermissionAudit, error) {
+	if !identity.Can(p, identity.ReadAudit) || !identity.Can(p, identity.ModerateTransferPermissions) {
+		return PermissionAudit{}, identity.ErrForbidden
+	}
+	rows, err := s.db.Query(ctx, `SELECT id,permission_id,actor_id,request_id,kind,reason,parameters,previous,result,created_at
+ FROM transfer_permission_events WHERE ($1::bigint=0 OR id<$1) AND ($2::bigint=0 OR id=$2)
+ AND ($3::bigint=0 OR permission_id=$3) ORDER BY id DESC LIMIT $4`, cursor, id, permissionID, pageSize+1)
+	if err != nil {
+		return PermissionAudit{}, err
+	}
+	events, err := pgx.CollectRows(rows, pgx.RowToStructByPos[PermissionEvent])
+	if err != nil {
+		return PermissionAudit{}, err
+	}
+	if id != 0 && len(events) == 0 {
+		return PermissionAudit{}, economy.ErrMissing
+	}
+	page := PermissionAudit{Items: events}
+	if len(events) > pageSize {
+		page.Items = events[:pageSize]
+		page.NextCursor = events[pageSize-1].ID
+	}
+	for i := range page.Items {
+		page.Items[i].CreatedAt = page.Items[i].CreatedAt.UTC()
+	}
+	return page, nil
 }

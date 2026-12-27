@@ -1,13 +1,14 @@
 openapi: 3.0.3
 info:
-  title: BOTX BC, листинг, котировки, торги и рейтинг
-  version: 1.4.0
+  title: BOTX BC, листинг, котировки, торги, рейтинг и платежи
+  version: 1.5.0
   description: >
     Денежные поля Minor в сотых BC. Ставки в процентах. Вход через
     POST /api/v1/auth/telegram. Для финансовых и торговых команд проверяйте GET /requests/{key}.
+    Для команд управления разрешениями, создания и отмены счёта используйте GET /payments/requests/{key}.
     Для команд листинга используйте GET /listing/requests/{requestId}.
     Для голосования и модерации используйте GET /rating/requests/{requestId}.
-    Сессия определяет владельца и права доступа. Все ответы листинга, торгов и рейтинга имеют
+    Сессия определяет владельца и права доступа. Все ответы листинга, торгов, рейтинга и платежей имеют
     Cache-Control no-store. Команды принимают один объект JSON до 64 КиБ,
     без null, повторов и неизвестных полей. Имена полей чувствительны к регистру.
     Для каждой новой команды создайте UUID. Ключ действует в пределах пользователя.
@@ -623,6 +624,379 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /recipients:
+    get:
+      summary: Получатели по username или ID
+      description: Требуется recipients.read.
+      parameters:
+      - in: query
+        name: q
+        required: true
+        description: Точное имя с @ или без него либо внутренний ID. Выберите получателя по паре kind и id.
+        schema: {type: string, minLength: 1}
+      - in: query
+        name: cursor
+        schema: {$ref: '#/components/schemas/RecipientCursor'}
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Recipients'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /transfers:
+    post:
+      summary: Подтвердить перевод
+      description: Требуется transfers.write.self. Подтвердите неизменённые параметры и расчёт из /transfers/quote.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TransferCommand'}
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TransferResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/TransferConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/TransferRefusal'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /transfers/quote:
+    post:
+      summary: Рассчитать перевод без списания
+      description: Требуется transfers.write.self.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TransferInput'}
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TransferQuote'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/TransferQuoteRefusal'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /me/transfer-permissions:
+    get:
+      summary: Мои разрешения ботам
+      description: Требуется transfer-permissions.manage.self.
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PermissionPage'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /me/transfer-permissions/{botId}:
+    put:
+      summary: Выдать разрешение или изменить лимиты
+      description: Требуется transfer-permissions.manage.self.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PermissionCommand'}
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PermissionResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/PermissionConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/PermissionRefusal'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+    delete:
+      summary: Отозвать моё разрешение
+      description: Требуется transfer-permissions.manage.self.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RevokeCommand'}
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PermissionResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/PermissionConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/PermissionRefusal'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /admin/transfer-permissions:
+    get:
+      summary: Реестр разрешений
+      description: Требуется transfer-permissions.moderate.
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PermissionPage'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /admin/transfer-permissions/{id}/revoke:
+    post:
+      summary: Отозвать разрешение с обязательной причиной
+      description: Требуется transfer-permissions.moderate.
+      parameters:
+      - $ref: '#/components/parameters/ReceiptID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminRevokeCommand'}
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PermissionResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/PermissionConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/PermissionRefusal'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /owner/bots/{botId}/payment-requests:
+    post:
+      summary: Создать разовый счёт от подтверждённого бота
+      description: Требуется payments.request.owner.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreatePaymentCommand'}
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/PaymentConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/PaymentRefusal'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /payments/{id}:
+    get:
+      summary: Счёт и статус для плательщика или поставщика
+      description: Требуется payments.read.self.
+      parameters:
+      - $ref: '#/components/parameters/ReceiptID'
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payment'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /payments/{id}/pay:
+    post:
+      summary: Оплатить счёт с указанного в нём кошелька
+      description: Требуется payments.write.self. Подтвердите ревизию и расчёт из GET /payments/{id}.
+      parameters:
+      - $ref: '#/components/parameters/ReceiptID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PayCommand'}
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TransferResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/TransferConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/TransferRefusal'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /payments/{id}/cancel:
+    post:
+      summary: Отказаться от оплаты или отменить выставленный счёт
+      description: Требуется payments.write.self.
+      parameters:
+      - $ref: '#/components/parameters/ReceiptID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CancelPaymentCommand'}
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/PaymentConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/PaymentRefusal'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /payments/requests/{key}:
+    get:
+      summary: Результат своей команды разрешения, выставления или отмены счёта
+      description: Требуется payments.read.self. Для административного отзыва также проверяются действующие права администратора.
+      parameters:
+      - in: path
+        name: key
+        required: true
+        schema: {$ref: '#/components/schemas/TradeKey'}
+      responses:
+        '200':
+          description: Сохранённый результат, включая отказ.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentActionResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /owner/bots/{botId}/wallet:
+    get:
+      summary: Кошелёк моего подтверждённого бота
+      description: Требуется wallet.read.owner.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotWallet'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+  /owner/bots/{botId}/rewards:
+    get:
+      summary: Выданные награды и справочная сумма за сегодня по UTC
+      description: Требуется wallet.read.owner.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RewardPage'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
+    post:
+      summary: Подтвердить награду из доступного остатка бота
+      description: Требуется rewards.write.owner.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RewardCommand'}
+      responses:
+        '200':
+          description: Успех.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TransferResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/TransferConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/TransferRefusal'}
+        '503': {$ref: '#/components/responses/PaymentsUnavailable'}
   /wallet/history:
     get:
       summary: Текущий игрок · wallet/history
@@ -641,12 +1015,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      - $ref: '#/components/parameters/BotWalletFilter'
       - in: query
-        name: cursor
-        description: ID последней записи предыдущей страницы из 20
-        schema:
-          type: string
-          pattern: ^-?[0-9]+$
+        name: kind
+        schema: {type: string, enum: [grant, issuance, adjust, buy, sell, transfer, payment, reward]}
+      - in: query
+        name: direction
+        schema: {type: string, enum: [incoming, outgoing]}
   /operations/{id}:
     get:
       summary: Текущий игрок · operations/{id}
@@ -665,16 +1041,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
-      - in: path
-        name: id
-        required: true
-        schema:
-          type: string
-          pattern: ^-?[0-9]+$
+      - $ref: '#/components/parameters/ReceiptID'
+      - $ref: '#/components/parameters/BotWalletFilter'
   /requests/{key}:
     get:
       summary: Результат моей команды
-      description: Требуется wallet.read.self. Для административных команд проверяется текущая роль администратора. Возвращает исходный результат, включая отказ и личный чек при исполнении сделки.
+      description: Требуется wallet.read.self. Для административных команд проверяется текущая роль администратора. Возвращает исходный результат, включая отказ и личный чек при исполнении сделки, перевода, оплаты или награды. Для нефинансовых команд разрешений и счетов используйте /payments/requests/{key}.
       responses:
         '200':
           description: Успех или сохранённый результат запроса
@@ -685,6 +1057,7 @@ paths:
                 - $ref: '#/components/schemas/Result'
                 - $ref: '#/components/schemas/TradeResult'
                 - $ref: '#/components/schemas/MarketResult'
+                - $ref: '#/components/schemas/TransferResult'
         '400': {$ref: '#/components/responses/MarketInvalid'}
         '401': {$ref: '#/components/responses/MarketSession'}
         '403': {$ref: '#/components/responses/MarketForbidden'}
@@ -812,7 +1185,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Audit'
+                anyOf:
+                - $ref: '#/components/schemas/Audit'
+                - $ref: '#/components/schemas/PermissionAudit'
         default:
           description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
             размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
@@ -821,6 +1196,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
+      - $ref: '#/components/parameters/AuditScope'
+      - in: query
+        name: permissionId
+        description: ID разрешения, только с scope=permissions.
+        schema: {$ref: '#/components/schemas/ListingPositive'}
       - in: query
         name: cursor
         description: ID последней записи предыдущей страницы из 20
@@ -831,7 +1211,7 @@ paths:
         name: operationId
         schema:
           type: string
-        description: ID финансовой операции для поиска чека
+        description: ID финансовой операции для поиска чека, только без scope.
   /admin/economy/audit/{id}:
     get:
       summary: Администратор · audit/{id}
@@ -841,7 +1221,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Event'
+                anyOf:
+                - $ref: '#/components/schemas/Event'
+                - $ref: '#/components/schemas/PermissionAudit'
         default:
           description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
             размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
@@ -850,6 +1232,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
+      - $ref: '#/components/parameters/AuditScope'
+      - in: query
+        name: permissionId
+        description: ID разрешения, только с scope=permissions.
+        schema: {$ref: '#/components/schemas/ListingPositive'}
       - in: path
         name: id
         required: true
@@ -1198,6 +1585,21 @@ paths:
         '503': {$ref: '#/components/responses/ListingUnavailable'}
 components:
   parameters:
+    PaymentBotID:
+      in: path
+      name: botId
+      required: true
+      schema: {$ref: '#/components/schemas/ListingPositive'}
+    BotWalletFilter:
+      in: query
+      name: botId
+      description: Для кошелька моего подтверждённого бота. Требуется wallet.read.owner.
+      schema: {$ref: '#/components/schemas/ListingPositive'}
+    AuditScope:
+      in: query
+      name: scope
+      description: По умолчанию финансовый аудит. Для событий разрешений передайте permissions. Требуются economy.audit и transfer-permissions.moderate.
+      schema: {type: string, enum: [permissions]}
     ReceiptID:
       in: path
       name: id
@@ -1508,11 +1910,394 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
+    PaymentsUnavailable:
+      description: Временный сбой. Сверьте результат по /requests/{key} для переводов, оплат и наград либо /payments/requests/{key} для выдачи, изменения и отзыва прав, создания и отмены счёта.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: unavailable}
+    TransferConflict:
+      description: Условия расчёта или статус счёта изменились. Повтор ключа с другими параметрами даёт idempotency_conflict.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/Error'
+            - $ref: '#/components/schemas/TransferResult'
+          example: {code: idempotency_conflict}
+    PermissionConflict:
+      description: Ревизия устарела или разрешение уже выдано. Повтор ключа с другими параметрами даёт idempotency_conflict.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/Error'
+            - $ref: '#/components/schemas/PermissionResult'
+          example: {code: idempotency_conflict}
+    PaymentConflict:
+      description: Ревизия устарела или счёт закрыт. Повтор ключа с другими параметрами даёт idempotency_conflict.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/Error'
+            - $ref: '#/components/schemas/PaymentResult'
+          example: {code: idempotency_conflict}
+    TransferQuoteRefusal:
+      description: Расчёт недоступен для исполнения. Недостающую сумму показывает shortfallMinor.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/TransferQuote'}
+          examples:
+            refused:
+              value:
+                sender: {"kind":"user","id":"1"}
+                recipient: {"kind":"bot","id":"7"}
+                amountMinor: "10000"
+                message: ""
+                feeMinor: "50"
+                totalMinor: "10050"
+                rate: "0.5"
+                initiator: "user"
+                initiatorId: "1"
+                availableMinor: "9000"
+                afterMinor: "0"
+                shortfallMinor: "1050"
+                code: "insufficient_funds"
+    TransferRefusal:
+      description: Списание отклонено. При нехватке средств см. quote.shortfallMinor.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/TransferResult'}
+          examples:
+            refused:
+              value:
+                requestId: "transfer_1"
+                kind: "transfer"
+                status: "rejected"
+                createdAt: "2026-12-27T13:04:00Z"
+                code: "insufficient_funds"
+                quote: {"sender":{"kind":"user","id":"1"},"recipient":{"kind":"bot","id":"7"},"amountMinor":"10000","message":"","feeMinor":"50","totalMinor":"10050","rate":"0.5","initiator":"user","initiatorId":"1","availableMinor":"9000","afterMinor":"0","shortfallMinor":"1050","code":"insufficient_funds"}
+    PermissionRefusal:
+      description: Изменение не разрешено, например новый бюджет меньше уже потраченного.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PermissionResult'}
+          examples:
+            refused:
+              value:
+                requestId: "change_1"
+                kind: "permission_update"
+                status: "rejected"
+                createdAt: "2026-12-27T13:04:00Z"
+                code: "budget_below_spent"
+                permission: {"id":"4","userId":"1","botId":"7","username":"service_bot","perTransferMinor":"1000","budgetMinor":"3000","spentMinor":"1500","remainingMinor":"1500","revision":"2","status":"active","updatedAt":"2026-12-27T13:00:00Z"}
+    PaymentRefusal:
+      description: Недопустимый плательщик, сумма, срок или запрет платежей.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PaymentResult'}
+          examples:
+            refused:
+              value:
+                requestId: "invoice_1"
+                kind: "payment_create"
+                status: "rejected"
+                createdAt: "2026-12-27T13:04:00Z"
+                code: "invalid_expiry"
+                payment: {"id":"0","providerBotId":"7","providerUsername":"service_bot","payer":{"kind":"user","id":"1"},"purpose":"Урок","amountMinor":"10000","createdAt":"2026-12-27T13:04:00Z","expiresAt":"2026-12-27T13:00:00Z","revision":"0","status":"","feeMinor":"0","totalMinor":"0"}
   securitySchemes:
     session:
       type: http
       scheme: bearer
   schemas:
+    RecipientCursor:
+      type: string
+      pattern: '^[1-9][0-9]{0,18}:(user|bot)$'
+      example: '42:bot'
+    WalletRef:
+      type: object
+      additionalProperties: false
+      description: Внутренний ID пользователя или подтверждённого бота. Тип обязателен.
+      required: [kind, id]
+      properties:
+        kind: {type: string, enum: [user, bot]}
+        id: {$ref: '#/components/schemas/ListingPositive'}
+    Recipient:
+      type: object
+      additionalProperties: false
+      required: [kind, id, username]
+      properties:
+        kind: {type: string, enum: [user, bot]}
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        username: {type: string}
+    Recipients:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Recipient'}}
+        nextCursor: {$ref: '#/components/schemas/RecipientCursor'}
+    TransferInput:
+      type: object
+      additionalProperties: false
+      description: По умолчанию с личного кошелька. С sourceBotId используется кошелёк моего подтверждённого бота. Сумма получателю положительна.
+      required: [recipient, amountMinor]
+      properties:
+        sourceBotId: {$ref: '#/components/schemas/ListingPositive'}
+        recipient: {$ref: '#/components/schemas/WalletRef'}
+        amountMinor: {$ref: '#/components/schemas/TradeInteger'}
+        message: {type: string}
+    TransferCommand:
+      type: object
+      additionalProperties: false
+      required: [recipient, amountMinor, requestId, confirmation, confirmed]
+      properties:
+        sourceBotId: {$ref: '#/components/schemas/ListingPositive'}
+        recipient: {$ref: '#/components/schemas/WalletRef'}
+        amountMinor: {$ref: '#/components/schemas/TradeInteger'}
+        message: {type: string}
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        confirmation: {type: string, minLength: 1}
+        confirmed: {type: boolean, enum: [true]}
+    TransferTerms:
+      type: object
+      additionalProperties: false
+      description: Получателю зачисляется amountMinor. Отправитель платит totalMinor с учётом комиссии feeMinor по ставке rate в процентах.
+      required: [sender, recipient, amountMinor, message, feeMinor, totalMinor, rate, initiator, initiatorId]
+      properties:
+        sender: {$ref: '#/components/schemas/WalletRef'}
+        recipient: {$ref: '#/components/schemas/WalletRef'}
+        amountMinor: {$ref: '#/components/schemas/TradeInteger'}
+        message: {type: string}
+        feeMinor: {$ref: '#/components/schemas/MarketCount'}
+        totalMinor: {$ref: '#/components/schemas/MarketCount'}
+        rate: {type: string}
+        initiator: {type: string, enum: [user, owner, bot, '']}
+        initiatorId: {$ref: '#/components/schemas/MarketCount'}
+        paymentId: {$ref: '#/components/schemas/ListingPositive'}
+    TransferQuote:
+      type: object
+      additionalProperties: false
+      description: При отказе до расчёта ставка и инициатор могут быть пустыми. Поле afterMinor имеет смысл только для успешного расчёта.
+      required: [sender, recipient, amountMinor, message, feeMinor, totalMinor, rate, initiator, initiatorId, availableMinor, afterMinor]
+      properties:
+        sender: {$ref: '#/components/schemas/WalletRef'}
+        recipient: {$ref: '#/components/schemas/WalletRef'}
+        amountMinor: {$ref: '#/components/schemas/TradeInteger'}
+        message: {type: string}
+        feeMinor: {$ref: '#/components/schemas/MarketCount'}
+        totalMinor: {$ref: '#/components/schemas/MarketCount'}
+        rate: {type: string}
+        initiator: {type: string, enum: [user, owner, bot, '']}
+        initiatorId: {$ref: '#/components/schemas/MarketCount'}
+        paymentId: {$ref: '#/components/schemas/ListingPositive'}
+        availableMinor: {$ref: '#/components/schemas/MarketCount'}
+        afterMinor: {$ref: '#/components/schemas/MarketCount'}
+        shortfallMinor: {$ref: '#/components/schemas/ListingPositive'}
+        code: {type: string}
+        confirmation: {type: string}
+    TransferResult:
+      type: object
+      additionalProperties: false
+      required: [requestId, status, createdAt, kind, quote]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        status: {type: string, enum: [confirmed, rejected]}
+        code: {type: string}
+        createdAt: {type: string, format: date-time}
+        kind: {type: string, enum: [transfer, payment, reward]}
+        operationId: {$ref: '#/components/schemas/ListingPositive'}
+        quote: {$ref: '#/components/schemas/TransferQuote'}
+    PermissionCommand:
+      type: object
+      additionalProperties: false
+      description: Для первой выдачи передайте ревизию 0. Лимит относится к сумме перевода, из бюджета вычитается вся сумма с комиссией.
+      required: [requestId, action, expectedRevision, perTransferMinor, budgetMinor]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        action: {type: string, enum: [grant, update]}
+        expectedRevision: {$ref: '#/components/schemas/MarketCount'}
+        perTransferMinor: {$ref: '#/components/schemas/TradeInteger'}
+        budgetMinor: {$ref: '#/components/schemas/TradeInteger'}
+    RevokeCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        reason: {type: string}
+    AdminRevokeCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, reason]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        reason: {type: string, minLength: 1}
+    Permission:
+      type: object
+      additionalProperties: false
+      description: До первой выдачи в снимке аудита или отказе id и ревизия равны 0, статус пуст.
+      required: [id, userId, botId, username, perTransferMinor, budgetMinor, spentMinor, remainingMinor, revision, status, updatedAt]
+      properties:
+        id: {$ref: '#/components/schemas/MarketCount'}
+        userId: {$ref: '#/components/schemas/ListingPositive'}
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        username: {type: string}
+        perTransferMinor: {$ref: '#/components/schemas/MarketCount'}
+        budgetMinor: {$ref: '#/components/schemas/MarketCount'}
+        spentMinor: {$ref: '#/components/schemas/MarketCount'}
+        remainingMinor: {$ref: '#/components/schemas/MarketCount'}
+        revision: {$ref: '#/components/schemas/MarketCount'}
+        status: {type: string, enum: [active, revoked, '']}
+        updatedAt: {type: string, format: date-time}
+    PermissionPage:
+      type: object
+      additionalProperties: false
+      required: [items, total, active]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Permission'}}
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+        total: {$ref: '#/components/schemas/MarketCount'}
+        active: {$ref: '#/components/schemas/MarketCount'}
+    PermissionResult:
+      type: object
+      additionalProperties: false
+      required: [requestId, status, createdAt, kind, permission]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        status: {type: string, enum: [confirmed, rejected]}
+        code: {type: string}
+        createdAt: {type: string, format: date-time}
+        kind: {type: string, enum: [permission_grant, permission_update, permission_revoke, permission_admin_revoke]}
+        permission: {$ref: '#/components/schemas/Permission'}
+    PermissionEvent:
+      type: object
+      additionalProperties: false
+      required: [id, permissionId, actorId, requestId, kind, reason, parameters, previous, result, createdAt]
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        permissionId: {$ref: '#/components/schemas/ListingPositive'}
+        actorId: {$ref: '#/components/schemas/ListingPositive'}
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        kind: {type: string, enum: [permission_grant, permission_update, permission_revoke, permission_admin_revoke]}
+        reason: {type: string}
+        parameters: {type: object}
+        previous: {$ref: '#/components/schemas/Permission'}
+        result: {$ref: '#/components/schemas/PermissionResult'}
+        createdAt: {type: string, format: date-time}
+    PermissionAudit:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/PermissionEvent'}}
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+    CreatePaymentCommand:
+      type: object
+      additionalProperties: false
+      description: Нужны положительная сумма и будущий срок. Создание не списывает средства.
+      required: [requestId, payer, purpose, amountMinor, expiresAt]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        payer: {$ref: '#/components/schemas/WalletRef'}
+        purpose: {type: string, minLength: 1}
+        amountMinor: {$ref: '#/components/schemas/TradeInteger'}
+        expiresAt: {type: string, format: date-time}
+    PayCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, confirmation, confirmed]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        confirmation: {type: string, minLength: 1}
+        confirmed: {type: boolean, enum: [true]}
+    CancelPaymentCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+    Payment:
+      type: object
+      additionalProperties: false
+      description: Плательщику доступны расчёт для открытого счёта и остаток после оплаты. При отказе в создании id и ревизия равны 0, статус пуст.
+      required: [id, providerBotId, providerUsername, payer, purpose, amountMinor, expiresAt, createdAt, revision, status, feeMinor, totalMinor]
+      properties:
+        id: {$ref: '#/components/schemas/MarketCount'}
+        providerBotId: {$ref: '#/components/schemas/ListingPositive'}
+        providerUsername: {type: string}
+        payer: {$ref: '#/components/schemas/WalletRef'}
+        purpose: {type: string, minLength: 1}
+        amountMinor: {$ref: '#/components/schemas/TradeInteger'}
+        expiresAt: {type: string, format: date-time}
+        createdAt: {type: string, format: date-time}
+        revision: {$ref: '#/components/schemas/MarketCount'}
+        status: {type: string, enum: [open, paid, canceled, expired, '']}
+        eventId: {$ref: '#/components/schemas/ListingPositive'}
+        operationId: {$ref: '#/components/schemas/ListingPositive'}
+        quote: {$ref: '#/components/schemas/TransferQuote'}
+        rate: {type: string}
+        feeMinor: {$ref: '#/components/schemas/MarketCount'}
+        totalMinor: {$ref: '#/components/schemas/MarketCount'}
+        balanceAfterMinor: {$ref: '#/components/schemas/MarketCount'}
+    PaymentResult:
+      type: object
+      additionalProperties: false
+      required: [requestId, status, createdAt, kind, payment]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        status: {type: string, enum: [confirmed, rejected]}
+        code: {type: string}
+        createdAt: {type: string, format: date-time}
+        kind: {type: string, enum: [payment_create, payment_cancel]}
+        payment: {$ref: '#/components/schemas/Payment'}
+    PaymentActionResult:
+      oneOf:
+      - $ref: '#/components/schemas/PermissionResult'
+      - $ref: '#/components/schemas/PaymentResult'
+    BotWallet:
+      type: object
+      additionalProperties: false
+      required: [botId, username, availableMinor, lockedMinor, revision]
+      properties:
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        username: {type: string}
+        availableMinor: {$ref: '#/components/schemas/MarketCount'}
+        lockedMinor: {$ref: '#/components/schemas/MarketCount'}
+        revision: {$ref: '#/components/schemas/MarketCount'}
+    RewardPage:
+      type: object
+      additionalProperties: false
+      description: Сумма за день UTC справочная. Доступный остаток определяет возможность выплаты.
+      required: [botId, username, availableMinor, lockedMinor, revision, items, todayMinor, rewardRate, enabled]
+      properties:
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        username: {type: string}
+        availableMinor: {$ref: '#/components/schemas/MarketCount'}
+        lockedMinor: {$ref: '#/components/schemas/MarketCount'}
+        revision: {$ref: '#/components/schemas/MarketCount'}
+        items: {type: array, items: {$ref: '#/components/schemas/Entry'}}
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+        todayMinor: {$ref: '#/components/schemas/TradeInteger'}
+        rewardRate: {$ref: '#/components/schemas/MarketDecimal'}
+        enabled: {type: boolean}
+    RewardCommand:
+      type: object
+      additionalProperties: false
+      description: Получатель является пользователем. Подтвердите сумму и ставку rewardRate из списка выдач.
+      required: [requestId, recipientId, amountMinor, reason, expectedRate, confirmed]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        recipientId: {$ref: '#/components/schemas/ListingPositive'}
+        amountMinor: {$ref: '#/components/schemas/TradeInteger'}
+        reason: {type: string, minLength: 1}
+        expectedRate: {$ref: '#/components/schemas/MarketDecimal'}
+        confirmed: {type: boolean, enum: [true]}
     RatingKey:
       type: string
       pattern: '^[a-zA-Z0-9_-]{1,128}$'
@@ -2523,7 +3308,11 @@ components:
         feesMinor:
           type: string
           pattern: ^-?[0-9]+$
+        transfersMinor: {$ref: '#/components/schemas/TradeInteger'}
+        paymentsMinor: {$ref: '#/components/schemas/TradeInteger'}
+        rewardsMinor: {$ref: '#/components/schemas/TradeInteger'}
         turnoverMinor:
+          description: Сумма покупок, продаж, переводов и оплат без комиссий и наград.
           type: string
           pattern: ^-?[0-9]+$
         revision:
@@ -2540,6 +3329,9 @@ components:
       - lockedMinor
       - supplyMinor
       - feesMinor
+      - transfersMinor
+      - paymentsMinor
+      - rewardsMinor
       - turnoverMinor
       - revision
       - reserveRevision
@@ -2584,7 +3376,11 @@ components:
         feesMinor:
           type: string
           pattern: ^-?[0-9]+$
+        transfersMinor: {$ref: '#/components/schemas/TradeInteger'}
+        paymentsMinor: {$ref: '#/components/schemas/TradeInteger'}
+        rewardsMinor: {$ref: '#/components/schemas/TradeInteger'}
         turnoverMinor:
+          description: Сумма покупок, продаж, переводов и оплат без комиссий и наград.
           type: string
           pattern: ^-?[0-9]+$
         revision:
@@ -2624,6 +3420,9 @@ components:
       - lockedMinor
       - supplyMinor
       - feesMinor
+      - transfersMinor
+      - paymentsMinor
+      - rewardsMinor
       - turnoverMinor
       - revision
       - reserveRevision
@@ -2635,6 +3434,7 @@ components:
       - confirmation
     Settings:
       type: object
+      description: По умолчанию transferRate и paymentRate равны 0.5%, rewardRate и adminRate равны 0%. Значение false у transferEnabled, paymentEnabled или rewardEnabled запрещает соответствующую операцию. Отсутствие флага разрешает её при наличии прав.
       additionalProperties: false
       properties:
         revision:
@@ -2747,6 +3547,7 @@ components:
       type: object
       additionalProperties: false
       properties:
+        transfer: {$ref: '#/components/schemas/TransferTerms'}
         operationId:
           type: string
           pattern: ^-?[0-9]+$
@@ -2813,6 +3614,7 @@ components:
       type: object
       additionalProperties: false
       properties:
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
         items:
           type: array
           items:

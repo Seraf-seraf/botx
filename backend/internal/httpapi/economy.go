@@ -13,12 +13,13 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/payments"
 	"github.com/Seraf-seraf/botx/backend/internal/trading"
 )
 
 const admin = "/api/v1/admin/economy"
 
-func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Service, trades *trading.Service) {
+func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Service, trades *trading.Service, money *payments.Service) {
 	for path, methods := range map[string]string{
 		"/api/v1/wallet": "GET", "/api/v1/wallet/history": "GET", "/api/v1/wallet/initial-grant": "POST",
 		"/api/v1/operations/{id}": "GET", "/api/v1/requests/{key}": "GET",
@@ -44,7 +45,7 @@ func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Se
 			}
 			var v any
 			if r.Method == "GET" {
-				v, err = readEconomy(r, svc, trades, p, path)
+				v, err = readEconomy(r, svc, trades, money, p, path)
 			} else {
 				media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 				if e != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
@@ -97,6 +98,14 @@ func commandStatus(v any) int {
 			return http.StatusUnprocessableEntity
 		}
 		code = res.Code
+	case payments.Quote:
+		code = res.Code
+	case payments.TransferResult:
+		code = res.Code
+	case payments.PermissionResult:
+		code = res.Code
+	case payments.PaymentResult:
+		code = res.Code
 	case trading.Quote:
 		code = res.Code
 	case trading.Result:
@@ -107,18 +116,18 @@ func commandStatus(v any) int {
 	switch code {
 	case "":
 		return http.StatusOK
-	case "stale", "quote_changed", "quote_expired", "quote_used":
+	case "stale", "quote_changed", "quote_expired", "quote_used", "payment_paid", "payment_canceled", "payment_expired", "permission_exists":
 		return http.StatusConflict
 	default:
 		return http.StatusUnprocessableEntity
 	}
 }
 
-func readEconomy(r *http.Request, s *economy.Service, trades *trading.Service, p identity.Principal, path string) (any, error) {
+func readEconomy(r *http.Request, s *economy.Service, trades *trading.Service, money *payments.Service, p identity.Principal, path string) (any, error) {
 	ctx := r.Context()
 	var id, cursor int64
 	if raw := r.PathValue("id"); raw != "" {
-		n, err := strconv.ParseInt(raw, 10, 64)
+		n, err := marketNumber(raw)
 		if err != nil || n <= 0 {
 			return nil, economy.ErrInvalid
 		}
@@ -134,18 +143,34 @@ func readEconomy(r *http.Request, s *economy.Service, trades *trading.Service, p
 	switch path {
 	case "/api/v1/wallet":
 		return s.Wallet(ctx, p)
-	case "/api/v1/wallet/history":
-		items, err := s.History(ctx, p, cursor)
-		return map[string]any{"items": items}, err
-	case "/api/v1/operations/{id}":
-		return s.Receipt(ctx, p, id)
+	case "/api/v1/wallet/history", "/api/v1/operations/{id}":
+		return readWalletHistory(r, money, p, id)
 	case "/api/v1/requests/{key}":
-		return trades.Lookup(ctx, p, r.PathValue("key"))
+		if r.URL.RawQuery != "" {
+			return nil, economy.ErrInvalid
+		}
+		key := r.PathValue("key")
+		result, err := money.Lookup(ctx, p, key)
+		if errors.Is(err, payments.ErrOtherRequest) {
+			return trades.Lookup(ctx, p, key)
+		}
+		return result, err
 	case admin:
 		return s.GetEconomy(ctx, p)
 	case admin + "/settings":
 		return s.GetSettings(ctx, p)
 	case admin + "/audit", admin + "/audit/{id}":
+		if r.URL.Query().Has("scope") || r.URL.Query().Has("permissionId") {
+			query, err := paymentQuery(r, "scope", "cursor", "permissionId")
+			if err != nil || query.Get("scope") != "permissions" {
+				return nil, economy.ErrInvalid
+			}
+			permissionID, err := optionalID(query.Get("permissionId"))
+			if err != nil {
+				return nil, err
+			}
+			return money.PermissionAudit(ctx, p, cursor, id, permissionID)
+		}
 		var op int64
 		if raw := r.URL.Query().Get("operationId"); raw != "" {
 			n, err := strconv.ParseInt(raw, 10, 64)

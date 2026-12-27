@@ -18,6 +18,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
+	"github.com/Seraf-seraf/botx/backend/internal/payments"
 	"github.com/Seraf-seraf/botx/backend/internal/postgres"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"github.com/Seraf-seraf/botx/backend/internal/rating"
@@ -80,10 +81,12 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, token str
 	markets := pricing.NewService(pool, time.Now)
 	settlements := trading.NewService(pool, time.Now)
 	ratings := rating.NewService(pool, time.Now)
+	invoices := payments.NewService(pool, time.Now)
 	running.Go(func() { source.Run(workers) })
 	running.Go(func() { markets.Run(workers) })
 	running.Go(func() { settlements.Run(workers) })
 	running.Go(func() { ratings.Run(workers) })
+	running.Go(func() { invoices.Run(workers) })
 	err = serveHTTP(ctx, ln, cfg, appHandler(cfg, pool, token))
 	cancelWorkers()
 	running.Wait()
@@ -101,7 +104,9 @@ func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, no
 	})
 	mux := http.NewServeMux()
 	trades := trading.NewService(pool, now)
-	httpapi.RegisterEconomy(mux, svc, economy.NewService(pool), trades)
+	money := payments.NewService(pool, now)
+	httpapi.RegisterEconomy(mux, svc, economy.NewService(pool), trades, money)
+	httpapi.RegisterPayments(mux, svc, money)
 	httpapi.RegisterTrading(mux, svc, trades)
 	httpapi.RegisterListing(mux, svc, listing.NewService(pool))
 	ratings := rating.NewService(pool, now)

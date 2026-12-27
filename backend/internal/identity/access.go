@@ -3,6 +3,16 @@ package identity
 type Permission string
 
 const (
+	ReadRecipients              Permission = "recipients.read"
+	TransferFunds               Permission = "transfers.write.self"
+	ManageTransferPermissions   Permission = "transfer-permissions.manage.self"
+	ModerateTransferPermissions Permission = "transfer-permissions.moderate"
+	ReadPayments                Permission = "payments.read.self"
+	WritePayments               Permission = "payments.write.self"
+	RequestPayment              Permission = "payments.request.owner"
+	ReadBotWallet               Permission = "wallet.read.owner"
+	IssueReward                 Permission = "rewards.write.owner"
+
 	ReadVote          Permission = "votes.read.self"
 	WriteVote         Permission = "votes.write.self"
 	ModerateVotes     Permission = "votes.moderate"
@@ -54,8 +64,11 @@ func (p Policy) player(u User) Principal {
 }
 
 var permissions = map[string]map[Permission]bool{
-	"player": {ReadVote: true, WriteVote: true, ReadTrades: true, Trade: true, ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true, ReadListings: true, WriteListings: true, ReadMarkets: true},
-	"admin":  {ModerateVotes: true, ReadMarketTrades: true, ManageMarkets: true, AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true, ModerateListings: true, ReadMarketMetrics: true, ReadQuoteSource: true},
+	"player": {
+		ReadRecipients: true, TransferFunds: true, ManageTransferPermissions: true, ReadPayments: true, WritePayments: true, RequestPayment: true, ReadBotWallet: true, IssueReward: true,
+		ReadVote: true, WriteVote: true, ReadTrades: true, Trade: true, ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true, ReadListings: true, WriteListings: true, ReadMarkets: true},
+	"admin": {
+		ModerateTransferPermissions: true, ModerateVotes: true, ReadMarketTrades: true, ManageMarkets: true, AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true, ModerateListings: true, ReadMarketMetrics: true, ReadQuoteSource: true},
 }
 
 // Can checks the permission. Self operations derive the owner ID from

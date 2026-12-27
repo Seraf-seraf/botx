@@ -34,6 +34,9 @@ type Summary struct {
 	Supply          Amount `json:"supplyMinor,string"`
 	Fees            string `json:"feesMinor"`
 	Turnover        string `json:"turnoverMinor"`
+	Transfers       string `json:"transfersMinor"`
+	Payments        string `json:"paymentsMinor"`
+	Rewards         string `json:"rewardsMinor"`
 	Revision        int64  `json:"revision,string"`
 	ReserveRevision int64  `json:"reserveRevision,string"`
 	StartCovered    bool   `json:"startCovered"`
@@ -64,14 +67,19 @@ func snapshot(ctx context.Context, q queryer, o Order) (Preview, error) {
 	err := q.QueryRow(ctx, `SELECT cfg.revision,cfg.values_json,w.available_minor,w.locked_minor,w.revision,
  init.id IS NOT NULL,COALESCE(init.amount_minor,0),
  (SELECT sum(available_minor::numeric+locked_minor)::bigint FROM wallets),
- (SELECT COALESCE(sum(fee_minor),0)::text FROM operations WHERE status='confirmed'),
- (SELECT COALESCE(sum(amount_minor),0)::text FROM operations WHERE status='confirmed' AND kind IN ('buy','sell','transfer','payment')),
+ totals.fees,totals.turnover,totals.transfers,totals.payments,totals.rewards,
  COALESCE(t.available_minor,0),COALESCE(t.revision,0),
  t.id IS NOT NULL OR ($1='user' AND EXISTS(SELECT 1 FROM users WHERE id=$2))
  FROM economy_settings cfg CROSS JOIN wallets w
+ CROSS JOIN (SELECT COALESCE(sum(fee_minor),0)::text AS fees,
+ COALESCE(sum(amount_minor) FILTER(WHERE kind IN ('buy','sell','transfer','payment')),0)::text AS turnover,
+ COALESCE(sum(amount_minor) FILTER(WHERE kind='transfer'),0)::text AS transfers,
+ COALESCE(sum(amount_minor) FILTER(WHERE kind='payment'),0)::text AS payments,
+ COALESCE(sum(amount_minor) FILTER(WHERE kind='reward'),0)::text AS rewards
+ FROM operations WHERE status='confirmed') totals
  LEFT JOIN operations init ON init.kind='reserve' AND init.status='confirmed'
  LEFT JOIN wallets t ON t.kind=$1 AND t.owner_id=$2
- WHERE w.kind='system'`, o.Target, o.Owner).Scan(&v.Revision, &values, &v.Reserve, &v.Locked, &v.ReserveRevision, &v.Configured, &v.Initial, &v.Supply, &v.Fees, &v.Turnover, &v.TargetBefore, &v.TargetRevision, &exists)
+ WHERE w.kind='system'`, o.Target, o.Owner).Scan(&v.Revision, &values, &v.Reserve, &v.Locked, &v.ReserveRevision, &v.Configured, &v.Initial, &v.Supply, &v.Fees, &v.Turnover, &v.Transfers, &v.Payments, &v.Rewards, &v.TargetBefore, &v.TargetRevision, &exists)
 	if err != nil {
 		return Preview{}, err
 	}
