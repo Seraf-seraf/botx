@@ -12,6 +12,7 @@ export PGUSER=botx_test PGPORT=5432 PGDATABASE=postgres
 tmp="$(mktemp -d "$PGHOST/e2e.XXXXXXXX")"
 database="be03_${BASHPID}_${RANDOM}"
 server=''
+provider=''
 created=''
 stop_server() {
   if [[ -n "$server" ]]; then
@@ -22,6 +23,10 @@ stop_server() {
 }
 cleanup() {
   stop_server
+  if [[ -n "$provider" ]]; then
+    kill "$provider" 2>/dev/null || true
+    wait "$provider" || true
+  fi
   if [[ -n "$created" ]]; then
     dropdb --if-exists "$database"
   fi
@@ -34,13 +39,127 @@ export PGDATABASE="$database"
 export BOTX_DATABASE_URL="host=$PGHOST port=5432 dbname=$database user=botx_test sslmode=disable"
 BOTX_TELEGRAM_BOT_TOKEN="$(node -p "require('node:crypto').randomUUID()")"
 export BOTX_TELEGRAM_BOT_TOKEN
+export BOTX_E2E_PRICING="$tmp/pricing.json"
 export BOTX_TEST_DIST="$tmp/dist" BOTX_E2E_PREVIEW=1
 sed -e 's/127.0.0.1:8090/127.0.0.1:18093/' -e 's/admin_telegram_ids: \[\]/admin_telegram_ids: [100]/' \
   ../backend/config.example.yaml > "$tmp/config.yaml"
-(cd ../backend && go build -o "$tmp/botx" ./cmd/botx)
+# Only the E2E build talks to this adapter. Replay a complete prior slot,
+# then fail the second instrument for every real-time request from serve.
+node --input-type=module > "$tmp/provider" <<'JS' &
+import {createServer} from 'node:http';
+const server = createServer((request, response) => {
+  const url = new URL(request.url, 'http://127.0.0.1');
+  const previous = /^\/(\d+)\/v5\/market\/tickers$/.exec(url.pathname);
+  const symbol = url.searchParams.get('symbol');
+  if ((!previous && url.pathname !== '/v5/market/tickers') || url.searchParams.get('category') !== 'spot' ||
+      !['BTCUSDT', 'GRAMUSDT'].includes(symbol)) return response.writeHead(400).end();
+  if (!previous && symbol === 'GRAMUSDT') return response.writeHead(503).end();
+  const price24hPcnt = !previous ? '0.30' : symbol === 'BTCUSDT' ? '0.05' : '-0.02';
+  response.setHeader('Content-Type', 'application/json');
+  response.end(JSON.stringify({retCode: 0, time: previous ? Number(previous[1]) : Date.now(),
+    result: {category: 'spot', list: [{symbol, price24hPcnt}]}}));
+});
+server.listen(0, '127.0.0.1', () => console.log('http://127.0.0.1:' + server.address().port));
+JS
+provider=$!
+for _ in {1..100}; do
+  kill -0 "$provider"
+  if [[ -s "$tmp/provider" ]]; then break; fi
+  sleep 0.1
+done
+read -r endpoint < "$tmp/provider"
+link="-X=github.com/Seraf-seraf/botx/backend/internal/pricing.bybitURL=$endpoint"
+
+# The fixture is compiled only into a separate test binary. The overlay
+# supplies the helper from this run's private directory, outside the checkout.
+printf '{"Replace":{"internal/pricing/be05_e2e_test.go":"%s/fixture_test.go"}}\n' "$tmp" > "$tmp/overlay.json"
+cat > "$tmp/fixture_test.go" <<'GO'
+package pricing
+
+import (
+	"os"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func fixturePool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(t.Context(), os.Getenv("BOTX_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func TestBE05Snapshot(t *testing.T) {
+	at := time.Now().UTC().Truncate(15 * time.Minute).Add(-5 * time.Minute)
+	source := NewSource(fixturePool(t), func() time.Time { return at })
+	source.endpoint += "/" + strconv.FormatInt(at.UnixMilli(), 10)
+	if _, err := source.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBE05Open(t *testing.T) {
+	ctx := t.Context()
+	pool := fixturePool(t)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	var order Order
+	err = tx.QueryRow(ctx, `WITH bot AS (
+ INSERT INTO bots(telegram_id,owner_user_id,username)
+ SELECT 501,id,'orbit_fixture_bot' FROM users WHERE telegram_id=200 RETURNING id,owner_user_id
+ ), listing AS (
+ INSERT INTO listing_applications(owner_user_id,bot_id,draft,status,verification_status,
+ verification_requested_at,verification_decided_at,verification_reason)
+ SELECT owner_user_id,id,'{}','approved','verified',now(),now(),'fixture' FROM bot RETURNING id,bot_id
+ )
+ INSERT INTO markets(application_id,bot_id,ticker,base_price_minor,issued_quantity,reserve_quantity)
+ SELECT id,bot_id,'ORBIT',10000,100,100 FROM listing
+ RETURNING id,(SELECT id FROM users WHERE telegram_id=300)`).Scan(&order.MarketID, &order.PlayerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave time for the first window to close. Without any new fills, a
+	// real tick should now change both the chart and the decaying price.
+	at := time.Now().UTC().Add(-2 * time.Minute)
+	service := NewService(pool, func() time.Time { return at })
+	if _, err := service.OpenTx(ctx, tx, order.MarketID); err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(10 * time.Second)
+	order.QuantityDelta = 2
+	projection, err := service.Project(ctx, tx, order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fill := Fill{Order: order, EventID: "be05-fixture", GrossMinor: 24000}
+	if _, err := service.ApplyFillTx(ctx, tx, fill, projection); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+GO
+(cd ../backend && go build -ldflags "$link" -o "$tmp/botx" ./cmd/botx &&
+  go test -c -overlay "$tmp/overlay.json" -ldflags "$link" -o "$tmp/fixture" ./internal/pricing)
 "$tmp/botx" migrate -config "$tmp/config.yaml"
+"$tmp/fixture" -test.run '^TestBE05Snapshot$'
 VITE_DATA_SOURCE=server npm run build -- --outDir "$BOTX_TEST_DIST"
-for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing'; do
+for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing' 'be05 initial' 'be05 restart'; do
+  kill -0 "$provider"
+  if [[ "$scenario" == 'be05 initial' ]]; then
+    postings_before=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
+    "$tmp/fixture" -test.run '^TestBE05Open$'
+  fi
   "$tmp/botx" serve -config "$tmp/config.yaml" &
   server=$!
   for _ in {1..100}; do
@@ -55,3 +174,8 @@ for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 p
   npx playwright test -c playwright.server.config.ts --grep "$scenario"
   stop_server
 done
+postings_after=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
+if [[ "$postings_before" != "$postings_after" ]]; then
+  echo 'Unexpected BC postings in the pricing scenarios.' >&2
+  exit 1
+fi
