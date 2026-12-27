@@ -31,23 +31,57 @@ func TestNewsAPIAuth(t *testing.T) {
 		f.get(f.player, path, 400)
 	}
 	for _, raw := range []string{
-		`{"requestId":"x","content":{"category":"update","title":"A","botId":"2"}}`,
-		`{"requestId":"x","content":{"category":"update","title":"A"},"source":"system"}`,
-		`{"requestId":"x","content":{"category":"update","title":"A"},"authorId":"2"}`,
-		`{"requestId":"x","content":{"category":"update","title":"A"},"roles":["admin"]}`,
-		`{"requestId":"x","content":{"category":"update","title":"A"},"botId":"2"}`,
+		`{"requestId":"x","content":{"category":"update","title":"A","body":"B","botId":"2"}}`,
+		`{"requestId":"x","content":{"category":"update","title":"A","body":"B"},"source":"system"}`,
+		`{"requestId":"x","content":{"category":"update","title":"A","body":"B"},"authorId":"2"}`,
+		`{"requestId":"x","content":{"category":"update","title":"A","body":"B"},"roles":["admin"]}`,
+		`{"requestId":"x","content":{"category":"update","title":"A","body":"B"},"botId":"2"}`,
 		`{"requestId":"x","content":null}`,
-		`{"requestId":"x","content":{"title":"A","title":"B"}}`,
-		`{"RequestId":"x","content":{"category":"update","title":"A"}}`,
+		`{"requestId":"x","content":{"category":"update","title":"A","title":"B","body":"B"}}`,
+		`{"RequestId":"x","content":{"category":"update","title":"A","body":"B"}}`,
 	} {
 		f.call(f.player, "POST", "owner/bots/1/publications", raw, 400)
 	}
 	f.call(f.player, "POST", "owner/bots/1/publications", strings.Repeat("x", 65537), 413)
-	f.call(f.player, "PATCH", "owner/bots/1/profile", `{"requestId":"x","expectedRevision":1,"profile":{"category":"Игры","description":"А"}}`, 400)
+	f.call(f.player, "PATCH", "owner/bots/1/profile", `{"requestId":"x","expectedRevision":1,"profile":{"category":"Игры","description":"А","links":""}}`, 400)
 	for _, field := range []string{"telegramBotId", "ownerId", "basePriceMinor", "issuedQuantity", "username"} {
-		f.call(f.player, "PATCH", "owner/bots/1/profile", `{"requestId":"x","expectedRevision":"1","profile":{"category":"Игры","description":"А","`+field+`":"2"}}`, 400)
+		f.call(f.player, "PATCH", "owner/bots/1/profile", `{"requestId":"x","expectedRevision":"1","profile":{"category":"Игры","description":"А","links":"","`+field+`":"2"}}`, 400)
 	}
 	f.get(f.player, "news/requests/x", 404)
+}
+
+func TestNewsAPIRequiredFields(t *testing.T) {
+	f := paymentFixture(t)
+	const create = "owner/bots/1/publications"
+	const post = "owner/publications/1"
+	const profile = "owner/bots/1/profile"
+	f.call(f.player, "POST", create, `{"requestId":"first","content":{"category":"update","title":"До","body":"Текст"}}`, 200)
+	before := f.get(f.player, post, 200)
+	for _, content := range []string{
+		`{"title":"После","body":"Новость"}`,
+		`{"category":"update","body":"Новость"}`,
+		`{"category":"update","title":"После"}`,
+	} {
+		f.call(f.player, "PATCH", post, `{"requestId":"edit","expectedRevision":"1","content":`+content+`}`, 400)
+		f.call(f.player, "POST", create, `{"requestId":"create","content":`+content+`}`, 400)
+		f.call(f.admin, "POST", "admin/system-news", `{"requestId":"team","reason":"Анонс","content":`+content+`}`, 400)
+	}
+	for _, value := range []string{
+		`{"description":"После","category":"Игры"}`,
+		`{"description":"После","links":""}`,
+		`{"category":"Игры","links":""}`,
+	} {
+		f.call(f.player, "PATCH", profile, `{"requestId":"profile","expectedRevision":"1","profile":`+value+`}`, 400)
+	}
+	if !reflect.DeepEqual(before, f.get(f.player, post, 200)) {
+		t.Fatal("incomplete command changed the draft or its history")
+	}
+	for _, key := range []string{"edit", "create", "profile"} {
+		f.get(f.player, "news/requests/"+key, 404)
+	}
+	f.get(f.admin, "news/requests/team", 404)
+	f.call(f.player, "PATCH", post, `{"requestId":"edit","expectedRevision":"1","content":{"category":"update","title":"После","body":""}}`, 200)
+	f.call(f.player, "PATCH", profile, `{"requestId":"profile","expectedRevision":"1","profile":{"description":"После","category":"Игры","links":""}}`, 200)
 }
 
 func TestNewsAPIProfileAndWallet(t *testing.T) {

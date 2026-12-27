@@ -200,34 +200,40 @@ func readNews(r *http.Request, s *news.Service, p identity.Principal, path strin
 	return nil, news.ErrMissing
 }
 
+// An explicit empty string can clear a draft field. An omitted field cannot.
+func newsFieldsPresent(raw []byte, required ...string) bool {
+	var fields map[string]jsontext.Value
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	for _, key := range required {
+		if fields[key] == nil {
+			return false
+		}
+	}
+	if content := fields["content"]; content != nil {
+		return newsFieldsPresent(content, "category", "title", "body")
+	}
+	if profile := fields["profile"]; profile != nil {
+		return newsFieldsPresent(profile, "description", "category", "links")
+	}
+	return true
+}
+
 func writeNews(r *http.Request, s *news.Service, p identity.Principal, path string, id int64, raw []byte) (news.Result, error) {
 	ctx := r.Context()
 	decode := func(dst any, required ...string) bool {
-		if json.Unmarshal(raw, dst, json.RejectUnknownMembers(true), rejectTradeNulls) != nil {
-			return false
-		}
-		if len(required) == 0 {
-			return true
-		}
-		var fields map[string]jsontext.Value
-		if json.Unmarshal(raw, &fields) != nil {
-			return false
-		}
-		for _, key := range required {
-			if fields[key] == nil {
-				return false
-			}
-		}
-		return true
+		return json.Unmarshal(raw, dst, json.RejectUnknownMembers(true), rejectTradeNulls) == nil &&
+			(len(required) == 0 || newsFieldsPresent(raw, required...))
 	}
 	switch path {
 	case botProfilePath:
 		var cmd struct {
 			news.Command
-			Profile *news.Profile `json:"profile"`
+			Profile news.Profile `json:"profile"`
 		}
-		if decode(&cmd) && cmd.Profile != nil {
-			return s.SubmitProfile(ctx, p, id, cmd.Command, *cmd.Profile)
+		if decode(&cmd, "profile") {
+			return s.SubmitProfile(ctx, p, id, cmd.Command, cmd.Profile)
 		}
 	case profileDecisionPath:
 		var cmd struct {
@@ -239,19 +245,19 @@ func writeNews(r *http.Request, s *news.Service, p identity.Principal, path stri
 		}
 	case botPublicationsPath:
 		var cmd struct {
-			RequestID string        `json:"requestId"`
-			Content   *news.Content `json:"content"`
+			RequestID string       `json:"requestId"`
+			Content   news.Content `json:"content"`
 		}
-		if decode(&cmd) && cmd.Content != nil {
-			return s.CreateDraft(ctx, p, id, cmd.RequestID, *cmd.Content)
+		if decode(&cmd, "content") {
+			return s.CreateDraft(ctx, p, id, cmd.RequestID, cmd.Content)
 		}
 	case publicationPath:
 		var cmd struct {
 			news.Command
-			Content *news.Content `json:"content"`
+			Content news.Content `json:"content"`
 		}
-		if decode(&cmd) && cmd.Content != nil {
-			return s.SaveRevision(ctx, p, id, cmd.Command, *cmd.Content)
+		if decode(&cmd, "content") {
+			return s.SaveRevision(ctx, p, id, cmd.Command, cmd.Content)
 		}
 	case publicationSubmitPath:
 		var cmd news.Command
