@@ -1,12 +1,12 @@
 openapi: 3.0.3
 info:
-  title: BOTX BC, листинг и котировки
-  version: 1.2.0
+  title: BOTX BC, листинг, котировки и торги
+  version: 1.3.0
   description: >
     Денежные поля Minor в сотых BC. Ставки в процентах. Вход через
-    POST /api/v1/auth/telegram. Для финансовых команд проверяйте GET /requests/{key}.
+    POST /api/v1/auth/telegram. Для финансовых и торговых команд проверяйте GET /requests/{key}.
     Для команд листинга используйте GET /listing/requests/{requestId}.
-    Сессия определяет владельца и права доступа. Все ответы листинга имеют
+    Сессия определяет владельца и права доступа. Все ответы листинга и торгов имеют
     Cache-Control no-store. Команды принимают один объект JSON до 64 КиБ,
     без null, повторов и неизвестных полей. Имена полей чувствительны к регистру.
     Для каждой новой команды создайте UUID. Ключ действует в пределах пользователя.
@@ -18,6 +18,326 @@ servers:
 security:
 - session: []
 paths:
+  /trade/quotes:
+    post:
+      summary: Предварительный расчёт покупки или продажи
+      description: Требуется trades.write.self. Применяет цену ко всему объёму. Действует 30 секунд с issuedAt. Баланс и акции остаются свободными.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TradeOrder'}
+      responses:
+        '200':
+          description: Котировка для подтверждения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TradeQuote'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/TradeQuoteRejection'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /trades:
+    post:
+      summary: Подтвердить расчёт
+      description: Требуется trades.write.self. Передайте выданный игроку quoteId. Для новой цены или нового срока запросите согласие и используйте новый requestId.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TradeCommand'}
+      responses:
+        '200':
+          description: Подтверждённая команда или её точный повтор.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TradeResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '409': {$ref: '#/components/responses/TradeResultConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/TradeResultRejection'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+    get:
+      summary: Мои сделки и выплаты выкупа
+      description: Требуется trades.read.self. По убыванию ID чека, до 20 записей.
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      - $ref: '#/components/parameters/TradesMarketFilter'
+      responses:
+        '200':
+          description: Данные на момент запроса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TradePage'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /trades/{id}:
+    get:
+      summary: Мой чек
+      description: Требуется trades.read.self. Укажите ID личного чека. Администратор также получает только свои чеки.
+      parameters:
+      - $ref: '#/components/parameters/ReceiptID'
+      responses:
+        '200':
+          description: Данные на момент запроса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TradeReceipt'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /portfolio:
+    get:
+      summary: Мой портфель
+      description: Требуется trades.read.self. До 20 позиций по убыванию ID рынка. Итоги включают все позиции, реализованный результат учитывает и закрытые.
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Данные на момент запроса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Portfolio'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /admin/markets/{id}/trades:
+    get:
+      summary: Операции рынка
+      description: Требуется markets.trades. До 20 операций по убыванию ID операции. Суммы за весь период. Общий выкуп занимает одну строку.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Данные на момент запроса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketTrades'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /admin/markets/{id}/events:
+    get:
+      summary: Изменения рынка
+      description: Требуется markets.trades. До 20 событий по убыванию ID события.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Данные на момент запроса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketEvents'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /admin/markets/{id}/delisting:
+    get:
+      summary: Статус рынка и выкупа
+      description: Требуется markets.trades. До 20 участников выкупа по возрастанию ID игрока. При нехватке резерва указан общий дефицит.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Данные на момент запроса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Delisting'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /admin/markets/{id}/open:
+    post:
+      summary: Открыть рынок
+      description: Требуется markets.manage. Публикует первую котировку одобренного выпуска.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MarketCommand'}
+      responses:
+        '200':
+          description: Подтверждённая команда или её точный повтор.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '409': {$ref: '#/components/responses/MarketResultConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/MarketResultRejection'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /admin/markets/{id}/suspend:
+    post:
+      summary: Приостановить торги
+      description: Требуется markets.manage. Останавливает добровольные операции.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MarketCommand'}
+      responses:
+        '200':
+          description: Подтверждённая команда или её точный повтор.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '409': {$ref: '#/components/responses/MarketResultConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/MarketResultRejection'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /admin/markets/{id}/resume:
+    post:
+      summary: Возобновить торги
+      description: Требуется markets.manage. Снимает паузу или отменяет исключение до расчёта.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MarketCommand'}
+      responses:
+        '200':
+          description: Подтверждённая команда или её точный повтор.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '409': {$ref: '#/components/responses/MarketResultConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/MarketResultRejection'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /admin/markets/{id}/limits:
+    post:
+      summary: Изменить лимит рынка
+      description: Требуется markets.manage. Устанавливает максимальную сумму сделки до комиссии. Для снятия ограничения передайте clear=true.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MarketLimitCommand'}
+      responses:
+        '200':
+          description: Подтверждённая команда или её точный повтор.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '409': {$ref: '#/components/responses/MarketResultConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/MarketResultRejection'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /admin/markets/{id}/delisting/start:
+    post:
+      summary: Начать исключение
+      description: Требуется markets.manage. Закрывает покупки. Продажи возможны до начала выкупа через 14 суток.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MarketCommand'}
+      responses:
+        '200':
+          description: Подтверждённая команда или её точный повтор.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '409': {$ref: '#/components/responses/MarketResultConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/MarketResultRejection'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /admin/markets/{id}/delisting/finish:
+    post:
+      summary: Исключить рынок
+      description: Требуется markets.manage. Доступно после расчёта со всеми держателями. История сохраняется.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MarketCommand'}
+      responses:
+        '200':
+          description: Подтверждённая команда или её точный повтор.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '409': {$ref: '#/components/responses/MarketResultConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/MarketResultRejection'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
   /markets:
     get:
       summary: Опубликованные рынки
@@ -182,27 +502,29 @@ paths:
           pattern: ^-?[0-9]+$
   /requests/{key}:
     get:
-      summary: Текущий игрок · requests/{key}
+      summary: Результат моей команды
+      description: Требуется wallet.read.self. Для административных команд проверяется текущая роль администратора. Возвращает исходный результат, включая отказ и личный чек при исполнении сделки.
       responses:
         '200':
           description: Успех или сохранённый результат запроса
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Result'
-        default:
-          description: 400 ввод, 401 сессия, 403 права, 404 ресурс, 405 метод, 413
-            размер, 415 формат, 503 неизвестный исход. Сверить по requestId.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                oneOf:
+                - $ref: '#/components/schemas/Result'
+                - $ref: '#/components/schemas/TradeResult'
+                - $ref: '#/components/schemas/MarketResult'
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
       parameters:
       - in: path
         name: key
         required: true
-        schema:
-          type: string
+        schema: {$ref: '#/components/schemas/TradeKey'}
   /wallet/initial-grant:
     post:
       summary: Текущий игрок · wallet/initial-grant
@@ -705,6 +1027,16 @@ paths:
         '503': {$ref: '#/components/responses/ListingUnavailable'}
 components:
   parameters:
+    ReceiptID:
+      in: path
+      name: id
+      required: true
+      schema: {$ref: '#/components/schemas/ListingPositive'}
+    TradesMarketFilter:
+      in: query
+      name: marketId
+      description: Ограничить выдачу моих чеков одним рынком.
+      schema: {$ref: '#/components/schemas/ListingPositive'}
     MarketID:
       in: path
       name: id
@@ -737,6 +1069,96 @@ components:
         enum: [verification, moderation, all]
         default: all
   responses:
+    TradingMissing:
+      description: Ресурс отсутствует или скрыт от текущего игрока.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: not_found}
+    TradingMethod:
+      description: Разрешённые методы перечислены в заголовке Allow.
+      headers:
+        Allow:
+          schema: {type: string, enum: [GET, POST, 'GET, POST']}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: method_not_allowed}
+    TradingUnavailable:
+      description: Временный сбой. Перед повтором команды проверьте GET /requests/{key}.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: unavailable}
+    TradeQuoteRejection:
+      description: Расчёт недоступен для исполнения. При нехватке средств сохраняются сумма и доступный баланс.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/TradeQuote'}
+          examples:
+            funds:
+              value:
+                marketId: '1'
+                side: buy
+                quantity: '3'
+                ticker: QST
+                priceMinor: '31279'
+                grossMinor: '93837'
+                rate: '10'
+                feeMinor: '9384'
+                netMinor: '103221'
+                issuedAt: '2026-12-27T13:00:00Z'
+                marketRevision: '2'
+                policyRevision: '2'
+                beforePriceMinor: '24000'
+                afterPriceMinor: '31279'
+                availableMinor: '100000'
+                positionQuantity: '0'
+                reserveQuantity: '42'
+                version: PriceStrategyV1
+                code: insufficient_funds
+    TradeResultConflict:
+      description: Ключ принадлежит другой команде, котировка уже использована, изменилась или истекла.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/Error'
+            - $ref: '#/components/schemas/TradeResult'
+          examples:
+            key:
+              value: {code: idempotency_conflict}
+            used:
+              value: {requestId: retry, kind: trade, status: rejected, createdAt: '2026-12-27T13:00:00Z', code: quote_used}
+    MarketResultConflict:
+      description: Ключ принадлежит другой команде или ревизия рынка изменилась.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/Error'
+            - $ref: '#/components/schemas/MarketResult'
+          examples:
+            key:
+              value: {code: idempotency_conflict}
+            stale:
+              value:
+                requestId: limit
+                kind: market_limits
+                createdAt: '2026-12-27T13:00:00Z'
+                status: rejected
+                code: stale
+                market: {marketId: '1', ticker: QST, status: awaiting_open, revision: '2', issuedQuantity: '42', reserveQuantity: '42'}
+    TradeResultRejection:
+      description: Сделка отклонена по бизнес-правилам. Результат сохранён за ключом.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/TradeResult'}
+    MarketResultRejection:
+      description: Переход невозможен, лимит недопустим или у игроков остались акции.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MarketResult'}
     MarketInvalid:
       description: Неверные параметры запроса или формат идентификатора.
       content:
@@ -854,6 +1276,301 @@ components:
       type: http
       scheme: bearer
   schemas:
+    TradeKey:
+      type: string
+      pattern: '^[a-zA-Z0-9_-]{1,128}$'
+      description: Ключ запроса в общей области финансовых и торговых команд текущего игрока.
+    TradeInteger:
+      type: string
+      pattern: '^-?(0|[1-9][0-9]*)$'
+      description: Целое число. Итоги по всем операциям могут выходить за диапазон int64.
+    TradeQuoteID:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$'
+      description: Непрозрачный идентификатор расчёта текущего игрока.
+    TradeOrder:
+      type: object
+      additionalProperties: false
+      required: [marketId, side, quantity]
+      properties:
+        marketId: {$ref: '#/components/schemas/ListingPositive'}
+        side: {type: string, enum: [buy, sell]}
+        quantity: {$ref: '#/components/schemas/ListingPositive'}
+      example: {marketId: '1', side: buy, quantity: '3'}
+    TradeCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, quoteId]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        quoteId: {$ref: '#/components/schemas/TradeQuoteID'}
+    TradeTerms:
+      type: object
+      required: [marketId, side, quantity, ticker, priceMinor, grossMinor, rate, feeMinor, netMinor]
+      description: >
+        priceMinor за одну акцию. grossMinor до комиссии, netMinor к списанию или зачислению.
+        При отказе до расчёта rate пустая, суммы равны нулю.
+      properties:
+        marketId: {$ref: '#/components/schemas/ListingPositive'}
+        side: {type: string, enum: [buy, sell]}
+        quantity: {$ref: '#/components/schemas/ListingPositive'}
+        ticker: {type: string}
+        priceMinor: {$ref: '#/components/schemas/MarketCount'}
+        grossMinor: {$ref: '#/components/schemas/MarketCount'}
+        rate: {type: string, pattern: '^([0-9]+(\.[0-9]+)?)?$'}
+        feeMinor: {$ref: '#/components/schemas/MarketCount'}
+        netMinor: {$ref: '#/components/schemas/MarketCount'}
+    TradeQuote:
+      allOf:
+      - $ref: '#/components/schemas/TradeTerms'
+      - type: object
+        description: >
+          Исполнимый расчёт содержит quoteId, expiresAt и version.
+          При отказе возвращается code без quoteId и expiresAt. При sell_only дополнительно действует deadline.
+        required: [issuedAt, marketRevision, policyRevision, beforePriceMinor, afterPriceMinor, availableMinor, positionQuantity, reserveQuantity]
+        properties:
+          quoteId: {$ref: '#/components/schemas/TradeQuoteID'}
+          issuedAt: {type: string, format: date-time}
+          expiresAt: {type: string, format: date-time}
+          deadline: {type: string, format: date-time}
+          version: {type: string}
+          marketRevision: {$ref: '#/components/schemas/ListingPositive'}
+          policyRevision: {$ref: '#/components/schemas/ListingPositive'}
+          beforePriceMinor: {$ref: '#/components/schemas/MarketCount'}
+          afterPriceMinor: {$ref: '#/components/schemas/MarketCount'}
+          availableMinor: {$ref: '#/components/schemas/MarketCount'}
+          positionQuantity: {$ref: '#/components/schemas/MarketCount'}
+          reserveQuantity: {$ref: '#/components/schemas/MarketCount'}
+          tradeLimitMinor: {$ref: '#/components/schemas/MarketCount'}
+          maxOrderGrossMinor: {$ref: '#/components/schemas/ListingPositive'}
+          code:
+            type: string
+            enum: [insufficient_funds, insufficient_shares, insufficient_reserve_shares, insufficient_reserve, not_configured, trading_disabled, market_limit, trade_limit, market_closed, market_suspended, sell_only, overflow]
+    TradeReceipt:
+      allOf:
+      - $ref: '#/components/schemas/TradeTerms'
+      - type: object
+        description: Личная доля сделки и остатки после исполнения. При выкупе вместо quoteId указан runId.
+        required: [id, operationId, balanceMinor, costMinor, realizedMinor, positionQuantity, reserveQuantity, executedAt]
+        properties:
+          id: {$ref: '#/components/schemas/ListingPositive'}
+          operationId: {$ref: '#/components/schemas/ListingPositive'}
+          quoteId: {$ref: '#/components/schemas/TradeQuoteID'}
+          runId: {$ref: '#/components/schemas/ListingPositive'}
+          balanceMinor: {$ref: '#/components/schemas/MarketCount'}
+          costMinor: {$ref: '#/components/schemas/MarketCount'}
+          realizedMinor: {$ref: '#/components/schemas/TradeInteger'}
+          positionQuantity: {$ref: '#/components/schemas/MarketCount'}
+          reserveQuantity: {$ref: '#/components/schemas/MarketCount'}
+          executedAt: {type: string, format: date-time}
+    TradeResult:
+      type: object
+      additionalProperties: false
+      required: [requestId, kind, status, createdAt]
+      description: >
+        При успехе содержит receipt. При отказе содержит code.
+        Для quote_expired и quote_changed поле quote содержит актуальный расчёт
+        или причину недоступности. Новый расчёт требует подтверждения.
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        kind: {type: string, enum: [trade]}
+        status: {type: string, enum: [confirmed, rejected]}
+        code: {type: string, example: quote_changed}
+        createdAt: {type: string, format: date-time}
+        receipt: {$ref: '#/components/schemas/TradeReceipt'}
+        quote: {$ref: '#/components/schemas/TradeQuote'}
+    TradePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/TradeReceipt'}
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+    Position:
+      type: object
+      required: [marketId, ticker, username, status, quantity, priceMinor, valueMinor, costMinor, unrealizedMinor, realizedMinor, sharePercent, issuePercent]
+      properties:
+        marketId: {$ref: '#/components/schemas/ListingPositive'}
+        ticker: {type: string}
+        username: {type: string}
+        status: {$ref: '#/components/schemas/TradingStatus'}
+        quantity: {$ref: '#/components/schemas/ListingPositive'}
+        priceMinor: {$ref: '#/components/schemas/ListingPositive'}
+        valueMinor: {$ref: '#/components/schemas/MarketCount'}
+        costMinor: {$ref: '#/components/schemas/MarketCount'}
+        unrealizedMinor: {$ref: '#/components/schemas/TradeInteger'}
+        realizedMinor: {$ref: '#/components/schemas/TradeInteger'}
+        returnPercent: {$ref: '#/components/schemas/MarketDecimal'}
+        sharePercent: {$ref: '#/components/schemas/MarketDecimal'}
+        issuePercent: {$ref: '#/components/schemas/MarketDecimal'}
+    Portfolio:
+      type: object
+      required: [availableMinor, valueMinor, costMinor, unrealizedMinor, realizedMinor, items]
+      properties:
+        availableMinor: {$ref: '#/components/schemas/MarketCount'}
+        valueMinor: {$ref: '#/components/schemas/TradeInteger'}
+        costMinor: {$ref: '#/components/schemas/TradeInteger'}
+        unrealizedMinor: {$ref: '#/components/schemas/TradeInteger'}
+        realizedMinor: {$ref: '#/components/schemas/TradeInteger'}
+        returnPercent: {$ref: '#/components/schemas/MarketDecimal'}
+        items:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/Position'}
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+    TradingStatus:
+      type: string
+      enum: [awaiting_open, listed, suspended, sell_only, settled, delisted]
+    TradingMarket:
+      type: object
+      required: [marketId, ticker, revision, status, issuedQuantity, reserveQuantity]
+      properties:
+        marketId: {$ref: '#/components/schemas/ListingPositive'}
+        ticker: {type: string}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        status: {$ref: '#/components/schemas/TradingStatus'}
+        issuedQuantity: {$ref: '#/components/schemas/ListingPositive'}
+        reserveQuantity: {$ref: '#/components/schemas/MarketCount'}
+        maxOrderGrossMinor: {$ref: '#/components/schemas/ListingPositive'}
+        openingPriceMinor: {$ref: '#/components/schemas/ListingPositive'}
+        openingCapitalizationMinor: {$ref: '#/components/schemas/ListingPositive'}
+        openedAt: {type: string, format: date-time}
+        runId: {$ref: '#/components/schemas/ListingPositive'}
+        deadline: {type: string, format: date-time}
+    MarketCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, reason]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        reason: {type: string, minLength: 1}
+      example: {requestId: open_7, expectedRevision: '1', reason: Запуск торгов}
+    MarketLimitCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, reason]
+      oneOf:
+      - required: [maxOrderGrossMinor]
+      - required: [clear]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        reason: {type: string, minLength: 1}
+        maxOrderGrossMinor: {$ref: '#/components/schemas/ListingPositive'}
+        clear: {type: boolean, enum: [true]}
+    MarketResult:
+      type: object
+      additionalProperties: false
+      required: [requestId, kind, status, createdAt, market]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        kind:
+          type: string
+          enum: [market_open, market_suspend, market_resume, market_limits, market_delisting_start, market_delisting_finish]
+        status: {type: string, enum: [confirmed, rejected]}
+        code: {type: string, enum: [stale, invalid_limit, invalid_transition, outstanding_shares, overflow]}
+        createdAt: {type: string, format: date-time}
+        market: {$ref: '#/components/schemas/TradingMarket'}
+    MarketTrades:
+      type: object
+      required: [count, players, grossMinor, feeMinor, buyMinor, sellMinor, items]
+      description: Количество операций и уникальных игроков, оборот до комиссий, комиссии, списания по покупкам и зачисления по продажам.
+      properties:
+        count: {$ref: '#/components/schemas/MarketCount'}
+        players: {$ref: '#/components/schemas/MarketCount'}
+        grossMinor: {$ref: '#/components/schemas/TradeInteger'}
+        feeMinor: {$ref: '#/components/schemas/TradeInteger'}
+        buyMinor: {$ref: '#/components/schemas/TradeInteger'}
+        sellMinor: {$ref: '#/components/schemas/TradeInteger'}
+        items:
+          type: array
+          maxItems: 20
+          items:
+            allOf:
+            - $ref: '#/components/schemas/TradeTerms'
+            - type: object
+              required: [operationId, players, initiator, executedAt]
+              properties:
+                operationId: {$ref: '#/components/schemas/ListingPositive'}
+                playerId: {$ref: '#/components/schemas/ListingPositive'}
+                players: {$ref: '#/components/schemas/ListingPositive'}
+                initiator: {type: string, enum: [user, agent, admin]}
+                runId: {$ref: '#/components/schemas/ListingPositive'}
+                executedAt: {type: string, format: date-time}
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+    MarketEvents:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [id, marketId, actorId, requestId, kind, reason, parameters, previous, result, createdAt]
+            properties:
+              id: {$ref: '#/components/schemas/ListingPositive'}
+              marketId: {$ref: '#/components/schemas/ListingPositive'}
+              actorId: {$ref: '#/components/schemas/ListingPositive'}
+              requestId: {type: string, description: Ключ команды либо служебный ID расчёта.}
+              kind: {type: string, example: market_settled}
+              reason: {type: string}
+              parameters:
+                type: object
+                required: [requestId, marketId, expectedRevision, reason]
+                properties:
+                  requestId: {type: string}
+                  marketId: {$ref: '#/components/schemas/ListingPositive'}
+                  expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+                  reason: {type: string}
+                  maxOrderGrossMinor: {$ref: '#/components/schemas/ListingPositive'}
+              previous: {$ref: '#/components/schemas/TradingMarket'}
+              result: {$ref: '#/components/schemas/TradingMarket'}
+              createdAt: {type: string, format: date-time}
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+    Delisting:
+      type: object
+      required: [market, status, deficitMinor, items]
+      description: >
+        При pending_reserve показаны общий предварительный расчёт и недостающая сумма.
+        При settled и наличии держателей operationId связывает выплаты с одной операцией.
+      properties:
+        market: {$ref: '#/components/schemas/TradingMarket'}
+        status: {type: string, enum: [none, scheduled, pending_reserve, settled]}
+        actorId: {$ref: '#/components/schemas/ListingPositive'}
+        reason: {type: string}
+        startedAt: {type: string, format: date-time}
+        settledAt: {type: string, format: date-time}
+        deficitMinor: {$ref: '#/components/schemas/MarketCount'}
+        operationId: {$ref: '#/components/schemas/ListingPositive'}
+        calculation:
+          allOf:
+          - $ref: '#/components/schemas/TradeTerms'
+          - type: object
+            required: [beforePriceMinor, afterPriceMinor, version, calculatedAt]
+            properties:
+              beforePriceMinor: {$ref: '#/components/schemas/ListingPositive'}
+              afterPriceMinor: {$ref: '#/components/schemas/ListingPositive'}
+              version: {type: string}
+              calculatedAt: {type: string, format: date-time}
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [playerId, quantity, grossMinor, feeMinor, netMinor, receiptId]
+            properties:
+              playerId: {$ref: '#/components/schemas/ListingPositive'}
+              quantity: {$ref: '#/components/schemas/ListingPositive'}
+              grossMinor: {$ref: '#/components/schemas/MarketCount'}
+              feeMinor: {$ref: '#/components/schemas/MarketCount'}
+              netMinor: {$ref: '#/components/schemas/MarketCount'}
+              receiptId: {$ref: '#/components/schemas/ListingPositive'}
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
     MarketCursor:
       type: string
       pattern: '^[1-9][0-9]{0,18}:[1-9][0-9]{0,18}$'
@@ -878,6 +1595,10 @@ components:
       type: object
       required: [marketId, botId, username, ticker, issuedQuantity]
       properties:
+        tradingStatus: {$ref: '#/components/schemas/TradingStatus'}
+        marketRevision: {$ref: '#/components/schemas/ListingPositive'}
+        deadline: {type: string, format: date-time}
+        serverTime: {type: string, format: date-time}
         marketId: {$ref: '#/components/schemas/ListingPositive'}
         botId: {$ref: '#/components/schemas/ListingPositive'}
         username: {type: string, example: example_bot}
@@ -891,6 +1612,7 @@ components:
           N — держатели с положительным остатком, Q — акции у них без резерва.
           T24h, U24h и turnoverMinor — количество исполнений, уникальных игроков и оборот
           до комиссий за 24 часа до asOf. Нижняя граница исключена, верхняя включена.
+          Выкуп считается одной операцией, в U24h входят все его участники.
           L рассчитан по U24h. При activityTrusted=false показан последний опубликованный
           снимок без подтверждения истории. Публикация сама по себе не разрешает торги.
         required: [status, revision, asOf, priceMinor, capitalizationMinor, turnoverMinor, N, Q, T24h, U24h, L, activityTrusted, sourceStatus, dataStatus, tradingEnabled]
@@ -912,7 +1634,10 @@ components:
             type: string
             enum: [fresh, stale, unavailable, untrusted]
             description: Статус источника при публикации. С наступлением новой четверти часа UTC или после 30 секунд без обновления fresh меняется на stale. Недостоверная история даёт untrusted.
-          tradingEnabled: {type: boolean, enum: [false]}
+          tradingEnabled: {type: boolean, description: Рынок допускает хотя бы одну сторону сделки. Итоговые условия и достаточность средств проверяются при расчёте и подтверждении.}
+          buyEnabled: {type: boolean}
+          sellEnabled: {type: boolean}
+          availableToBuy: {$ref: '#/components/schemas/MarketCount'}
       example:
         marketId: '7'
         botId: '4'
@@ -934,6 +1659,12 @@ components:
         dataStatus: fresh
         activityTrusted: true
         tradingEnabled: false
+        tradingStatus: suspended
+        marketRevision: '3'
+        serverTime: '2026-12-27T13:16:30Z'
+        buyEnabled: false
+        sellEnabled: false
+        availableToBuy: '0'
     MarketPage:
       type: object
       required: [items]

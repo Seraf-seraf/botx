@@ -74,3 +74,22 @@ func TestPricingPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestTradingPermissions(t *testing.T) {
+	user := User{ID: 1, TelegramID: 123}
+	player, admin := NewPolicy(nil).player(user), NewPolicy([]int64{123}).player(user)
+	for right, personal := range map[Permission]bool{
+		"trades.read.self": true, "trades.write.self": true, "markets.manage": false, "markets.trades": false,
+	} {
+		if !Can(admin, right) || Can(player, right) != personal {
+			t.Errorf("incorrect access to %s", right)
+		}
+		for _, kind := range []string{"bot", "mcp", "unknown"} {
+			p := admin
+			p.Kind = kind
+			if Can(p, right) {
+				t.Errorf("%s may use %s", kind, right)
+			}
+		}
+	}
+}

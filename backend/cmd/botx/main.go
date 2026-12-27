@@ -88,14 +88,20 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, token str
 }
 
 func appHandler(cfg config.Config, pool *pgxpool.Pool, token string) http.Handler {
+	return appHandlerWithClock(cfg, pool, token, time.Now)
+}
+
+func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, now func() time.Time) http.Handler {
 	svc := identity.NewService(pool, identity.Options{
 		BotToken: token, MaxAge: cfg.Auth.InitDataMaxAge, TTL: cfg.Auth.SessionTTL,
-		Policy: identity.NewPolicy(cfg.Auth.AdminTelegramIDs), Now: time.Now,
+		Policy: identity.NewPolicy(cfg.Auth.AdminTelegramIDs), Now: now,
 	})
 	mux := http.NewServeMux()
-	httpapi.RegisterEconomy(mux, svc, economy.NewService(pool))
+	trades := trading.NewService(pool, now)
+	httpapi.RegisterEconomy(mux, svc, economy.NewService(pool), trades)
+	httpapi.RegisterTrading(mux, svc, trades)
 	httpapi.RegisterListing(mux, svc, listing.NewService(pool))
-	httpapi.RegisterPricing(mux, svc, pricing.NewService(pool, time.Now), pricing.NewSource(pool, time.Now), time.Now)
+	httpapi.RegisterPricing(mux, svc, pricing.NewService(pool, now), pricing.NewSource(pool, now), now)
 	mux.Handle("/api/v1/", httpapi.NewAuthHandler(svc))
 	mux.Handle("/", healthHandler(cfg, pool))
 	return mux

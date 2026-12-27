@@ -13,11 +13,12 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/trading"
 )
 
 const admin = "/api/v1/admin/economy"
 
-func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Service) {
+func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Service, trades *trading.Service) {
 	for path, methods := range map[string]string{
 		"/api/v1/wallet": "GET", "/api/v1/wallet/history": "GET", "/api/v1/wallet/initial-grant": "POST",
 		"/api/v1/operations/{id}": "GET", "/api/v1/requests/{key}": "GET",
@@ -43,7 +44,7 @@ func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Se
 			}
 			var v any
 			if r.Method == "GET" {
-				v, err = readEconomy(r, svc, p, path)
+				v, err = readEconomy(r, svc, trades, p, path)
 			} else {
 				media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 				if e != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
@@ -57,32 +58,63 @@ func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Se
 				}
 				v, err = writeEconomy(r, svc, p, path, raw)
 			}
-			switch {
-			case errors.Is(err, economy.ErrInvalid):
-				failure(w, 400, "invalid_request")
-			case errors.Is(err, economy.ErrConflict):
-				failure(w, 409, "idempotency_conflict")
-			case errors.Is(err, economy.ErrMissing):
-				failure(w, 404, "not_found")
-			case errors.Is(err, identity.ErrForbidden):
-				failure(w, 403, "forbidden")
-			case err != nil:
-				failure(w, 503, "unavailable")
-			default:
-				status := 200
-				if res, ok := v.(economy.Result); ok && r.Method != "GET" && res.Status == "rejected" {
-					status = 422
-					if res.Code == "stale" {
-						status = 409
-					}
-				}
-				writeJSON(w, status, v)
-			}
+			economyResponse(w, r.Method, v, err)
 		})
 	}
 }
 
-func readEconomy(r *http.Request, s *economy.Service, p identity.Principal, path string) (any, error) {
+func economyResponse(w http.ResponseWriter, method string, v any, err error) {
+	switch {
+	case errors.Is(err, economy.ErrInvalid):
+		failure(w, 400, "invalid_request")
+	case errors.Is(err, economy.ErrConflict):
+		failure(w, 409, "idempotency_conflict")
+	case errors.Is(err, economy.ErrMissing):
+		failure(w, 404, "not_found")
+	case errors.Is(err, identity.ErrForbidden):
+		failure(w, 403, "forbidden")
+	case err != nil:
+		failure(w, 503, "unavailable")
+	default:
+		status := http.StatusOK
+		if method != http.MethodGet {
+			status = commandStatus(v)
+		}
+		writeJSON(w, status, v)
+	}
+}
+
+// GET /requests/{key} returns a stored rejection with HTTP 200. Only
+// command submissions and quotes translate business codes to HTTP errors.
+func commandStatus(v any) int {
+	var code string
+	switch res := v.(type) {
+	case economy.Result:
+		if res.Status != "rejected" {
+			return http.StatusOK
+		}
+		if res.Code == "" {
+			return http.StatusUnprocessableEntity
+		}
+		code = res.Code
+	case trading.Quote:
+		code = res.Code
+	case trading.Result:
+		code = res.Code
+	case trading.MarketResult:
+		code = res.Code
+	}
+	switch code {
+	case "":
+		return http.StatusOK
+	case "stale", "quote_changed", "quote_expired", "quote_used":
+		return http.StatusConflict
+	default:
+		return http.StatusUnprocessableEntity
+	}
+}
+
+func readEconomy(r *http.Request, s *economy.Service, trades *trading.Service, p identity.Principal, path string) (any, error) {
 	ctx := r.Context()
 	var id, cursor int64
 	if raw := r.PathValue("id"); raw != "" {
@@ -108,7 +140,7 @@ func readEconomy(r *http.Request, s *economy.Service, p identity.Principal, path
 	case "/api/v1/operations/{id}":
 		return s.Receipt(ctx, p, id)
 	case "/api/v1/requests/{key}":
-		return s.Lookup(ctx, p, r.PathValue("key"))
+		return trades.Lookup(ctx, p, r.PathValue("key"))
 	case admin:
 		return s.GetEconomy(ctx, p)
 	case admin + "/settings":

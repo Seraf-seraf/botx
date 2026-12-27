@@ -15,6 +15,10 @@ type Market struct {
 	Username, Ticker string
 	BasePriceMinor   economy.Amount
 	IssuedQuantity   int64
+	TradingStatus    string
+	MarketRevision   int64
+	Deadline         *time.Time
+	TradingEnabled   bool
 	Quote            *Quote
 }
 
@@ -80,19 +84,29 @@ func saveQuote(ctx context.Context, tx pgx.Tx, id int64, kind, eventID string, b
 	return nil
 }
 
-const readMarket = `SELECT m.id,m.bot_id,b.username,m.ticker,m.base_price_minor,m.issued_quantity,h.quote
+const readMarket = `SELECT m.id,m.bot_id,b.username,m.ticker,m.base_price_minor,m.issued_quantity,h.quote,
+ COALESCE(t.status,''),COALESCE(t.revision,0),d.deadline,
+ COALESCE(cfg.values_json->>'tradeEnabled'='true',false) AND COALESCE(cfg.values_json->>'tradeLimitMinor','')<>'0'
+ AND EXISTS(SELECT 1 FROM operations WHERE kind='reserve' AND status='confirmed')
  FROM markets m JOIN bots b ON b.id=m.bot_id
+ CROSS JOIN economy_settings cfg
+ LEFT JOIN trading_markets t ON t.market_id=m.id
+ LEFT JOIN delisting_runs d ON d.id=t.run_id
  LEFT JOIN market_price_state s ON s.market_id=m.id
  LEFT JOIN quote_history h ON h.market_id=s.market_id AND h.revision=s.revision`
 
 func scanMarket(row pgx.Row) (Market, error) {
 	var m Market
-	err := row.Scan(&m.ID, &m.BotID, &m.Username, &m.Ticker, &m.BasePriceMinor, &m.IssuedQuantity, &m.Quote)
+	err := row.Scan(&m.ID, &m.BotID, &m.Username, &m.Ticker, &m.BasePriceMinor, &m.IssuedQuantity, &m.Quote,
+		&m.TradingStatus, &m.MarketRevision, &m.Deadline, &m.TradingEnabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Market{}, ErrClosed
 	}
 	if err != nil {
 		return Market{}, err
+	}
+	if m.Deadline != nil {
+		*m.Deadline = m.Deadline.UTC()
 	}
 	if m.Quote != nil {
 		q, err := restore(*m.Quote)

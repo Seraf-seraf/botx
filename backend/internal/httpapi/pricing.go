@@ -201,12 +201,16 @@ type marketPage struct {
 }
 
 type marketDTO struct {
-	MarketID       int64  `json:"marketId,string"`
-	BotID          int64  `json:"botId,string"`
-	Username       string `json:"username"`
-	Ticker         string `json:"ticker"`
-	Status         string `json:"status"`
-	IssuedQuantity int64  `json:"issuedQuantity,string"`
+	MarketID       int64      `json:"marketId,string"`
+	BotID          int64      `json:"botId,string"`
+	Username       string     `json:"username"`
+	Ticker         string     `json:"ticker"`
+	Status         string     `json:"status"`
+	IssuedQuantity int64      `json:"issuedQuantity,string"`
+	TradingStatus  string     `json:"tradingStatus,omitempty"`
+	MarketRevision int64      `json:"marketRevision,string,omitempty"`
+	Deadline       *time.Time `json:"deadline,omitempty"`
+	ServerTime     time.Time  `json:"serverTime,omitzero"`
 	*publishedQuote
 }
 
@@ -225,6 +229,9 @@ type publishedQuote struct {
 	DataStatus          string         `json:"dataStatus"`
 	ActivityTrusted     bool           `json:"activityTrusted"`
 	TradingEnabled      bool           `json:"tradingEnabled"`
+	BuyEnabled          bool           `json:"buyEnabled"`
+	SellEnabled         bool           `json:"sellEnabled"`
+	AvailableToBuy      int64          `json:"availableToBuy,string"`
 }
 
 type pointDTO struct {
@@ -253,7 +260,11 @@ func finiteDecimal(x *big.Rat) string {
 
 func marketView(m pricing.Market, at time.Time) marketDTO {
 	result := marketDTO{MarketID: m.ID, BotID: m.BotID, Username: m.Username, Ticker: m.Ticker,
-		Status: "awaiting_open", IssuedQuantity: m.IssuedQuantity}
+		Status: "awaiting_open", IssuedQuantity: m.IssuedQuantity,
+		TradingStatus: m.TradingStatus, MarketRevision: m.MarketRevision, Deadline: m.Deadline}
+	if m.TradingStatus != "" {
+		result.ServerTime = at.UTC()
+	}
 	q := m.Quote
 	if q == nil {
 		return result
@@ -269,6 +280,17 @@ func marketView(m pricing.Market, at time.Time) marketDTO {
 		CapitalizationMinor: q.CapitalizationMinor, TurnoverMinor: q.TurnoverMinor,
 		N: q.N, Q: q.Q, T24h: q.T24h, U24h: q.U24h, L: component(q.L), DataStatus: status,
 		SourceStatus: q.SourceStatus, ActivityTrusted: q.ActivityTrusted}
+	if m.TradingEnabled && q.ActivityTrusted {
+		switch m.TradingStatus {
+		case "listed":
+			result.SellEnabled = true
+			result.AvailableToBuy = m.IssuedQuantity - q.Q
+			result.BuyEnabled = result.AvailableToBuy > 0
+		case "sell_only":
+			result.SellEnabled = m.Deadline != nil && at.Before(*m.Deadline)
+		}
+		result.TradingEnabled = result.BuyEnabled || result.SellEnabled
+	}
 	return result
 }
 

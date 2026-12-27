@@ -3,6 +3,10 @@ package identity
 type Permission string
 
 const (
+	ReadTrades        Permission = "trades.read.self"
+	Trade             Permission = "trades.write.self"
+	ReadMarketTrades  Permission = "markets.trades"
+	ManageMarkets     Permission = "markets.manage"
 	ReadMarkets       Permission = "markets.read"
 	ReadMarketMetrics Permission = "markets.metrics"
 	ReadQuoteSource   Permission = "quotes.source"
@@ -47,8 +51,8 @@ func (p Policy) player(u User) Principal {
 }
 
 var permissions = map[string]map[Permission]bool{
-	"player": {ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true, ReadListings: true, WriteListings: true, ReadMarkets: true},
-	"admin":  {AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true, ModerateListings: true, ReadMarketMetrics: true, ReadQuoteSource: true},
+	"player": {ReadTrades: true, Trade: true, ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true, ReadListings: true, WriteListings: true, ReadMarkets: true},
+	"admin":  {ReadMarketTrades: true, ManageMarkets: true, AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true, ModerateListings: true, ReadMarketMetrics: true, ReadQuoteSource: true},
 }
 
 // Can checks the permission. Self operations derive the owner ID from
