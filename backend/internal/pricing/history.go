@@ -119,7 +119,8 @@ func (s *Service) verifyActivity(ctx context.Context, markets []Market) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT x.id,count(f.player_id),count(DISTINCT f.player_id),COALESCE(sum(f.gross_minor),0)::bigint
+	rows, err := s.pool.Query(ctx, `SELECT x.id,count(f.player_id) FILTER (WHERE f.run_id IS NULL)+count(DISTINCT f.run_id),
+ count(DISTINCT f.player_id),COALESCE(sum(f.gross_minor),0)::bigint
  FROM unnest($1::bigint[],$2::timestamptz[]) x(id,at_time)
  LEFT JOIN market_fills f ON f.market_id=x.id AND f.executed_at>x.at_time-$3::interval AND f.executed_at<=x.at_time
  GROUP BY x.id`, ids, times, activityWindow)

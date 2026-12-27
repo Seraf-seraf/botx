@@ -19,6 +19,11 @@ type TradePosting struct {
 	Balance     Amount
 }
 
+type BuyoutPosting struct {
+	OperationID int64
+	Deficit     Amount
+}
+
 // PostTradeTx is the cash leg of an authorized, repriced order. The caller
 // owns the transaction, request replay and the locked market and position.
 func PostTradeTx(ctx context.Context, tx pgx.Tx, p identity.Principal, policy TradePolicy, trade Trade) (TradePosting, error) {
@@ -58,6 +63,50 @@ func PostTradeTx(ctx context.Context, tx pgx.Tx, p identity.Principal, policy Tr
 		return TradePosting{}, err
 	}
 	return TradePosting{OperationID: r.OperationID, Balance: accounts[1].Available}, nil
+}
+
+// PostBuyoutTx disburses one authorized sale to all holders or none. Order
+// limits and voluntary trading switches do not alter a mandatory buyout.
+func PostBuyoutTx(ctx context.Context, tx pgx.Tx, policy TradePolicy, actorID int64, reason string, trade Trade, payments map[int64]Amount) (BuyoutPosting, error) {
+	if !policy.Configured || trade.Side != "sell" || trade.Rate != policy.SellRate || trade.Gross <= 0 || trade.Fee < 0 || trade.Net < 0 || trade.Gross-trade.Net != trade.Fee {
+		return BuyoutPosting{}, ErrInvalid
+	}
+	ids := make([]int64, 0, len(payments))
+	for id := range payments {
+		ids = append(ids, id)
+	}
+	rows, err := tx.Query(ctx, `SELECT id,kind,owner_id,available_minor,locked_minor,revision FROM wallets
+ WHERE kind='system' OR user_id=ANY($1) ORDER BY id FOR UPDATE`, ids)
+	if err != nil {
+		return BuyoutPosting{}, err
+	}
+	accounts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[balance])
+	if err != nil {
+		return BuyoutPosting{}, err
+	}
+	if len(accounts) != len(ids)+1 || accounts[0].Kind != "system" {
+		return BuyoutPosting{}, ErrInvalid
+	}
+	if available := accounts[0].Available; available < trade.Net {
+		return BuyoutPosting{Deficit: trade.Net - available}, nil
+	}
+	deltas := make([]Amount, len(accounts))
+	deltas[0] = -trade.Net
+	left := trade.Net
+	for i, a := range accounts[1:] {
+		amount := payments[a.Owner]
+		if amount < 0 || amount > left {
+			return BuyoutPosting{}, ErrInvalid
+		}
+		deltas[i+1] = amount
+		left -= amount
+	}
+	if left != 0 {
+		return BuyoutPosting{}, ErrInvalid
+	}
+	l := ledger{tx: tx, ctx: ctx, actor: actorID, key: trade.RequestID, kind: trade.Side, revision: policy.Revision, reason: reason}
+	r, err := l.postTrade(trade, "admin", accounts, deltas)
+	return BuyoutPosting{OperationID: r.OperationID}, err
 }
 
 // The common reserve receives the entire purchase and funds only the net

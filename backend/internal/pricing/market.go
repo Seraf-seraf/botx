@@ -3,6 +3,8 @@ package pricing
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
@@ -45,6 +47,10 @@ type Fill struct {
 	GrossMinor economy.Amount
 }
 
+type Holder struct {
+	PlayerID, Quantity int64
+}
+
 // TradeProjection holds both prices for one locked instant. The private
 // inputs bind the execution to that transaction, order and market revision.
 type TradeProjection struct {
@@ -53,6 +59,7 @@ type TradeProjection struct {
 	order         Order
 	frame         frame
 	after         Input
+	buyout        []Holder
 }
 
 type frame struct {
@@ -165,6 +172,23 @@ func (s *Service) Project(ctx context.Context, tx pgx.Tx, order Order) (TradePro
 	if order.MarketID <= 0 || order.PlayerID <= 0 || order.QuantityDelta == 0 {
 		return TradeProjection{}, ErrInvalid
 	}
+	return s.project(ctx, tx, order, nil)
+}
+
+// ProjectBuyout prices a simultaneous exit of all locked positions. Each
+// holder participates in U, while N and Q become zero in a single step.
+func (s *Service) ProjectBuyout(ctx context.Context, tx pgx.Tx, marketID int64, holders []Holder) (TradeProjection, error) {
+	if len(holders) == 0 {
+		return TradeProjection{}, ErrInvalid
+	}
+	order := Order{MarketID: marketID}
+	for _, h := range holders {
+		order.QuantityDelta -= h.Quantity
+	}
+	return s.project(ctx, tx, order, holders)
+}
+
+func (s *Service) project(ctx context.Context, tx pgx.Tx, order Order, holders []Holder) (TradeProjection, error) {
 	if _, err := lockMarket(ctx, tx, order.MarketID); err != nil {
 		return TradeProjection{}, err
 	}
@@ -176,25 +200,37 @@ func (s *Service) Project(ctx context.Context, tx pgx.Tx, order Order) (TradePro
 	if err != nil {
 		return TradeProjection{}, err
 	}
-	held, err := holding(ctx, tx, order)
-	if err != nil {
-		return TradeProjection{}, err
-	}
-	delta := order.QuantityDelta
-	if delta < -held || delta > f.input.IssuedQuantity-f.input.Q {
-		return TradeProjection{}, ErrInvalid
-	}
 	after := f.input
-	after.Q += delta
-	if held == 0 {
-		after.N++
-	} else if held+delta == 0 {
-		after.N--
+	if len(holders) > 0 {
+		if after.N != int64(len(holders)) || after.Q != -order.QuantityDelta {
+			return TradeProjection{}, ErrActivity
+		}
+		newPlayers, err := inactiveHolders(ctx, tx, order.MarketID, holders, after.AsOf)
+		if err != nil {
+			return TradeProjection{}, err
+		}
+		after.Q, after.N = 0, 0
+		after.U24h += newPlayers
+	} else {
+		held, err := holding(ctx, tx, order)
+		if err != nil {
+			return TradeProjection{}, err
+		}
+		delta := order.QuantityDelta
+		if delta < -held || delta > f.input.IssuedQuantity-f.input.Q {
+			return TradeProjection{}, ErrInvalid
+		}
+		after.Q += delta
+		if held == 0 {
+			after.N++
+		} else if held+delta == 0 {
+			after.N--
+		}
+		if !f.activity.active {
+			after.U24h++
+		}
 	}
-	if !f.activity.active {
-		after.U24h++
-	}
-	p := TradeProjection{tx: tx, order: order, frame: f, after: after}
+	p := TradeProjection{tx: tx, order: order, frame: f, after: after, buyout: slices.Clone(holders)}
 	strategy := PriceStrategyV1{}
 	p.Before, err = strategy.Evaluate(f.input)
 	if err != nil {
@@ -237,10 +273,23 @@ func (s *Service) ApplyFillTx(ctx context.Context, tx pgx.Tx, fill Fill, p Trade
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return q, err
 	}
-	if p.tx != tx || p.order != fill.Order {
+	if p.tx != tx || p.order != fill.Order || len(p.buyout) > 0 {
 		return Quote{}, ErrConflict
 	}
-	prior, err := loadQuote(ctx, tx, fill.MarketID)
+	q, err = fillQuote(ctx, tx, p, fill.GrossMinor)
+	if err != nil {
+		return Quote{}, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO market_fills(event_id,market_id,player_id,executed_at,quantity_delta,gross_minor)
+ VALUES ($1,$2,$3,$4,$5,$6)`, fill.EventID, fill.MarketID, fill.PlayerID, q.AsOf, fill.QuantityDelta, fill.GrossMinor)
+	if err != nil {
+		return Quote{}, err
+	}
+	return q, saveQuote(ctx, tx, fill.MarketID, "fill", fill.EventID, &p.frame.input, q)
+}
+
+func fillQuote(ctx context.Context, tx pgx.Tx, p TradeProjection, gross economy.Amount) (Quote, error) {
+	prior, err := loadQuote(ctx, tx, p.order.MarketID)
 	if err != nil {
 		return Quote{}, err
 	}
@@ -252,19 +301,41 @@ func (s *Service) ApplyFillTx(ctx context.Context, tx pgx.Tx, fill Fill, p Trade
 	if err != nil {
 		return Quote{}, err
 	}
-	turnover, err := f.activity.turnover.Add(fill.GrossMinor)
+	turnover, err := f.activity.turnover.Add(gross)
 	if err != nil {
 		return Quote{}, ErrInvalid
 	}
-	if fill.QuantityDelta > 0 {
+	if p.order.QuantityDelta > 0 {
 		f.lastGrowth = &result.AsOf
 	}
-	q = Quote{Projection: result, Revision: f.revision + 1, T24h: f.activity.trades + 1,
-		TurnoverMinor: turnover, LastGrowthAt: f.lastGrowth, SourceStatus: f.source, ActivityTrusted: true}
-	_, err = tx.Exec(ctx, `INSERT INTO market_fills(event_id,market_id,player_id,executed_at,quantity_delta,gross_minor)
- VALUES ($1,$2,$3,$4,$5,$6)`, fill.EventID, fill.MarketID, fill.PlayerID, q.AsOf, fill.QuantityDelta, fill.GrossMinor)
+	return Quote{Projection: result, Revision: f.revision + 1, T24h: f.activity.trades + 1,
+		TurnoverMinor: turnover, LastGrowthAt: f.lastGrowth, SourceStatus: f.source, ActivityTrusted: true}, nil
+}
+
+// ApplyBuyoutTx publishes one fill quote. The run groups all participant
+// deltas for activity and preserves the complete personal holding history.
+func (s *Service) ApplyBuyoutTx(ctx context.Context, tx pgx.Tx, runID int64, unit economy.Amount, p TradeProjection) (Quote, error) {
+	if p.tx != tx || len(p.buyout) == 0 || runID <= 0 || unit <= 0 {
+		return Quote{}, ErrConflict
+	}
+	gross, err := unit.Mul(-p.order.QuantityDelta)
+	if err != nil {
+		return Quote{}, ErrInvalid
+	}
+	q, err := fillQuote(ctx, tx, p, gross)
 	if err != nil {
 		return Quote{}, err
 	}
-	return q, saveQuote(ctx, tx, fill.MarketID, "fill", fill.EventID, &f.input, q)
+	ids, quantities := make([]int64, len(p.buyout)), make([]int64, len(p.buyout))
+	for i, h := range p.buyout {
+		ids[i], quantities[i] = h.PlayerID, h.Quantity
+	}
+	event := "buyout:" + strconv.FormatInt(runID, 10)
+	_, err = tx.Exec(ctx, `INSERT INTO market_fills(event_id,market_id,player_id,executed_at,quantity_delta,gross_minor,run_id)
+ SELECT $1||':'||player_id::text,$2,player_id,$3,-quantity,quantity*$4,$5
+ FROM unnest($6::bigint[],$7::bigint[]) AS holders(player_id,quantity)`, event, p.order.MarketID, q.AsOf, unit, runID, ids, quantities)
+	if err != nil {
+		return Quote{}, err
+	}
+	return q, saveQuote(ctx, tx, p.order.MarketID, "fill", event, &p.frame.input, q)
 }

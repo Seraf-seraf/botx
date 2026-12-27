@@ -32,8 +32,9 @@ type Entry struct {
 	Created     time.Time `json:"createdAt"`
 }
 
-const entryQuery = `SELECT o.id,o.kind,p.delta_minor,o.fee_minor,p.after_minor,o.created_at
- FROM operations o JOIN postings p ON p.operation_id=o.id JOIN wallets w ON p.wallet_id=w.id WHERE w.user_id=$1 `
+const entryQuery = `SELECT o.id,o.kind,p.delta_minor,COALESCE(r.fee_minor,o.fee_minor),p.after_minor,o.created_at
+ FROM operations o JOIN postings p ON p.operation_id=o.id JOIN wallets w ON p.wallet_id=w.id
+ LEFT JOIN trade_receipts r ON r.operation_id=o.id AND r.player_id=w.user_id WHERE w.user_id=$1 `
 
 func (s *Service) history(ctx context.Context, user, cursor int64) ([]Entry, error) {
 	rows, err := s.db.Query(ctx, entryQuery+` AND ($2::bigint=0 OR (o.created_at,o.id)<(SELECT prior.created_at,prior.id FROM operations prior JOIN postings leg ON leg.operation_id=prior.id WHERE prior.id=$2 AND leg.wallet_id=w.id))
