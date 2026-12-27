@@ -42,6 +42,7 @@ export BOTX_TELEGRAM_BOT_TOKEN
 export BOTX_E2E_PRICING="$tmp/pricing.json"
 export BOTX_E2E_TRADING="$tmp/trading.json"
 export BOTX_E2E_RATING="$tmp/rating.json"
+export BOTX_E2E_NEWS="$tmp/news.json"
 export BOTX_E2E_PAYMENTS="$tmp/payments.json" BOTX_E2E_FIXTURE="$tmp/fixture"
 export BOTX_TEST_DIST="$tmp/dist" BOTX_E2E_PREVIEW=1
 sed -e 's/127.0.0.1:8090/127.0.0.1:18093/' -e 's/admin_telegram_ids: \[\]/admin_telegram_ids: [100]/' \
@@ -212,7 +213,7 @@ GO
 VITE_DATA_SOURCE=server npm run build -- --outDir "$BOTX_TEST_DIST"
 for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing' \
     'be05 initial' 'be05 restart' 'be06 initial' 'be06 restart' 'be07 initial' 'be07 restart' \
-    'be08 initial' 'be08 restart'; do
+    'be08 initial' 'be08 restart' 'be09 initial' 'be09 restart'; do
   kill -0 "$provider"
   if [[ "$scenario" == 'be05 initial' ]]; then
     postings_before=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
