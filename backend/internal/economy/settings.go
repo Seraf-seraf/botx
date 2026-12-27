@@ -26,10 +26,10 @@ type Change struct {
 
 func validSetting(k, v string) bool {
 	switch k {
-	case "startMinor", "tradeLimitMinor", "transferLimitMinor", "rewardLimitMinor", "transferBudgetMinor", "rewardBudgetMinor":
+	case "startMinor", "tradeLimitMinor", "transferLimitMinor", "transferBudgetMinor":
 		_, err := minor(v)
 		return err == nil
-	case "rewardPeriodSeconds", "transferPeriodSeconds":
+	case "transferPeriodSeconds":
 		n, err := minor(v)
 		return err == nil && n > 0
 	case "buyRate", "sellRate", "transferRate", "paymentRate", "rewardRate", "adminRate":
@@ -71,10 +71,8 @@ func (c Change) patch(values map[string]string) error {
 		}
 		delete(values, k)
 	}
-	for _, op := range []string{"transfer", "reward"} {
-		if (values[op+"PeriodSeconds"] == "") != (values[op+"BudgetMinor"] == "") {
-			return ErrInvalid
-		}
+	if (values["transferPeriodSeconds"] == "") != (values["transferBudgetMinor"] == "") {
+		return ErrInvalid
 	}
 	return nil
 }

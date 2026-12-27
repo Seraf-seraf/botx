@@ -13,10 +13,10 @@ func TestSettings(t *testing.T) {
 	ctx := t.Context()
 	settings, err := s.GetSettings(ctx, player(1))
 	must(t, err)
-	if settings.Values["startMinor"] != "5000000" || settings.Values["buyRate"] != "10" || settings.Values["transferRate"] != "" {
+	if settings.Values["startMinor"] != "5000000" || settings.Values["buyRate"] != "10" || settings.Values["transferRate"] != "0.5" {
 		t.Fatal(settings)
 	}
-	cmd := Change{RequestID: "config", Revision: 1, Reason: "change", Confirmed: true, Values: map[string]string{"transferRate": "0", "startMinor": "4200000", "issueSystem": "true", "tradeLimitMinor": "1", "rewardBudgetMinor": "2000", "rewardPeriodSeconds": "3600"}}
+	cmd := Change{RequestID: "config", Revision: 1, Reason: "change", Confirmed: true, Values: map[string]string{"transferRate": "0", "startMinor": "4200000", "issueSystem": "true", "tradeLimitMinor": "1", "transferBudgetMinor": "2000", "transferPeriodSeconds": "3600"}}
 	for _, kind := range []string{"player", "owner", "bot", "mcp"} {
 		p := player(2)
 		p.Kind = kind

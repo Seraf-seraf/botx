@@ -42,7 +42,7 @@ type Result struct {
 type ledger struct {
 	ctx               context.Context
 	tx                pgx.Tx
-	actor             int64
+	actor, actorBot   int64
 	key, kind, reason string
 	revision          int64
 	settings          json.RawMessage
@@ -71,15 +71,18 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key, kind s
 	if err != nil {
 		return r, err
 	}
-	var old []byte
-	err = tx.QueryRow(ctx, "SELECT fingerprint,result FROM economy_requests WHERE actor_id=$1 AND request_id=$2", p.ID, key).Scan(&old, &r)
+	a := Actor{UserID: p.ID}
+	raw, old, err := a.Request(ctx, tx, key)
 	if err == nil {
 		if !bytes.Equal(old, hash[:]) {
 			return Result{}, ErrConflict
 		}
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return Result{}, err
+		}
 		return r, nil
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if !errors.Is(err, ErrMissing) {
 		return r, err
 	}
 	r, err = apply(l)
@@ -107,7 +110,7 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key, kind s
 			return Result{}, err
 		}
 	}
-	_, err = tx.Exec(ctx, "INSERT INTO economy_requests(actor_id,request_id,fingerprint,result) VALUES($1,$2,$3,$4)", p.ID, key, hash[:], r)
+	err = a.SaveRequestTx(ctx, tx, key, hash[:], r)
 	if err != nil {
 		return Result{}, err
 	}
@@ -128,7 +131,15 @@ func (l *ledger) record(r *Result) error {
 }
 
 func (l *ledger) recordAs(r *Result, initiator string, rate *string, at *time.Time) error {
-	return l.tx.QueryRow(l.ctx, `INSERT INTO operations(actor_id,initiator,request_id,kind,amount_minor,fee_minor,total_minor,revision,reason,status,code,rate,created_at)
+	a := Actor{UserID: l.actor, BotID: l.actorBot}
+	if !a.valid() {
+		return ErrInvalid
+	}
+	column, id := "actor_id", a.UserID
+	if a.BotID != 0 {
+		column, id = "actor_bot_id", a.BotID
+	}
+	return l.tx.QueryRow(l.ctx, `INSERT INTO operations(`+column+`,initiator,request_id,kind,amount_minor,fee_minor,total_minor,revision,reason,status,code,rate,created_at)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text::numeric,COALESCE($13,clock_timestamp())) RETURNING id,created_at`,
-		l.actor, initiator, l.key, l.kind, r.Amount, r.Fee, r.Total, l.revision, l.reason, r.Status, r.Code, rate, at).Scan(&r.OperationID, &r.Created)
+		id, initiator, l.key, l.kind, r.Amount, r.Fee, r.Total, l.revision, l.reason, r.Status, r.Code, rate, at).Scan(&r.OperationID, &r.Created)
 }
