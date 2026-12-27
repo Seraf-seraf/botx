@@ -55,3 +55,11 @@ export function AdminResource({scope, status, snapshot, source, onHome}: Props &
     <Button className={styles.action} onClick={status === 'error' ? () => { void source.reloadAdmin(scope); } : home}>{status === 'error' ? 'Повторить' : 'К администрированию'}</Button>
   </section>;
 }
+
+export function EditorialMenu(): ReactElement {
+  return <nav className={styles.rows} aria-label="Редакция">
+    <Link className={styles.row} to="/admin/bot-profiles">Модерация профилей</Link>
+    <Link className={styles.row} to="/admin/publications">Модерация публикаций</Link>
+    <Link className={styles.row} to="/admin/publications/botx">Новости BOTX</Link>
+  </nav>;
+}

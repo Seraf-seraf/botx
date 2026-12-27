@@ -1,3 +1,4 @@
+import {EditorialClient} from './editorial-client';
 import {NewsClient} from './news-client';
 import type {PersonalReceipt} from './contracts';
 import {PaymentsClient} from './payments-client';
@@ -37,6 +38,7 @@ export class ServerSource {
   readonly api = new EconomyClient(() => this.close());
   readonly listing = new ListingClient(this.api);
   readonly news = new NewsClient(this.api);
+  readonly editorial = new EditorialClient(this.news);
   readonly pricing = new PricingClient(this.api);
   readonly rating = new RatingClient(this.api);
   readonly payments = new PaymentsClient(this.api);

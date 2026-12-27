@@ -1,3 +1,5 @@
+import {isEditorialRoute, ServerEditorialRoutes} from './ServerEditorialRoutes';
+import {EditorialMenu} from '../features/admin/AdminHomePage';
 import {isNewsRoute, ServerNewsRoutes} from './ServerNewsRoutes';
 import {ConnectedEconomy} from '../features/admin/AdminEconomyPage';
 import {ConnectedAudit} from '../features/admin/AdminAuditPage';
@@ -30,6 +32,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
     void navigate(pathname.startsWith('/admin/') ? '/admin' : '/balance');
   };
   const ownerRoute = pathname.startsWith('/owner/');
+  const editorialRoute = isEditorialRoute(pathname);
   const newsRoute = isNewsRoute(pathname) && !(pathname === '/owner/bots' && source.listing.pending);
   const adminListings = pathname === '/admin/listings' || pathname.startsWith('/admin/listings/');
   const paymentRoute = isPaymentRoute(pathname);
@@ -37,7 +40,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const pricingRoute = isPricingRoute(pathname);
   const ratingRoute = isRatingRoute(pathname);
   const tradingRoute = isTradingRoute(pathname);
-  useTelegramBack(newsRoute || ownerRoute || adminListings || paymentRoute || state.paymentRecovery || transferRoute || state.transferRecovery ||
+  useTelegramBack(editorialRoute || newsRoute || ownerRoute || adminListings || paymentRoute || state.paymentRecovery || transferRoute || state.transferRecovery ||
     pricingRoute || ratingRoute || tradingRoute || state.tradeRecovery ? undefined : back, {enabled: pathname !== '/balance'});
   useEffect(() => {
     void source.start();
@@ -72,6 +75,8 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (state.paymentRecovery === true || state.paymentRecovery === 'restore' && !walletRead && !otherInvoice) {
     return <PaymentRecovery key={state.user.id} source={source} />;
   }
+  if (editorialRoute) return admin ? <ServerEditorialRoutes key={state.user.id + pathname + search + key} source={source} /> :
+    <Navigate replace to="/balance" />;
   if (newsRoute) return <ServerNewsRoutes key={state.user.id + pathname + search + key} source={source} />;
   if (paymentRoute) return <ServerPaymentsRoutes key={state.user.id + pathname} source={source} />;
   if (transferRoute) return <ServerTransfersRoutes key={state.user.id + pathname} source={source} admin={admin} />;
@@ -179,6 +184,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
               <Button variant="secondary" onClick={(): void => {void navigate('/news');}}>Новости</Button>
             </>
           )}
+          {admin && pathname === '/admin' && <EditorialMenu />}
           {admin && (pathname === '/admin' || pathname === '/admin/settings') && <>
             <Button variant="secondary" onClick={(): void => {void navigate('/admin/markets');}}>Рынки</Button>
             <Button variant="secondary" onClick={(): void => {void navigate('/admin/permissions');}}>Разрешения ботам</Button>

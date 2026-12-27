@@ -76,7 +76,7 @@ export function NewsList<T>({load, children, errorTitle}: {
   </NewsResource>;
 }
 
-export function useNewsAction(client: NewsClient): {action: NewsAction; feedback: ReactElement | null} {
+export function useNewsAction(client: NewsClient): {action: NewsAction; feedback: ReactElement | null; error?: unknown} {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const active = useRef(true);
@@ -104,10 +104,21 @@ export function useNewsAction(client: NewsClient): {action: NewsAction; feedback
     <Button onClick={(): void => {void navigate('/news/recovery');}}>Проверить результат</Button>
   </>};
   const stale = error instanceof ApiError && error.status === 409;
-  return {action, feedback: error ? <>
+  return {action, error, feedback: error ? <>
     <p role="alert">{newsMessage(error)}</p>
     {stale && <Button onClick={(): void => {void navigate(pathname + search, {replace: true});}}>Обновить данные</Button>}
   </> : null};
+}
+
+function receiptLink(result: NewsReceipt): ReactElement | null {
+  const {kind, publication} = result;
+  if (kind === 'profile_decision') return <Link to="/admin/bot-profiles">К модерации профилей</Link>;
+  if (kind === 'profile_submit') return <Link to={'/owner/bots/' + result.botId}>В кабинет бота</Link>;
+  if (!publication) return null;
+  const base = kind === 'system_publish' ? '/admin/publications/botx/' :
+    ['publication_approve', 'publication_reject', 'publication_return'].includes(kind) ? '/admin/publications/' :
+      '/owner/bots/' + publication.botId + '/publications/';
+  return <Link to={base + publication.publicationId}>К публикации</Link>;
 }
 
 function Recovery({client}: {client: NewsClient}): ReactElement {
@@ -130,10 +141,7 @@ function Recovery({client}: {client: NewsClient}): ReactElement {
     {client.unresolved && <Button busy={busy} onClick={(): void => {void check();}}>Проверить результат</Button>}
     {error && <p role="alert">{error}</p>}
     {result && <p role="status">Выполнено · {new Date(result.createdAt).toLocaleString('ru-RU')}</p>}
-    {result?.publication?.botId && <Link to={'/owner/bots/' + result.botId + '/publications/' + result.publication.publicationId}>
-      К публикации
-    </Link>}
-    {result?.review && <Link to={'/owner/bots/' + result.botId}>В кабинет бота</Link>}
+    {result && receiptLink(result)}
     <Link to="/news">К новостям</Link>
   </section>;
 }

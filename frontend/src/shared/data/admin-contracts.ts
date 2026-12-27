@@ -120,6 +120,10 @@ export type AdminFinancialResult = {readonly status: 'confirmed' | 'unknown'; re
   {readonly status: 'rejected'; readonly requestId: string; readonly reason: 'funds'; readonly shortageMinor: number};
 
 export type PublicationModerationDecision = 'approve' | 'return' | 'reject';
+export interface EditorialDecision {
+  readonly decision: PublicationModerationDecision;
+  readonly reason: string;
+}
 export type ModerationResult = {readonly ok: true; readonly status: 'published' | 'revision' | 'rejected'; readonly auditEventId: string} | {readonly ok: false; readonly reason: 'invalid' | 'denied' | 'conflict' | 'storage'};
 
 export interface ExternalQuoteSnapshot {

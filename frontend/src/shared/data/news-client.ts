@@ -13,7 +13,7 @@ interface Pending {
   send?: () => Promise<NewsReceipt>;
 }
 
-function validateBot(bot: OwnedBot): void {
+export function validateBot(bot: OwnedBot): void {
   if ('botId' in bot) {
     if (!validId(bot.botId) || !validId(bot.revision) || !bot.profile ||
       bot.issue && (!validId(bot.issue.marketId) || !count(bot.issue.basePriceMinor) || !count(bot.issue.issuedQuantity))) {
@@ -22,7 +22,7 @@ function validateBot(bot: OwnedBot): void {
   } else if (!validId(bot.application?.id)) throw Error('application');
 }
 
-function validatePost(post: PublicationRecord | NewsArticle): void {
+export function validatePost(post: PublicationRecord | NewsArticle): void {
   if (!validId(post.publicationId) || !validId(post.revision) ||
     post.source !== 'system' && (post.source !== 'bot' || !validId(post.botId))) throw Error('publication');
   if ('draft' in post) {
