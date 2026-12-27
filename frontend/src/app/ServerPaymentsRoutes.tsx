@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Navigate, useBlocker, useLocation, useMatch, useNavigate} from 'react-router-dom';
-import {ConnectedInvoiceForm, ConnectedPaymentPage, ConnectedPaymentResult} from '../features/payments/PaymentPage';
+import {ConnectedInvoiceForm, ConnectedPaymentPage, ConnectedPaymentResult, OpenInvoicePage} from '../features/payments/PaymentPage';
 import {ConnectedBotRewards, ConnectedBotWallet} from '../features/wallet/BotRewardsPage';
 import {ConnectedRewardForm} from '../features/wallet/RewardFormPage';
 import {ConnectedRewardHistory} from '../features/wallet/BotRewardHistoryPage';
@@ -66,13 +66,14 @@ export function ServerPaymentsRoutes({source}: {source: ServerSource}): ReactEle
     if (section === 'rewards') return <ConnectedBotRewards source={source} botId={botId} />;
     if (section === 'rewards/history') return <ConnectedRewardHistory source={source} botId={botId} />;
   }
+  if (paymentId === 'open') return <OpenInvoicePage />;
+  if (validId(paymentId)) return <ConnectedPaymentPage source={source} paymentId={paymentId} />;
   if (source.payments.unresolved && !source.snapshot().paymentBusy) {
     return <WalletScreen back={(): void => {void navigate('/balance');}}>
       <h1>Результат пока неизвестен</h1>
       <Button onClick={(): void => source.showPaymentRecovery(true)}>Проверить статус</Button>
     </WalletScreen>;
   }
-  if (validId(paymentId)) return <ConnectedPaymentPage source={source} paymentId={paymentId} />;
   if (validId(botId) && section === 'rewards/new') return <ConnectedRewardForm source={source} botId={botId} />;
   if (validId(botId) && section === 'payment-requests/new') return <ConnectedInvoiceForm source={source} botId={botId} />;
   return <Navigate to={pathname.startsWith('/owner/') ? '/owner/bots' : '/balance'} replace />;

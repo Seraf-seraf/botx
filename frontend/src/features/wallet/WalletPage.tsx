@@ -56,6 +56,7 @@ export function walletError(error: unknown): string {
     if (error.status === 403) return 'Недостаточно прав.';
     if (error.status === 404) return 'Данные недоступны для этого аккаунта.';
     if (error.status === 400) return 'Проверьте введённые данные.';
+    if (error.status === 413) return 'Слишком большой запрос. Сократите текст и повторите.';
     if (error.status === 409) return 'Запрос уже использован с другими параметрами. Проверьте историю.';
   }
   return 'Не удалось получить данные. Попробуйте ещё раз.';

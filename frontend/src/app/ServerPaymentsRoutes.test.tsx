@@ -390,3 +390,54 @@ it('does not offer issuance for a disabled reward policy', async (): Promise<voi
   expect(await screen.findByText('Выдача наград временно отключена.')).toBeVisible();
   expect(screen.queryByRole('button', {name: /Найти|Выдать|Продолжить/})).toBeNull();
 });
+
+it('opens an invoice from the balance by number and rejects foreign links without navigating', async (): Promise<void> => {
+  const calls = start('/balance', ({path}: Call): Response => path === '/payments/3' ? Response.json({...invoice, quote}) :
+    Response.json({code: 'not_found'}, {status: 404}));
+  await click('Открыть счёт');
+  for (const value of ['https://other.invalid/#/payments/3', 'javascript:alert(1)', '0',
+    '9223372036854775808', window.location.origin + '/#/payments/3?pay=true']) {
+    await enter(/Номер или ссылка/, value);
+    expect(screen.getByRole('button', {name: 'Проверить счёт'})).toBeDisabled();
+  }
+  expect(calls.every((c: Call): boolean => c.path === '/wallet')).toBe(true);
+  await enter(/Номер или ссылка/, '123');
+  await click('Проверить счёт');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Данные недоступны');
+  await click('Назад');
+  await click('Открыть счёт');
+  await enter(/Номер или ссылка/, '3');
+  await click('Проверить счёт');
+  expect(await screen.findByText(invoice.purpose)).toBeVisible();
+  expect(calls.every((c: Call): boolean => c.method === 'GET')).toBe(true);
+});
+
+it('reads another invoice through its own link while an unrelated reward remains unknown', async (): Promise<void> => {
+  const requestId = crypto.randomUUID();
+  const marker = JSON.stringify({userId: '1', requestId, kind: 'reward'});
+  sessionStorage.setItem('botx.pending.payments', marker);
+  const calls = start('/balance', ({path}: Call): Response => path === '/payments/3' ? Response.json({...invoice, quote}) :
+    Response.json({code: 'not_found'}, {status: 404}));
+  await screen.findByText('Результат пока неизвестен');
+  await click('К балансу');
+  await click('Открыть счёт');
+  await enter(/Номер или ссылка/, window.location.origin + window.location.pathname + '#/payments/3');
+  await click('Проверить счёт');
+  expect(await screen.findByText(invoice.purpose)).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Оплатить'})).toBeNull();
+  expect(calls.every((c: Call): boolean => c.method === 'GET')).toBe(true);
+  expect(sessionStorage.getItem('botx.pending.payments')).toBe(marker);
+});
+
+it('keeps an incoming invoice readable on reload with an unrelated pending reward', async (): Promise<void> => {
+  const marker = JSON.stringify({userId: '1', requestId: crypto.randomUUID(), kind: 'reward'});
+  sessionStorage.setItem('botx.pending.payments', marker);
+  const calls = start('/payments/3', ({path}: Call): Response => path === '/payments/3' ? Response.json({...invoice, quote}) :
+    Response.json({code: 'not_found'}, {status: 404}));
+  expect(await screen.findByText(invoice.purpose)).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Оплатить'})).toBeNull();
+  await click('Проверить статус');
+  await screen.findByText('Результат пока неизвестен');
+  expect(calls.every((c: Call): boolean => c.method === 'GET')).toBe(true);
+  expect(sessionStorage.getItem('botx.pending.payments')).toBe(marker);
+});

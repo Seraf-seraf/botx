@@ -273,7 +273,10 @@ async function createInvoice(owner: Account, player: Account, botId: string): Pr
   await click(page, 'Открыть счёт');
   await expect(page.getByText('Ожидаем подтверждения плательщика.')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Оплатить'})).toHaveCount(0);
-  await player.page.goto(link);
+  await click(player.page, 'Открыть счёт');
+  await player.page.getByLabel('Номер или ссылка на счёт').fill(link);
+  await capture(player.page, 'invoice-entry');
+  await click(player.page, 'Проверить счёт');
   await heading(player.page, 'Оплата услуги');
   await expect(player.page.getByText('100,50 BC', {exact: true})).toBeVisible();
   await expect(player.page.getByText('Списано')).toHaveCount(0);
@@ -452,7 +455,9 @@ test('be08 restart', async ({browser}: {browser: Browser}): Promise<void> => {
   expect(await api(player, '/requests/' + state.command.requestId)).toEqual(state.receipt);
   expect(await api(player, path + '/pay', state.command)).toEqual(state.receipt);
   expect(await api(player, path)).toEqual(state.invoice);
-  await player.page.goto('/#' + path);
+  await click(player.page, 'Открыть счёт');
+  await player.page.getByLabel('Номер или ссылка на счёт').fill(state.invoice.id);
+  await click(player.page, 'Проверить счёт');
   await heading(player.page, 'Услуга оплачена');
   await expect(player.page.getByRole('button', {name: /оплат|отмен/i})).toHaveCount(0);
   await capture(player.page, 'invoice-paid');

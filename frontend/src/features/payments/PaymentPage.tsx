@@ -6,6 +6,7 @@ import {useNavigate} from 'react-router-dom';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import {minorUnits} from '../../shared/data/transfers-client';
+import {validMarketId as validId} from '../../shared/data/pricing-client';
 import {AmountField, useWalletData, WalletChooser, walletError, walletName, WalletPair, WalletScreen} from '../wallet/WalletPage';
 import fields from '../wallet/TransferEntry.module.css';
 import type {BotBalance, Invoice, PaymentOutcome, WalletResult} from '../../shared/data/wallet-contracts';
@@ -169,13 +170,40 @@ function invoiceMessage(code?: string): string {
   return paymentErrors[code ?? ''] ?? 'Счёт недоступен. Проверьте данные.';
 }
 
+function invoiceLink(id: string): string {
+  return window.location.origin + window.location.pathname + '#/payments/' + id;
+}
+
+export function OpenInvoicePage(): ReactElement {
+  const navigate = useNavigate();
+  const [input, setInput] = useState('');
+  const text = input.trim();
+  const prefix = invoiceLink('');
+  const id = text.startsWith(prefix) ? text.slice(prefix.length) : text.replace(/^№\s*/, '');
+  const valid = validId(id);
+  return <WalletScreen back={(): void => {void navigate('/balance', {replace: true});}}>
+    <h1>Открыть счёт</h1>
+    <p>Введите номер счёта или вставьте ссылку, которую передал поставщик. Перед оплатой проверьте условия.</p>
+    <form className={fields.page} onSubmit={(event): void => {
+      event.preventDefault();
+      if (valid) void navigate('/payments/' + id, {replace: true});
+    }}>
+      <label className={fields.field}>Номер или ссылка на счёт
+        <span className={fields.inputWrap}>
+          <input value={input} autoComplete="off" onChange={(event): void => setInput(event.target.value)} />
+        </span>
+      </label>
+      {text && !valid && <p role="alert">Укажите номер счёта или ссылку из этого приложения BOTX.</p>}
+      <Button type="submit" disabled={!valid}>Проверить счёт</Button>
+    </form>
+  </WalletScreen>;
+}
+
 function InvoiceLink({id, open}: {id: string; open: () => void}): ReactElement {
-  const url = new URL(window.location.pathname, window.location.origin);
-  url.hash = '/payments/' + id;
   return <>
     <label className={fields.field}>Ссылка для плательщика
       <span className={fields.inputWrap}>
-        <input readOnly value={url.href} onFocus={(event): void => event.target.select()} />
+        <input readOnly value={invoiceLink(id)} onFocus={(event): void => event.target.select()} />
       </span>
     </label>
     <Button onClick={open}>Открыть счёт</Button>
@@ -290,7 +318,7 @@ export function ConnectedPaymentResult({result, leave}: {
       <h1>{result.kind === 'payment_create' ? 'Счёт выставлен' : 'Счёт отменён'}</h1>
       <InvoiceDetails invoice={payment} />
       {result.kind === 'payment_create' && <>
-        <p className={styles.note}>Открытие счёта не списывает средства. Проверьте текущий статус по ссылке.</p>
+        <p className={styles.note}>Передайте номер или ссылку плательщику. В приложении BOTX он может открыть счёт с экрана баланса.</p>
         <InvoiceLink id={payment.id} open={(): void => leave('/payments/' + payment.id)} />
       </>}
       <Button variant="secondary" onClick={(): void => leave('/balance')}>К балансу</Button>
@@ -359,7 +387,11 @@ export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource;
     {data && <>
       <h1>{confirm ? paying ? 'Проверьте оплату' : 'Отменить счёт?' : invoiceTitles[data.status]}</h1>
       <InvoiceDetails invoice={data} />
-      {open && confirm ? <>
+      {open && source.payments.unresolved && !busy ? <>
+        <p>Перед новой командой проверьте результат предыдущей операции.</p>
+        <Button onClick={(): void => source.showPaymentRecovery(true)}>Проверить статус</Button>
+        <Button variant="secondary" onClick={refresh}>Обновить</Button>
+      </> : open && confirm ? <>
         <p className={styles.note}>{paying ? 'Разовая оплата не даёт боту права на другие списания.' :
           'После отмены оплатить этот счёт будет нельзя.'}</p>
         <Button busy={busy} onClick={(): void => {void submit();}}>{paying ? 'Подтвердить оплату' : 'Подтвердить отмену'}</Button>

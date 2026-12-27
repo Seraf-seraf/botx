@@ -100,6 +100,7 @@ export function ConnectedBalance({wallet, check}: {wallet: Wallet; check: () => 
       )}
       {wallet.granted && <p>Стартовое начисление · №{wallet.grantId}</p>}
       <Button onClick={(): void => {void navigate('/transfers/new');}}>Перевести BC</Button>
+      <Button variant="secondary" onClick={(): void => {void navigate('/payments/open');}}>Открыть счёт</Button>
       <Button variant="secondary" onClick={(): void => {void navigate('/wallet/permissions');}}>Разрешения ботам</Button>
       <Button variant="secondary" onClick={() => void navigate('/wallet/history')}>История операций</Button>
     </div>
