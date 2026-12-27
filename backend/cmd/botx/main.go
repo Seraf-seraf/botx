@@ -20,6 +20,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
 	"github.com/Seraf-seraf/botx/backend/internal/postgres"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
+	"github.com/Seraf-seraf/botx/backend/internal/rating"
 	"github.com/Seraf-seraf/botx/backend/internal/trading"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -78,9 +79,11 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, token str
 	source := pricing.NewSource(pool, time.Now)
 	markets := pricing.NewService(pool, time.Now)
 	settlements := trading.NewService(pool, time.Now)
+	ratings := rating.NewService(pool, time.Now)
 	running.Go(func() { source.Run(workers) })
 	running.Go(func() { markets.Run(workers) })
 	running.Go(func() { settlements.Run(workers) })
+	running.Go(func() { ratings.Run(workers) })
 	err = serveHTTP(ctx, ln, cfg, appHandler(cfg, pool, token))
 	cancelWorkers()
 	running.Wait()
