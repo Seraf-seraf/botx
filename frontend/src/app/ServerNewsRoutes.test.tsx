@@ -1,6 +1,7 @@
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {App} from './App';
+import type {TelegramApp} from '../shared/telegram/bridge';
 
 const scroll = HTMLElement.prototype.scrollTo;
 const id = '9007199254740993';
@@ -17,10 +18,10 @@ const post = {publicationId: '11', source: 'bot', botId: id, botName: bot.name, 
   updatedAt: date, status: 'published', activeRevision: '1', publishedAt: date, history: {items: []}};
 
 type RequestHandler = (path: string, method: string, body: Record<string, unknown>) => Response | Promise<Response>;
-function start(path: string, handler: RequestHandler, userId = '7'): ReturnType<typeof render> {
+function start(path: string, handler: RequestHandler, userId = '7', back?: TelegramApp['BackButton']): ReturnType<typeof render> {
   HTMLElement.prototype.scrollTo = vi.fn();
   vi.stubEnv('VITE_DATA_SOURCE', 'server');
-  vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});
+  vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed', BackButton: back}});
   vi.stubGlobal('fetch', async (url: string, options: RequestInit): Promise<Response> => {
     const endpoint = url.slice('/api/v1'.length);
     if (endpoint === '/auth/telegram') return Response.json({accessToken: 'token', user: {id: userId, roles: ['player']}});
@@ -482,4 +483,39 @@ it('retains a second lost command independently and lets the account reconcile e
     await click('Проверить результат');
     await screen.findByRole('alert');
     expect(checks).toEqual(['GET /news/requests/' + second, 'GET /news/requests/' + first]);
+  });
+
+it.each([false, true])('returns from a bot feed via the article to its filtered subscriptions (Telegram Back %s)',
+  async (telegram: boolean): Promise<void> => {
+    const feed = '/news?feed=subscriptions&category=update';
+    let press: (() => void) | undefined;
+    const button = {
+      show: vi.fn(), hide: vi.fn(),
+      onClick: (handler: () => void): void => {press = handler;},
+      offClick: (): void => {press = undefined;},
+    };
+    const back = async (): Promise<void> => {
+      if (telegram) act((): void => press!());
+      else await click('Назад');
+    };
+    start(feed, (path: string): Response => {
+      if (path === '/news/11') return Response.json(article);
+      if (path === '/me/subscriptions') return Response.json({items: [bot]});
+      if (path.startsWith('/news?')) return Response.json({items: [article]});
+      return Response.json({}, {status: 404});
+    }, '7', telegram ? button : undefined);
+    await click(/StudyBot.*Уроки/, 'link');
+    await screen.findByText('Все новости бота');
+    const opened = window.location.hash;
+    await click('Все новости бота');
+    await screen.findByRole('link', {name: /StudyBot.*Уроки/});
+    expect(window.location.hash).toContain('botId=' + id);
+    await back();
+    await waitFor((): void => {expect(window.location.hash).toBe(opened);});
+    await screen.findByText('Все новости бота');
+    await back();
+    await screen.findByRole('link', {name: /StudyBot.*Уроки/});
+    expect(window.location.hash).toBe('#' + feed);
+    expect(screen.getByLabelText('Категория')).toHaveValue('update');
+    expect(screen.getByRole('button', {name: 'Подписки'})).toHaveAttribute('aria-pressed', 'true');
   });

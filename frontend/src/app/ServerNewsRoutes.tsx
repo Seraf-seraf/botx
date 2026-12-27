@@ -261,8 +261,8 @@ function backPath(path: string, search: string): string {
   }
   if (path.endsWith('/history')) return path.slice(0, -'/history'.length) + search;
   const origin = new URLSearchParams(search).get('origin');
-  if (path === '/news' && !origin?.startsWith('/news/subscriptions?')) return '/balance';
-  return origin && /^\/news(?:[/?]|$)/.test(origin) ? origin : '/news';
+  if (origin && /^\/news(?:[/?]|$)/.test(origin)) return origin;
+  return path === '/news' ? '/balance' : '/news';
 }
 
 export function ServerNewsRoutes({source}: {source: ServerSource}): ReactElement {

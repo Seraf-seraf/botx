@@ -101,6 +101,8 @@ export function SubscriptionButton({post, initial, action}: {
 export function ConnectedArticle({post}: {post: NewsArticle}): ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
+  const origin = location.pathname + location.search;
+  const {botId} = post;
   return <article className={styles.page}>
     <ArticleByline post={post} />
     <h1>{post.content.title}</h1>
@@ -109,7 +111,7 @@ export function ConnectedArticle({post}: {post: NewsArticle}): ReactElement {
     <button className={styles.row} type="button" onClick={(): void => {
       void navigate(location.pathname + '/history' + location.search);
     }}>История изменений</button>
-    {post.source === 'bot' && post.botId && <Button variant="secondary"
-      onClick={(): void => {void navigate('/news?botId=' + post.botId);}}>Все новости бота</Button>}
+    {post.source === 'bot' && botId && <Button variant="secondary"
+      onClick={(): void => {void navigate('/news?' + new URLSearchParams({botId, origin}));}}>Все новости бота</Button>}
   </article>;
 }
