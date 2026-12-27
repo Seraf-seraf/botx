@@ -216,6 +216,22 @@ func (s *Service) BotPayment(ctx context.Context, p BotPrincipal, id int64) (Pay
 	return s.payment(ctx, a, id)
 }
 
+// The snapshot returned on rejected cancellation is stored for replay.
+// Use the same event, posted amounts and balance visibility as a direct read.
+func (c commandTx) paymentDetails(p *Payment, payer bool) error {
+	if err := c.tx.QueryRow(c.ctx, `SELECT id FROM payment_events WHERE payment_id=$1 AND status=$2`,
+		p.ID, p.Status).Scan(&p.EventID); err != nil {
+		return err
+	}
+	if p.Status != "paid" {
+		return nil
+	}
+	return c.tx.QueryRow(c.ctx, `SELECT o.rate::text,o.fee_minor,o.total_minor,CASE WHEN $2::boolean THEN leg.after_minor END
+ FROM operations o JOIN transfer_receipts r ON r.operation_id=o.id
+ JOIN postings leg ON leg.operation_id=o.id AND leg.wallet_id=r.sender_wallet_id WHERE o.id=$1`,
+		p.OperationID, payer).Scan(&p.Rate, &p.Fee, &p.Total, &p.BalanceAfter)
+}
+
 func (s *Service) payment(ctx context.Context, a economy.Actor, id int64) (Payment, error) {
 	if id <= 0 {
 		return Payment{}, economy.ErrInvalid
@@ -232,7 +248,7 @@ func (s *Service) payment(ctx context.Context, a economy.Actor, id int64) (Payme
 	if err = s.checkExpiry(&c, &p); err != nil {
 		return Payment{}, err
 	}
-	if err = c.tx.QueryRow(ctx, `SELECT id FROM payment_events WHERE payment_id=$1 AND status=$2`, id, p.Status).Scan(&p.EventID); err != nil {
+	if err = c.paymentDetails(&p, payer); err != nil {
 		return Payment{}, err
 	}
 	if p.Status == "open" && payer {
@@ -241,15 +257,6 @@ func (s *Service) payment(ctx context.Context, a economy.Actor, id int64) (Payme
 			return Payment{}, err
 		}
 		p.Quote = &q
-	}
-	if p.Status == "paid" {
-		err = c.tx.QueryRow(ctx, `SELECT o.rate::text,o.fee_minor,o.total_minor,CASE WHEN $2::boolean THEN leg.after_minor END
- FROM operations o JOIN transfer_receipts r ON r.operation_id=o.id
- JOIN postings leg ON leg.operation_id=o.id AND leg.wallet_id=r.sender_wallet_id WHERE o.id=$1`,
-			p.OperationID, payer).Scan(&p.Rate, &p.Fee, &p.Total, &p.BalanceAfter)
-		if err != nil {
-			return Payment{}, err
-		}
 	}
 	if err = c.tx.Commit(ctx); err != nil {
 		return Payment{}, err
@@ -322,9 +329,10 @@ func (s *Service) CancelPayment(ctx context.Context, p identity.Principal, id in
 		ID int64 `json:"id,string"`
 	}{cmd, id}
 	var req Payment
+	var payer bool
 	return execute(ctx, s, economy.Actor{UserID: p.ID}, cmd.RequestID, "payment_cancel", input, func(c commandTx) error {
 		var err error
-		req, _, err = c.lockPayment(id, false)
+		req, payer, err = c.lockPayment(id, false)
 		return err
 	}, func(c commandTx) (PaymentResult, error) {
 		if err := s.checkExpiry(&c, &req); err != nil {
@@ -341,6 +349,10 @@ func (s *Service) CancelPayment(ctx context.Context, p identity.Principal, id in
 				return PaymentResult{}, err
 			}
 			r.Status, r.Payment = "confirmed", req
+			return r, nil
+		}
+		if err := c.paymentDetails(&r.Payment, payer); err != nil {
+			return PaymentResult{}, err
 		}
 		return r, nil
 	})

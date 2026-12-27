@@ -3,6 +3,7 @@
 package payments
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -98,6 +99,36 @@ func TestPaymentOnce(t *testing.T) {
 	checkBalance(t, s, bot(2), 10000)
 	checkBalance(t, s, economy.WalletRef{Kind: "system"}, 50)
 	checkTerminal(t, s, p.ID, "paid")
+}
+
+func TestPaymentCancelPaid(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	open, pay := openPayment(t, s, "invoice")
+	paid, err := s.Pay(ctx, player(2), open.ID, pay)
+	must(t, err)
+	cmd := CancelCommand{RequestID: "late-cancel", ExpectedRevision: open.Revision}
+	for _, caller := range []identity.Principal{player(2), player(3)} {
+		view, err := s.Payment(ctx, caller, open.ID)
+		must(t, err)
+		if view.EventID == 0 || view.OperationID != paid.OperationID || view.Rate != "0.5" ||
+			view.Fee != 50 || view.Total != 10050 || (view.BalanceAfter != nil) != (caller.ID == 2) {
+			t.Fatal(view)
+		}
+		canceled, err := s.CancelPayment(ctx, caller, open.ID, cmd)
+		must(t, err)
+		if canceled.Status != "rejected" || canceled.Code != "payment_paid" || !reflect.DeepEqual(canceled.Payment, view) {
+			t.Errorf("caller %d: canceled %+v, view %+v", caller.ID, canceled.Payment, view)
+		}
+		replay, err := s.CancelPayment(ctx, caller, open.ID, cmd)
+		must(t, err)
+		found, err := s.LookupPayment(ctx, caller, cmd.RequestID)
+		must(t, err)
+		if !reflect.DeepEqual(replay, canceled) || !reflect.DeepEqual(found, canceled) {
+			t.Fatal(replay, found)
+		}
+	}
+	checkTerminal(t, s, open.ID, "paid")
 }
 
 func TestPaymentConsent(t *testing.T) {
