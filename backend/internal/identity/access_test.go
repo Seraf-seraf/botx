@@ -57,3 +57,20 @@ func TestListingPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestPricingPermissions(t *testing.T) {
+	u := User{ID: 1, TelegramID: 123}
+	player, admin := NewPolicy(nil).player(u), NewPolicy([]int64{123}).player(u)
+	for _, right := range []Permission{"markets.read", "markets.metrics", "quotes.source"} {
+		if !Can(admin, right) || Can(player, right) != (right == "markets.read") {
+			t.Errorf("incorrect access to %s", right)
+		}
+		for _, kind := range []string{"bot", "mcp", "unknown"} {
+			p := admin
+			p.Kind = kind
+			if Can(p, right) {
+				t.Errorf("%s may use %s", kind, right)
+			}
+		}
+	}
+}

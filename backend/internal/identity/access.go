@@ -3,20 +3,23 @@ package identity
 type Permission string
 
 const (
-	ReadListings     Permission = "listing.read.self"
-	WriteListings    Permission = "listing.write.self"
-	ModerateListings Permission = "listing.moderate"
-	ReadWallet       Permission = "wallet.read.self"
-	RequestGrant     Permission = "wallet.grant.self"
-	ReadEconomy      Permission = "economy.read"
-	ReadAudit        Permission = "economy.audit"
-	WriteSettings    Permission = "economy.settings"
-	SetReserve       Permission = "economy.reserve"
-	Issue            Permission = "economy.issue"
-	Adjust           Permission = "economy.adjust"
-	ReadSelf         Permission = "profile.read.self"
-	RevokeSelf       Permission = "session.revoke.self"
-	AdminAccess      Permission = "admin.access"
+	ReadMarkets       Permission = "markets.read"
+	ReadMarketMetrics Permission = "markets.metrics"
+	ReadQuoteSource   Permission = "quotes.source"
+	ReadListings      Permission = "listing.read.self"
+	WriteListings     Permission = "listing.write.self"
+	ModerateListings  Permission = "listing.moderate"
+	ReadWallet        Permission = "wallet.read.self"
+	RequestGrant      Permission = "wallet.grant.self"
+	ReadEconomy       Permission = "economy.read"
+	ReadAudit         Permission = "economy.audit"
+	WriteSettings     Permission = "economy.settings"
+	SetReserve        Permission = "economy.reserve"
+	Issue             Permission = "economy.issue"
+	Adjust            Permission = "economy.adjust"
+	ReadSelf          Permission = "profile.read.self"
+	RevokeSelf        Permission = "session.revoke.self"
+	AdminAccess       Permission = "admin.access"
 )
 
 type Principal struct {
@@ -44,8 +47,8 @@ func (p Policy) player(u User) Principal {
 }
 
 var permissions = map[string]map[Permission]bool{
-	"player": {ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true, ReadListings: true, WriteListings: true},
-	"admin":  {AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true, ModerateListings: true},
+	"player": {ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true, ReadListings: true, WriteListings: true, ReadMarkets: true},
+	"admin":  {AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true, ModerateListings: true, ReadMarketMetrics: true, ReadQuoteSource: true},
 }
 
 // Can checks the permission. Self operations derive the owner ID from

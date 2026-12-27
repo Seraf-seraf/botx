@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
-  title: BOTX BC и листинг
-  version: 1.1.0
+  title: BOTX BC, листинг и котировки
+  version: 1.2.0
   description: >
     Денежные поля Minor в сотых BC. Ставки в процентах. Вход через
     POST /api/v1/auth/telegram. Для финансовых команд проверяйте GET /requests/{key}.
@@ -18,6 +18,103 @@ servers:
 security:
 - session: []
 paths:
+  /markets:
+    get:
+      summary: Опубликованные рынки
+      description: Требуется markets.read. Список по убыванию цены, затем по возрастанию ID рынка. До 25 записей.
+      parameters:
+      - in: query
+        name: search
+        description: Часть имени бота с необязательным @, часть тикера или полный ID бота.
+        schema: {type: string, minLength: 1, maxLength: 65}
+      - in: query
+        name: cursor
+        description: Передайте nextCursor предыдущей страницы с тем же поиском.
+        schema: {$ref: '#/components/schemas/MarketCursor'}
+      responses:
+        '200':
+          description: Чтение последнего состояния без изменения рынка или балансов.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketPage'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /markets/{id}:
+    get:
+      summary: Последняя опубликованная котировка
+      description: Требуется markets.read. Суммарные показатели рынка без личных позиций.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      responses:
+        '200':
+          description: Чтение последнего состояния без изменения рынка или балансов.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketQuote'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /markets/{id}/history:
+    get:
+      summary: График опубликованных цен
+      description: Требуется markets.read. Период заканчивается последней опубликованной точкой. Порядок от ранних событий к поздним.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      - in: query
+        name: range
+        required: true
+        schema: {$ref: '#/components/schemas/MarketRange'}
+      responses:
+        '200':
+          description: Чтение последнего состояния без изменения рынка или балансов.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketHistory'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /admin/markets/{id}/metrics:
+    get:
+      summary: Компоненты котировки и резерв
+      description: Требуется markets.metrics. Для awaiting_open доступны только параметры выпуска и базовая стоимость.
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      responses:
+        '200':
+          description: Чтение последнего состояния без изменения рынка или балансов.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketMetrics'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /admin/quote-source:
+    get:
+      summary: Состояние источника котировок
+      description: Требуется quotes.source. Последняя пара BTCUSDT и GRAMUSDT в категории spot. GRAMUSDT соответствует TON в формуле.
+      responses:
+        '200':
+          description: Чтение последнего состояния без изменения рынка или балансов.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QuoteSource'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
   /wallet:
     get:
       summary: Текущий игрок · /wallet
@@ -608,6 +705,11 @@ paths:
         '503': {$ref: '#/components/responses/ListingUnavailable'}
 components:
   parameters:
+    MarketID:
+      in: path
+      name: id
+      required: true
+      schema: {$ref: '#/components/schemas/ListingPositive'}
     ListingID:
       in: path
       name: id
@@ -635,6 +737,45 @@ components:
         enum: [verification, moderation, all]
         default: all
   responses:
+    MarketInvalid:
+      description: Неверные параметры запроса или формат идентификатора.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: invalid_request}
+    MarketSession:
+      description: Отсутствует или истекла сессия игрока.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: unauthorized}
+    MarketForbidden:
+      description: У текущего пользователя нет права на эти данные.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: forbidden}
+    MarketMissing:
+      description: Рынок отсутствует или скрыт от текущего пользователя.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: not_found}
+    MarketMethod:
+      description: Доступен только GET.
+      headers:
+        Allow:
+          schema: {type: string, enum: [GET]}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: method_not_allowed}
+    MarketUnavailable:
+      description: Данные временно недоступны. Повторите запрос.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: unavailable}
     ListingList:
       description: Страница из 0–20 заявок без истории событий. Для следующей страницы передайте nextCursor в cursor.
       content:
@@ -713,6 +854,179 @@ components:
       type: http
       scheme: bearer
   schemas:
+    MarketCursor:
+      type: string
+      pattern: '^[1-9][0-9]{0,18}:[1-9][0-9]{0,18}$'
+      description: Цена в сотых BC и ID последнего рынка через двоеточие.
+      example: '12500:31'
+    MarketRange:
+      type: string
+      enum: [1h, 1d, 7d, 30d]
+    MarketCount:
+      type: string
+      pattern: '^(0|[1-9][0-9]{0,18})$'
+      description: Неотрицательное целое до 9223372036854775807.
+    MarketDecimal:
+      type: string
+      pattern: '^-?[0-9]+(\.[0-9]+)?$'
+      description: Десятичное число с точкой. K и проценты передаются точно, остальные коэффициенты для отображения имеют до 24 знаков после точки.
+    QuoteSourceStatus:
+      type: string
+      enum: [fresh, stale, unavailable]
+      description: Пара за текущую четверть часа UTC, предыдущая успешная пара или отсутствие первого успеха.
+    MarketIdentity:
+      type: object
+      required: [marketId, botId, username, ticker, issuedQuantity]
+      properties:
+        marketId: {$ref: '#/components/schemas/ListingPositive'}
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        username: {type: string, example: example_bot}
+        ticker: {type: string, pattern: '^[A-Z][A-Z0-9]{0,15}$'}
+        issuedQuantity: {$ref: '#/components/schemas/ListingPositive'}
+    MarketQuote:
+      allOf:
+      - $ref: '#/components/schemas/MarketIdentity'
+      - type: object
+        description: >
+          N — держатели с положительным остатком, Q — акции у них без резерва.
+          T24h, U24h и turnoverMinor — количество исполнений, уникальных игроков и оборот
+          до комиссий за 24 часа до asOf. Нижняя граница исключена, верхняя включена.
+          L рассчитан по U24h. При activityTrusted=false показан последний опубликованный
+          снимок без подтверждения истории. Публикация сама по себе не разрешает торги.
+        required: [status, revision, asOf, priceMinor, capitalizationMinor, turnoverMinor, N, Q, T24h, U24h, L, activityTrusted, sourceStatus, dataStatus, tradingEnabled]
+        properties:
+          status: {type: string, enum: [open]}
+          revision: {$ref: '#/components/schemas/ListingPositive'}
+          asOf: {type: string, format: date-time}
+          priceMinor: {$ref: '#/components/schemas/ListingPositive'}
+          capitalizationMinor: {$ref: '#/components/schemas/ListingPositive'}
+          turnoverMinor: {$ref: '#/components/schemas/MarketCount'}
+          N: {$ref: '#/components/schemas/MarketCount'}
+          Q: {$ref: '#/components/schemas/MarketCount'}
+          T24h: {$ref: '#/components/schemas/MarketCount'}
+          U24h: {$ref: '#/components/schemas/MarketCount'}
+          L: {$ref: '#/components/schemas/MarketDecimal'}
+          activityTrusted: {type: boolean}
+          sourceStatus: {$ref: '#/components/schemas/QuoteSourceStatus'}
+          dataStatus:
+            type: string
+            enum: [fresh, stale, unavailable, untrusted]
+            description: Статус источника при публикации. С наступлением новой четверти часа UTC или после 30 секунд без обновления fresh меняется на stale. Недостоверная история даёт untrusted.
+          tradingEnabled: {type: boolean, enum: [false]}
+      example:
+        marketId: '7'
+        botId: '4'
+        username: example_bot
+        ticker: TEST
+        status: open
+        revision: '1'
+        asOf: '2026-12-27T13:16:30Z'
+        issuedQuantity: '100'
+        priceMinor: '10005'
+        capitalizationMinor: '1000500'
+        turnoverMinor: '0'
+        N: '0'
+        Q: '0'
+        T24h: '0'
+        U24h: '0'
+        L: '1'
+        sourceStatus: fresh
+        dataStatus: fresh
+        activityTrusted: true
+        tradingEnabled: false
+    MarketPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 25
+          items: {$ref: '#/components/schemas/MarketQuote'}
+        nextCursor: {$ref: '#/components/schemas/MarketCursor'}
+    MarketHistory:
+      type: object
+      required: [marketId, range, asOf, points]
+      properties:
+        marketId: {$ref: '#/components/schemas/ListingPositive'}
+        range: {$ref: '#/components/schemas/MarketRange'}
+        asOf: {type: string, format: date-time}
+        points:
+          type: array
+          minItems: 1
+          maxItems: 480
+          description: Для длинных рядов остаются оба конца и последняя точка каждого интервала. При совпадении времени порядок задаёт revision.
+          items:
+            type: object
+            required: [revision, asOf, priceMinor]
+            properties:
+              revision: {$ref: '#/components/schemas/ListingPositive'}
+              asOf: {type: string, format: date-time}
+              priceMinor: {$ref: '#/components/schemas/ListingPositive'}
+    MarketMetrics:
+      allOf:
+      - type: object
+        required: [basePriceMinor, baseCapitalizationMinor, reserveQuantity]
+        properties:
+          basePriceMinor: {$ref: '#/components/schemas/ListingPositive'}
+          baseCapitalizationMinor: {$ref: '#/components/schemas/ListingPositive'}
+          reserveQuantity: {$ref: '#/components/schemas/MarketCount'}
+      - oneOf:
+        - allOf:
+          - $ref: '#/components/schemas/MarketIdentity'
+          - type: object
+            required: [status]
+            properties:
+              status: {type: string, enum: [awaiting_open]}
+        - allOf:
+          - $ref: '#/components/schemas/MarketQuote'
+          - type: object
+            required: [version, precisionVersion, H, K, D, S, A, Lwindow, windowStart]
+            properties:
+              version: {type: string, example: PriceStrategyV1}
+              precisionVersion: {type: string, example: rat-decay-v1}
+              snapshotId: {$ref: '#/components/schemas/ListingPositive'}
+              H: {$ref: '#/components/schemas/MarketDecimal'}
+              K: {$ref: '#/components/schemas/MarketDecimal'}
+              D: {$ref: '#/components/schemas/MarketDecimal'}
+              S: {$ref: '#/components/schemas/MarketDecimal'}
+              A: {$ref: '#/components/schemas/MarketDecimal'}
+              Lwindow: {$ref: '#/components/schemas/MarketDecimal'}
+              windowStart: {type: string, format: date-time}
+              lastGrowthAt: {type: string, format: date-time, description: Время последней подтверждённой покупки.}
+    QuoteSource:
+      type: object
+      description: >
+        При unavailable значение K равно 1 и полей пары нет. При stale все значения пары,
+        время и версия относятся к последнему успеху. Значения изменений за 24 часа
+        передаются в процентах. lastAttemptAt и attempts относятся к последнему слоту попыток.
+      required: [provider, status, K, attempts]
+      properties:
+        provider: {type: string, enum: [Bybit]}
+        status: {$ref: '#/components/schemas/QuoteSourceStatus'}
+        K: {$ref: '#/components/schemas/MarketDecimal'}
+        snapshotId: {$ref: '#/components/schemas/ListingPositive'}
+        slot: {type: string, format: date-time}
+        btcChangePercent: {$ref: '#/components/schemas/MarketDecimal'}
+        gramChangePercent: {$ref: '#/components/schemas/MarketDecimal'}
+        btcAt: {type: string, format: date-time}
+        gramAt: {type: string, format: date-time}
+        lastSuccessAt: {type: string, format: date-time}
+        lastAttemptAt: {type: string, format: date-time}
+        attempts: {$ref: '#/components/schemas/MarketCount'}
+        lastError: {type: string, enum: [pending, timeout, invalid, stale, unreachable]}
+      example:
+        provider: Bybit
+        status: fresh
+        K: '1.0005'
+        snapshotId: '37'
+        slot: '2026-12-27T13:15:00Z'
+        btcChangePercent: '5'
+        gramChangePercent: '-2'
+        btcAt: '2026-12-27T13:15:01Z'
+        gramAt: '2026-12-27T13:15:02Z'
+        lastSuccessAt: '2026-12-27T13:15:02Z'
+        lastAttemptAt: '2026-12-27T13:15:00Z'
+        attempts: '1'
     ListingPositive:
       type: string
       pattern: '^[1-9][0-9]{0,18}$'

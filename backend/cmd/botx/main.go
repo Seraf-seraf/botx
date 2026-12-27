@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
 	"github.com/Seraf-seraf/botx/backend/internal/postgres"
+	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -70,7 +72,16 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, token str
 	if err != nil {
 		return errors.New("HTTP listen failed")
 	}
-	return serveHTTP(ctx, ln, cfg, appHandler(cfg, pool, token))
+	workers, cancelWorkers := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	source := pricing.NewSource(pool, time.Now)
+	markets := pricing.NewService(pool, time.Now)
+	running.Go(func() { source.Run(workers) })
+	running.Go(func() { markets.Run(workers) })
+	err = serveHTTP(ctx, ln, cfg, appHandler(cfg, pool, token))
+	cancelWorkers()
+	running.Wait()
+	return err
 }
 
 func appHandler(cfg config.Config, pool *pgxpool.Pool, token string) http.Handler {
@@ -81,6 +92,7 @@ func appHandler(cfg config.Config, pool *pgxpool.Pool, token string) http.Handle
 	mux := http.NewServeMux()
 	httpapi.RegisterEconomy(mux, svc, economy.NewService(pool))
 	httpapi.RegisterListing(mux, svc, listing.NewService(pool))
+	httpapi.RegisterPricing(mux, svc, pricing.NewService(pool, time.Now), pricing.NewSource(pool, time.Now), time.Now)
 	mux.Handle("/api/v1/", httpapi.NewAuthHandler(svc))
 	mux.Handle("/", healthHandler(cfg, pool))
 	return mux
