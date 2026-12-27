@@ -1,0 +1,312 @@
+// Package news manages verified bot profiles and publications.
+package news
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Seraf-seraf/botx/backend/internal/economy"
+	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	ErrMissing  = errors.New("news resource not found")
+	ErrInvalid  = errors.New("invalid news request")
+	ErrConflict = errors.New("news idempotency conflict")
+)
+
+const pageSize = 20
+
+type Service struct {
+	db  *pgxpool.Pool
+	now func() time.Time
+}
+
+func NewService(db *pgxpool.Pool, now func() time.Time) *Service {
+	return &Service{db: db, now: now}
+}
+
+type Command struct {
+	RequestID        string `json:"requestId"`
+	ExpectedRevision int64  `json:"expectedRevision,string"`
+}
+
+type Result struct {
+	RequestID string    `json:"requestId"`
+	Kind      string    `json:"kind"`
+	Status    string    `json:"status"`
+	Code      string    `json:"code"`
+	CreatedAt time.Time `json:"createdAt"`
+	BotID     int64     `json:"botId,string,omitempty"`
+	Revision  int64     `json:"revision,string,omitempty"`
+	Review    *Review   `json:"review,omitempty"`
+}
+
+type Page[T any] struct {
+	Items      []T    `json:"items"`
+	NextCursor string `json:"nextCursor,omitempty"`
+}
+
+type Application struct {
+	ID           int64  `json:"id,string"`
+	Status       string `json:"status"`
+	Verification string `json:"verification"`
+}
+
+type Issue struct {
+	MarketID       int64          `json:"marketId,string"`
+	Symbol         string         `json:"symbol"`
+	Status         string         `json:"status"`
+	BasePriceMinor economy.Amount `json:"basePriceMinor,string"`
+	IssuedQuantity int64          `json:"issuedQuantity,string"`
+	CreatedAt      time.Time      `json:"createdAt"`
+}
+
+type OwnedBot struct {
+	BotID         int64        `json:"botId,string,omitempty"`
+	TelegramBotID int64        `json:"telegramBotId,string,omitempty"`
+	Username      string       `json:"username"`
+	Name          string       `json:"name"`
+	Revision      int64        `json:"revision,string,omitempty"`
+	Profile       *Profile     `json:"profile,omitempty"`
+	Review        *Review      `json:"review,omitempty"`
+	Application   *Application `json:"application,omitempty"`
+	Issue         *Issue       `json:"issue,omitempty"`
+}
+
+const botCards = `SELECT b.id,b.telegram_id,b.username,b.name,COALESCE(pr.revision,1),b.profile,
+ CASE WHEN pr.bot_id IS NOT NULL THEN jsonb_build_object('profile',pr.profile,'status',pr.status,'reason',pr.reason,'updatedAt',pr.created_at) END,
+ CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('id',a.id::text,'status',a.status,'verification',a.verification_status) END,
+ CASE WHEN m.id IS NOT NULL THEN jsonb_build_object('marketId',m.id::text,'symbol',m.ticker,'status',t.status,
+   'basePriceMinor',m.base_price_minor::text,'issuedQuantity',m.issued_quantity::text,'createdAt',m.created_at) END,
+ false AS draft,b.id AS sort_id
+ FROM news_bots b
+ LEFT JOIN LATERAL (
+   SELECT id,status,verification_status FROM listing_applications
+   WHERE bot_id=b.id AND verification_status='verified'
+   ORDER BY (status<>'rejected') DESC,id DESC LIMIT 1
+ ) a ON true
+ LEFT JOIN LATERAL (
+   SELECT * FROM bot_profile_revisions WHERE bot_id=b.id ORDER BY revision DESC LIMIT 1
+ ) pr ON true
+ LEFT JOIN markets m ON m.bot_id=b.id
+ LEFT JOIN trading_markets t ON t.market_id=m.id`
+
+func scanBot(row pgx.Row) (OwnedBot, error) {
+	var b OwnedBot
+	err := row.Scan(&b.BotID, &b.TelegramBotID, &b.Username, &b.Name, &b.Revision, &b.Profile,
+		&b.Review, &b.Application, &b.Issue, nil, nil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OwnedBot{}, ErrMissing
+	}
+	if err != nil {
+		return OwnedBot{}, err
+	}
+	if b.Review != nil {
+		b.Review.UpdatedAt = b.Review.UpdatedAt.UTC()
+	}
+	if b.Issue != nil {
+		b.Issue.CreatedAt = b.Issue.CreatedAt.UTC()
+	}
+	return b, nil
+}
+
+func parseCursor(cursor string) (int64, error) {
+	if cursor == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(cursor, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, ErrInvalid
+	}
+	return n, nil
+}
+
+// ListOwnedBots shows registered bots first, then BE04 applications that
+// have not yet received a verified bot identity. The IDs are independent.
+func (s *Service) ListOwnedBots(ctx context.Context, p identity.Principal, cursor string) (Page[OwnedBot], error) {
+	if !identity.Can(p, identity.ReadListings) {
+		return Page[OwnedBot]{}, identity.ErrForbidden
+	}
+	raw, drafts := strings.CutPrefix(cursor, "draft.")
+	after, err := parseCursor(raw)
+	if err != nil || drafts && after == 0 {
+		return Page[OwnedBot]{}, ErrInvalid
+	}
+	return s.botPage(ctx, botCards+`
+ WHERE b.owner_user_id=$1 AND NOT $2 AND ($3::bigint=0 OR b.id<$3)
+ UNION ALL
+ SELECT 0,0,COALESCE(a.draft->>'username',''),COALESCE(a.draft->>'name',''),0,NULL,
+ NULL,jsonb_build_object('id',a.id::text,'status',a.status,'verification',a.verification_status),NULL,true,a.id
+ FROM listing_applications a
+ WHERE a.owner_user_id=$1 AND a.verification_status<>'verified' AND (NOT $2 OR a.id<$3)
+ ORDER BY draft,sort_id DESC LIMIT $4`, p.ID, drafts, after, pageSize+1)
+}
+
+func (s *Service) botPage(ctx context.Context, query string, args ...any) (Page[OwnedBot], error) {
+	rows, err := s.db.Query(ctx, query, args...)
+	if err != nil {
+		return Page[OwnedBot]{}, err
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OwnedBot, error) { return scanBot(row) })
+	if err != nil {
+		return Page[OwnedBot]{}, err
+	}
+	page := Page[OwnedBot]{Items: items}
+	if len(items) > pageSize {
+		page.Items = items[:pageSize]
+		tail := items[pageSize-1]
+		if tail.BotID != 0 {
+			page.NextCursor = strconv.FormatInt(tail.BotID, 10)
+		} else {
+			page.NextCursor = "draft." + strconv.FormatInt(tail.Application.ID, 10)
+		}
+	}
+	return page, nil
+}
+
+func (s *Service) OwnedBot(ctx context.Context, p identity.Principal, id int64) (OwnedBot, error) {
+	if !identity.Can(p, identity.ReadListings) {
+		return OwnedBot{}, identity.ErrForbidden
+	}
+	if id <= 0 {
+		return OwnedBot{}, ErrInvalid
+	}
+	return scanBot(s.db.QueryRow(ctx, botCards+" WHERE b.owner_user_id=$1 AND b.id=$2", p.ID, id))
+}
+
+type action struct {
+	Kind             string              `json:"kind"`
+	Target           int64               `json:"target,string,omitempty"`
+	ExpectedRevision int64               `json:"expectedRevision,string,omitempty"`
+	Payload          any                 `json:"payload,omitempty"`
+	Permission       identity.Permission `json:"-"`
+	OwnerBotID       int64               `json:"-"`
+}
+
+type change struct {
+	Result
+	previous any
+	reason   string
+}
+
+func reject(code string) change { return change{Result: Result{Status: "rejected", Code: code}} }
+
+type querier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func stored(ctx context.Context, q querier, p identity.Principal, key string) (Result, []byte, error) {
+	var r Result
+	var permission identity.Permission
+	var hash []byte
+	err := q.QueryRow(ctx, `SELECT r.result,r.fingerprint,r.permission FROM news_requests r
+ LEFT JOIN bots b ON b.id=r.owner_bot_id
+ WHERE r.actor_id=$1 AND r.request_id=$2 AND (r.owner_bot_id IS NULL OR b.owner_user_id=$1)`, p.ID, key).Scan(&r, &hash, &permission)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Result{}, nil, ErrMissing
+	}
+	if err != nil {
+		return Result{}, nil, err
+	}
+	if !identity.Can(p, permission) {
+		return Result{}, nil, identity.ErrForbidden
+	}
+	return r, hash, nil
+}
+
+func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) (Result, error) {
+	if !identity.Can(p, identity.ReadSelf) {
+		return Result{}, identity.ErrForbidden
+	}
+	if !economy.ValidRequestID(key) {
+		return Result{}, ErrInvalid
+	}
+	r, _, err := stored(ctx, s.db, p, key)
+	return r, err
+}
+
+type transition func(pgx.Tx, time.Time) (change, error)
+
+func (s *Service) execute(ctx context.Context, p identity.Principal, key string, a action, apply transition) (Result, error) {
+	if !identity.Can(p, a.Permission) {
+		return Result{}, identity.ErrForbidden
+	}
+	if !economy.ValidRequestID(key) {
+		return Result{}, ErrInvalid
+	}
+	data, err := json.Marshal(a)
+	if err != nil {
+		return Result{}, err
+	}
+	hash := sha256.Sum256(data)
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return Result{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	// Match BE04's lock order. The receipt may not exist yet, so serialize
+	// by actor before reading it and before locking individual resources.
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", -p.ID); err != nil {
+		return Result{}, err
+	}
+	if a.OwnerBotID != 0 {
+		var owns bool
+		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM bots WHERE id=$1 AND owner_user_id=$2)", a.OwnerBotID, p.ID).Scan(&owns)
+		if err != nil {
+			return Result{}, err
+		}
+		if !owns {
+			return Result{}, ErrMissing
+		}
+	}
+	old, prior, err := stored(ctx, tx, p, key)
+	if err == nil {
+		if !bytes.Equal(prior, hash[:]) {
+			return Result{}, ErrConflict
+		}
+		return old, nil
+	}
+	if !errors.Is(err, ErrMissing) {
+		return Result{}, err
+	}
+
+	now := s.now().UTC().Truncate(time.Microsecond)
+	ch, err := apply(tx, now)
+	if err != nil {
+		return Result{}, err
+	}
+	r := ch.Result
+	r.RequestID, r.Kind, r.CreatedAt = key, a.Kind, now
+	if r.Code == "" {
+		r.Status, r.Code = "confirmed", "ok"
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO news_requests(actor_id,request_id,permission,owner_bot_id,fingerprint,result)
+ VALUES($1,$2,$3,NULLIF($4::bigint,0),$5,$6)`, p.ID, key, a.Permission, a.OwnerBotID, hash[:], r)
+	if err != nil {
+		return Result{}, err
+	}
+	if r.Status == "confirmed" {
+		_, err = tx.Exec(ctx, `INSERT INTO news_events(actor_id,actor_name,roles,request_id,kind,bot_id,
+ reason,parameters,previous,result,created_at)
+ SELECT id,COALESCE(NULLIF(username,''),'Игрок '||id),$2,$3,$4,NULLIF($5::bigint,0),
+ $6,$7,COALESCE($8::jsonb,'{}'),$9,$10 FROM users WHERE id=$1`,
+			p.ID, p.Roles, key, a.Kind, r.BotID, ch.reason, data, ch.previous, r, now)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return Result{}, err
+	}
+	return r, nil
+}

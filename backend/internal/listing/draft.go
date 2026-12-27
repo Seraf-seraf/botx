@@ -104,7 +104,8 @@ func validLinkHost(host string) bool {
 	return true
 }
 
-func validLink(link string) bool {
+// ValidLink accepts an optional HTTP(S) or Telegram link.
+func ValidLink(link string) bool {
 	if link == "" {
 		return true
 	}
@@ -138,7 +139,7 @@ func validLink(link string) bool {
 
 func (d Draft) complete() bool {
 	return d.valid() && usernamePattern.MatchString(d.Username) && d.Name != "" &&
-		d.Description != "" && d.Category != "" && validLink(d.Links)
+		d.Description != "" && d.Category != "" && ValidLink(d.Links)
 }
 
 func (a Application) editable() bool {
