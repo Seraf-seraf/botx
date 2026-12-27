@@ -4,7 +4,9 @@ package trading
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -290,4 +292,146 @@ func TestExecuteRollback(t *testing.T) {
 		t.Fatal(r)
 	}
 	checkTrades(t, s, 1)
+}
+
+// Cases without independent demand. Each starts with the same unused market,
+// K=1, 240 BC per share, a 10% fee on each side and two 3,280 BC wallets.
+func TestExecuteRoundTrips(t *testing.T) {
+	type leg struct {
+		playerID int64
+		quantity int64 // negative quantities are sales
+	}
+	for _, tc := range []struct {
+		name          string
+		legs          []leg
+		delay         time.Duration
+		first, second economy.Amount
+	}{
+		{"single", []leg{{2, 3}, {2, -3}}, 0, -38421, 0},
+		{"split", []leg{{2, 1}, {2, 1}, {2, 1}, {2, -1}, {2, -1}, {2, -1}}, 0, -24977, 0},
+		{"coordinated", []leg{{2, 3}, {3, 3}, {2, -3}, {3, -3}}, 0, -18449, -50631},
+		{"next minute", []leg{{2, 3}, {2, -3}}, time.Minute, -38421, 0},
+		{"expired activity", []leg{{2, 3}, {2, -3}}, 24 * time.Hour, -38421, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, set := tradingFixture(t)
+			ledger := economy.NewService(s.db)
+			before, err := ledger.GetEconomy(ctx, admin())
+			must(t, err)
+			for i, l := range tc.legs {
+				o := Order{MarketID: 1, Side: "buy", Quantity: l.quantity}
+				if o.Quantity < 0 {
+					o.Side, o.Quantity = "sell", -o.Quantity
+					set(s.now().Add(tc.delay))
+				}
+				trade(t, s, player(l.playerID), fmt.Sprintf("leg%d", i), o)
+			}
+			observed := economy.Amount(0)
+			for id, want := range map[int64]economy.Amount{2: tc.first, 3: tc.second} {
+				pf, err := s.Portfolio(ctx, player(id), 0)
+				must(t, err)
+				if len(pf.Items) != 0 || pf.AvailableMinor-328000 != want || pf.RealizedMinor != strconv.FormatInt(int64(want), 10) {
+					t.Fatalf("player %d: %+v", id, pf)
+				}
+				observed += pf.AvailableMinor
+			}
+			after, err := ledger.GetEconomy(ctx, admin())
+			must(t, err)
+			if tc.first+tc.second >= 0 || observed+after.Reserve != before.Supply || after.Reserve-before.Reserve != -(tc.first+tc.second) {
+				t.Fatal(observed, before, after)
+			}
+			m, err := s.prices.Current(ctx, 1)
+			must(t, err)
+			q := m.Quote
+			if q.N != 0 || q.Q != 0 || q.K.RatString() != "1" || q.PriceMinor != 24000 || q.S.Sign() != 0 ||
+				tc.delay == 24*time.Hour && (q.T24h != 1 || q.U24h != 1) {
+				t.Fatal(q)
+			}
+			checkTrades(t, s, len(tc.legs))
+		})
+	}
+}
+
+// Reproducible external demand from the V1 formula. Start with an empty
+// 100 BC market and K=1. The first buyer takes ten shares. Nine independent
+// players buy ten each in the next minute, then the first buyer exits.
+func TestExecuteIndependentDemand(t *testing.T) {
+	ctx := t.Context()
+	s, set := fixture(t)
+	players := []identity.Principal{player(2), player(3)}
+	for telegramID := int64(101); telegramID <= 108; telegramID++ {
+		p := player(0)
+		p.TelegramID = telegramID
+		must(t, s.db.QueryRow(ctx, "INSERT INTO users(telegram_id,created_at) VALUES($1,now()) RETURNING id", telegramID).Scan(&p.ID))
+		players = append(players, p)
+	}
+	id := approve(t, s, 1, "QST", 10000, 10000)
+	settings(t, s, map[string]string{"tradeEnabled": "true", "startMinor": "250000"})
+	fund(t, s, 1000000)
+	open(t, s, id, "open")
+	opened := s.now()
+	ledger := economy.NewService(s.db)
+	var first Receipt
+	for i, p := range players {
+		grant, err := ledger.EnsureInitialGrant(ctx, p, "start")
+		must(t, err)
+		if grant.Status != "confirmed" {
+			t.Fatal(grant)
+		}
+		at := time.Minute + time.Duration(i)*time.Second
+		if i == 0 {
+			at = 10 * time.Second
+		}
+		set(opened.Add(at))
+		bought := trade(t, s, p, "buy", Order{id, "buy", 10})
+		if i == 0 {
+			first = bought
+		}
+	}
+
+	// At entry S=113/220, H=9/169. At exit the new window's L=9/8
+	// and A=3704/4455 cap S at one. With H=81/211 the exit price in
+	// minor units is 4623000/211, rounded once for the whole order.
+	set(opened.Add(90 * time.Second))
+	sold := trade(t, s, players[0], "sell", Order{id, "sell", 10})
+	if first.PriceMinor != 13371 || first.GrossMinor != 133710 || first.FeeMinor != 13371 || first.NetMinor != 147081 ||
+		sold.PriceMinor != 21910 || sold.GrossMinor != 219100 || sold.FeeMinor != 21910 || sold.NetMinor != 197190 ||
+		sold.RealizedMinor != 50109 || sold.ReserveQuantity != 9910 {
+		t.Fatal(first, sold)
+	}
+	debit, err := ledger.Receipt(ctx, players[0], first.OperationID)
+	must(t, err)
+	credit, err := ledger.Receipt(ctx, players[0], sold.OperationID)
+	must(t, err)
+	if debit.Amount != -147081 || debit.After != 102919 || credit.Amount != 197190 || credit.After != 300109 ||
+		debit.Amount+credit.Amount != sold.RealizedMinor {
+		t.Fatal(debit, credit)
+	}
+	m, err := s.prices.Current(ctx, id)
+	must(t, err)
+	q := m.Quote
+	if q.N != 9 || q.Q != 90 || q.T24h != 11 || q.U24h != 10 || q.K.RatString() != "1" ||
+		q.Window.LWindow.RatString() != "9/8" || q.A.RatString() != "3704/4455" || q.S.RatString() != "1" || q.H.RatString() != "81/211" {
+		t.Fatal(q)
+	}
+	summary, err := ledger.GetEconomy(ctx, admin())
+	must(t, err)
+	observed := summary.Reserve
+	for i, p := range players {
+		pf, err := s.Portfolio(ctx, p, 0)
+		must(t, err)
+		if i == 0 {
+			if pf.AvailableMinor != credit.After || len(pf.Items) != 0 || pf.RealizedMinor != "50109" {
+				t.Fatal(pf)
+			}
+		} else if len(pf.Items) != 1 || pf.Items[0].Quantity != 10 {
+			t.Fatal(pf)
+		}
+		observed += pf.AvailableMinor
+	}
+	if observed != summary.Supply {
+		t.Fatal(observed, summary)
+	}
+	checkTrades(t, s, 11)
 }

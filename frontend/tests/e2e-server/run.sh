@@ -40,6 +40,7 @@ export BOTX_DATABASE_URL="host=$PGHOST port=5432 dbname=$database user=botx_test
 BOTX_TELEGRAM_BOT_TOKEN="$(node -p "require('node:crypto').randomUUID()")"
 export BOTX_TELEGRAM_BOT_TOKEN
 export BOTX_E2E_PRICING="$tmp/pricing.json"
+export BOTX_E2E_TRADING="$tmp/trading.json"
 export BOTX_TEST_DIST="$tmp/dist" BOTX_E2E_PREVIEW=1
 sed -e 's/127.0.0.1:8090/127.0.0.1:18093/' -e 's/admin_telegram_ids: \[\]/admin_telegram_ids: [100]/' \
   ../backend/config.example.yaml > "$tmp/config.yaml"
@@ -154,11 +155,25 @@ GO
 "$tmp/botx" migrate -config "$tmp/config.yaml"
 "$tmp/fixture" -test.run '^TestBE05Snapshot$'
 VITE_DATA_SOURCE=server npm run build -- --outDir "$BOTX_TEST_DIST"
-for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing' 'be05 initial' 'be05 restart'; do
+for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing' \
+    'be05 initial' 'be05 restart' 'be06 initial' 'be06 restart'; do
   kill -0 "$provider"
   if [[ "$scenario" == 'be05 initial' ]]; then
     postings_before=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
     "$tmp/fixture" -test.run '^TestBE05Open$'
+  elif [[ "$scenario" == 'be06 initial' ]]; then
+    postings_after=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
+    if [[ "$postings_before" != "$postings_after" ]]; then
+      echo 'Unexpected BC postings in the pricing scenarios.' >&2
+      exit 1
+    fi
+  elif [[ "$scenario" == 'be06 restart' ]]; then
+    # Move only the scheduled NAVI job across its deadline while serve is
+    # stopped. The real worker must detect and settle it on the next launch.
+    psql -X -v ON_ERROR_STOP=1 <<'SQL'
+UPDATE delisting_runs SET started_at=started_at-interval '336 hours',deadline=deadline-interval '336 hours'
+WHERE status='scheduled' AND market_id=(SELECT id FROM markets WHERE ticker='NAVI');
+SQL
   fi
   "$tmp/botx" serve -config "$tmp/config.yaml" &
   server=$!
@@ -174,8 +189,3 @@ for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 p
   npx playwright test -c playwright.server.config.ts --grep "$scenario"
   stop_server
 done
-postings_after=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
-if [[ "$postings_before" != "$postings_after" ]]; then
-  echo 'Unexpected BC postings in the pricing scenarios.' >&2
-  exit 1
-fi
