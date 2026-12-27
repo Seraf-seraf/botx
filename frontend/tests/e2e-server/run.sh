@@ -41,6 +41,7 @@ BOTX_TELEGRAM_BOT_TOKEN="$(node -p "require('node:crypto').randomUUID()")"
 export BOTX_TELEGRAM_BOT_TOKEN
 export BOTX_E2E_PRICING="$tmp/pricing.json"
 export BOTX_E2E_TRADING="$tmp/trading.json"
+export BOTX_E2E_RATING="$tmp/rating.json"
 export BOTX_TEST_DIST="$tmp/dist" BOTX_E2E_PREVIEW=1
 sed -e 's/127.0.0.1:8090/127.0.0.1:18093/' -e 's/admin_telegram_ids: \[\]/admin_telegram_ids: [100]/' \
   ../backend/config.example.yaml > "$tmp/config.yaml"
@@ -83,6 +84,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Seraf-seraf/botx/backend/internal/rating"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -101,6 +103,17 @@ func TestBE05Snapshot(t *testing.T) {
 	source := NewSource(fixturePool(t), func() time.Time { return at })
 	source.endpoint += "/" + strconv.FormatInt(at.UnixMilli(), 10)
 	if _, err := source.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Exercise the real publisher with a controlled clock, while serve is
+// stopped. The current slot belongs to the previous invocation of serve.
+func TestBE07Snapshot(t *testing.T) {
+	const period = 15 * time.Minute
+	at := time.Now().UTC().Truncate(period).Add(period)
+	service := rating.NewService(fixturePool(t), func() time.Time { return at })
+	if err := service.Publish(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -156,7 +169,7 @@ GO
 "$tmp/fixture" -test.run '^TestBE05Snapshot$'
 VITE_DATA_SOURCE=server npm run build -- --outDir "$BOTX_TEST_DIST"
 for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing' \
-    'be05 initial' 'be05 restart' 'be06 initial' 'be06 restart'; do
+    'be05 initial' 'be05 restart' 'be06 initial' 'be06 restart' 'be07 initial' 'be07 restart'; do
   kill -0 "$provider"
   if [[ "$scenario" == 'be05 initial' ]]; then
     postings_before=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
@@ -174,6 +187,31 @@ for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 p
 UPDATE delisting_runs SET started_at=started_at-interval '336 hours',deadline=deadline-interval '336 hours'
 WHERE status='scheduled' AND market_id=(SELECT id FROM markets WHERE ticker='NAVI');
 SQL
+  elif [[ "$scenario" == 'be07 initial' ]]; then
+    # Prepare two approved issues. The administrator opens them over HTTP.
+    psql -X -v ON_ERROR_STOP=1 <<'SQL'
+WITH fixtures(telegram_id,ticker,price) AS (
+  VALUES (701,'ALTO',25000), (702,'ZEN',5000)
+), registered AS (
+  INSERT INTO bots(telegram_id,owner_user_id,username)
+  SELECT f.telegram_id,u.id,lower(f.ticker)||'_fixture_bot'
+  FROM fixtures f CROSS JOIN users u WHERE u.telegram_id=200
+  RETURNING id,telegram_id,owner_user_id
+), approved AS (
+  INSERT INTO listing_applications(owner_user_id,bot_id,draft,status,verification_status,
+    verification_requested_at,verification_decided_at,verification_reason)
+  SELECT owner_user_id,id,'{}','approved','verified',now(),now(),'fixture' FROM registered
+  RETURNING id,bot_id
+), issued AS (
+  INSERT INTO markets(application_id,bot_id,ticker,base_price_minor,issued_quantity,reserve_quantity)
+  SELECT a.id,a.bot_id,f.ticker,f.price,10000,10000
+  FROM approved a JOIN registered b ON a.bot_id=b.id JOIN fixtures f USING(telegram_id)
+  ORDER BY f.ticker RETURNING id,reserve_quantity
+)
+INSERT INTO trading_markets(market_id,reserve_quantity) SELECT id,reserve_quantity FROM issued;
+SQL
+  elif [[ "$scenario" == 'be07 restart' ]]; then
+    "$tmp/fixture" -test.v -test.run '^TestBE07Snapshot$'
   fi
   "$tmp/botx" serve -config "$tmp/config.yaml" &
   server=$!
