@@ -286,3 +286,47 @@ export interface AppDataSource {
   cancelPayment(id: string): Promise<PaymentResult>;
   checkPayment(requestId: string): Promise<PaymentResult>;
 }
+
+export type MarketRange = '1h' | '1d' | '7d' | '30d';
+export type SourceStatus = 'fresh' | 'stale' | 'unavailable';
+
+export interface MarketIdentity {
+  readonly marketId: string;
+  readonly botId: string;
+  readonly username: string;
+  readonly ticker: string;
+  readonly issuedQuantity: string;
+}
+
+export interface MarketPoint {
+  readonly revision: string;
+  readonly asOf: string;
+  readonly priceMinor: string;
+}
+
+export interface PublishedMarket extends MarketIdentity, MarketPoint {
+  readonly status: 'open';
+  readonly capitalizationMinor: string;
+  readonly turnoverMinor: string;
+  readonly N: string;
+  readonly Q: string;
+  readonly T24h: string;
+  readonly U24h: string;
+  readonly L: string;
+  readonly activityTrusted: boolean;
+  readonly sourceStatus: SourceStatus;
+  readonly dataStatus: SourceStatus | 'untrusted';
+  readonly tradingEnabled: false;
+}
+
+export interface MarketPageData {
+  readonly items: readonly PublishedMarket[];
+  readonly nextCursor?: string;
+}
+
+export interface MarketSeries {
+  readonly marketId: string;
+  readonly range: MarketRange;
+  readonly asOf: string;
+  readonly points: readonly MarketPoint[];
+}

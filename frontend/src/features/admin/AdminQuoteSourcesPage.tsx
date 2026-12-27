@@ -1,3 +1,5 @@
+import {MarketValue, quoteTime} from '../market/MarketMetricsPage';
+import type {QuoteSourceInfo} from '../../shared/data/admin-contracts';
 import type {ReactElement} from 'react';
 import {useNavigate} from 'react-router-dom';
 import type {AppDataSource} from '../../shared/data/contracts';
@@ -31,5 +33,37 @@ export function AdminQuoteSourcesPage({source}: {source: AppDataSource}): ReactE
       <Pair label="Модификатор K" value={quote.modifier.toFixed(4).replace('.', ',')} />
     </Card>
     <Button variant="secondary" onClick={() => void navigate('/admin/settings')}>К настройкам</Button>
+  </section>;
+}
+
+function percentage(text: string): string {
+  const sign = text.startsWith('-') || text === '0' ? '' : '+';
+  return sign + text.replace('-', '−').replace('.', ',') + '%';
+}
+
+export function ConnectedQuoteSource({quote, viewedAt}: {quote: QuoteSourceInfo; viewedAt: number}): ReactElement {
+  return <section className={styles.page} style={{overflowWrap: 'anywhere'}}>
+    <h1>Криптокотировки</h1>
+    {quote.status !== 'fresh' && <p className={styles.notice} role="status">
+      {quote.status === 'stale' ? 'Данные устарели. Показана последняя полная пара.' : 'Данные Bybit пока недоступны. Применяется нейтральный коэффициент.'}
+    </p>}
+    <Card className={styles.card ?? ''}>
+      <strong>{quote.provider}</strong>
+      <MarketValue label="Модификатор K" value={quote.K.replace('.', ',')} />
+      {quote.status !== 'unavailable' && <>
+        <MarketValue label="Снимок" value={quote.snapshotId} />
+        <MarketValue label="Последнее обновление" value={quoteTime(quote.lastSuccessAt, viewedAt)} />
+      </>}
+      {quote.lastAttemptAt && <MarketValue label="Последняя попытка" value={quoteTime(quote.lastAttemptAt, viewedAt)} />}
+      <MarketValue label="Попытки за период" value={quote.attempts} />
+    </Card>
+    {quote.status !== 'unavailable' && <Card className={styles.card ?? ''}>
+      <strong>Изменения за 24 часа</strong>
+      <MarketValue label="BTC / USDT" value={percentage(quote.btcChangePercent)} />
+      <MarketValue label="Время Bybit" value={dateTime.format(new Date(quote.btcAt))} />
+      <MarketValue label="GRAM / USDT" value={percentage(quote.gramChangePercent)} />
+      <MarketValue label="Время Bybit" value={dateTime.format(new Date(quote.gramAt))} />
+    </Card>}
+    <small>Коэффициент одинаков для всех рынков. Сервер запрашивает обе котировки каждые 15 минут.</small>
   </section>;
 }

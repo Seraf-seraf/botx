@@ -1,3 +1,4 @@
+import {PricingClient} from './pricing-client';
 import {ListingClient} from './listing-client';
 import {ApiError, EconomyClient} from './economy-client';
 import type {Wallet, Receipt, Session} from './economy-client';
@@ -20,6 +21,7 @@ export class ServerSource {
   private replay: (() => Promise<Receipt>) | undefined;
   readonly api = new EconomyClient(() => this.close());
   readonly listing = new ListingClient(this.api);
+  readonly pricing = new PricingClient(this.api);
   constructor(private readonly initData: string) {}
   snapshot = (): State => this.state;
   subscribe = (fn: () => void): (() => void) => {

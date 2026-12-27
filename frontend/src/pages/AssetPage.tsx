@@ -1,3 +1,7 @@
+import {QuotePrice, QuoteUpdate} from '../features/market/MarketMetricsPage';
+import {bc} from '../shared/data/economy-client';
+import type {AssetData} from '../shared/data/pricing-client';
+import type {MarketPoint, MarketRange, PricePoint} from '../shared/data/contracts';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link, useBlocker, useLocation, useNavigate} from 'react-router-dom';
@@ -200,4 +204,76 @@ export function AssetPage({quote, snapshot, side, onBack, onRetryMarket, onTrade
       </details>
     </article>
   );
+}
+
+const serverRanges = [
+  {value: '1h', label: '1Ч'}, {value: '1d', label: '1Д'},
+  {value: '7d', label: '7Д'}, {value: '30d', label: '30Д'},
+] as const;
+const chartScale = 1_000_000n;
+
+interface ConnectedAssetProps {
+  asset: AssetData;
+  admin: boolean;
+  viewedAt: number;
+  changeRange: (range: MarketRange) => void;
+}
+
+export function ConnectedAssetPage({asset, admin, viewedAt, changeRange}: ConnectedAssetProps): ReactElement {
+  const {quote, series} = asset;
+  const {points, range} = series;
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  let low = BigInt(first.priceMinor);
+  let high = low;
+  for (const point of points) {
+    const amount = BigInt(point.priceMinor);
+    if (amount < low) low = amount;
+    if (amount > high) high = amount;
+  }
+  // Normalize in integers before converting chart coordinates. Adjacent
+  // minor units above Number.MAX_SAFE_INTEGER must still be distinguishable.
+  const sameTime = Date.parse(first.asOf) === Date.parse(last.asOf);
+  const line = points.map((point: MarketPoint, index: number): PricePoint => ({
+    at: sameTime ? index : Date.parse(point.asOf),
+    price: high === low ? 0 : Number((BigInt(point.priceMinor) - low) * chartScale / (high - low)),
+  }));
+  const change = BigInt(last.priceMinor) - BigInt(first.priceMinor);
+  const tone = change > 0n ? 'positive' : change < 0n ? 'negative' : 'neutral';
+  const period = range === '1h' ? 'час' : range === '1d' ? '24 часа' : range === '7d' ? '7 дней' : '30 дней';
+  const axis = range === '1h' || range === '1d' ? timeAxis : dateAxis;
+  return <article className={styles.asset} style={{overflowWrap: 'anywhere', gridTemplateColumns: 'minmax(0, 1fr)'}}>
+    <div className={styles.identity}>
+      <span className={styles.icon}><Icon name="robot" /></span>
+      <div><h1>{quote.ticker}</h1><p>@{quote.username}</p></div>
+    </div>
+    <div className={styles.price}>
+      <QuotePrice amount={quote.priceMinor} />
+      <QuoteUpdate quote={quote} viewedAt={viewedAt} />
+    </div>
+    <FilterChips label="Период графика" options={serverRanges} value={range} onChange={changeRange} />
+    {points.length < 2 ? <p className={styles.compactCaption}>Пока есть только одна котировка.</p> : <>
+      <div className={styles.change}>
+        <Badge tone={tone}>{change > 0n ? '+' : ''}{bc(change.toString())}</Badge>
+        <span>за {period}</span>
+      </div>
+      <div role="img" aria-label={'Изменение цены за ' + period + '. От ' + bc(low.toString()) + ' до ' + bc(high.toString())}>
+        <PriceChart points={line} tone={tone} />
+        <div className={styles.axis} style={{marginBlockStart: 12}}>
+          <span>{axis.format(Date.parse(first.asOf))}</span><span>{axis.format(Date.parse(last.asOf))}</span>
+        </div>
+      </div>
+    </>}
+    <div className={styles.actions}>
+      <Button disabled={!quote.tradingEnabled}>Купить</Button>
+      <Button disabled={!quote.tradingEnabled} variant="secondary">Продать</Button>
+    </div>
+    <p className={styles.disclaimer}>Покупка и продажа пока недоступны.</p>
+    <Card><Link className={styles.compactLink} state={{fromPricing: true}} to={'/asset/' + quote.marketId + '/metrics'}>
+      <Icon name="chart-line" size={20} /> Показатели рынка <span>›</span>
+    </Link></Card>
+    {admin && <Link className={styles.compactLink} state={{fromPricing: true}} to={'/admin/markets/' + quote.marketId + '/metrics'}>
+      Диагностика рынка <span>›</span>
+    </Link>}
+  </article>;
 }

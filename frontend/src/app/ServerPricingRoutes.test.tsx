@@ -1,0 +1,196 @@
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import {App} from './App';
+
+const scrollTo = HTMLElement.prototype.scrollTo;
+const marketId = '9007199254740993';
+const price = '9007199254740993';
+const asOf = '2026-12-27T13:16:30Z';
+const quote = {
+  marketId, botId: '4', ticker: 'REAL', username: 'real_bot', status: 'open', revision: '2', asOf,
+  issuedQuantity: '100', priceMinor: price, capitalizationMinor: '900719925474099300', turnoverMinor: '12500',
+  N: '2', Q: '5', T24h: '10', U24h: '3', L: '1.25', activityTrusted: true, sourceStatus: 'stale',
+  dataStatus: 'stale', tradingEnabled: false,
+};
+function series(range: string): object {
+  return {marketId, range, asOf, points: [
+    {revision: '1', asOf: '2026-12-27T13:16:15Z', priceMinor: '9007199254740992'},
+    {revision: '2', asOf, priceMinor: price},
+  ]};
+}
+type Reply = (uri: URL) => Response | Promise<Response>;
+function start(path: string, reply: Reply, admin = false): string[] {
+  const calls: string[] = [];
+  HTMLElement.prototype.scrollTo = vi.fn();
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {initData: 'signed', platform: 'web'}});
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit): Promise<Response> => {
+    if (input.endsWith('/auth/telegram')) {
+      return Response.json({accessToken: 'token', user: {id: '1', roles: admin ? ['admin', 'player'] : ['player']}});
+    }
+    if (input.endsWith('/wallet')) return Response.json({availableMinor: '1000', lockedMinor: '0', granted: true, ready: true});
+    expect(init.method).toBe('GET');
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer token');
+    calls.push(input);
+    return reply(new URL(input, 'https://botx.test'));
+  });
+  window.location.hash = '#' + path;
+  render(<App />);
+  return calls;
+}
+
+afterEach((): void => {
+  HTMLElement.prototype.scrollTo = scrollTo;
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+  window.location.hash = '';
+});
+
+it('navigates from balance to a real quote, scales adjacent large prices, and returns with the range and search intact', async (): Promise<void> => {
+  const calls = start('/balance', (uri: URL): Response => {
+    if (uri.pathname.endsWith('/markets')) return Response.json({items: [quote]});
+    if (uri.pathname.endsWith('/history')) return Response.json(series(uri.searchParams.get('range') ?? ''));
+    return Response.json(quote);
+  });
+  fireEvent.click(await screen.findByRole('button', {name: 'Биржа'}));
+  const field = await screen.findByRole('searchbox');
+  fireEvent.change(field, {target: {value: 'real'}});
+  fireEvent.click(await screen.findByRole('link', {name: /REAL/}));
+  expect(await screen.findByText('90 071 992 547 409,93 BC')).toBeInTheDocument();
+  expect(screen.getByText(/Данные устарели/)).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Купить'})).toBeDisabled();
+  expect(screen.getByRole('button', {name: 'Продать'})).toBeDisabled();
+  const line = document.querySelector('polyline');
+  expect(line?.getAttribute('points')).toBe('4.00,146.00 336.00,4.00');
+  for (const [label, range] of [['1Ч', '1h'], ['7Д', '7d'], ['30Д', '30d']] as const) {
+    fireEvent.click(screen.getByRole('button', {name: label}));
+    await waitFor((): void => {expect(screen.getByRole('button', {name: label})).toHaveAttribute('aria-pressed', 'true');});
+    expect(calls).toContain('/api/v1/markets/' + marketId + '/history?range=' + range);
+  }
+  expect(calls).toContain('/api/v1/markets?search=real');
+  expect(calls).toContain('/api/v1/markets/' + marketId + '/history?range=1d');
+  fireEvent.click(screen.getByRole('link', {name: /Показатели рынка/}));
+  expect(await screen.findByText('9 007 199 254 740 993,00 BC')).toBeInTheDocument();
+  expect(screen.getByText(/1,25/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
+  expect(await screen.findByRole('button', {name: '30Д'})).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
+  expect(await screen.findByRole('searchbox')).toHaveValue('real');
+});
+
+it('does not present malformed values as zero and replaces the chart on retry', async (): Promise<void> => {
+  let incomplete = true;
+  start('/asset/' + marketId, (uri: URL): Response => {
+    if (uri.pathname.endsWith('/history')) return Response.json(series('1d'));
+    return Response.json(incomplete ? {...quote, priceMinor: undefined} : quote);
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Не удалось/);
+  expect(screen.queryByText('0,00 BC')).toBeNull();
+  incomplete = false;
+  fireEvent.click(screen.getByRole('button', {name: 'Повторить'}));
+  expect(await screen.findByRole('link', {name: /Показатели рынка/})).toBeInTheDocument();
+  fireEvent.focus(window);
+  await waitFor((): void => {expect(document.querySelector('polyline')?.getAttribute('points')?.split(' ')).toHaveLength(2);});
+});
+
+it('paginates, ignores late search responses, and stops polling after leaving the screen', async (): Promise<void> => {
+  let resolveOld!: (result: Response) => void;
+  const old = new Promise<Response>((resolve): void => {resolveOld = resolve;});
+  const calls = start('/markets', (uri: URL): Promise<Response> | Response => {
+    const term = uri.searchParams.get('search');
+    if (term === 'old') return old;
+    if (term === 'missing') return Response.json({items: []});
+    if (uri.searchParams.get('cursor')) return Response.json({items: [{...quote, ticker: 'NEXT', marketId: '88'}]});
+    return Response.json({items: [quote], nextCursor: price + ':' + marketId});
+  });
+  fireEvent.click(await screen.findByRole('link', {name: 'Следующая страница'}));
+  expect(await screen.findByRole('link', {name: /NEXT/})).toBeInTheDocument();
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search, {target: {value: 'old'}});
+  await waitFor((): void => {expect(calls).toContain('/api/v1/markets?search=old');});
+  fireEvent.change(search, {target: {value: 'missing'}});
+  expect(await screen.findByText('Бот не найден')).toBeInTheDocument();
+  await act(async (): Promise<void> => {resolveOld(Response.json({items: [quote]}));});
+  expect(screen.queryByRole('link', {name: /REAL/})).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
+  expect(await screen.findByRole('button', {name: 'Биржа'})).toBeInTheDocument();
+  const last = calls.length;
+  fireEvent.focus(window);
+  expect(calls).toHaveLength(last);
+});
+
+it('blocks administrative diagnostics for a player without querying the admin API', async (): Promise<void> => {
+  const calls = start('/admin/settings/quotes', (): Response => Response.json({}));
+  expect(await screen.findByRole('button', {name: 'Биржа'})).toBeInTheDocument();
+  expect(calls).toHaveLength(0);
+});
+
+it('shows actual calculation and provider values and clears diagnostics when permission is revoked', async (): Promise<void> => {
+  let revoked = false;
+  start('/admin/markets/' + marketId + '/metrics', (uri: URL): Response => {
+    if (revoked) return Response.json({code: 'forbidden'}, {status: 403});
+    if (uri.pathname.endsWith('/quote-source')) {
+      return Response.json({provider: 'Bybit', status: 'stale', snapshotId: '11', K: '1.0005', btcChangePercent: '5',
+        gramChangePercent: '-2', btcAt: asOf, gramAt: asOf, lastSuccessAt: asOf, lastAttemptAt: asOf, slot: asOf, attempts: '2'});
+    }
+    return Response.json({...quote, basePriceMinor: '10000', baseCapitalizationMinor: '1000000', reserveQuantity: '95',
+      version: 'PriceStrategyV1', precisionVersion: 'rat-decay-v1', snapshotId: '11', H: '0.1', K: '1.0005',
+      D: '1.03', S: '0.06', A: '0.02', Lwindow: '1.125', windowStart: asOf});
+  }, true);
+  expect(await screen.findByText('PriceStrategyV1')).toBeInTheDocument();
+  expect(screen.getByText('1,125')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', {name: /Криптокотировки/}));
+  expect(await screen.findByText('Bybit')).toBeInTheDocument();
+  expect(screen.getByText('−2%')).toBeInTheDocument();
+  revoked = true;
+  fireEvent.focus(window);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Недостаточно прав');
+  expect(screen.queryByText('Bybit')).toBeNull();
+});
+
+it('refreshes an open list in place every 15 seconds and releases its timer on exit', async (): Promise<void> => {
+  vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']});
+  let shown = 0;
+  const calls = start('/markets', (): Response => {
+    shown++;
+    return Response.json({items: [{...quote, ticker: shown === 1 ? 'FIRST' : 'SECOND'}]});
+  });
+  expect(await screen.findByText('FIRST')).toBeInTheDocument();
+  await act(async (): Promise<void> => {await vi.advanceTimersByTimeAsync(15_000);});
+  expect(await screen.findByText('SECOND')).toBeInTheDocument();
+  expect(screen.queryByText('FIRST')).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
+  expect(await screen.findByRole('button', {name: 'Биржа'})).toBeInTheDocument();
+  const total = calls.length;
+  await act(async (): Promise<void> => {await vi.advanceTimersByTimeAsync(30_000);});
+  expect(calls).toHaveLength(total);
+});
+
+it('refetches the snapshot across a tick and never combines unrelated revisions', async (): Promise<void> => {
+  let attempts = 0;
+  start('/asset/' + marketId, (uri: URL): Response => {
+    if (uri.pathname.endsWith('/history')) return Response.json(series('1d'));
+    attempts++;
+    return Response.json({...quote, revision: attempts === 1 ? '1' : '2'});
+  });
+  expect(await screen.findByRole('link', {name: /Показатели рынка/})).toBeInTheDocument();
+  expect(attempts).toBe(2);
+});
+
+it('keeps unpublished issuance separate and leaves absent external values unavailable', async (): Promise<void> => {
+  start('/admin/markets/12/metrics', (): Response => Response.json({
+    marketId: '12', botId: '4', ticker: 'PENDING', username: 'test_bot', status: 'awaiting_open',
+    issuedQuantity: '100', basePriceMinor: '15000', baseCapitalizationMinor: '1500000', reserveQuantity: '100',
+  }), true);
+  expect(await screen.findByText(/Ожидает открытия/)).toBeInTheDocument();
+  expect(screen.queryByText('Цена акции')).toBeNull();
+  expect(screen.getByText('150,00 BC')).toBeInTheDocument();
+});
+
+it('does not fabricate provider percentages before the first snapshot', async (): Promise<void> => {
+  start('/admin/settings/quotes', (): Response => Response.json({provider: 'Bybit', status: 'unavailable', K: '1', attempts: '0'}), true);
+  expect(await screen.findByText(/Данные Bybit пока недоступны/)).toBeInTheDocument();
+  expect(screen.queryByText(/0%/)).toBeNull();
+});

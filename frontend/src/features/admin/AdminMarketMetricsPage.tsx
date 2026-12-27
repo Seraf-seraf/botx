@@ -1,3 +1,6 @@
+import {MarketValue, QuoteUpdate} from '../market/MarketMetricsPage';
+import {bc} from '../../shared/data/economy-client';
+import type {MarketDiagnostics} from '../../shared/data/admin-contracts';
 import type {ReactElement} from 'react';
 import {Link, useParams} from 'react-router-dom';
 import type {AppDataSource, Symbol} from '../../shared/data/contracts';
@@ -37,4 +40,58 @@ export function AdminMarketMetricsPage({source, reserveOnly = false, priceOnly =
     <Pair label="Сделки за 24 ч" value={count(m.trades24h)} /><Pair label="Игроки за 24 ч" value={count(m.uniqueTraders24h)} />
     <Pair label="Последняя покупка" value={m.lastBuyAt === undefined ? '—' : time(m.lastBuyAt)} />
   </Card>{m.dataStatus === 'stale' && <p role="status">Данные устарели</p>}<Link className={styles.navigationRow} to={`/admin/markets/${encodeURIComponent(symbol)}/price`}><span>Расчёт котировки <Icon name="chevron-right" /></span>{m.priceFixture && <small>Стратегия {m.priceFixture.strategy}</small>}</Link><Link className={styles.navigationRow} to={`/admin/votes/${encodeURIComponent(symbol)}`}><span>Голосование <Icon name="chevron-right" /></span>{votes?.status === 'ready' && <small>{votes.count < 3 ? '—' : (votes.scoreNumerator / votes.scoreDenominator).toFixed(2).replace('.', ',')} · {pluralCount(votes.count, ['оценка', 'оценки', 'оценок'])}</small>}</Link></section>;
+}
+
+export function ConnectedAdminMarket({market, viewedAt}: {market: MarketDiagnostics; viewedAt: number}): ReactElement {
+  const count = (amount: string): string => BigInt(amount).toLocaleString('ru-RU');
+  const date = (value: string): string => new Date(value).toLocaleString('ru-RU');
+  return <section className={styles.page} style={{overflowWrap: 'anywhere'}}>
+    <h1>Рынок · {market.ticker}</h1>
+    <p>@{market.username} · №{market.marketId}</p>
+    {market.status === 'awaiting_open' ? <p className={styles.notice} role="status">Ожидает открытия. Котировки ещё нет.</p> :
+      <QuoteUpdate quote={market} viewedAt={viewedAt} />}
+    <Card className={styles.card ?? ''}>
+      <strong>Стоимость и резерв</strong>
+      {market.status === 'open' && <>
+        <MarketValue label="Цена акции" value={bc(market.priceMinor)} />
+        <MarketValue label="Капитализация" value={bc(market.capitalizationMinor)} />
+      </>}
+      <MarketValue label="Базовая цена" value={bc(market.basePriceMinor)} />
+      <MarketValue label="Стоимость выпуска" value={bc(market.baseCapitalizationMinor)} />
+      <MarketValue label="Выпуск" value={count(market.issuedQuantity)} />
+      <MarketValue label="В резерве" value={count(market.reserveQuantity)} />
+      {market.status === 'open' && <>
+        <MarketValue label="У игроков" value={count(market.Q)} />
+        <MarketValue label="Держатели" value={count(market.N)} />
+      </>}
+    </Card>
+    {market.status === 'open' && <>
+      <Card className={styles.card ?? ''}>
+        <strong>Расчёт котировки</strong>
+        <MarketValue label="Стратегия" value={market.version} />
+        <MarketValue label="Точность" value={market.precisionVersion} />
+        <MarketValue label="Ревизия" value={market.revision} />
+        <MarketValue label="Держатели H" value={market.H.replace('.', ',')} />
+        <MarketValue label="Криптовалюты K" value={market.K.replace('.', ',')} />
+        <MarketValue label="Снимок Bybit" value={market.snapshotId ?? 'Пока нет'} />
+        <MarketValue label="Изменение спроса A" value={market.A.replace('.', ',')} />
+        <MarketValue label="Накопленный спрос S" value={market.S.replace('.', ',')} />
+        <MarketValue label="Множитель D" value={market.D.replace('.', ',')} />
+        <MarketValue label="Последняя покупка" value={market.lastGrowthAt ? date(market.lastGrowthAt) : 'Покупок не было'} />
+      </Card>
+      <Card className={styles.card ?? ''}>
+        <strong>Активность за 24 часа</strong>
+        <MarketValue label="Сделки" value={count(market.T24h)} />
+        <MarketValue label="Оборот" value={bc(market.turnoverMinor)} />
+        <MarketValue label="Уникальные игроки" value={count(market.U24h)} />
+        <MarketValue label="Текущая L" value={market.L.replace('.', ',')} />
+        <MarketValue label="L в начале минуты" value={market.Lwindow.replace('.', ',')} />
+        <MarketValue label="Начало минуты" value={date(market.windowStart)} />
+        <small>L зависит от числа уникальных игроков за сутки. Для расчёта спроса L фиксируется в начале каждой минуты.</small>
+      </Card>
+      <Link to="/admin/settings/quotes" className={styles.navigationRow} state={{fromPricing: true}}>
+        <span>Криптокотировки <Icon name="chevron-right" /></span>
+      </Link>
+    </>}
+  </section>;
 }

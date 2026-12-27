@@ -1,3 +1,8 @@
+import {marketNotice, quoteTime} from '../features/market/MarketMetricsPage';
+import {bc} from '../shared/data/economy-client';
+import type {MarketPageData, PublishedMarket} from '../shared/data/contracts';
+import {Icon} from '../shared/ui/Icon';
+import rows from '../shared/ui/QuoteRow.module.css';
 import {useLayoutEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link, useLocation, useNavigationType, useSearchParams} from 'react-router-dom';
@@ -60,4 +65,58 @@ export function MarketPage({snapshot, onRetry}: {snapshot: AppSnapshot; onRetry:
       </>}
     </div>
   );
+}
+
+interface ConnectedMarketProps {
+  admin: boolean;
+  search: string;
+  cursor: string;
+  onSearch: (term: string) => void;
+  data: MarketPageData | undefined;
+  viewedAt: number;
+  children: ReactElement | null;
+}
+
+export function ConnectedMarketPage({admin, search, cursor, onSearch, data, viewedAt, children}: ConnectedMarketProps): ReactElement {
+  const base = admin ? '/admin/markets' : '/markets';
+  const page = (next: string): string => {
+    const params = new URLSearchParams();
+    if (search) params.set('q', search);
+    if (next) params.set('cursor', next);
+    return base + (params.size ? '?' + params : '');
+  };
+  return <div className={styles.market} style={{overflowWrap: 'anywhere'}}>
+    <h1>{admin ? 'Рынки' : 'Биржа'}</h1>
+    <SearchField value={search} onChange={onSearch} />
+    {children}
+    {data && (data.items.length ? <>
+      <div className={styles.marketSort}><span>Акции ботов</span><span>Цена по убыванию</span></div>
+      <ul className={styles.quoteList} aria-label="Акции ботов">
+        {data.items.map((quote: PublishedMarket): ReactElement => (
+          <li key={quote.marketId} className={rows.row}>
+            <Link to={admin ? '/admin/markets/' + quote.marketId + '/metrics' : '/asset/' + quote.marketId}
+              state={{fromPricing: true}} className={rows.link} style={{gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 46%)', paddingBlock: 8}}>
+              <span className={rows.asset}>
+                <span className={rows.assetIcon}><Icon name="robot" /></span>
+                <span className={rows.identity}>
+                  <span className={rows.name}>{quote.ticker}</span>
+                  <span className={rows.caption}>@{quote.username}</span>
+                </span>
+              </span>
+              <span className={rows.value}>
+                <strong className={rows.amount}>{bc(quote.priceMinor).replaceAll('\u00a0', ' ')}</strong>
+                <time dateTime={quote.asOf}>{quoteTime(quote.asOf, viewedAt)}</time>
+                {quote.dataStatus !== 'fresh' && <span style={{color: '#ffc55b'}}>{marketNotice[quote.dataStatus]}</span>}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </> : <EmptyState icon="search" title={search ? 'Бот не найден' : 'Нет опубликованных рынков'}
+      description={search ? 'Проверьте имя бота или тикер' : 'Здесь появятся котировки открытых рынков.'}>
+      {search && <Button variant="secondary" onClick={(): void => onSearch('')}>Сбросить поиск</Button>}
+    </EmptyState>)}
+    {data?.nextCursor && <Link className={styles.balanceLink} style={{paddingBlock: 12}} to={page(data.nextCursor)}>Следующая страница</Link>}
+    {cursor && <Link style={{paddingBlock: 12}} to={page('')}>В начало списка</Link>}
+  </div>;
 }

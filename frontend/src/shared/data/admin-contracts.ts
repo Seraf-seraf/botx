@@ -1,4 +1,4 @@
-import type {ListingApplication, PendingFinancialOperation} from './contracts';
+import type {ListingApplication, MarketIdentity, PendingFinancialOperation, PublishedMarket} from './contracts';
 import type {TransferPermission} from './wallet-contracts';
 import type {Operation, Symbol} from './contracts';
 
@@ -101,3 +101,38 @@ export interface ExternalQuoteSnapshot {
   readonly modifier: number;
 }
 export type ExternalQuoteResult = {readonly ok: true; readonly snapshot: ExternalQuoteSnapshot} | {readonly ok: false; readonly reason: 'denied'};
+
+export type MarketDiagnostics = {
+  readonly basePriceMinor: string;
+  readonly baseCapitalizationMinor: string;
+  readonly reserveQuantity: string;
+} & ((MarketIdentity & {readonly status: 'awaiting_open'}) | (PublishedMarket & {
+  readonly version: string;
+  readonly precisionVersion: string;
+  readonly snapshotId?: string;
+  readonly H: string;
+  readonly K: string;
+  readonly D: string;
+  readonly S: string;
+  readonly A: string;
+  readonly Lwindow: string;
+  readonly windowStart: string;
+  readonly lastGrowthAt?: string;
+}));
+
+export type QuoteSourceInfo = {
+  readonly provider: 'Bybit';
+  readonly K: string;
+  readonly attempts: string;
+  readonly lastAttemptAt?: string;
+  readonly lastError?: string;
+} & ({readonly status: 'unavailable'} | {
+  readonly status: 'fresh' | 'stale';
+  readonly snapshotId: string;
+  readonly slot: string;
+  readonly btcChangePercent: string;
+  readonly gramChangePercent: string;
+  readonly btcAt: string;
+  readonly gramAt: string;
+  readonly lastSuccessAt: string;
+});

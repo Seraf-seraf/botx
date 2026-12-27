@@ -9,6 +9,7 @@ import {getTelegramApp} from '../shared/telegram/bridge';
 import {useTelegram, useTelegramBack} from '../shared/telegram/useTelegram';
 import {Button} from '../shared/ui/Button';
 import {ServerListingRoutes} from './ServerListingRoutes';
+import {isPricingRoute, ServerPricingRoutes} from './ServerPricingRoutes';
 import {ServerSource} from '../shared/data/server-source';
 import type {Entry} from '../shared/data/economy-client';
 import {ConnectedBalance} from '../pages/BalancePage';
@@ -60,7 +61,8 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   };
   const ownerRoute = pathname.startsWith('/owner/');
   const adminListings = pathname === '/admin/listings' || pathname.startsWith('/admin/listings/');
-  useTelegramBack(ownerRoute || adminListings ? undefined : back, {enabled: pathname !== '/balance'});
+  const pricingRoute = isPricingRoute(pathname);
+  useTelegramBack(ownerRoute || adminListings || pricingRoute ? undefined : back, {enabled: pathname !== '/balance'});
   useEffect(() => {
     void source.start();
   }, [source]);
@@ -82,6 +84,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (state.expired) return <p role="alert">Откройте приложение заново через Telegram.</p>;
   if (!state.user) return <p>Вход через Telegram…</p>;
   const admin = state.user.roles.includes('admin');
+  if (pricingRoute) return <ServerPricingRoutes key={state.user.id} client={source.pricing} admin={admin} />;
   if (adminListings && !admin) return <Navigate replace to="/balance" />;
   if (ownerRoute || adminListings) {
     return <ServerListingRoutes key={state.user.id} client={source.listing} admin={adminListings} />;
@@ -164,6 +167,13 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
             )}
             <Route path="*" element={<Navigate replace to="/balance" />} />
           </Routes>
+          {pathname === '/balance' && (
+            <Button variant="secondary" onClick={(): void => {void navigate('/markets');}}>Биржа</Button>
+          )}
+          {admin && (pathname === '/admin' || pathname === '/admin/settings') && <>
+            <Button variant="secondary" onClick={(): void => {void navigate('/admin/markets');}}>Рынки</Button>
+            <Button variant="secondary" onClick={(): void => {void navigate('/admin/settings/quotes');}}>Криптокотировки</Button>
+          </>}
           {pathname === '/balance' && (
             <Button variant="secondary" onClick={() => void navigate('/owner/bots')}>
               Мои боты

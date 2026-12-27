@@ -1,0 +1,151 @@
+import type {MarketDiagnostics, QuoteSourceInfo} from './admin-contracts';
+import type {MarketIdentity, MarketPageData, MarketPoint, MarketRange, MarketSeries, PublishedMarket, SourceStatus} from './contracts';
+import type {EconomyClient} from './economy-client';
+
+const maxInt64 = 9_223_372_036_854_775_807n;
+const maxMarketItems = 25;
+const maxHistoryPoints = 480;
+const maxSnapshotAttempts = 2;
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function count(value: unknown): value is string {
+  return typeof value === 'string' && /^(0|[1-9]\d{0,18})$/.test(value) && BigInt(value) <= maxInt64;
+}
+
+export function validMarketId(value: unknown): value is string {
+  return count(value) && value !== '0';
+}
+
+function decimal(value: unknown): value is string {
+  return typeof value === 'string' && /^-?(0|[1-9]\d*)(\.\d+)?$/.test(value);
+}
+
+function instant(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
+}
+
+function sourceStatus(value: unknown): value is SourceStatus {
+  return value === 'fresh' || value === 'stale' || value === 'unavailable';
+}
+
+function identity(v: unknown): v is MarketIdentity {
+  return record(v) && validMarketId(v.marketId) && validMarketId(v.botId) && validMarketId(v.issuedQuantity) &&
+    typeof v.username === 'string' && /^[a-z0-9_]+$/.test(v.username) &&
+    typeof v.ticker === 'string' && /^[A-Z][A-Z0-9]{0,15}$/.test(v.ticker);
+}
+
+function point(v: unknown): v is MarketPoint {
+  return record(v) && validMarketId(v.revision) && validMarketId(v.priceMinor) && instant(v.asOf);
+}
+
+function published(v: unknown): v is PublishedMarket {
+  return record(v) && identity(v) && point(v) && v.status === 'open' && v.tradingEnabled === false &&
+    validMarketId(v.capitalizationMinor) && count(v.turnoverMinor) && count(v.N) && count(v.Q) && count(v.T24h) &&
+    count(v.U24h) && decimal(v.L) && typeof v.activityTrusted === 'boolean' && sourceStatus(v.sourceStatus) &&
+    (v.activityTrusted ? sourceStatus(v.dataStatus) : v.dataStatus === 'untrusted') &&
+    BigInt(v.priceMinor) * BigInt(v.issuedQuantity) === BigInt(v.capitalizationMinor) &&
+    BigInt(v.N) <= BigInt(v.Q) && BigInt(v.Q) <= BigInt(v.issuedQuantity) && BigInt(v.U24h) <= BigInt(v.T24h);
+}
+
+function diagnostics(v: unknown): v is MarketDiagnostics {
+  if (!record(v) || !identity(v) || !validMarketId(v.basePriceMinor) || !validMarketId(v.baseCapitalizationMinor) ||
+      !count(v.reserveQuantity) || BigInt(v.basePriceMinor) * BigInt(v.issuedQuantity) !== BigInt(v.baseCapitalizationMinor)) return false;
+  if (v.status === 'awaiting_open') return v.reserveQuantity === v.issuedQuantity;
+  return published(v) && BigInt(v.reserveQuantity) + BigInt(v.Q) === BigInt(v.issuedQuantity) &&
+    typeof v.version === 'string' && v.version !== '' && typeof v.precisionVersion === 'string' && v.precisionVersion !== '' &&
+    [v.H, v.K, v.D, v.S, v.A, v.Lwindow].every(decimal) && instant(v.windowStart) &&
+    (v.sourceStatus === 'unavailable' ? v.snapshotId === undefined : validMarketId(v.snapshotId)) &&
+    (v.lastGrowthAt === undefined || instant(v.lastGrowthAt));
+}
+
+function sourceInfo(v: unknown): v is QuoteSourceInfo {
+  if (!record(v) || v.provider !== 'Bybit' || !sourceStatus(v.status) || !decimal(v.K) || !count(v.attempts) ||
+      (v.lastAttemptAt !== undefined && !instant(v.lastAttemptAt)) ||
+      (v.lastError !== undefined && typeof v.lastError !== 'string')) return false;
+  if (v.status === 'unavailable') return v.K === '1' && v.snapshotId === undefined;
+  return validMarketId(v.snapshotId) && instant(v.slot) && instant(v.btcAt) && instant(v.gramAt) &&
+    instant(v.lastSuccessAt) && decimal(v.btcChangePercent) && decimal(v.gramChangePercent);
+}
+
+function history(v: unknown, id: string, range: MarketRange): v is MarketSeries {
+  if (!record(v) || v.marketId !== id || v.range !== range || !instant(v.asOf) || !Array.isArray(v.points) ||
+      !v.points.length || v.points.length > maxHistoryPoints || !v.points.every(point)) return false;
+  let previous: MarketPoint | undefined;
+  for (const item of v.points) {
+    if (previous && (BigInt(item.revision) <= BigInt(previous.revision) || Date.parse(item.asOf) < Date.parse(previous.asOf))) return false;
+    previous = item;
+  }
+  return previous?.asOf === v.asOf;
+}
+
+function invalid(): never {
+  throw new Error('Invalid pricing response');
+}
+
+export interface AssetData {
+  quote: PublishedMarket;
+  series: MarketSeries;
+}
+
+export class PricingClient {
+  constructor(private readonly api: EconomyClient) {}
+
+  private get(path: string, signal: AbortSignal): Promise<unknown> {
+    return this.api.request(path, 'GET', undefined, {signal, keepSessionOnForbidden: true});
+  }
+
+  async list(search: string, cursor: string, signal: AbortSignal): Promise<MarketPageData> {
+    const params = new URLSearchParams();
+    if (search.trim()) params.set('search', search.trim());
+    if (cursor) params.set('cursor', cursor);
+    const value = await this.get('/markets' + (params.size ? '?' + params : ''), signal);
+    if (!record(value) || !Array.isArray(value.items) || value.items.length > maxMarketItems || !value.items.every(published)) invalid();
+    const items = value.items;
+    if (new Set(items.map((item: PublishedMarket): string => item.marketId)).size !== items.length) invalid();
+    const next = value.nextCursor;
+    if (next === undefined) return {items};
+    const last = items.at(-1);
+    if (!last || typeof next !== 'string' || next !== last.priceMinor + ':' + last.marketId || next === cursor) invalid();
+    return {items, nextCursor: next};
+  }
+
+  async market(id: string, signal: AbortSignal): Promise<PublishedMarket> {
+    if (!validMarketId(id)) invalid();
+    const value = await this.get('/markets/' + id, signal);
+    if (!published(value) || value.marketId !== id) invalid();
+    return value;
+  }
+
+  async asset(id: string, range: MarketRange, signal: AbortSignal): Promise<AssetData> {
+    if (!validMarketId(id)) invalid();
+    // A server tick can land between the two GETs. Never join two revisions.
+    for (let attempt = 0; attempt < maxSnapshotAttempts; attempt++) {
+      signal.throwIfAborted();
+      const [quote, series] = await Promise.all([
+        this.market(id, signal), this.get('/markets/' + id + '/history?range=' + range, signal),
+      ]);
+      if (!history(series, id, range)) invalid();
+      const last = series.points.at(-1);
+      if (quote.asOf === series.asOf && last?.revision === quote.revision && last.priceMinor === quote.priceMinor) {
+        return {quote, series};
+      }
+    }
+    return invalid();
+  }
+
+  async metrics(id: string, signal: AbortSignal): Promise<MarketDiagnostics> {
+    if (!validMarketId(id)) invalid();
+    const value = await this.get('/admin/markets/' + id + '/metrics', signal);
+    if (!diagnostics(value) || value.marketId !== id) invalid();
+    return value;
+  }
+
+  async source(signal: AbortSignal): Promise<QuoteSourceInfo> {
+    const value = await this.get('/admin/quote-source', signal);
+    if (!sourceInfo(value)) invalid();
+    return value;
+  }
+}
