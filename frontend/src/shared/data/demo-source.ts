@@ -4,7 +4,7 @@ import type {AdminAdjustmentCommand, AdminAdjustmentReceipt, AdminFinancialResul
 import type {AdminAdjustmentRecord, AdminMintRecord} from './demo-admin';
 import type {AdminActivityFilters, AdminActivityResult, AdminActivityDetailResult, AdminActivityItem, AuditEvent} from './admin-contracts';
 import {appendAuditEvent} from './admin-audit';
-import {adminIdentityFixture, adminUserWalletId, DEFAULT_INITIAL_BALANCE, DEFAULT_REWARD_LIMIT_MINOR, rewardLimitSettings, initialAdmin, validAdminData, validAuditEvents, validInitialBalance, validMintRecords, validAdjustmentRecords} from './demo-admin';
+import {adminIdentityFixture, adminUserWalletId, DEFAULT_INITIAL_BALANCE, initialAdmin, validAdminData, validAuditEvents, validInitialBalance, validMintRecords, validAdjustmentRecords} from './demo-admin';
 import type {AdminIdentity, AdminIdentityKind, AdminIdentityResult, AdminIdentitySearchResult, AdminLoadResult, AdminMarket, AdminMarketResult, AdminPermissionResult, AdminScope, AdminSettingsResult} from './admin-contracts';
 import {activeTransferPermission, getWalletBlocker, getWalletView, prepareWalletOperation, reconcileWalletOperation, rewardDayKey, quoteTransfer, walletPending, USER_WALLET_ID} from './wallet-operations';
 import type {RewardCommand, RewardRecord, RewardResult, Recipient, RecipientSearchResult, RewardPreviewResult, TransferCommand, TransferRecord, TransferResult, TransferInput, TransferPreviewResult, WalletCommand, WalletResult, WalletHistoryItem} from './wallet-contracts';
@@ -206,7 +206,7 @@ function validRewardRecord(value: unknown): value is RewardRecord {
   if (!command || !result || typeof command.requestId !== 'string' || typeof command.botId !== 'string' || typeof command.recipientId !== 'string' || typeof command.reason !== 'string' || !Number.isSafeInteger(command.amountMinor) || command.amountMinor <= 0) return false;
   if (result.status !== 'confirmed' && result.status !== 'unknown') return false;
   const receipt = result.receipt;
-  return Boolean(receipt && receipt.requestId === command.requestId && typeof receipt.number === 'string' && typeof receipt.recipientLabel === 'string' && typeof receipt.botLabel === 'string' && Number.isSafeInteger(receipt.createdAt) && Number.isSafeInteger(receipt.walletAfterMinor) && Number.isSafeInteger(receipt.limitAfterMinor) && Number.isSafeInteger(receipt.recipientBalanceAfterMinor));
+  return Boolean(receipt && receipt.requestId === command.requestId && typeof receipt.number === 'string' && typeof receipt.recipientLabel === 'string' && typeof receipt.botLabel === 'string' && Number.isSafeInteger(receipt.createdAt) && Number.isSafeInteger(receipt.walletAfterMinor) && Number.isSafeInteger(receipt.recipientBalanceAfterMinor));
 }
 
 function auditReadError(snapshot: AppSnapshot): AppSnapshot {
@@ -253,12 +253,9 @@ function withAccount(quoteSnapshot: AppSnapshot, account: Account, now: number):
     ...records.flatMap(({command, result}) => (result.status === 'confirmed' || result.status === 'unknown') && command.recipientId === 'seraf' ? [{id: command.requestId, kind: 'reward' as const, status: result.status, number: result.receipt.number, amountMinor: command.amountMinor, createdAt: result.receipt.createdAt, label: result.receipt.botLabel, description: command.reason}] : []),
   ].sort((a, b) => b.createdAt - a.createdAt);
   const dayKey = rewardDayKey(now);
-  const rewardLimits = rewardLimitSettings((account.extras?.admin as Record<string, unknown> | undefined)?.rewardLimits);
-  const rewardBudgets = Object.fromEntries(owner.bots.filter((bot) => rewardLimits && bot.ownerId === owner.ownerId && bot.balanceMinor !== undefined).map((bot) => {
-    const setting = rewardLimits?.[bot.botId] ?? {amountMinor: DEFAULT_REWARD_LIMIT_MINOR, revision: 0};
-    const dailyLimitMinor = setting.amountMinor;
+  const rewardBudgets = Object.fromEntries(owner.bots.filter((bot) => bot.ownerId === owner.ownerId && bot.balanceMinor !== undefined).map((bot) => {
     const usedTodayMinor = rewardHistory.filter((item) => !records.some((record) => record.command.requestId === item.id) && item.botId === bot.botId && rewardDayKey(item.createdAt) === dayKey).reduce((sum, item) => sum + item.amountMinor, 0) + account.operations.filter((operation) => operation.kind === 'reward' && operation.sourceWalletId === bot.botId && !walletPending(account.extras?.wallets ?? {totalSupply: null, balances: {}}).some((pending) => pending.requestId === operation.id) && rewardDayKey(operation.date) === dayKey).reduce((sum, operation) => sum + operation.amount, 0);
-    return [bot.botId, {walletAvailableMinor: getWalletView(account, bot.botId)?.balanceMinor ?? bot.balanceMinor!, dailyLimitMinor, usedTodayMinor, remainingLimitMinor: Math.max(0, dailyLimitMinor - usedTodayMinor), dayKey, revision: setting.revision}];
+    return [bot.botId, {walletAvailableMinor: getWalletView(account, bot.botId)?.balanceMinor ?? bot.balanceMinor!, usedTodayMinor, dayKey}];
   }));
   return {
     ...quoteSnapshot,
@@ -461,7 +458,7 @@ export class DemoDataSource implements AppDataSource {
     const rewardFixtureCommand: RewardCommand = {botId: 'telegram-1001', recipientId: 'seraf', amountMinor: 5000, reason: options.scenario === 'wallet-after-reward' ? 'Завершён командный квест' : 'Командный квест', requestId: 'reward-208'};
     const seedReward = options.scenario && ['reward-received', 'reward-next', 'reward-unknown'].includes(options.scenario);
     const rewardFixture = seedReward ? prepareWalletOperation({...fallback, extras: {...fallback.extras, wallets: {totalSupply: null, balances: {bot: 0, system: 0, 'telegram-1001': 1250000}}}}, {requestId: rewardFixtureCommand.requestId, kind: 'reward', initiatorId: 'telegram-1001', sourceWalletId: 'telegram-1001', destinationWalletId: USER_WALLET_ID, amountMinor: 5000, feeMinor: 0}, now, options.scenario === 'reward-unknown') : undefined;
-    const rewardResult: RewardResult = {status: options.scenario === 'reward-unknown' ? 'unknown' : 'confirmed', receipt: {requestId: rewardFixtureCommand.requestId, number: 'BX-R-208', input: rewardFixtureCommand, recipientLabel: 'Seraf', botLabel: 'QuestBot', createdAt: now, walletAfterMinor: 1245000, limitAfterMinor: 150000, recipientBalanceAfterMinor: 307875}};
+    const rewardResult: RewardResult = {status: options.scenario === 'reward-unknown' ? 'unknown' : 'confirmed', receipt: {requestId: rewardFixtureCommand.requestId, number: 'BX-R-208', input: rewardFixtureCommand, recipientLabel: 'Seraf', botLabel: 'QuestBot', createdAt: now, walletAfterMinor: 1245000, recipientBalanceAfterMinor: 307875}};
     const historyReward = options.scenario === 'wallet-after-reward' ? prepareWalletOperation(historyAccount, {requestId: rewardFixtureCommand.requestId, kind: 'reward', initiatorId: 'telegram-1001', sourceWalletId: 'telegram-1001', destinationWalletId: USER_WALLET_ID, amountMinor: 5000, feeMinor: 0}, now + 300000) : undefined;
     const historyRewardResult: RewardResult = {status: 'confirmed', receipt: {...(rewardResult as Extract<RewardResult, {status: 'confirmed' | 'unknown'}>).receipt, createdAt: now + 300000}};
     let activityAccount: Account | undefined;
@@ -482,7 +479,7 @@ export class DemoDataSource implements AppDataSource {
       const rewardCommand: RewardCommand = {requestId: 'BX-R-190', botId: 'telegram-1001', recipientId: 'seraf', amountMinor: 10000, reason: 'Награда за квест'};
       activityAccount = {...account, extras: {...account.extras,
         transferRecords: [{command: transferCommand, result: {status: 'confirmed', receipt: {requestId: transferCommand.requestId, number: 'BX-T-1002', input: transferCommand, quote, debitMinor: 5025, balanceAfterMinor: 318000, createdAt: fixtures[0]!.time}}}],
-        rewardRecords: [{command: rewardCommand, result: {status: 'confirmed', receipt: {requestId: rewardCommand.requestId, number: 'BX-R-190', input: rewardCommand, recipientLabel: 'Seraf', botLabel: 'QuestBot', createdAt: fixtures[1]!.time, walletAfterMinor: 990000, limitAfterMinor: 0, recipientBalanceAfterMinor: 328000}}}],
+        rewardRecords: [{command: rewardCommand, result: {status: 'confirmed', receipt: {requestId: rewardCommand.requestId, number: 'BX-R-190', input: rewardCommand, recipientLabel: 'Seraf', botLabel: 'QuestBot', createdAt: fixtures[1]!.time, walletAfterMinor: 990000, recipientBalanceAfterMinor: 328000}}}],
       }};
     }
     let reserveAccount: Account | undefined;
@@ -781,7 +778,6 @@ export class DemoDataSource implements AppDataSource {
     if (!this.rewardRecipients().some((recipient) => recipient.id === recipientId && recipient.available)) return {ok: false, reason: 'recipient'};
     if (getWalletBlocker(this.account, botId)) return {ok: false, reason: 'blocked'};
     if (amountMinor > budget.walletAvailableMinor) return {ok: false, reason: 'funds', availableMinor: budget.walletAvailableMinor, shortfallMinor: amountMinor - budget.walletAvailableMinor, budget};
-    if (amountMinor > budget.remainingLimitMinor) return {ok: false, reason: 'limit', availableMinor: budget.remainingLimitMinor, shortfallMinor: amountMinor - budget.remainingLimitMinor, budget};
     return {ok: true, budget};
   }
 
@@ -806,7 +802,7 @@ export class DemoDataSource implements AppDataSource {
   }
 
   readonly grantReward = (command: RewardCommand): Promise<RewardResult> => this.rewardTransaction(() => {
-    const reject = (reason: 'invalid' | 'recipient' | 'denied' | 'funds' | 'limit' | 'storage'): RewardResult => ({status: 'rejected', requestId: command.requestId, reason});
+    const reject = (reason: 'invalid' | 'recipient' | 'denied' | 'funds' | 'storage'): RewardResult => ({status: 'rejected', requestId: command.requestId, reason});
     if (typeof command.requestId !== 'string' || !command.requestId.trim() || command.requestId.length > MAX_REQUEST_ID_LENGTH) return reject('invalid');
     const records = this.rewardRecords();
     const prior = records.find((item) => item.command.requestId === command.requestId);
@@ -829,7 +825,7 @@ export class DemoDataSource implements AppDataSource {
     if (!prepared.ok) return prepared.reason === 'blocked' ? {status: 'blocked', requestId: command.requestId, blocker: prepared.blocker} : reject(prepared.reason === 'unknown' ? 'storage' : prepared.reason);
     const recipient = this.rewardRecipients().find((item) => item.id === command.recipientId)!;
     const bot = this.snapshot.owner.bots.find((item) => item.botId === command.botId)!;
-    const receipt = {requestId: command.requestId, number: `BX-R-${208 + records.length}`, input: {...command}, recipientLabel: recipient.label, botLabel: bot.name, createdAt: now, walletAfterMinor: preview.budget.walletAvailableMinor - command.amountMinor, limitAfterMinor: preview.budget.remainingLimitMinor - command.amountMinor, recipientBalanceAfterMinor: destination === USER_WALLET_ID ? prepared.account.balance : prepared.account.extras?.wallets?.balances[destination] ?? 0};
+    const receipt = {requestId: command.requestId, number: `BX-R-${208 + records.length}`, input: {...command}, recipientLabel: recipient.label, botLabel: bot.name, createdAt: now, walletAfterMinor: preview.budget.walletAvailableMinor - command.amountMinor, recipientBalanceAfterMinor: destination === USER_WALLET_ID ? prepared.account.balance : prepared.account.extras?.wallets?.balances[destination] ?? 0};
     const result: RewardResult = {status: this.options.scenario === 'reward-unknown' ? 'unknown' : 'confirmed', receipt};
     const updated = {...prepared.account, extras: {...prepared.account.extras, rewardRecords: [...records, {command: {...command}, result}]}};
     writeAccount(this.options.storage, updated);
@@ -1498,7 +1494,7 @@ export class DemoDataSource implements AppDataSource {
         ...(bot.ownerId === fixture.owner.registryId ? {ownerId: fixture.owner.id} : {}),
         ...(budget?.walletAvailableMinor !== undefined ? {availableMinor: budget.walletAvailableMinor} : bot.balanceMinor !== undefined ? {availableMinor: bot.balanceMinor} : {}),
         ...(bot.symbol ? {symbol: bot.symbol} : {})});
-      if (knownConnection) result.push({kind: 'connection', id: bot.botId, name: bot.name, status: 'connected', transport: fixture.connection.transport, permissions: fixture.connection.permissions, ...(budget ? {dailyLimitMinor: budget.dailyLimitMinor, remainingLimitMinor: budget.remainingLimitMinor} : {})});
+      if (knownConnection) result.push({kind: 'connection', id: bot.botId, name: bot.name, status: 'connected', transport: fixture.connection.transport, permissions: fixture.connection.permissions});
     }
     const ownerBot = snapshot.owner.bots.find((bot) => bot.botId === fixture.bot.id && bot.ownerId === fixture.owner.registryId) ?? snapshot.owner.bots.find((bot) => bot.ownerId === fixture.owner.registryId);
     if (ownerBot) result.push({kind: 'user', id: fixture.owner.id, name: fixture.owner.name, username: fixture.owner.username, walletId: fixture.owner.id, availableMinor: getWalletView(this.account, fixture.owner.id)?.balanceMinor ?? 0});
@@ -2004,39 +2000,6 @@ export class DemoDataSource implements AppDataSource {
     this.publish(withAccount(this.snapshot, next, this.options.now()));
     return result;
   }, requestId);
-
-  readonly setRewardDailyLimit = async (botId: string, limitMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminSettingsResult> => {
-    const run = (): AdminSettingsResult => {
-      this.applyAccount(readAccount(this.options.storage));
-      const raw = this.account.extras?.admin ?? initialAdmin(this.options.scenario);
-      if (!validAdminData(raw) || !raw.context.permissions.includes('economy')) return {ok: false, reason: 'denied'};
-      if (typeof botId !== 'string' || !botId.trim() || !Number.isSafeInteger(limitMinor) || limitMinor < 0 || typeof reason !== 'string' || !reason.trim() || typeof requestId !== 'string' || !requestId.trim() || requestId.length > MAX_REQUEST_ID_LENGTH || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || !Number.isSafeInteger(expectedRevision + 1)) return {ok: false, reason: 'invalid'};
-      const admin = this.snapshot.admin;
-      const limits = rewardLimitSettings((raw as Record<string, unknown>).rewardLimits);
-      if (admin.auditStatus !== 'ready' || !limits) return {ok: false, reason: 'storage'};
-      const prior = admin.auditEvents.find((event) => event.requestId === requestId);
-      if (prior) {
-        if (prior.action !== 'reward-limit' || prior.subject !== botId || prior.reason !== reason.trim() || prior.before.revision !== expectedRevision || prior.after.amountMinor !== limitMinor) return {ok: false, reason: 'conflict'};
-        return {ok: true, setting: {amountMinor: limitMinor, revision: expectedRevision + 1}, event: prior};
-      }
-      const budget = this.snapshot.reward.budgets[botId];
-      if (!budget || budget.revision !== expectedRevision || budget.dailyLimitMinor === limitMinor) return {ok: false, reason: 'conflict'};
-      if (!Number.isSafeInteger(this.account.revision + 1)) return {ok: false, reason: 'storage'};
-      const setting = {amountMinor: limitMinor, revision: expectedRevision + 1};
-      const used = new Set(admin.auditEvents.map((event) => event.id));
-      let number = 216;
-      while (used.has(`BX-A-${number}`)) number += 1;
-      const event = {id: `BX-A-${number}`, requestId, actorId: raw.context.actorId, actorName: 'Мария Иванова', time: this.options.now(), reason: reason.trim(), action: 'reward-limit' as const, subject: botId, result: 'saved' as const, before: {amountMinor: budget.dailyLimitMinor, revision: budget.revision}, after: {amountMinor: limitMinor, revision: setting.revision}};
-      const updated = appendAuditEvent(admin, event);
-      const next = {...this.account, revision: this.account.revision + 1, extras: {...this.account.extras, admin: {...raw, rewardLimits: {...limits, [botId]: setting}, auditEvents: updated.auditEvents}}};
-      writeAccount(this.options.storage, next);
-      this.account = next;
-      this.publish(withAccount(this.snapshot, next, this.options.now()));
-      return {ok: true, setting, event};
-    };
-    try { return this.options.exclusive ? await this.options.exclusive(run) : this.options.requireFinancialLock ? {ok: false, reason: 'storage'} : run(); }
-    catch { return {ok: false, reason: 'storage'}; }
-  };
 
   readonly getGlobalTradeLimit = (): import('./admin-contracts').GlobalTradeLimitReadResult => {
     if (this.activityReadFailed) return {ok: false, reason: 'storage'};

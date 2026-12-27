@@ -66,6 +66,7 @@ export type ListingReceipt =
 
 /** Fields used by the shared demo and server owner screens. */
 export interface OwnerApplication extends Omit<ListingApplication, 'revision' | 'verification' | 'ticker'> {
+  botId?: string;
   revision?: string | number;
   verification?: Omit<BotVerification, 'requestId'> & {requestId?: string};
   terms?: ListingTerms;
@@ -104,6 +105,7 @@ export function ownerApplication(record: ListingRecord): OwnerApplication {
   const decision = latest.find((event) => ['approved', 'rejected', 'returned'].includes(event.kind));
   return {
     id, draft, ownerId: record.ownerId, revision: record.revision, status: record.status,
+    ...(record.botId && {botId: record.botId}),
     name: draft.name,
     username: draft.username && !draft.username.startsWith('@') ? '@' + draft.username : draft.username,
     applicationNumber: '№' + id,

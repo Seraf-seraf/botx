@@ -8,16 +8,16 @@ function source(scenario = 'reward-ready'): DemoDataSource {
 }
 
 describe('reward entry', () => {
-  it('previews against wallet funds and the daily limit without issuing a reward', async () => {
+  it('previews against available wallet funds without issuing a reward', async () => {
     const data = source();
     const before = data.getSnapshot();
-    expect(before.reward.budgets['telegram-1001']).toMatchObject({walletAvailableMinor: 1250000, dailyLimitMinor: 200000, usedTodayMinor: 45000, remainingLimitMinor: 155000, dayKey: '2026-11-29'});
+    expect(before.reward.budgets['telegram-1001']).toEqual({walletAvailableMinor: 1250000, usedTodayMinor: 45000, dayKey: '2026-11-29'});
     expect(await data.findRewardRecipients('seraf')).toMatchObject({ok: true, recipients: [{id: 'seraf', username: '@seraf'}]});
     expect(await data.previewReward('telegram-1001', 'seraf', 5000, 'Завершён командный квест')).toMatchObject({ok: true});
     expect(await data.previewReward('telegram-1001', 'seraf', 155000, 'Квест')).toMatchObject({ok: true});
-    expect(await data.previewReward('telegram-1001', 'seraf', 155001, 'Квест')).toMatchObject({ok: false, reason: 'limit', shortfallMinor: 1});
+    expect(await data.previewReward('telegram-1001', 'seraf', 155001, 'Квест')).toMatchObject({ok: true});
     expect(await data.previewReward('telegram-1001', 'unknown', 5000, 'Квест')).toMatchObject({ok: false, reason: 'recipient'});
-    expect(await data.previewReward('telegram-1001', 'seraf', 160000, 'Завершён командный квест')).toMatchObject({ok: false, reason: 'limit', shortfallMinor: 5000});
+    expect(await data.previewReward('telegram-1001', 'seraf', 160000, 'Завершён командный квест')).toMatchObject({ok: true});
     expect(data.getSnapshot()).toEqual(before);
   });
   it('distinguishes insufficient funds and missing permission', async () => {
@@ -31,14 +31,14 @@ describe('reward entry', () => {
   });
 });
 
-it('uses the UTC+6 calendar day without changing the wallet or history', async () => {
-  let now = Date.UTC(2026, 10, 29, 17, 59, 59);
+it('uses the UTC calendar day without changing the wallet or history', async () => {
+  let now = Date.UTC(2026, 10, 29, 23, 59, 59);
   const values = new Map<string, string>();
   const data = new DemoDataSource({scenario: 'reward-ready', storage: {getItem: (key) => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); }}, initial: createDemoFixtures, now: () => now, random: () => 0.5, schedule: () => () => {}});
   const before = data.getSnapshot();
-  expect(await data.previewReward('telegram-1001', 'seraf', 200000, 'Квест')).toMatchObject({ok: false, reason: 'limit'});
+  expect(await data.previewReward('telegram-1001', 'seraf', 200000, 'Квест')).toMatchObject({ok: true, budget: {usedTodayMinor: 45000}});
   now += 1000;
-  expect(await data.previewReward('telegram-1001', 'seraf', 200000, 'Квест')).toMatchObject({ok: true, budget: {dayKey: '2026-11-30', usedTodayMinor: 0, remainingLimitMinor: 200000, walletAvailableMinor: 1250000}});
+  expect(await data.previewReward('telegram-1001', 'seraf', 200000, 'Квест')).toMatchObject({ok: true, budget: {dayKey: '2026-11-30', usedTodayMinor: 0, walletAvailableMinor: 1250000}});
   expect(data.getSnapshot()).toEqual(before);
   expect(values.size).toBe(0);
 });

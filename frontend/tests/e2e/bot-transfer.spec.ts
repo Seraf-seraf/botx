@@ -26,7 +26,7 @@ test('transfers to QuestBot and follows the receipt and history after reload', a
   await page.goto('/?scenario=transfer-to-bot&session=bot-transfer-e2e#/owner/bots/telegram-1001/rewards');
   await expect(page.getByText('12 750 BC')).toBeVisible();
   await expect(page.getByText('450 BC')).toBeVisible();
-  await expect(page.getByText('2 000 BC')).toBeVisible();
+  await expect(page.getByText(/лимит наград/i)).toHaveCount(0);
 });
 
 test('bot transfer supports back, focus and responsive layouts', async ({page}) => {

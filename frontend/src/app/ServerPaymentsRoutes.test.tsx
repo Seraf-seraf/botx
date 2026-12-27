@@ -1,0 +1,392 @@
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import {App} from './App';
+
+const scroll = HTMLElement.prototype.scrollTo;
+const createdAt = '2026-12-27T13:16:00Z';
+interface Call {
+  path: string;
+  method: string;
+  body: Record<string, unknown>;
+}
+type Reply = (call: Call) => Response | Promise<Response>;
+function start(path: string, reply: Reply, admin = false, userId = '1'): Call[] {
+  const calls: Call[] = [];
+  HTMLElement.prototype.scrollTo = vi.fn();
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {initData: 'signed', platform: 'web'}});
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit): Promise<Response> => {
+    if (input.endsWith('/auth/telegram')) {
+      return Response.json({accessToken: 'secret', user: {id: userId, roles: admin ? ['admin', 'player'] : ['player']}});
+    }
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer secret');
+    const call = {path: input.slice('/api/v1'.length), method: init.method!, body: init.body ? JSON.parse(String(init.body)) : {}};
+    calls.push(call);
+    if (call.path === '/wallet') return Response.json({granted: true, ready: true, availableMinor: '328000', lockedMinor: '0'});
+    return reply(call);
+  });
+  window.location.hash = '#' + path;
+  render(<App />);
+  return calls;
+}
+afterEach((): void => {
+  HTMLElement.prototype.scrollTo = scroll;
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+  window.location.hash = '';
+});
+async function click(name: string | RegExp): Promise<void> {
+  fireEvent.click(await screen.findByRole('button', {name}));
+}
+async function enter(label: RegExp, value: string): Promise<void> {
+  fireEvent.change(await screen.findByLabelText(label), {target: {value}});
+}
+
+it('keeps the reward switch and never offers or sends retired quota settings', async (): Promise<void> => {
+  const calls = start('/admin/settings/limits', ({method, body}: Call): Response => method === 'PATCH'
+    ? Response.json({kind: 'settings', requestId: body.requestId, status: 'confirmed', createdAt})
+    : Response.json({revision: '2', values: {rewardEnabled: 'true', rewardLimitMinor: '1', rewardBudgetMinor: '1', rewardPeriodSeconds: '1'}}), true);
+  const flag = await screen.findByRole('combobox', {name: 'Награды'});
+  expect(screen.queryByLabelText(/Лимит награды|Бюджет наград|Период наград/)).toBeNull();
+  fireEvent.change(flag, {target: {value: 'false'}});
+  await enter(/Причина/, 'Пауза');
+  await click('Проверить изменения');
+  await click('Подтвердить');
+  await waitFor((): void => {
+    expect(calls.find((c: Call): boolean => c.method === 'PATCH')?.body).toMatchObject({
+      values: {rewardEnabled: 'false'}, clear: [], expectedRevision: '2',
+    });
+  });
+});
+
+const bot = {kind: 'bot', id: '31'};
+const payer = {kind: 'user', id: '1'};
+const invoice = {
+  id: '3', providerBotId: bot.id, providerUsername: 'service_bot', payer, amountMinor: '5000', purpose: 'Занятие',
+  createdAt, expiresAt: '2027-01-01T10:00:00Z', status: 'open', revision: '1', feeMinor: '0', totalMinor: '0', eventId: '4',
+};
+const price = {rate: '0.5', feeMinor: '25', totalMinor: '5025'};
+const quote = {
+  ...price, sender: payer, recipient: bot, initiator: 'user', initiatorId: '1', amountMinor: invoice.amountMinor,
+  message: invoice.purpose, paymentId: invoice.id, confirmation: 'token', availableMinor: '328000', afterMinor: '322975',
+};
+const paid = {...invoice, ...price, status: 'paid', revision: '2', eventId: '5', operationId: '7', balanceAfterMinor: '322975'};
+function receipt(requestId: unknown): Response {
+  return Response.json({requestId, kind: 'payment', status: 'confirmed', createdAt, quote, operationId: '7'});
+}
+const account = {botId: '31', username: invoice.providerUsername, availableMinor: '1250000', lockedMinor: '0', revision: '7'};
+const ownerPath = '/owner/bots/31';
+const customer = {kind: 'user', id: '2', username: 'student'};
+async function selectCustomer(): Promise<void> {
+  await enter(/Username или ID/, '@student');
+  await click('Найти');
+  await click(/@student · Игрок №2/);
+}
+async function pay(): Promise<void> {
+  await click('Оплатить');
+  await click('Подтвердить оплату');
+}
+
+it('opens an unlisted wallet through verification and the owner list, issues and cancels an invoice without debiting', async (): Promise<void> => {
+  const listing = {
+    id: '9', ownerId: '1', botId: '31', revision: '2', status: 'draft', updatedAt: createdAt, moderation: {},
+    verification: {status: 'verified', requestedAt: createdAt, decidedAt: createdAt},
+    draft: {username: account.username, name: 'Школа', description: 'Уроки', category: 'Обучение', contact: '@owner', links: ''},
+  };
+  const request = {...invoice, payer: {kind: 'user', id: '2'}};
+  const calls = start('/owner/applications/9/verification', ({path, body}: Call): Response => {
+    if (path === '/owner/listings/9') return Response.json(listing);
+    if (path === '/owner/listings') return Response.json({items: [listing]});
+    if (path === ownerPath + '/wallet') return Response.json(account);
+    if (path === '/recipients?q=%40student') return Response.json({items: [customer]});
+    const result = {status: 'confirmed', requestId: body.requestId, createdAt};
+    if (path === ownerPath + '/payment-requests') {
+      return Response.json({...result, kind: 'payment_create', payment: {...request, expiresAt: body.expiresAt}});
+    }
+    if (path === '/payments/3') return Response.json(request);
+    if (path === '/payments/3/cancel') return Response.json({
+      ...result, kind: 'payment_cancel', payment: {...request, revision: '2', status: 'canceled', eventId: '5'},
+    });
+    throw Error(path);
+  });
+  await click('Продолжить без торгов');
+  expect(await screen.findByText('12 500,00 BC')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Перевести BC'})).toBeVisible();
+  await click('Назад');
+  await click('Кошелёк @service_bot');
+  await click('Выставить счёт');
+  await selectCustomer();
+  await enter(/Назначение/, invoice.purpose);
+  await enter(/Сумма/, '50');
+  await click('Создать счёт');
+  expect(await screen.findByDisplayValue(/#\/payments\/3$/)).toBeVisible();
+  expect(calls.find((c: Call): boolean => c.method === 'POST')?.body).toMatchObject({
+    payer: request.payer, purpose: invoice.purpose, amountMinor: '5000', expiresAt: expect.stringMatching(/Z$/),
+  });
+  await click('Открыть счёт');
+  await screen.findByText(invoice.purpose);
+  expect(screen.queryByRole('button', {name: 'Оплатить'})).toBeNull();
+  expect(screen.queryByText(/Списано/)).toBeNull();
+  await click('Отменить счёт');
+  await click('Подтвердить отмену');
+  expect(await screen.findByRole('heading', {name: 'Счёт отменён'})).toBeVisible();
+  expect(calls.filter((c: Call): boolean => c.method === 'POST').map((c: Call): string => c.path))
+    .toEqual([ownerPath + '/payment-requests', '/payments/3/cancel']);
+});
+
+it('presents the debit before consent, then looks up a lost receipt before any replay', async (): Promise<void> => {
+  const calls = start('/payments/3', ({path}: Call): Response => {
+    if (path === '/payments/3') return Response.json({...invoice, quote});
+    if (path.startsWith('/requests/')) return receipt(path.slice('/requests/'.length));
+    throw new TypeError('response lost');
+  });
+  expect(await screen.findByText('50,25 BC')).toBeVisible();
+  expect(screen.queryByText(/Списано/)).toBeNull();
+  await click('Оплатить');
+  expect(calls.every((c: Call): boolean => c.method === 'GET')).toBe(true);
+  await click('Подтвердить оплату');
+  expect(await screen.findByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
+  const writes = calls.filter((c: Call): boolean => c.method === 'POST');
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({path: '/payments/3/pay', body: {expectedRevision: '1', confirmed: true, confirmation: 'token'}});
+  expect(calls.some((c: Call): boolean => c.path === '/requests/' + writes[0]!.body.requestId)).toBe(true);
+  expect(sessionStorage.getItem('botx.pending.payments')).toBeNull();
+  expect(screen.queryByRole('button', {name: /оплат/i})).toBeNull();
+});
+
+it('restores a pending payment after reload by reference without resubmitting', async (): Promise<void> => {
+  const requestId = crypto.randomUUID();
+  sessionStorage.setItem('botx.pending.payments', JSON.stringify({userId: '1', requestId, kind: 'payment'}));
+  const calls = start('/payments/3', ({path}: Call): Response => path === '/requests/' + requestId
+    ? receipt(requestId) : Response.json({...invoice, quote}));
+  expect(await screen.findByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
+  expect(calls.every((c: Call): boolean => c.method === 'GET' && c.path !== '/payments/3')).toBe(true);
+  expect(screen.queryByRole('button', {name: /оплат/i})).toBeNull();
+});
+
+it('retains only the unresolved reference and offers a status check when a lookup fails', async (): Promise<void> => {
+  let recover = false;
+  const calls = start('/payments/3', ({path}: Call): Response => {
+    if (path === '/payments/3') return Response.json({...invoice, quote});
+    if (recover && path.startsWith('/requests/')) return receipt(path.slice('/requests/'.length));
+    return Response.json({code: 'unavailable'}, {status: 503});
+  });
+  await pay();
+  expect(await screen.findByText('Результат пока неизвестен')).toBeVisible();
+  expect(JSON.parse(sessionStorage.getItem('botx.pending.payments')!)).toEqual({
+    userId: '1', requestId: calls.find((c: Call): boolean => c.method === 'POST')?.body.requestId, kind: 'payment',
+  });
+  recover = true;
+  await click('Проверить статус');
+  expect(await screen.findByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
+  expect(calls.filter((c: Call): boolean => c.method === 'POST')).toHaveLength(1);
+});
+
+it.each([[paid, 'Услуга оплачена'], [{...invoice, status: 'expired'}, 'Срок действия истёк'],
+  [{...invoice, status: 'canceled'}, 'Счёт отменён']] as const)('locks a terminal invoice %s', async (value, heading): Promise<void> => {
+  start('/payments/3', (): Response => Response.json(value));
+  expect(await screen.findByRole('heading', {name: heading})).toBeVisible();
+  expect(screen.queryByRole('button', {name: /оплат|отмен/i})).toBeNull();
+});
+
+it('requires a new confirmation after repricing and reconciles a concurrent payment', async (): Promise<void> => {
+  let writes = 0;
+  const updated = {...quote, rate: '1', feeMinor: '50', totalMinor: '5050', afterMinor: '322950', confirmation: 'new'};
+  const calls = start('/payments/3', ({method, body}: Call): Response => {
+    if (method === 'GET') return Response.json(writes === 2 ? paid : {...invoice, quote: writes === 1 ? updated : quote});
+    writes++;
+    return Response.json({requestId: body.requestId, kind: 'payment', status: 'rejected', createdAt,
+      code: writes === 1 ? 'quote_changed' : 'payment_paid',
+      quote: writes === 1 ? updated : {...updated, code: 'payment_paid'}}, {status: 409});
+  });
+  await pay();
+  expect(await screen.findByText('50,50 BC')).toBeVisible();
+  expect(writes).toBe(1);
+  expect(screen.queryByRole('button', {name: 'Подтвердить оплату'})).toBeNull();
+  await pay();
+  expect(await screen.findByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
+  expect(screen.queryByRole('button', {name: /оплат/i})).toBeNull();
+  const bodies = calls.filter((c: Call): boolean => c.method === 'POST').map((c: Call) => c.body);
+  expect(bodies[1]?.confirmation).toBe('new');
+  expect(bodies[1]?.requestId).not.toBe(bodies[0]?.requestId);
+});
+
+it('blocks payment for a shortfall', async (): Promise<void> => {
+  start('/payments/3', (): Response => Response.json({...invoice, quote: {
+    ...quote, code: 'insufficient_funds', availableMinor: '5000', afterMinor: '0', shortfallMinor: '25',
+  }}));
+  expect(await screen.findByText('Не хватает 0,25 BC')).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Оплатить'})).toBeNull();
+});
+
+it('accepts two rewards against the live wallet and shows the outgoing receipt in bot history', async (): Promise<void> => {
+  const reward = {
+    sender: bot, recipient: {kind: 'user', id: customer.id}, amountMinor: '5000', message: 'Успехи',
+    initiator: 'owner', initiatorId: '1', rate: '0', feeMinor: '0', totalMinor: '5000',
+  };
+  let available = 1250000;
+  let today = 3000000;
+  const items: object[] = [];
+  const calls = start(ownerPath + '/wallet', ({path, method, body}: Call): Response => {
+    if (path === ownerPath + '/wallet') return Response.json(account);
+    if (path === '/recipients?q=%40student') return Response.json({items: [customer, {...bot, username: 'student_bot'}]});
+    if (path !== ownerPath + '/rewards') throw Error(path);
+    if (method === 'GET') return Response.json({...account, availableMinor: String(available), todayMinor: String(today),
+      rewardRate: '0', enabled: true, items});
+    const availableMinor = String(available);
+    available -= 5000;
+    today += 5000;
+    const afterMinor = String(available);
+    const operationId = String(items.length + 1);
+    items.unshift({operationId, createdAt, amountMinor: '-5000', kind: 'reward', afterMinor, transfer: reward});
+    return Response.json({requestId: body.requestId, kind: 'reward', status: 'confirmed', createdAt, operationId,
+      quote: {...reward, availableMinor, afterMinor, confirmation: 'confirmed'}});
+  });
+  await click('Награды');
+  expect(await screen.findByText('30 000,00 BC')).toBeVisible();
+  expect(screen.queryByText(/лимит|квота/i)).toBeNull();
+  for (const balance of ['12 450,00 BC', '12 400,00 BC']) {
+    await click('Выдать награду');
+    await selectCustomer();
+    await enter(/Сумма награды/, '50');
+    await enter(/За что/, reward.message);
+    await click('Продолжить');
+    await click('Подтвердить награду');
+    expect(await screen.findByRole('heading', {name: 'Награда выдана'})).toBeVisible();
+    expect(screen.getByText(balance)).toBeVisible();
+    await click('К наградам');
+  }
+  expect(await screen.findByText('30 100,00 BC')).toBeVisible();
+  await click('История наград');
+  expect(await screen.findAllByText('Успехи')).toHaveLength(2);
+  const writes = calls.filter((c: Call): boolean => c.method === 'POST');
+  expect(writes).toHaveLength(2);
+  expect(writes[1]?.body).toMatchObject({confirmed: true, expectedRate: '0', recipientId: '2', amountMinor: '5000', reason: 'Успехи'});
+  expect(writes[1]?.body.requestId).not.toBe(writes[0]?.body.requestId);
+});
+
+it('rounds a half minor fee upward and checks funds with the fee before confirming a reward', async (): Promise<void> => {
+  start(ownerPath + '/rewards/new', ({path}: Call): Response => path === '/recipients?q=%40student'
+    ? Response.json({items: [customer]}) : Response.json({...account, availableMinor: '100', rewardRate: '0.5',
+      enabled: true, items: [], todayMinor: '0'}));
+  await selectCustomer();
+  await enter(/Сумма награды/, '1');
+  await enter(/За что/, 'Тест');
+  expect(await screen.findByText('Не хватает 0,01 BC')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeDisabled();
+});
+
+it.each([ownerPath + '/rewards/new', ownerPath + '/wallet', ownerPath + '/payment-requests/new', '/payments/3'])(
+  'hides unauthorized actions at %s', async (path: string): Promise<void> => {
+    const calls = start(path, (): Response => Response.json({code: 'forbidden'}, {status: 403}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Недостаточно прав.');
+    expect(screen.queryByRole('button', {name: /выдать|оплатить|выставить|найти/i})).toBeNull();
+    expect(calls.every((c: Call): boolean => c.method === 'GET')).toBe(true);
+  });
+
+it('replays the exact payment only after an authoritative 404 for its key', async (): Promise<void> => {
+  let writes = 0;
+  const calls = start('/payments/3', ({path, body}: Call): Response => {
+    if (path === '/payments/3') return Response.json({...invoice, quote});
+    if (path.startsWith('/requests/')) return Response.json({code: 'not_found'}, {status: 404});
+    if (++writes === 1) throw new TypeError('response lost');
+    return receipt(body.requestId);
+  });
+  await pay();
+  expect(await screen.findByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
+  const sequence = calls.filter((c: Call): boolean => c.method === 'POST' || c.path.startsWith('/requests/'));
+  expect(sequence.map((c: Call): string => c.path)).toEqual([
+    '/payments/3/pay', '/requests/' + sequence[0]!.body.requestId, '/payments/3/pay',
+  ]);
+  expect(sequence[0]).toEqual(sequence[2]);
+});
+
+it('does not invent a payment command after reload when the original key is missing', async (): Promise<void> => {
+  const requestId = crypto.randomUUID();
+  sessionStorage.setItem('botx.pending.payments', JSON.stringify({userId: '1', requestId, kind: 'payment'}));
+  const calls = start('/payments/3', (): Response => Response.json({code: 'not_found'}, {status: 404}));
+  await screen.findByText('Результат пока неизвестен');
+  await click('Проверить статус');
+  await waitFor((): void => expect(calls.filter((c: Call): boolean => c.path === '/requests/' + requestId)).toHaveLength(2));
+  expect(calls.every((c: Call): boolean => c.method === 'GET')).toBe(true);
+  expect(screen.queryByRole('button', {name: 'Оплатить'})).toBeNull();
+});
+
+it('discards another account’s marker and opens the provider receipt in its own wallet', async (): Promise<void> => {
+  sessionStorage.setItem('botx.pending.payments', JSON.stringify({userId: '1', requestId: crypto.randomUUID(), kind: 'payment'}));
+  const calls = start('/payments/3', ({path}: Call): Response => {
+    if (path === '/payments/3') return Response.json({...paid, balanceAfterMinor: undefined});
+    if (path === '/operations/7?botId=31') return Response.json({operationId: '7', createdAt, amountMinor: '5000',
+      afterMinor: '5050', kind: 'payment', transfer: quote});
+    throw Error(path);
+  }, false, '2');
+  await screen.findByRole('heading', {name: 'Услуга оплачена'});
+  expect(sessionStorage.getItem('botx.pending.payments')).toBeNull();
+  expect(screen.queryByText('Остаток после операции')).toBeNull();
+  await click('Открыть чек');
+  expect(await screen.findByRole('heading', {name: 'Чек №7'})).toBeVisible();
+  expect(calls.some((c: Call): boolean => c.path.includes('/requests/'))).toBe(false);
+});
+
+it('recovers creation through the nonfinancial request endpoint without creating a duplicate invoice', async (): Promise<void> => {
+  const requestId = crypto.randomUUID();
+  sessionStorage.setItem('botx.pending.payments', JSON.stringify({userId: '1', requestId, kind: 'payment_create'}));
+  const calls = start(ownerPath + '/payment-requests/new', (): Response => Response.json({
+    requestId, kind: 'payment_create', status: 'confirmed', createdAt, payment: invoice,
+  }));
+  expect(await screen.findByRole('heading', {name: 'Счёт выставлен'})).toBeVisible();
+  expect(calls.filter((c: Call): boolean => c.path !== '/wallet')).toEqual([
+    {path: '/payments/requests/' + requestId, method: 'GET', body: {}},
+  ]);
+});
+
+it('uses the exact configured decimal rate for payment previews and consent', async (): Promise<void> => {
+  const value = {...quote, rate: '00.50'};
+  const calls = start('/payments/3', ({method, body}: Call): Response => method === 'POST'
+    ? Response.json({requestId: body.requestId, kind: 'payment', status: 'confirmed', createdAt, quote: value, operationId: '9'})
+    : Response.json({...invoice, quote: value}));
+  expect(await screen.findByText('50,25 BC')).toBeVisible();
+  await pay();
+  expect(await screen.findByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
+  expect(calls.filter((c: Call): boolean => c.method === 'POST')).toHaveLength(1);
+});
+
+it('reprices a reward without losing the form and requires fresh consent', async (): Promise<void> => {
+  let writes = 0;
+  const reward = {
+    sender: bot, recipient: {kind: 'user', id: customer.id}, amountMinor: '5000', message: 'Успехи',
+    initiator: 'owner', initiatorId: '1', ...price, rate: '00.50', availableMinor: '1250000', afterMinor: '1244975',
+    confirmation: 'validated',
+  };
+  const calls = start(ownerPath + '/rewards/new', ({path, method, body}: Call): Response => {
+    if (path === '/recipients?q=%40student') return Response.json({items: [customer]});
+    if (method === 'GET') return Response.json({...account, rewardRate: writes ? reward.rate : '0',
+      enabled: true, todayMinor: '0', items: []});
+    const result = {requestId: body.requestId, kind: 'reward', createdAt};
+    if (++writes === 1) return Response.json({...result, status: 'rejected', code: 'quote_changed',
+      quote: {...reward, code: 'quote_changed'}}, {status: 409});
+    return Response.json({...result, status: 'confirmed', quote: reward, operationId: '7'});
+  });
+  await selectCustomer();
+  await enter(/Сумма награды/, '50');
+  await enter(/За что/, reward.message);
+  await click('Продолжить');
+  await click('Подтвердить награду');
+  expect(await screen.findByText('50,25 BC')).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Подтвердить награду'})).toBeNull();
+  expect(writes).toBe(1);
+  await click('Продолжить');
+  await click('Подтвердить награду');
+  expect(await screen.findByRole('heading', {name: 'Награда выдана'})).toBeVisible();
+  const commands = calls.filter((c: Call): boolean => c.method === 'POST');
+  expect(commands.map((c: Call) => c.body.expectedRate)).toEqual(['0', '00.50']);
+  expect(commands[0]?.body.requestId).not.toBe(commands[1]?.body.requestId);
+});
+
+it('does not offer issuance for a disabled reward policy', async (): Promise<void> => {
+  start(ownerPath + '/rewards/new', (): Response => Response.json({...account, todayMinor: '0', rewardRate: '0',
+    enabled: false, items: []}));
+  expect(await screen.findByText('Выдача наград временно отключена.')).toBeVisible();
+  expect(screen.queryByRole('button', {name: /Найти|Выдать|Продолжить/})).toBeNull();
+});

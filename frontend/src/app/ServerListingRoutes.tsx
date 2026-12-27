@@ -12,7 +12,7 @@ import {OwnerDashboardPage} from '../features/owner/OwnerDashboardPage';
 import {ApiError} from '../shared/data/economy-client';
 import {listingMessage, serverOwnerSource} from '../shared/data/listing-client';
 import type {ListingClient, ListingCommands} from '../shared/data/listing-client';
-import {eventLabels, ownerApplication, ownerDashboard, statusLabels, verificationLabels} from '../shared/data/listing-contracts';
+import {eventLabels, ownerApplication, ownerDashboard, positiveId, statusLabels, verificationLabels} from '../shared/data/listing-contracts';
 import type {AdminDecision, ListingRecord, OwnerApplication, OwnerListingSource} from '../shared/data/listing-contracts';
 import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';
@@ -249,7 +249,11 @@ function OwnerScreen({client, backRef, onHeaderChange, reload}: ScreenProps): Re
   if (page === 'edit') return <ListingFormPage {...props} applicationId={id} />;
   if (page === 'status' && item?.status !== 'draft') return <ListingStatusPage {...props} />;
   if (!item?.draft || Object.keys(source.validate(item.draft)).length) return <Navigate replace to={base + 'edit'} />;
-  if (page === 'verification') return <BotVerificationPage {...props} />;
+  if (page === 'verification') {
+    const walletPath = item.managementVerification === 'verified' && item.botId && positiveId(item.botId)
+      ? '/owner/bots/' + item.botId + '/wallet' : undefined;
+    return <BotVerificationPage {...props} walletPath={walletPath} />;
+  }
   if (item.managementVerification !== 'verified') return <Navigate replace to={base + 'verification'} />;
   return <ListingSubmissionPage {...props} />;
 }

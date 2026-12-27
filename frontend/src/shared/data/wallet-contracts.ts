@@ -51,17 +51,17 @@ export type TransferResult =
   {readonly status: 'blocked'; readonly requestId: string; readonly blocker: PendingFinancialOperation};
 export interface TransferRecord { readonly command: TransferCommand; readonly result: TransferResult }
 
-export interface RewardBudget { readonly walletAvailableMinor: number; readonly dailyLimitMinor: number; readonly usedTodayMinor: number; readonly remainingLimitMinor: number; readonly dayKey: string; readonly revision: number }
+export interface RewardBudget { readonly walletAvailableMinor: number; readonly usedTodayMinor: number; readonly dayKey: string }
 export interface RewardHistoryItem { readonly status?: 'confirmed' | 'unknown'; readonly number?: string; readonly id: string; readonly botId: string; readonly recipientId: string; readonly recipientLabel: string; readonly amountMinor: number; readonly reason: string; readonly createdAt: number }
 export interface RewardState { readonly budgets: Readonly<Record<string, RewardBudget>>; readonly history: readonly RewardHistoryItem[]; readonly canIssue: boolean }
 export type RewardPreviewResult = {readonly ok: true; readonly budget: RewardBudget} |
   {readonly ok: false; readonly reason: 'invalid' | 'recipient' | 'denied' | 'storage' | 'blocked'} |
-  {readonly ok: false; readonly reason: 'funds' | 'limit'; readonly availableMinor: number; readonly shortfallMinor: number; readonly budget: RewardBudget};
+  {readonly ok: false; readonly reason: 'funds'; readonly availableMinor: number; readonly shortfallMinor: number; readonly budget: RewardBudget};
 
 export interface RewardCommand { readonly botId: string; readonly recipientId: string; readonly amountMinor: number; readonly reason: string; readonly requestId: string }
-export interface RewardReceipt { readonly requestId: string; readonly number: string; readonly input: RewardCommand; readonly recipientLabel: string; readonly botLabel: string; readonly createdAt: number; readonly walletAfterMinor: number; readonly limitAfterMinor: number; readonly recipientBalanceAfterMinor: number }
+export interface RewardReceipt { readonly requestId: string; readonly number: string; readonly input: RewardCommand; readonly recipientLabel: string; readonly botLabel: string; readonly createdAt: number; readonly walletAfterMinor: number; readonly recipientBalanceAfterMinor: number }
 export type RewardResult = {readonly status: 'confirmed' | 'unknown'; readonly receipt: RewardReceipt} |
-  {readonly status: 'rejected'; readonly requestId: string; readonly reason: 'invalid' | 'recipient' | 'denied' | 'funds' | 'limit' | 'storage'} |
+  {readonly status: 'rejected'; readonly requestId: string; readonly reason: 'invalid' | 'recipient' | 'denied' | 'funds' | 'storage'} |
   {readonly status: 'blocked'; readonly requestId: string; readonly blocker: PendingFinancialOperation};
 export interface RewardRecord { readonly command: RewardCommand; readonly result: RewardResult }
 
@@ -143,3 +143,37 @@ export type TransferAction =
   | {kind: 'permission_grant' | 'permission_update'; botId: string; expectedRevision: string; perTransferMinor: string; budgetMinor: string}
   | {kind: 'permission_revoke'; botId: string; expectedRevision: string}
   | {kind: 'permission_admin_revoke'; id: string; expectedRevision: string; reason: string};
+
+export interface Invoice {
+  id: string;
+  providerBotId: string;
+  providerUsername: string;
+  payer: WalletRef;
+  purpose: string;
+  amountMinor: string;
+  createdAt: string;
+  expiresAt: string;
+  revision: string;
+  status: 'open' | 'paid' | 'canceled' | 'expired' | '';
+  eventId?: string;
+  operationId?: string;
+  quote?: WalletQuote;
+  rate?: string;
+  feeMinor: string;
+  totalMinor: string;
+  balanceAfterMinor?: string;
+}
+export interface InvoiceResult extends WalletResultHeader {
+  kind: 'payment_create' | 'payment_cancel';
+  payment: Invoice;
+}
+export interface RewardPage extends BotBalance, WalletPageData<WalletEntry> {
+  todayMinor: string;
+  rewardRate: string;
+  enabled: boolean;
+}
+export type PaymentOutcome = WalletReceipt | InvoiceResult;
+export type PaymentAction =
+  | {kind: 'payment' | 'payment_cancel'; invoice: Invoice}
+  | {kind: 'payment_create'; botId: string; payer: WalletRef; amountMinor: string; purpose: string; expiresAt: string}
+  | {kind: 'reward'; botId: string; recipientId: string; amountMinor: string; reason: string; expectedRate: string};

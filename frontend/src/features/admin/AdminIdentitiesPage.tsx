@@ -1,3 +1,4 @@
+import {RewardActivity} from './AdminRewardLimitPage';
 import type {ReactElement} from 'react';
 import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom';
 import type {AdminIdentity, AdminIdentityKind} from '../../shared/data/admin-contracts';
@@ -47,7 +48,7 @@ export function AdminIdentitiesPage({snapshot, source, view}: Props): ReactEleme
     const bot = identity.botId ? source.getAdminIdentity('bot', identity.botId) : null;
     return <section className={styles.page}><h1>{identity.name}</h1><Card className={styles.card ?? ''}><strong>Владелец</strong><Pair label="Username" value={identity.username ?? '—'} /><Pair label="Аккаунт" value={identity.id} /><Pair label="Роль" value="Владелец бота" /></Card>{bot?.ok && <Row title={bot.identity.name} meta={[bot.identity.username, bot.identity.symbol].filter(Boolean).join(' · ')} to={`/admin/bots/${encodeURIComponent(bot.identity.id)}`} fromOwner />}</section>;
   }
-  if (kind === 'connection') return <section className={styles.page}><h1>Полномочия {identity.name}</h1><Card className={styles.card ?? ''}><strong>{identity.transport?.join(' / ')}</strong><Pair label="Субъект" value={identity.name} /><Pair label="Статус" value="Подключён" /><Pair label="Баланс бота" value={identity.permissions?.balance === 'read' ? 'Чтение' : '—'} /><Pair label="Запросы оплаты" value={identity.permissions?.payments ? 'Разрешены' : 'Запрещены'} /><Pair label="Награды" value={identity.permissions?.rewards === 'bot-wallet' ? 'Из кошелька бота' : '—'} /><Pair label="Лимит наград" value={`${amount(identity.dailyLimitMinor)} / день`} /></Card><Row title="Параметры наград" /></section>;
+  if (kind === 'connection') return <section className={styles.page}><h1>Полномочия {identity.name}</h1><Card className={styles.card ?? ''}><strong>{identity.transport?.join(' / ')}</strong><Pair label="Субъект" value={identity.name} /><Pair label="Статус" value="Подключён" /><Pair label="Баланс бота" value={identity.permissions?.balance === 'read' ? 'Чтение' : '—'} /><Pair label="Запросы оплаты" value={identity.permissions?.payments ? 'Разрешены' : 'Запрещены'} /><Pair label="Награды" value={identity.permissions?.rewards === 'bot-wallet' ? 'Из кошелька бота' : '—'} /></Card></section>;
   return <BotDetail identity={identity} source={source} snapshot={snapshot} />;
 }
 
@@ -57,6 +58,6 @@ function BotDetail({identity, source, snapshot}: {identity: AdminIdentity; sourc
   const budget = snapshot.reward.budgets[identity.id];
   return <section className={styles.page}><h1>{identity.name}</h1><Card className={styles.card ?? ''}><strong>{identity.name}</strong><Pair label="Username" value={identity.username ?? '—'} /><Pair label="Telegram ID" value={identity.telegramId ?? '—'} /><Pair label="Рынок" value={identity.symbol ?? '—'} /><Pair label="Статус" value={identity.status === 'connected' ? 'Подключён' : '—'} /><Pair label="Кошелёк" value={amount(identity.availableMinor)} /><Pair label="Заблокировано" value={amount(identity.blockedMinor)} /></Card>
     {owner?.ok && <Row title="Владелец" meta={`${owner.identity.name} · ${owner.identity.username}`} to={`/admin/owners/${encodeURIComponent(owner.identity.id)}`} />}
-    <Row title="Разрешения бота" {...(connection.ok ? {to: `/admin/bots/${encodeURIComponent(identity.id)}/connection`} : {})} /><Row title="История операций" to={`/admin/bots/${encodeURIComponent(identity.id)}/activity`} /><Row title="Лимит наград" meta={`${amount(budget?.dailyLimitMinor)} в день · Осталось ${budget?.remainingLimitMinor === undefined ? '—' : formatBc(budget.remainingLimitMinor).replace(/ BC$/, '')}`} {...(budget ? {to: `/admin/bots/${encodeURIComponent(identity.id)}/reward-limit`} : {})} />
+    <Row title="Разрешения бота" {...(connection.ok ? {to: `/admin/bots/${encodeURIComponent(identity.id)}/connection`} : {})} /><Row title="История операций" to={`/admin/bots/${encodeURIComponent(identity.id)}/activity`} />{budget && <RewardActivity budget={budget} />}
   </section>;
 }

@@ -28,12 +28,13 @@ test('keeps the bot, recipient and reason while correcting insufficient funds', 
   await expect(page.getByText('30 BC', {exact: true})).toBeVisible();
 });
 
-test('reports the limit without a debit and preserves the draft on back', async ({page}) => {
-  await page.goto('/?scenario=reward-over-limit&session=reward-limit#/owner/bots/telegram-1001/rewards/new');
+test('previews a large funded reward and preserves the draft on back', async ({page}) => {
+  await page.goto('/?scenario=reward-ready&session=reward-large#/owner/bots/telegram-1001/rewards/new');
+  await page.getByLabel('Сумма награды').fill('1600');
   await page.getByLabel('За что').fill('Проверка квеста');
   await page.getByRole('button', {name: 'Продолжить'}).click();
-  await expect(page.getByRole('heading', {name: 'Превышен лимит'})).toBeVisible();
-  await expect(page.getByText('50 BC', {exact: true})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Подтверди награду'})).toBeVisible();
+  await expect(page.getByText('10 900 BC', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Назад'}).click();
   await expect(page.getByLabel('За что')).toHaveValue('Проверка квеста');
   await expect(page.getByLabel('Сумма награды')).toHaveValue('1600');
@@ -87,7 +88,7 @@ test('back from insufficient funds opens the correction form with the same conte
   await expect(page.getByLabel('За что')).toHaveValue('Командный маршрут');
   await expect(page.getByRole('button', {name: 'Seraf · @seraf'})).toBeVisible();
   await expect(page.getByText('20 BC', {exact: true})).toBeVisible();
-  await expect(page.getByText('1 550 BC', {exact: true})).toBeVisible();
+  await expect(page.getByText(/лимит/i)).toHaveCount(0);
   const availableBeforeRecipient = await page.getByText('Доступно', {exact: true}).evaluate((element) => Boolean(element.compareDocumentPosition(document.querySelector('input[inputmode="decimal"]')!) & Node.DOCUMENT_POSITION_FOLLOWING));
   expect(availableBeforeRecipient).toBe(true);
 });

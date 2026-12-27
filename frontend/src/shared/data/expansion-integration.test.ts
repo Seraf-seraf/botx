@@ -97,13 +97,12 @@ it('останавливает сделки QST и возобновляет их
   expect((await source.buy({...order, quoteRevision: source.getSnapshot().quotes.find(({symbol}) => symbol === 'QST')!.execution!.buyRevision})).ok).toBe(true);
 });
 
-it('применяет новый лимит к следующей награде и сохраняет прежнюю квитанцию', async () => {
+it('выдаёт следующую награду из остатка бота и сохраняет прежнюю квитанцию', async () => {
   const source = setup('expansion-wallet-cycle');
   const command = {botId: 'telegram-1001', recipientId: 'seraf', amountMinor: 5000, reason: 'Квест', requestId: 'reward-before-limit'};
   const receipt = await source.grantReward(command);
   expect(receipt.status).toBe('confirmed');
-  expect((await source.setRewardDailyLimit('telegram-1001', 40000, 'Изменение лимита', 0, 'limit')).ok).toBe(true);
-  expect(await source.grantReward({...command, requestId: 'reward-after-limit'})).toMatchObject({status: 'rejected', reason: 'limit'});
+  expect(await source.grantReward({...command, amountMinor: 250000, requestId: 'reward-again'})).toMatchObject({status: 'confirmed'});
   expect(await setup('expansion-wallet-cycle').getReward(command.requestId)).toEqual(receipt);
 });
 

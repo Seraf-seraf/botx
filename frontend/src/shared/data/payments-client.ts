@@ -1,0 +1,105 @@
+import type {EconomyClient} from './economy-client';
+import {count, instant, record, validMarketId as id} from './pricing-client';
+import {
+  botBalance, invalidWalletData, sameWallet, WalletCommands, walletEntry, walletHeader, walletPage,
+  walletQuote, walletRate, walletReceipt, walletRef,
+} from './transfers-client';
+import type {Invoice, PaymentAction, PaymentOutcome, RewardPage, WalletEntry, WalletQuote} from './wallet-contracts';
+
+function paymentTerms(value: Invoice, quote: WalletQuote): boolean {
+  return quote.paymentId === value.id && sameWallet(quote.sender, value.payer) &&
+    quote.recipient.kind === 'bot' && quote.recipient.id === value.providerBotId &&
+    quote.amountMinor === value.amountMinor && quote.message === value.purpose;
+}
+
+function invoice(v: unknown): v is Invoice {
+  if (!record(v) || !walletRef(v.payer) || !id(v.providerBotId) || typeof v.providerUsername !== 'string' ||
+      typeof v.purpose !== 'string' || !id(v.amountMinor) || !instant(v.createdAt) || !instant(v.expiresAt) ||
+      !count(v.feeMinor) || !count(v.totalMinor) || v.eventId !== undefined && !id(v.eventId) ||
+      v.balanceAfterMinor !== undefined && !count(v.balanceAfterMinor)) return false;
+  if (v.status === '') return v.id === '0' && v.revision === '0';
+  if (!id(v.id) || !id(v.revision)) return false;
+  if (v.status === 'paid') return id(v.operationId) && v.quote === undefined;
+  return (v.status === 'open' || v.status === 'canceled' || v.status === 'expired') && v.operationId === undefined &&
+    (v.quote === undefined || v.status === 'open' && walletQuote(v.quote));
+}
+
+function outcome(v: unknown): v is PaymentOutcome {
+  if (walletReceipt(v)) {
+    const {sender, recipient, paymentId} = v.quote;
+    return v.kind === 'payment' ? id(paymentId) && recipient.kind === 'bot' :
+      v.kind === 'reward' && sender.kind === 'bot' && recipient.kind === 'user' && paymentId === undefined;
+  }
+  return record(v) && walletHeader(v) && invoice(v.payment) &&
+    (v.kind === 'payment_create' && (v.status === 'confirmed' ? v.payment.status === 'open' : !v.payment.status) ||
+     v.kind === 'payment_cancel' && (v.status === 'rejected' || v.payment.status === 'canceled'));
+}
+
+// The reward form previews the debit using the ledger's half-up rule.
+// The server checks the rate again before posting.
+export function rewardFee(amountMinor: string, rate: string): string {
+  const [whole, fraction = ''] = rate.split('.');
+  const divisor = 100n * 10n ** BigInt(fraction.length);
+  return String((BigInt(amountMinor) * BigInt(whole! + fraction) + divisor / 2n) / divisor);
+}
+
+export class PaymentsClient extends WalletCommands<PaymentOutcome> {
+  constructor(api: EconomyClient) {
+    super(api, 'botx.pending.payments', ['payment', 'payment_create', 'payment_cancel', 'reward'], outcome);
+  }
+
+  async invoice(paymentId: string, signal: AbortSignal): Promise<Invoice> {
+    if (!id(paymentId)) invalidWalletData();
+    const value = await this.read('/payments/' + paymentId, signal);
+    if (!invoice(value) || value.id !== paymentId || !id(value.eventId)) invalidWalletData();
+    if (value.status === 'paid' && (!walletRate(value.rate) ||
+        BigInt(value.amountMinor) + BigInt(value.feeMinor) !== BigInt(value.totalMinor))) invalidWalletData();
+    if (value.quote && (!paymentTerms(value, value.quote) || value.quote.initiatorId !== this.userId ||
+        value.payer.kind === 'user' && value.payer.id !== this.userId)) invalidWalletData();
+    return value;
+  }
+
+  async rewards(botId: string, cursor: string, signal: AbortSignal): Promise<RewardPage> {
+    if (!id(botId) || cursor && !id(cursor)) invalidWalletData();
+    const value = await this.read('/owner/bots/' + botId + '/rewards' + (cursor ? '?cursor=' + cursor : ''), signal);
+    if (!record(value) || !botBalance(value) || value.botId !== botId || !walletPage(value, walletEntry, cursor) ||
+        typeof value.enabled !== 'boolean' || !walletRate(value.rewardRate) ||
+        typeof value.todayMinor !== 'string' || !/^\d+$/.test(value.todayMinor) ||
+        !value.items.every((item: WalletEntry): boolean => item.kind === 'reward' && item.amountMinor.startsWith('-') &&
+          item.transfer?.sender.kind === 'bot' && item.transfer.sender.id === botId &&
+          item.transfer.recipient.kind === 'user')) invalidWalletData();
+    return {...value, todayMinor: value.todayMinor, rewardRate: value.rewardRate, enabled: value.enabled};
+  }
+
+  submit(action: PaymentAction): Promise<PaymentOutcome> {
+    const {kind} = action;
+    if (kind === 'payment_create') {
+      const {botId, payer, amountMinor, purpose, expiresAt} = action;
+      return this.execute(kind, 'POST', '/owner/bots/' + botId + '/payment-requests', {payer, amountMinor, purpose, expiresAt},
+        (r: PaymentOutcome): boolean => 'payment' in r && r.payment.providerBotId === botId &&
+          sameWallet(r.payment.payer, payer) && r.payment.amountMinor === amountMinor && r.payment.purpose === purpose &&
+          Date.parse(r.payment.expiresAt) === Date.parse(expiresAt));
+    }
+    if (kind === 'reward') {
+      const {botId, recipientId, amountMinor, reason, expectedRate} = action;
+      return this.execute(kind, 'POST', '/owner/bots/' + botId + '/rewards',
+        {recipientId, amountMinor, reason, expectedRate, confirmed: true},
+        (r: PaymentOutcome): boolean => 'quote' in r && r.quote.sender.id === botId && r.quote.recipient.id === recipientId &&
+          r.quote.amountMinor === amountMinor && r.quote.message === reason &&
+          (r.status === 'rejected' || r.quote.rate === expectedRate && r.quote.feeMinor === rewardFee(amountMinor, expectedRate)));
+    }
+    const {invoice: value} = action;
+    const expectedRevision = value.revision;
+    const path = '/payments/' + value.id;
+    if (value.status !== 'open') invalidWalletData();
+    if (kind === 'payment_cancel') {
+      return this.execute(kind, 'POST', path + '/cancel', {expectedRevision},
+        (r: PaymentOutcome): boolean => 'payment' in r && r.payment.id === value.id);
+    }
+    const confirmation = value.quote?.confirmation;
+    if (!confirmation || value.quote?.code) invalidWalletData();
+    return this.execute(kind, 'POST', path + '/pay', {expectedRevision, confirmed: true, confirmation},
+      (r: PaymentOutcome): boolean => 'quote' in r && paymentTerms(value, r.quote) &&
+        (r.status === 'rejected' || r.quote.confirmation === confirmation));
+  }
+}

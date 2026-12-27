@@ -216,7 +216,6 @@ export interface AppDataSource {
   adjustUserBalance(command: AdminAdjustmentCommand): Promise<AdminFinancialResult>;
   mintBc(command: AdminMintCommand): Promise<AdminFinancialResult>;
   checkAdminFinancialOperation(requestId: string): Promise<AdminFinancialResult>;
-  setRewardDailyLimit(botId: string, limitMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminSettingsResult>;
   setInitialBalance(amountMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminSettingsResult>;
   getEconomyView(): EconomyResult;
   getAdminMarketMetrics(symbol: Symbol): {ok: true; metrics: MarketMetrics & {symbol: Symbol; name: string; priceMinor: number; reserveShares: number; capitalizationMinor: number; lastBuyAt?: number; priceFixture?: {priceMinor: number; basePriceMinor: number; holders: string; activity: string; crypto: string; accumulatedDemand: string; demand: string; strategy: string; calculatedAt: string; cryptoAt: string; lastBuyAt: string}}} | {ok: false; reason: 'denied' | 'not-found' | 'error'};

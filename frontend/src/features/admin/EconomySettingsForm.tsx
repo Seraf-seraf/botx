@@ -9,7 +9,6 @@ import styles from './AdminInitialBalancePage.module.css';
 import {AdminInitialBalancePageFields} from './AdminInitialBalancePage';
 import {FeesPageFields} from './FeesPage';
 import {AdminGlobalLimitsPageFields} from './AdminGlobalLimitsPage';
-import {AdminRewardLimitPageFields} from './AdminRewardLimitPage';
 import {AdminExchangeSettingsPageFields} from './AdminExchangeSettingsPage';
 
 export const groups = {
@@ -18,7 +17,7 @@ export const groups = {
   limits: {
     title: 'Лимиты и бюджеты',
     path: 'settings/limits',
-    fields: [...AdminGlobalLimitsPageFields, ...AdminRewardLimitPageFields],
+    fields: AdminGlobalLimitsPageFields,
   },
   issuance: {title: 'Разрешения на выпуск BC', path: 'settings/issuance', fields: AdminExchangeSettingsPageFields},
 };
@@ -152,13 +151,14 @@ export function EconomySettingsForm({
       )}
       {group === 'fees' && (
         <p className={styles.notice}>
-          Комиссии покупки и продажи применяются к новым сделкам. Остальные ставки сохраняются для будущих операций.
+          Комиссии покупки и продажи применяются к новым сделкам.
+          При переводе, оплате и выдаче награды комиссия добавляется к сумме получателя.
         </p>
       )}
       {group === 'limits' && (
         <p className={styles.notice}>
           Лимит сделки действует на стоимость акций до комиссии. Чтобы снять лимит, очистите поле.
-          Бюджет и период задаются вместе.
+          Бюджет переводов и период задаются вместе. Награды выплачиваются из доступного остатка бота.
         </p>
       )}
       {message && <p role="status">{message}</p>}

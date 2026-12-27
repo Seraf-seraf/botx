@@ -18,7 +18,7 @@ it('grants once, updates both projections and rejects a changed payload', async 
   expect(await data.grantReward({...command, amountMinor: 5100})).toMatchObject({status: 'rejected', reason: 'invalid'});
   const snapshot = data.getSnapshot();
   expect(snapshot.balance).toBe(307875);
-  expect(snapshot.reward.budgets[command.botId]).toMatchObject({walletAvailableMinor: 1245000, usedTodayMinor: 50000, remainingLimitMinor: 150000});
+  expect(snapshot.reward.budgets[command.botId]).toMatchObject({walletAvailableMinor: 1245000, usedTodayMinor: 50000});
   expect(snapshot.operations.filter((item) => item.id === command.requestId)).toHaveLength(1);
   expect(snapshot.reward.history.filter((item) => item.id === command.requestId)).toHaveLength(1);
 });
@@ -38,7 +38,7 @@ it('restores unknown without repeating the reward', async () => {
  it.each(['reward-received', 'reward-next'])('provides a confirmed, restorable fixture for %s', async (scenario) => {
   const data = setup(scenario).make();
   expect(await data.getReward('reward-208')).toMatchObject({status: 'confirmed', receipt: {number: 'BX-R-208', recipientBalanceAfterMinor: 307875}});
-  expect(data.getSnapshot().reward.budgets[command.botId]).toMatchObject({walletAvailableMinor: 1245000, remainingLimitMinor: 150000});
+  expect(data.getSnapshot().reward.budgets[command.botId]).toMatchObject({walletAvailableMinor: 1245000});
 });
 
 it('fails safely when financial locking is unavailable', async () => {

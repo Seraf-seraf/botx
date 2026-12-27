@@ -1,8 +1,14 @@
-import {useEffect, useId, useRef, useState} from 'react';
+import {useCallback, useEffect, useId, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {MAX_FEE_BPS} from '../../shared/data/contracts';
-import type {AppSnapshot, OperationResult, PaymentRequest, PaymentResult, PendingFinancialOperation} from '../../shared/data/contracts';
-import type {WalletResult} from '../../shared/data/wallet-contracts';
+import type {AppSnapshot, OperationResult, PaymentRequest, PaymentResult, PendingFinancialOperation, WalletRecipient} from '../../shared/data/contracts';
+import {useNavigate} from 'react-router-dom';
+import {bc} from '../../shared/data/economy-client';
+import type {ServerSource} from '../../shared/data/server-source';
+import {minorUnits} from '../../shared/data/transfers-client';
+import {AmountField, useWalletData, WalletChooser, walletError, walletName, WalletPair, WalletScreen} from '../wallet/WalletPage';
+import fields from '../wallet/TransferEntry.module.css';
+import type {BotBalance, Invoice, PaymentOutcome, WalletResult} from '../../shared/data/wallet-contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Feedback} from '../../shared/ui/Feedback';
@@ -144,4 +150,235 @@ export function PaymentPage({request, snapshot, onPay, onCancel, onCheck, onChec
       </Sheet>}
     </div>
   );
+}
+
+const paymentErrors: Record<string, string> = {
+  invalid_payer: 'Проверьте плательщика.',
+  invalid_expiry: 'Укажите новый срок действия счёта.',
+  payment_disabled: 'Оплата услуг временно отключена.',
+  payment_paid: 'Счёт уже оплачен.',
+  payment_canceled: 'Счёт отменён.',
+  payment_expired: 'Срок действия истёк.',
+  stale: 'Счёт изменился. Проверьте обновлённые условия.',
+  quote_changed: 'Условия изменились. Проверьте новый расчёт.',
+  insufficient_funds: 'Недостаточно средств.',
+  overflow: 'Сумма с комиссией слишком велика.',
+};
+
+function invoiceMessage(code?: string): string {
+  return paymentErrors[code ?? ''] ?? 'Счёт недоступен. Проверьте данные.';
+}
+
+function InvoiceLink({id, open}: {id: string; open: () => void}): ReactElement {
+  const url = new URL(window.location.pathname, window.location.origin);
+  url.hash = '/payments/' + id;
+  return <>
+    <label className={fields.field}>Ссылка для плательщика
+      <span className={fields.inputWrap}>
+        <input readOnly value={url.href} onFocus={(event): void => event.target.select()} />
+      </span>
+    </label>
+    <Button onClick={open}>Открыть счёт</Button>
+  </>;
+}
+
+export function ConnectedInvoiceForm({source, botId}: {source: ServerSource; botId: string}): ReactElement {
+  const navigate = useNavigate();
+  const [payer, setPayer] = useState<WalletRecipient>();
+  const [amount, setAmount] = useState('');
+  const [purpose, setPurpose] = useState('');
+  const [minutes, setMinutes] = useState('60');
+  const [result, setResult] = useState<PaymentOutcome>();
+  const [error, setError] = useState('');
+  const busy = Boolean(source.snapshot().paymentBusy);
+  const read = useCallback((signal: AbortSignal): Promise<BotBalance> => source.transfers.bot(botId, signal), [source, botId]);
+  const {data, notice} = useWalletData(read);
+  const leave = (path: string): void => {void navigate(path, {replace: true});};
+  const back = (): void => leave('/owner/bots/' + botId + '/wallet');
+  const amountMinor = minorUnits(amount);
+  const ownWallet = payer?.kind === 'bot' && payer.id === botId;
+  const validTime = /^[1-9]\d{0,8}$/.test(minutes);
+  const valid = data && payer && !ownWallet && amountMinor && purpose.trim() && validTime;
+  const create = async (): Promise<void> => {
+    if (!valid || !amountMinor || !payer || busy) return;
+    const expiresAt = new Date(Date.now() + Number(minutes) * 60000).toISOString();
+    try {
+      const outcome = await source.payment({kind: 'payment_create', botId, amountMinor, expiresAt,
+        purpose: purpose.trim(), payer: {kind: payer.kind, id: payer.id}});
+      if (outcome.status === 'confirmed') setResult(outcome);
+      else setError(invoiceMessage(outcome.code));
+    } catch (failure: unknown) {
+      setError(walletError(failure));
+    }
+  };
+
+  if (result) return <WalletScreen back={back}><ConnectedPaymentResult result={result} leave={leave} /></WalletScreen>;
+  return <WalletScreen back={back} busy={busy}>
+    <h1>Новый счёт</h1>
+    {notice}
+    {data && (busy ? <p role="status">Выставляем счёт…</p> : <>
+      <p className={styles.caption}>Получатель · @{data.username}</p>
+      <strong>Плательщик</strong>
+      {payer ? <button className={fields.row} type="button" onClick={(): void => setPayer(undefined)}>
+        <span>{payer.username && '@' + payer.username + ' · '}{walletName(payer)}</span>
+        <span className={styles.caption}>Изменить плательщика</span>
+      </button> : <WalletChooser source={source} select={setPayer} />}
+      {ownWallet && <p role="alert">Выберите другой кошелёк для оплаты.</p>}
+      <label className={fields.field}>Назначение
+        <span className={fields.inputWrap}>
+          <input value={purpose} onChange={(event): void => setPurpose(event.target.value)} />
+        </span>
+      </label>
+      <AmountField label="Сумма" value={amount} change={setAmount} />
+      {amount && !amountMinor && <p role="alert">Укажите положительную сумму с точностью до 0,01 BC.</p>}
+      <label className={fields.field}>Срок действия, минут
+        <span className={fields.inputWrap}>
+          <input inputMode="numeric" value={minutes} onChange={(event): void => setMinutes(event.target.value)} />
+        </span>
+      </label>
+      {!validTime && <p role="alert">Введите число минут от 1 до 999 999 999.</p>}
+      <p className={styles.note}>Плательщик увидит комиссию и подтвердит разовую оплату при открытии счёта.</p>
+      {error && <p role="alert">{error}</p>}
+      <Button disabled={!valid} onClick={(): void => {void create();}}>Создать счёт</Button>
+    </>)}
+  </WalletScreen>;
+}
+
+function InvoiceDetails({invoice}: {invoice: Invoice}): ReactElement {
+  const {quote, status} = invoice;
+  const terms = status === 'paid' ? invoice : quote;
+  return <Card className={styles.card ?? ''}>
+    <strong>{invoice.purpose}</strong>
+    <WalletPair label="Счёт" value={'№' + invoice.id} />
+    <WalletPair label="Поставщик" value={'@' + invoice.providerUsername + ' · Бот №' + invoice.providerBotId} />
+    <WalletPair label="Плательщик" value={walletName(invoice.payer)} />
+    <WalletPair label="Стоимость" value={bc(invoice.amountMinor)} />
+    {status === 'open' && <WalletPair label="Оплатить до" value={new Date(invoice.expiresAt).toLocaleString('ru-RU')} />}
+    {terms?.rate && terms.totalMinor !== '0' && <>
+      <WalletPair label={'Комиссия · ' + terms.rate.replace('.', ',') + '%'} value={bc(terms.feeMinor)} />
+      <WalletPair label={status === 'paid' ? 'Списано' : 'К оплате'} value={bc(terms.totalMinor)} />
+    </>}
+    {quote && !quote.code && <>
+      <WalletPair label="Доступно" value={bc(quote.availableMinor)} />
+      <WalletPair label="Останется" value={bc(quote.afterMinor)} />
+    </>}
+    {invoice.balanceAfterMinor !== undefined && <WalletPair label="Остаток после операции" value={bc(invoice.balanceAfterMinor)} />}
+    {invoice.operationId && <WalletPair label="Операция" value={'№' + invoice.operationId} />}
+  </Card>;
+}
+
+function receiptPath(operationId: string, payer: Invoice['payer']): string {
+  return '/operations/' + operationId + (payer.kind === 'bot' ? '?botId=' + payer.id : '');
+}
+
+export function ConnectedPaymentResult({result, leave}: {
+  result: PaymentOutcome;
+  leave: (path: string) => void;
+}): ReactElement {
+  if (result.status === 'rejected') {
+    const id = 'payment' in result ? result.payment.id : result.quote.paymentId;
+    return <>
+      <h1>Запрос отклонён</h1>
+      <p role="alert">{invoiceMessage(result.code)}</p>
+      {id && id !== '0' && <Button onClick={(): void => leave('/payments/' + id)}>Проверить счёт</Button>}
+      <Button variant="secondary" onClick={(): void => leave('/balance')}>К балансу</Button>
+    </>;
+  }
+  if ('payment' in result) {
+    const {payment} = result;
+    return <>
+      <h1>{result.kind === 'payment_create' ? 'Счёт выставлен' : 'Счёт отменён'}</h1>
+      <InvoiceDetails invoice={payment} />
+      {result.kind === 'payment_create' && <>
+        <p className={styles.note}>Открытие счёта не списывает средства. Проверьте текущий статус по ссылке.</p>
+        <InvoiceLink id={payment.id} open={(): void => leave('/payments/' + payment.id)} />
+      </>}
+      <Button variant="secondary" onClick={(): void => leave('/balance')}>К балансу</Button>
+    </>;
+  }
+  const {quote} = result;
+  return <>
+    <span className={styles.resultIcon}><Icon name="check" size={28} /></span>
+    <h1>Услуга оплачена</h1>
+    <Card className={styles.card ?? ''}>
+      <strong>{quote.message}</strong>
+      <WalletPair label="Счёт" value={'№' + quote.paymentId} />
+      <WalletPair label="Плательщик" value={walletName(quote.sender)} />
+      <WalletPair label="Поставщик" value={walletName(quote.recipient)} />
+      <WalletPair label="Стоимость" value={bc(quote.amountMinor)} />
+      <WalletPair label="Комиссия" value={bc(quote.feeMinor)} />
+      <WalletPair label="Списано" value={bc(quote.totalMinor)} />
+      <WalletPair label="Остаток после операции" value={bc(quote.afterMinor)} />
+      <WalletPair label="Операция" value={'№' + result.operationId} />
+    </Card>
+    <Button onClick={(): void => leave(receiptPath(result.operationId!, quote.sender))}>Открыть чек</Button>
+    <Button variant="secondary" onClick={(): void => leave('/balance')}>К балансу</Button>
+  </>;
+}
+
+const invoiceTitles = {
+  open: 'Оплата услуги', paid: 'Услуга оплачена', canceled: 'Счёт отменён', expired: 'Срок действия истёк', '': 'Счёт',
+};
+
+export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource; paymentId: string}): ReactElement {
+  const navigate = useNavigate();
+  const [confirm, setConfirm] = useState<'payment' | 'payment_cancel'>();
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<PaymentOutcome>();
+  const busy = Boolean(source.snapshot().paymentBusy);
+  const read = useCallback((signal: AbortSignal): Promise<Invoice> =>
+    source.payments.invoice(paymentId, signal), [source, paymentId]);
+  const {data, notice, refresh} = useWalletData(read);
+  const leave = (path: string): void => {void navigate(path, {replace: true});};
+  const back = (): void => {
+    if (confirm && !result) setConfirm(undefined);
+    else leave('/balance');
+  };
+  const submit = async (): Promise<void> => {
+    if (!confirm || !data || busy) return;
+    try {
+      const outcome = await source.payment({kind: confirm, invoice: data});
+      if (outcome.status === 'confirmed') {
+        setResult(outcome);
+        return;
+      }
+      setError(invoiceMessage(outcome.code));
+    } catch (failure: unknown) {
+      setError(walletError(failure));
+    }
+    setConfirm(undefined);
+    refresh();
+  };
+
+  if (result) return <WalletScreen back={back}><ConnectedPaymentResult result={result} leave={leave} /></WalletScreen>;
+  const paying = confirm === 'payment';
+  const open = data?.status === 'open';
+  const quote = data?.quote;
+  return <WalletScreen back={back} busy={busy}>
+    {notice}
+    {data && <>
+      <h1>{confirm ? paying ? 'Проверьте оплату' : 'Отменить счёт?' : invoiceTitles[data.status]}</h1>
+      <InvoiceDetails invoice={data} />
+      {open && confirm ? <>
+        <p className={styles.note}>{paying ? 'Разовая оплата не даёт боту права на другие списания.' :
+          'После отмены оплатить этот счёт будет нельзя.'}</p>
+        <Button busy={busy} onClick={(): void => {void submit();}}>{paying ? 'Подтвердить оплату' : 'Подтвердить отмену'}</Button>
+        <Button variant="secondary" disabled={busy} onClick={back}>Вернуться к счёту</Button>
+      </> : open ? <>
+        {error && <p role="alert">{error}</p>}
+        {!quote ? <p className={styles.note}>Ожидаем подтверждения плательщика.</p> : quote.code ? <>
+          <p role="alert">{invoiceMessage(quote.code)}</p>
+          {quote.shortfallMinor && <p>Не хватает {bc(quote.shortfallMinor)}</p>}
+        </> : <Button onClick={(): void => setConfirm('payment')}>Оплатить</Button>}
+        <Button variant="secondary" onClick={(): void => setConfirm('payment_cancel')}>Отменить счёт</Button>
+        <Button variant="secondary" onClick={(): void => {setError(''); refresh();}}>Обновить</Button>
+      </> : <>
+        {data.operationId ? <Button onClick={(): void => leave(receiptPath(data.operationId!,
+          data.balanceAfterMinor !== undefined ? data.payer : {kind: 'bot', id: data.providerBotId}))}>
+          Открыть чек
+        </Button> : <p className={styles.note}>Средства не списаны.</p>}
+        <Button variant="secondary" onClick={back}>К балансу</Button>
+      </>}
+    </>}
+  </WalletScreen>;
 }

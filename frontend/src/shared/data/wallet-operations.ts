@@ -167,7 +167,6 @@ export function quoteTransfer(input: TransferInput, recipients: readonly Recipie
   return {ok: true, quote: {feeBps, feeMinor, debitMinor, balanceAfterMinor: availableMinor - debitMinor, quoteRevision: `${revision}:${feeBps}`}};
 }
 
-const REWARD_UTC_OFFSET_MS = 6 * 60 * 60 * 1000;
 export function rewardDayKey(now: number): string {
-  return new Date(now + REWARD_UTC_OFFSET_MS).toISOString().slice(0, 10);
+  return new Date(now).toISOString().slice(0, 10);
 }

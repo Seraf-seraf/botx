@@ -1,6 +1,7 @@
 import type {PersonalReceipt} from './contracts';
+import {PaymentsClient} from './payments-client';
 import {TransfersClient} from './transfers-client';
-import type {TransferAction, TransferOutcome} from './wallet-contracts';
+import type {PaymentAction, PaymentOutcome, TransferAction, TransferOutcome} from './wallet-contracts';
 import {TradingClient} from './trading-client';
 import type {TradingCommand, TradingOutcome} from './trading-client';
 import {PricingClient} from './pricing-client';
@@ -20,6 +21,8 @@ interface State {
   tradeRecovery?: boolean;
   tradeBusy?: boolean;
   transferBusy?: boolean;
+  paymentBusy?: boolean;
+  paymentRecovery?: boolean;
   transferRecovery?: boolean;
   latestReceipt?: PersonalReceipt;
 }
@@ -34,6 +37,7 @@ export class ServerSource {
   readonly listing = new ListingClient(this.api);
   readonly pricing = new PricingClient(this.api);
   readonly rating = new RatingClient(this.api);
+  readonly payments = new PaymentsClient(this.api);
   readonly transfers = new TransfersClient(this.api);
   readonly trading = new TradingClient(this.api);
   constructor(private readonly initData: string) {}
@@ -52,6 +56,7 @@ export class ServerSource {
     this.listing.close();
     this.trading.close();
     this.transfers.close();
+    this.payments.close();
     this.rating.close();
     this.api.clear();
     this.state = {expired: true, busy: false, pending: false};
@@ -81,8 +86,10 @@ export class ServerSource {
       this.listing.open(user);
       this.trading.open(user);
       this.transfers.open(user);
+      this.payments.open(user);
       this.rating.open(user);
-      this.update({user, tradeRecovery: this.trading.unresolved, transferRecovery: this.transfers.unresolved});
+      this.update({user, tradeRecovery: this.trading.unresolved, transferRecovery: this.transfers.unresolved,
+        paymentRecovery: this.payments.unresolved});
       this.pendingKey = sessionStorage.getItem(this.storageKey()) ?? '';
       if (this.pendingKey) {
         this.update({pending: true});
@@ -122,6 +129,25 @@ export class ServerSource {
 
   showTransferRecovery(transferRecovery: boolean): void {
     this.update({transferRecovery});
+  }
+
+  async payment(command?: PaymentAction): Promise<PaymentOutcome> {
+    if (!this.state.user || this.state.paymentBusy) throw Error('pending');
+    this.update({paymentBusy: true});
+    try {
+      const result = command ? await this.payments.submit(command) : await this.payments.recover();
+      if ('quote' in result && result.status === 'confirmed') void this.refresh();
+      return result;
+    } catch (error: unknown) {
+      this.update({paymentRecovery: this.payments.unresolved});
+      throw error;
+    } finally {
+      this.update({paymentBusy: false});
+    }
+  }
+
+  showPaymentRecovery(paymentRecovery: boolean): void {
+    this.update({paymentRecovery});
   }
 
   async trade(command?: TradingCommand): Promise<TradingOutcome> {

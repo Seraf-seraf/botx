@@ -1,3 +1,5 @@
+import {Fragment} from 'react';
+import {positiveId} from '../../shared/data/listing-contracts';
 import type {ReactElement} from 'react';
 import {useNavigate} from 'react-router-dom';
 import type {ListingDashboard, OwnerListingSource} from '../../shared/data/listing-contracts';
@@ -19,7 +21,14 @@ export function OwnerDashboardPage({owner, source, now, readOnly}: {owner: Listi
   if (!owner.bots.length) return <section className={styles.page}><h1>Мои боты</h1><div className={styles.feedback}><EmptyState icon="briefcase" title="Добавь своего бота" description={source.server ? 'Подай заявку, чтобы разместить бота на BOTX.' : 'Подай заявку, чтобы разместить бота на BOTX и публиковать его обновления.'}>{!readOnly && <Button onClick={add}>Подать заявку</Button>}</EmptyState></div></section>;
   const entries = owner.bots.flatMap((bot) => {
     const application = owner.applications.find((item) => item.id === bot.applicationId);
-    return application ? [<OwnerBotCard key={application.id} bot={bot} application={application} now={now} />] : [];
+    if (!application) return [];
+    return [<Fragment key={application.id}>
+      <OwnerBotCard bot={bot} application={application} now={now} />
+      {source.server && application.managementVerification === 'verified' && bot.botId && positiveId(bot.botId) &&
+        <Button variant="secondary" onClick={(): void => {void navigate('/owner/bots/' + bot.botId + '/wallet');}}>
+          Кошелёк {bot.username}
+        </Button>}
+    </Fragment>];
   });
   const allListed = owner.bots.every((bot) => owner.applications.find((item) => item.id === bot.applicationId)?.status === 'listed');
   return <section className={styles.page}><h1>Мои боты</h1>{!allListed && <p className={styles.muted}>{source.server ? 'Заявки на листинг' : 'Публикации, баланс и заявки'}</p>}{entries}

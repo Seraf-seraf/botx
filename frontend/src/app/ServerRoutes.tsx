@@ -13,6 +13,7 @@ import {ServerListingRoutes} from './ServerListingRoutes';
 import {isPricingRoute, ServerPricingRoutes} from './ServerPricingRoutes';
 import {isRatingRoute, ServerRatingRoutes} from './ServerRatingRoutes';
 import {ServerSource} from '../shared/data/server-source';
+import {isPaymentRoute, PaymentRecovery, ServerPaymentsRoutes} from './ServerPaymentsRoutes';
 import {isTransferRoute, ServerTransfersRoutes, TransferRecovery} from './ServerTransfersRoutes';
 import {ConnectedBalance} from '../pages/BalancePage';
 import shell from '../shared/ui/AppShell.module.css';
@@ -29,11 +30,13 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   };
   const ownerRoute = pathname.startsWith('/owner/');
   const adminListings = pathname === '/admin/listings' || pathname.startsWith('/admin/listings/');
+  const paymentRoute = isPaymentRoute(pathname);
   const transferRoute = isTransferRoute(pathname);
   const pricingRoute = isPricingRoute(pathname);
   const ratingRoute = isRatingRoute(pathname);
   const tradingRoute = isTradingRoute(pathname);
-  useTelegramBack(ownerRoute || adminListings || transferRoute || state.transferRecovery || pricingRoute || ratingRoute || tradingRoute || state.tradeRecovery ? undefined : back, {enabled: pathname !== '/balance'});
+  useTelegramBack(ownerRoute || adminListings || paymentRoute || state.paymentRecovery || transferRoute || state.transferRecovery ||
+    pricingRoute || ratingRoute || tradingRoute || state.tradeRecovery ? undefined : back, {enabled: pathname !== '/balance'});
   useEffect(() => {
     void source.start();
   }, [source]);
@@ -57,6 +60,8 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const admin = state.user.roles.includes('admin');
   if (state.tradeRecovery) return <TradingRecovery key={state.user.id} source={source} />;
   if (state.transferRecovery) return <TransferRecovery key={state.user.id} source={source} />;
+  if (state.paymentRecovery) return <PaymentRecovery key={state.user.id} source={source} />;
+  if (paymentRoute) return <ServerPaymentsRoutes key={state.user.id + pathname} source={source} />;
   if (transferRoute) return <ServerTransfersRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (ratingRoute) return <ServerRatingRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (tradingRoute) return <ServerTradingRoutes key={state.user.id} source={source} admin={admin} />;
@@ -83,6 +88,9 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
             </p>
           )}
           {state.error && <p role="alert">{state.error}</p>}
+          {source.payments.unresolved && !state.paymentBusy && (
+            <Button onClick={(): void => source.showPaymentRecovery(true)}>Проверить результат оплаты или награды</Button>
+          )}
           {source.transfers.unresolved && !state.transferBusy && (
             <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить результат перевода или разрешения</Button>
           )}

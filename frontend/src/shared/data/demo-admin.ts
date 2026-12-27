@@ -88,18 +88,6 @@ export function adminUserWalletId(recipientId: string): string | undefined {
   return undefined;
 }
 
-export const DEFAULT_REWARD_LIMIT_MINOR = 200_000;
-
-export function rewardLimitSettings(value: unknown): Record<string, {amountMinor: number; revision: number}> | undefined {
-  if (value === undefined) return {};
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const entries = Object.entries(value);
-  if (!entries.every(([id, setting]) => id.trim() && setting && typeof setting === 'object' && !Array.isArray(setting) &&
-    Number.isSafeInteger((setting as {amountMinor: number}).amountMinor) && (setting as {amountMinor: number}).amountMinor >= 0 &&
-    Number.isSafeInteger((setting as {revision: number}).revision) && (setting as {revision: number}).revision >= 0)) return undefined;
-  return value as Record<string, {amountMinor: number; revision: number}>;
-}
-
 export interface AdminMintRecord {
   readonly command: import('./admin-contracts').AdminMintCommand;
   readonly result: Extract<import('./admin-contracts').AdminFinancialResult, {receipt: import('./admin-contracts').AdminMintReceipt}>;

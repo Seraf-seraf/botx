@@ -5,7 +5,11 @@ import {ServerSource} from '../../shared/data/server-source';
 describe('Настройки экономики', () => {
   it('distinguishes all supported values from missing fields', () => {
     const fields = Object.values(groups).map((group) => group.fields).flat();
-    expect(new Set(fields.map((f) => f[0])).size).toBe(21);
+    const names = new Set<string>(fields.map((f) => f[0]));
+    expect(names.size).toBe(18);
+    expect(names.has('rewardEnabled')).toBe(true);
+    expect(names.has('rewardRate')).toBe(true);
+    for (const key of ['rewardLimitMinor', 'rewardBudgetMinor', 'rewardPeriodSeconds']) expect(names.has(key)).toBe(false);
     for (const [, , kind] of fields) {
       expect(parseSetting(kind, kind === 'flag' ? 'false' : '1')).toBe(
         kind === 'bc' ? '100' : kind === 'flag' ? 'false' : '1',

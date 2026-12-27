@@ -78,12 +78,10 @@ test('initial economy', async ({browser}) => {
   await admin.getByLabel('Бюджет переводов, BC', {exact: true}).fill('250,25');
   await admin.getByLabel('Период переводов, с', {exact: true}).fill('3600');
   await admin.getByRole('combobox', {name: 'Награды', exact: true}).selectOption('false');
-  await admin.getByLabel('Лимит награды, BC', {exact: true}).fill('250,25');
-  await admin.getByLabel('Бюджет наград, BC', {exact: true}).fill('250,25');
-  await admin.getByLabel('Период наград, с', {exact: true}).fill('3600');
+  await expect(admin.getByLabel(/Лимит награды|Бюджет наград|Период наград/)).toHaveCount(0);
   await configure(admin, 'Настройки будущих операций');
   await click(admin, 'Лимиты и бюджеты');
-  await expect(admin.getByLabel('Бюджет наград, BC')).toHaveValue('250,25');
+  await expect(admin.getByRole('combobox', {name: 'Награды', exact: true})).toHaveValue('false');
   await expect(admin.getByLabel('Период переводов, с')).toHaveValue('3600');
   await click(admin, 'Назад');
   await click(admin, 'Разрешения на выпуск BC');
@@ -92,7 +90,8 @@ test('initial economy', async ({browser}) => {
   await admin.getByRole('combobox', {name: 'Выпуск подключённому боту', exact: true}).selectOption('false');
   await configure(admin, 'Разрешить выпуск');
   const policy = JSON.parse(query('select values_json from economy_settings'));
-  expect(Object.keys(policy)).toHaveLength(21);
+  expect(Object.keys(policy)).toHaveLength(18);
+  for (const key of ['rewardLimitMinor', 'rewardBudgetMinor', 'rewardPeriodSeconds']) expect(policy).not.toHaveProperty(key);
   expect(policy).toMatchObject({
     buyRate: '0',
     sellRate: '2.5',

@@ -12,7 +12,7 @@ function date(value: number | undefined): string {
   return value === undefined ? '—' : new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'UTC'}).format(value).replace(' г.', '').replace(' в ', ', ');
 }
 
-export function BotVerificationPage({source, application, backRef, onHeaderChange}: {source: OwnerListingSource; application?: OwnerApplication | undefined; backRef: MutableRefObject<(() => void) | undefined>; onHeaderChange: (title: string) => void}): ReactElement {
+export function BotVerificationPage({source, application, backRef, onHeaderChange, walletPath}: {walletPath?: string | undefined; source: OwnerListingSource; application?: OwnerApplication | undefined; backRef: MutableRefObject<(() => void) | undefined>; onHeaderChange: (title: string) => void}): ReactElement {
   const navigate = useNavigate();
   const verification = application?.verification;
   const [editing, setEditing] = useState(false);
@@ -103,8 +103,12 @@ export function BotVerificationPage({source, application, backRef, onHeaderChang
   </section>;
   if (verification.status === 'failed') return <section key="failed" className={`${styles.page} ${styles.forward}`}><h1>Нужно подтверждение</h1><div className={styles.warning}><strong>Управление не подтверждено</strong><span>{verification.reason}</span></div><div className={styles.card}><strong>{item.name}</strong>{row('Заявка', item.applicationNumber ?? '—')}{row('Проверено', date(verification.checkedAt))}</div><div className={styles.actions}><Button onClick={() => setEditing(true)}>Дополнить данные</Button></div></section>;
   const verified = verification.status === 'verified';
-  return <section key={verification.status} className={`${styles.page} ${styles.forward}`}><h1>{verified ? 'Управление подтверждено' : 'Проверяем управление'}</h1><div className={styles.state}><span className={`${styles.symbol} ${verified ? styles.success : ''}`}><Icon name={verified ? 'check' : 'history'} size={28} /></span><h2>{verified ? 'Проверка пройдена' : 'Проверка началась'}</h2><p>{verified ? `Можешь отправить заявку ${item.name} на листинг.` : `Модератор проверит управление ${item.name} и сообщит результат здесь.`}</p></div>
+  return <section key={verification.status} className={`${styles.page} ${styles.forward}`}><h1>{verified ? 'Управление подтверждено' : 'Проверяем управление'}</h1><div className={styles.state}><span className={`${styles.symbol} ${verified ? styles.success : ''}`}><Icon name={verified ? 'check' : 'history'} size={28} /></span><h2>{verified ? 'Проверка пройдена' : 'Проверка началась'}</h2><p>{verified ? walletPath ? `Для ${item.name} доступен кошелёк. Заявку на листинг можно отправить позже.` : `Можешь отправить заявку ${item.name} на листинг.` : `Модератор проверит управление ${item.name} и сообщит результат здесь.`}</p></div>
     <div className={styles.card}><strong>{verified ? 'Проверка' : 'Запрос'}</strong>{!verified && row('Номер', item.applicationNumber ?? '—')}{row('Бот', item.username)}{verified ? <>{!source.server && row('Модератор', verification.moderator ?? '—')}{row('Подтверждено', date(verification.checkedAt))}</> : <>{row('Отправлен', date(verification.requestedAt))}{row('Контакт', verification.contact)}</>}</div>
-    {error && <><p className={styles.error} role="alert">{error}</p>{source.server && <Button variant="secondary" onClick={source.reloadOwner}>Обновить заявку</Button>}</>}<div className={styles.actions}>{verified ? <Button onClick={() => { void navigate(`/owner/applications/${encodeURIComponent(item.id)}/review`); }}>Проверить заявку</Button> : <><Button busy={busy} onClick={() => { void check(); }}>Проверить статус</Button><Button disabled={busy} variant="secondary" onClick={goList}>К моим ботам</Button>{source.server && <Button disabled={busy} variant="secondary" onClick={goEdit}>Изменить данные</Button>}</>}</div>
+    {error && <><p className={styles.error} role="alert">{error}</p>{source.server && <Button variant="secondary" onClick={source.reloadOwner}>Обновить заявку</Button>}</>}<div className={styles.actions}>
+      {verified && walletPath && <Button variant="secondary" onClick={(): void => {void navigate(walletPath);}}>
+        Продолжить без торгов
+      </Button>}
+      {verified ? <Button onClick={() => { void navigate(`/owner/applications/${encodeURIComponent(item.id)}/review`); }}>Проверить заявку</Button> : <><Button busy={busy} onClick={() => { void check(); }}>Проверить статус</Button><Button disabled={busy} variant="secondary" onClick={goList}>К моим ботам</Button>{source.server && <Button disabled={busy} variant="secondary" onClick={goEdit}>Изменить данные</Button>}</>}</div>
   </section>;
 }

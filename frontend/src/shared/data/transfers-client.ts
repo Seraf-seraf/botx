@@ -1,7 +1,7 @@
 import type {WalletPageData, WalletRecipient, WalletRef, WalletResultHeader} from './contracts';
 import {ApiError} from './economy-client';
 import type {EconomyClient, Session} from './economy-client';
-import {count, decimal, instant, record, validMarketId as id} from './pricing-client';
+import {count, instant, record, validMarketId as id} from './pricing-client';
 import type {
   BotBalance, BotPermission, BotPermissions, PermissionEvent, PermissionReceipt,
   TransferAction, TransferOutcome, WalletEntry, WalletQuote, WalletReceipt, WalletTerms,
@@ -40,9 +40,14 @@ export function walletPage<T>(v: unknown, valid: (item: unknown) => item is T, c
     (v.nextCursor === undefined || v.items.length > 0 && id(v.nextCursor) && v.nextCursor !== cursor);
 }
 
+// The settings API preserves the exact decimal string, including leading zeroes.
+export function walletRate(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:\d+(?:\.\d+)?|-0+(?:\.0+)?)$/.test(value);
+}
+
 function terms(v: unknown): v is WalletTerms {
   return record(v) && walletRef(v.sender) && walletRef(v.recipient) && id(v.amountMinor) && typeof v.message === 'string' &&
-    count(v.feeMinor) && count(v.totalMinor) && typeof v.rate === 'string' && (!v.rate || decimal(v.rate)) &&
+    count(v.feeMinor) && count(v.totalMinor) && typeof v.rate === 'string' && (v.rate === '' || walletRate(v.rate)) &&
     (v.paymentId === undefined || id(v.paymentId)) && count(v.initiatorId) &&
     (v.initiator === 'user' || v.initiator === 'bot' || v.initiator === 'owner' || v.initiator === '');
 }

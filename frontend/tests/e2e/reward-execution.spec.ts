@@ -9,7 +9,7 @@ test('issues a reward and continues with current balances', async ({page}) => {
   await expect(page.getByText('BX-R-208')).toBeVisible();
   await page.getByRole('button', {name: 'К наградам'}).click();
   await expect(page.getByText('12 450 BC')).toBeVisible();
-  await expect(page.getByText('1 500 BC')).toBeVisible();
+  await expect(page.getByText('500 BC', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Выдать награду'}).click();
   await expect(page.getByLabel('За что')).toHaveValue('');
 });
@@ -37,7 +37,7 @@ for (const width of [320, 390, 1440]) {
     await page.setViewportSize({width, height: 844});
     await page.goto(`/?scenario=reward-next&session=reward-viewport-${width}#/owner/bots/telegram-1001/rewards/new`);
     await expect(page.getByRole('heading', {name: 'Новая награда'})).toBeVisible();
-    await expect(page.getByText('12 450 BC')).toBeVisible();
+    await expect(page.getByText('12 450 BC', {exact: true})).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const picker = page.getByRole('button', {name: 'Выбрать получателя'});
     await picker.focus();

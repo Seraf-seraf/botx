@@ -86,7 +86,6 @@ export interface AdminIdentity {
   readonly telegramId?: string; readonly walletId?: string; readonly ownerId?: string; readonly botId?: string; readonly symbol?: Symbol;
   readonly transport?: readonly string[];
   readonly permissions?: {readonly balance: 'read'; readonly payments: boolean; readonly rewards: 'bot-wallet'};
-  readonly dailyLimitMinor?: number; readonly remainingLimitMinor?: number;
 }
 export type AdminIdentityResult = {readonly ok: true; readonly identity: AdminIdentity} | {readonly ok: false; readonly reason: 'denied' | 'error' | 'loading' | 'not-found'};
 export type AdminIdentitySearchResult = {readonly ok: true; readonly identities: readonly AdminIdentity[]} | {readonly ok: false; readonly reason: 'denied' | 'error' | 'loading'};

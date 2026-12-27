@@ -25,7 +25,7 @@ describe('transfer to bot', () => {
     const reloaded = make();
     expect(await reloaded.checkTransfer(command.requestId)).toEqual(result);
     expect(reloaded.getSnapshot().wallets).toContainEqual({id: 'telegram-1001', balanceMinor: 1275000});
-    expect(reloaded.getSnapshot().reward.budgets['telegram-1001']).toMatchObject({walletAvailableMinor: 1275000, usedTodayMinor: 45000, dailyLimitMinor: 200000});
+    expect(reloaded.getSnapshot().reward.budgets['telegram-1001']).toMatchObject({walletAvailableMinor: 1275000, usedTodayMinor: 45000});
     expect(reloaded.getSnapshot().operations.filter((item) => item.id === command.requestId)).toHaveLength(1);
   });
   it('rejects an unavailable recipient without moving funds', async () => {
