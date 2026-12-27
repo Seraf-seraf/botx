@@ -7,6 +7,7 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/jackc/pgx/v5"
 )
 
 type HistoryFilter struct {
@@ -84,6 +85,10 @@ func (s *Service) entries(ctx context.Context, p identity.Principal, f HistoryFi
 			return HistoryPage{}, err
 		}
 	}
+	return readEntries(ctx, tx, ref, f, id)
+}
+
+func readEntries(ctx context.Context, tx pgx.Tx, ref economy.WalletRef, f HistoryFilter, id int64) (HistoryPage, error) {
 	rows, err := tx.Query(ctx, entriesSQL, ref.Kind, ref.ID, f.Kind, f.Direction, id, f.Cursor, pageSize+1)
 	if err != nil {
 		return HistoryPage{}, err
