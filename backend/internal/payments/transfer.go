@@ -304,13 +304,7 @@ func (c commandTx) quote(kind string, terms Terms) (Quote, error) {
 		q.Code = "invalid_recipient"
 		return q, nil
 	}
-	q.Rate = values[kind+"Rate"]
-	if q.Rate == "" {
-		q.Rate = "0.5"
-		if kind == "reward" {
-			q.Rate = "0"
-		}
-	}
+	q.Rate = rate(values, kind)
 	cost, err := economy.TransferCost(q.Amount, q.Rate)
 	if err != nil {
 		q.Code = "overflow"
@@ -337,6 +331,35 @@ func (c commandTx) quote(kind string, terms Terms) (Quote, error) {
 	}
 	q.Confirmation = fmt.Sprintf("%x", sha256.Sum256(append([]byte(kind+"\x00"), raw...)))
 	return q, nil
+}
+
+func rate(values map[string]string, kind string) string {
+	if v := values[kind+"Rate"]; v != "" {
+		return v
+	}
+	if kind == "reward" {
+		return "0"
+	}
+	return "0.5"
+}
+
+// BotRates shows only enabled operations in the current connection's scopes.
+// The command rechecks access and the accepted rate when it posts the debit.
+func (s *Service) BotRates(ctx context.Context, p BotPrincipal) (map[string]string, error) {
+	if p.ID <= 0 || len(p.Scopes) == 0 {
+		return nil, identity.ErrForbidden
+	}
+	var values map[string]string
+	if err := s.db.QueryRow(ctx, "SELECT values_json FROM economy_settings WHERE singleton").Scan(&values); err != nil {
+		return nil, err
+	}
+	rates := make(map[string]string)
+	for _, kind := range []string{"transfer", "payment", "reward"} {
+		if slices.Contains(p.Scopes, kind+"s") && values[kind+"Enabled"] != "false" {
+			rates[kind] = rate(values, kind)
+		}
+	}
+	return rates, nil
 }
 
 // Platform limits apply per sending wallet, independently of a user's grant.

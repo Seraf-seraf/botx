@@ -43,6 +43,8 @@ func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integratio
 				registerClientTools(srv, svc.ClientTools(), votes, oauth)
 			case "admin":
 				registerAdminTools(srv, svc.AdminTools(), votes)
+			case "bot":
+				registerBotTools(srv, svc.BotTools())
 			}
 		}
 		transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -87,6 +89,7 @@ func addTool[In any](srv *mcp.Server, name, description string, call func(contex
 	}
 	schema, err := jsonschema.For[In](&jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
 		reflect.TypeFor[int64](): decimal, reflect.TypeFor[economy.Amount](): amount,
+		reflect.TypeFor[optionalPositive](): {Type: "string", Pattern: "^[1-9][0-9]*$"},
 	}})
 	if err != nil {
 		panic(err)
@@ -285,13 +288,13 @@ func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ra
 	registerClientNews(srv, c)
 }
 
-type PlayerTransfer struct {
+type TransferFields struct {
 	Recipient economy.WalletRef `json:"recipient"`
 	Amount    economy.Amount    `json:"amountMinor,string"`
 	Message   string            `json:"message,omitempty"`
 }
 
-func (in PlayerTransfer) input() payments.TransferInput {
+func (in TransferFields) input() payments.TransferInput {
 	return payments.TransferInput{Amount: in.Amount, Message: in.Message, Recipient: in.Recipient}
 }
 
@@ -302,11 +305,11 @@ func registerClientPayments(srv *mcp.Server, c *integrations.ClientTools) {
 	}) (any, error) {
 		return c.Money.ResolveRecipient(ctx, a.Principal, in.Query, in.Cursor)
 	})
-	addTool(srv, "get_transfer_quote", "Стоимость перевода с комиссией, остатком и подтверждением условий.", func(ctx context.Context, a integrations.AgentAccess, in PlayerTransfer) (any, error) {
+	addTool(srv, "get_transfer_quote", "Стоимость перевода с комиссией, остатком и подтверждением условий.", func(ctx context.Context, a integrations.AgentAccess, in TransferFields) (any, error) {
 		return c.Money.QuoteTransfer(ctx, a.Principal, in.input())
 	})
 	addTool(srv, "transfer_bc", "Перевести BC по поручению игрока с confirmation из get_transfer_quote.", func(ctx context.Context, a integrations.AgentAccess, in struct {
-		PlayerTransfer
+		TransferFields
 		RequestID    string `json:"requestId"`
 		Confirmation string `json:"confirmation"`
 	}) (any, error) {
@@ -544,4 +547,59 @@ func registerAdminEconomy(srv *mcp.Server, c *integrations.AdminTools) {
 		}
 		return page, nil
 	})
+}
+
+// A pointer would make the SDK accept explicit null as absence. Only omission
+// of both grant fields authorizes a debit from the bot's own wallet.
+type optionalPositive int64
+
+func (v optionalPositive) pointer() *int64 {
+	if v == 0 {
+		return nil
+	}
+	return new(int64(v))
+}
+
+func registerBotTools(srv *mcp.Server, c *integrations.BotTools) {
+	addTool(srv, "list_bots", "Подключённые боты, включая ботов без торгов.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
+		return c.ListBots(ctx, a, in.Cursor)
+	})
+	addTool(srv, "get_bot", "Публичный профиль подключённого бота.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
+		return c.GetBot(ctx, a, in.BotID)
+	})
+	addTool(srv, "list_capabilities", "Права текущего бота и процентные ставки доступных операций.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+		return c.Capabilities(ctx, a)
+	})
+	addTool(srv, "get_bot_balance", "Баланс текущего бота в сотых BC.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+		return c.Money.OwnBotWallet(ctx, a.BotPrincipal())
+	})
+	addTool(srv, "reward_user", "Отправить награду игроку со счёта бота по ставке rates.reward из list_capabilities.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		RequestID    string         `json:"requestId"`
+		RecipientID  int64          `json:"recipientId,string"`
+		Amount       economy.Amount `json:"amountMinor,string"`
+		Reason       string         `json:"reason"`
+		ExpectedRate string         `json:"expectedRate"`
+	}) (any, error) {
+		return c.Money.BotReward(ctx, a.BotPrincipal(), payments.RewardCommand{RequestID: in.RequestID, RecipientID: in.RecipientID, Amount: in.Amount, Reason: in.Reason, ExpectedRate: in.ExpectedRate, Confirmed: true})
+	})
+	addTool(srv, "create_payment_request", "Выставить счёт пользователю или боту. Плательщик оплачивает его отдельно.", func(ctx context.Context, a integrations.AgentAccess, in payments.CreatePaymentCommand) (any, error) {
+		return c.Money.BotCreatePaymentRequest(ctx, a.BotPrincipal(), in)
+	})
+	addTool(srv, "pay_request", "Оплатить счёт, выставленный этому боту. Используйте revision и quote.confirmation из get_operation с paymentId.", func(ctx context.Context, a integrations.AgentAccess, in payInput) (any, error) {
+		return c.Money.BotPay(ctx, a.BotPrincipal(), in.PaymentID, payments.PayCommand{RequestID: in.RequestID, ExpectedRevision: in.ExpectedRevision, Confirmation: in.Confirmation, Confirmed: true})
+	})
+	addTool(srv, "transfer_bc", "Перевести BC по ставке rates.transfer из list_capabilities. Для списания с кошелька игрока укажите userId и expectedRevision его разрешения. Если оба поля пропущены, платит бот.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		TransferFields
+		RequestID        string           `json:"requestId"`
+		ExpectedRate     string           `json:"expectedRate"`
+		UserID           optionalPositive `json:"userId,string,omitempty"`
+		ExpectedRevision optionalPositive `json:"expectedRevision,string,omitempty"`
+	}) (any, error) {
+		cmd := integrations.TransferCommand{
+			BotTransferCommand: payments.BotTransferCommand{RequestID: in.RequestID, ExpectedRate: in.ExpectedRate, Recipient: in.Recipient, Amount: in.Amount, Message: in.Message},
+			UserID:             in.UserID.pointer(), ExpectedRevision: in.ExpectedRevision.pointer(),
+		}
+		return cmd.Execute(ctx, c.Money, a.BotPrincipal())
+	})
+	addTool(srv, "get_operation", "Передайте одно поле. requestId вернёт исходный результат команды, id даст чек кошелька, paymentId покажет текущий счёт и расчёт для плательщика.", c.Operation)
 }
