@@ -103,27 +103,35 @@ interface EditorProps {
 
 export function ConnectedEditor({botId, name, username, author, post, action}: EditorProps): ReactElement {
   const navigate = useNavigate();
-  const base = '/owner/bots/' + botId + '/publications/';
+  const base = '/owner/bots/' + botId + '/publications';
   const initial = post?.draft ?? {category: 'update', title: '', body: ''};
   const [draft, setDraft] = useState<PublicationDraft>(initial);
   const allow = useRef(false);
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
   const blocker = useBlocker((): boolean => !allow.current && (action.busy || changed));
-  const save = (preview: boolean): void => {
+  const canSave = Boolean(draft.title.trim() || draft.body.trim());
+  const save = (destination: 'preview' | 'status' | 'list'): void => {
     const open = (id: string): void => {
       allow.current = true;
-      void navigate(base + id + (preview ? '/preview' : ''), {replace: true});
+      const path = destination === 'list' ? base : base + '/' + id + (destination === 'preview' ? '/preview' : '');
+      void navigate(path, {replace: true});
     };
     if (post?.status === 'draft' && !changed) open(post.publicationId);
     else action.run(() => action.client.save(botId, draft, post), (result): void => {
       if (result.publication) open(result.publication.publicationId);
     });
   };
-  if (blocker.state === 'blocked' && !action.busy) return <section className={styles.page}>
-    <h1>Есть несохранённые изменения</h1>
-    <Button onClick={blocker.reset}>Продолжить редактирование</Button>
-    <Button variant="secondary" onClick={blocker.proceed}>Выйти без сохранения</Button>
-  </section>;
+  if (blocker.state === 'blocked') {
+    const draftOnly = !post || post.status === 'draft' && !post.activeRevision;
+    return <section className={`${styles.page} ${styles.neutral}`}>
+      <h1>{draftOnly ? 'Сохранить черновик?' : 'Закрыть редактор?'}</h1>
+      <EmptyState icon="help-circle" title="Есть изменения" description="Ты ещё не сохранил текст публикации.">
+        {draftOnly && <Button busy={action.busy} disabled={!canSave} onClick={(): void => save('list')}>Сохранить и выйти</Button>}
+        <Button variant="secondary" disabled={action.busy} onClick={blocker.reset}>Продолжить редактирование</Button>
+        <Button variant="secondary" disabled={action.busy} onClick={blocker.proceed}>Выйти без сохранения</Button>
+      </EmptyState>
+    </section>;
+  }
   const editable = !post || ['draft', 'changes_requested', 'published'].includes(post.status);
   if (!editable) return <p role="alert">Эту редакцию нельзя изменить. Вернитесь к статусу публикации.</p>;
   const complete = canSubmit(draft);
@@ -137,9 +145,9 @@ export function ConnectedEditor({botId, name, username, author, post, action}: E
     <p className={styles.muted}>Автор · {author}</p>
     {!complete && <p className={styles.muted}>Для отправки заполните заголовок, текст и для патчноута версию.</p>}
     <div className={styles.actions}>
-      <Button busy={action.busy} disabled={!complete} onClick={(): void => save(true)}>Предпросмотр</Button>
-      <Button variant="secondary" disabled={action.busy || !draft.title.trim() && !draft.body.trim()}
-        onClick={(): void => save(false)}>Сохранить черновик</Button>
+      <Button busy={action.busy} disabled={!complete} onClick={(): void => save('preview')}>Предпросмотр</Button>
+      <Button variant="secondary" disabled={action.busy || !canSave}
+        onClick={(): void => save('status')}>Сохранить черновик</Button>
     </div>
     <p className={styles.muted}>Перед предпросмотром черновик сохранится на сервере.</p>
   </section>;

@@ -207,10 +207,15 @@ async function createPost(page: Page, botId: string): Promise<string> {
   await page.getByLabel('Версия').fill('1.0');
   await page.getByLabel('Список изменений').fill('Улучшили звук в наушниках.');
   await capture(page, 'editor');
+  await click(page, 'Назад');
+  await heading(page, 'Сохранить черновик?');
+  await capture(page, 'N23');
   const saved = response(page, ownerRoute + botId + '/publications', 'POST');
-  await click(page, 'Сохранить черновик');
+  await click(page, 'Сохранить и выйти');
   const result: NewsReceipt = await (await saved).json();
   expect(result.publication).toMatchObject({source: 'bot', botId, botName: 'StudyBot', authorName: editor, status: 'draft'});
+  await heading(page, 'Мои публикации');
+  await page.getByRole('button', {name: new RegExp(title)}).click();
   await expect(page.getByText('Черновик', {exact: true})).toBeVisible();
   await click(page, 'Предпросмотр');
   return result.publication!.publicationId;

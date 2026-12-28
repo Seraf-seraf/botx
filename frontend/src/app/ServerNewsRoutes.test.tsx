@@ -67,6 +67,46 @@ it('opens an unlisted verified bot without an application and keeps its wallet, 
   expect(screen.getByLabelText('Заголовок')).toHaveValue('Переводы');
 });
 
+it.each([true, false])('saves an unfinished draft on exit and returns to the list (new: %s)', async (creating: boolean): Promise<void> => {
+  const draft = {...post, status: 'draft', activeRevision: undefined, publishedAt: undefined, draft: {...content, body: ''}};
+  const saved = {...draft, draft: {...draft.draft, title: 'Первые занятия'}};
+  const writes = vi.fn();
+  start(posts + (creating ? '/new' : '/11/edit'), (path, method, body): Response => {
+    if (method !== 'GET') {
+      writes(method, path, body);
+      return Response.json({requestId: body.requestId, kind: creating ? 'publication_create' : 'publication_save',
+        status: 'confirmed', createdAt: date, publication: saved});
+    }
+    if (path === cabinet) return Response.json(bot);
+    if (path === '/owner/publications/11') return Response.json(draft);
+    return Response.json({items: [saved]});
+  });
+  fireEvent.change(await screen.findByLabelText('Заголовок'), {target: {value: saved.draft.title}});
+  await click('Назад');
+  await click('Сохранить и выйти');
+  expect(await screen.findByRole('heading', {name: 'Мои публикации'})).toBeVisible();
+  expect(await screen.findByText(saved.draft.title)).toBeVisible();
+  expect(writes).toHaveBeenCalledExactlyOnceWith(creating ? 'POST' : 'PATCH', creating ? posts : '/owner/publications/11',
+    {requestId: expect.any(String), content: saved.draft, ...creating ? {} : {expectedRevision: draft.revision}});
+});
+
+it('retains the editor contents when saving on exit is rejected', async (): Promise<void> => {
+  start(posts + '/new', (path, method, body): Response => {
+    if (path === cabinet) return Response.json(bot);
+    if (method === 'POST') return Response.json({requestId: body.requestId, kind: 'publication_create',
+      status: 'rejected', code: 'invalid_content', createdAt: date}, {status: 422});
+    return Response.json({items: []});
+  });
+  fireEvent.change(await screen.findByLabelText('Заголовок'), {target: {value: 'Переводы'}});
+  fireEvent.change(screen.getByLabelText('Ссылка'), {target: {value: 'ссылка'}});
+  await click('Назад');
+  await click('Сохранить и выйти');
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Проверьте заголовок/);
+  await click('Продолжить редактирование');
+  expect(screen.getByLabelText('Заголовок')).toHaveValue('Переводы');
+  expect(screen.getByLabelText('Ссылка')).toHaveValue('ссылка');
+});
+
 it('returns from the owner dashboard to the original profile', async (): Promise<void> => {
   start('/profile', (): Response => Response.json({items: []}));
   await click('Мои боты', 'link');
@@ -483,9 +523,11 @@ it('uses only the public system credit, including in history', async (): Promise
   expect(await screen.findByText('Команда BOTX')).toBeInTheDocument();
   expect(screen.queryByText(/Подписаться/)).toBeNull();
   await click('История изменений');
-  expect(await screen.findByRole('heading', {name: item.content.title})).toBeInTheDocument();
+  expect(await screen.findByRole('heading', {name: 'История изменений', level: 1})).toBeVisible();
+  expect(screen.getByRole('heading', {name: item.content.title, level: 2})).toBeVisible();
   expect(screen.getByText('Команда BOTX')).toBeInTheDocument();
   await click('Назад');
+  expect(await screen.findByRole('heading', {name: item.content.title, level: 1})).toBeVisible();
   await click('Назад');
   expect(await screen.findByRole('heading', {name: 'Новости BOTX'})).toBeInTheDocument();
 });
