@@ -566,6 +566,29 @@ paths:
         '404': {$ref: '#/components/responses/ListingMissing'}
         '405': {$ref: '#/components/responses/ListingMethod'}
         '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/rates:
+    get:
+      summary: Текущие комиссии доступных операций бота
+      description: Для каждой разрешённой ключу и включённой на платформе операции возвращается ставка в процентах. Бот передаёт ставку перевода или награды в expectedRate. Данные игроков и их разрешений не выдаются.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      responses:
+        '200':
+          description: Отсутствие операции означает, что она недоступна.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  transfer: {$ref: '#/components/schemas/MarketDecimal'}
+                  payment: {$ref: '#/components/schemas/MarketDecimal'}
+                  reward: {$ref: '#/components/schemas/MarketDecimal'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
   /api/bot/v1/wallet:
     get:
       summary: Баланс подключённого бота

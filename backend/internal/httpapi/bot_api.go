@@ -19,6 +19,7 @@ const (
 	botMarkets    = botPrefix + "/markets"
 	botMarket     = botMarkets + "/{id}"
 	botWallet     = botPrefix + "/wallet"
+	botRates      = botPrefix + "/rates"
 	botOperations = botPrefix + "/operations"
 	botOperation  = botOperations + "/{id}"
 	botRequest    = botPrefix + "/requests/{key}"
@@ -30,6 +31,7 @@ const (
 
 func RegisterBotAPI(mux *http.ServeMux, keys *integrations.Service, money *payments.Service, markets *pricing.Service, now func() time.Time) {
 	for path, route := range map[string]struct{ method, scope string }{
+		botRates:   {"GET", ""},
 		botMarkets: {"GET", "quotes"}, botMarket: {"GET", "quotes"}, botWallet: {"GET", "history"},
 		botOperations: {"GET", "history"}, botOperation: {"GET", "history"}, botRequest: {"GET", ""},
 		botRewards: {"POST", "rewards"}, botPayments: {"POST", "payments"}, botPayment: {"GET", "payments"}, botTransfers: {"POST", "transfers"},
@@ -135,6 +137,8 @@ func readBot(r *http.Request, path string, s *payments.Service, p payments.BotPr
 		return nil, economy.ErrInvalid
 	}
 	switch path {
+	case botRates:
+		return s.BotRates(ctx, p)
 	case botWallet:
 		return s.OwnBotWallet(ctx, p)
 	case botOperation:

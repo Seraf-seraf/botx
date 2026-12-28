@@ -39,6 +39,7 @@ func TestBotHTTPOpenAPI(t *testing.T) {
 		t.Error("missing independent API key authentication")
 	}
 	for path, method := range map[string]string{
+		"rates":   "get",
 		"markets": "get", "markets/{id}": "get", "wallet": "get", "operations": "get", "operations/{id}": "get",
 		"requests/{key}": "get", "payment-requests/{id}": "get", "payment-requests": "post", "rewards": "post", "transfers": "post",
 	} {

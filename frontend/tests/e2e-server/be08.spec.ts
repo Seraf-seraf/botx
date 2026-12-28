@@ -3,7 +3,7 @@ import {createHmac, randomUUID} from 'node:crypto';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {expect, test} from '@playwright/test';
-import type {Browser, Locator, Page, Response, Route} from '@playwright/test';
+import type {APIResponse, Browser, Locator, Page, Response, Route} from '@playwright/test';
 import type {Policy, Session, Wallet} from '../../src/shared/data/economy-client';
 import type {ListingRecord} from '../../src/shared/data/listing-contracts';
 import type {BotBalance, BotPermissions, Invoice, InvoiceResult, RewardPage, WalletReceipt} from '../../src/shared/data/wallet-contracts';
@@ -209,12 +209,7 @@ async function fundBot({page}: Account, botId: string): Promise<void> {
   await click(page, 'К балансу');
 }
 
-function delegate(testName: 'TestBE08Granted' | 'TestBE08Revoked'): void {
-  const log = execFileSync(process.env.BOTX_E2E_FIXTURE!, ['-test.v', '-test.run', '^' + testName + '$'], {encoding: 'utf8'});
-  expect(log).toContain('--- PASS: ' + testName);
-}
-
-async function manageGrant(player: Account, botId: string): Promise<void> {
+async function manageGrant(player: Account, owner: Account, botId: string): Promise<void> {
   const {page} = player;
   await click(page, 'Разрешения ботам');
   await click(page, 'Выдать разрешение');
@@ -229,11 +224,33 @@ async function manageGrant(player: Account, botId: string): Promise<void> {
   await click(page, 'Изменить лимиты');
   await page.getByLabel(/За один перевод/).fill('300');
   await page.getByLabel(/Общий бюджет/).fill('1000');
+  await expect(page.getByText('301,50 BC', {exact: true})).toBeVisible();
   await click(page, 'Продолжить');
   await capture(page, 'grant-review', page.getByText('1 000,00 BC', {exact: true}));
   await click(page, 'Подтвердить изменение');
   await heading(page, 'Лимиты изменены');
-  delegate('TestBE08Granted');
+  const permissionsPath = '/me/transfer-permissions';
+  const grants = await api<BotPermissions>(player, permissionsPath);
+  const grant = grants.items.find((item) => item.botId === botId)!;
+  await expect(page.getByText('Игрок №' + grant.userId, {exact: true})).toBeVisible();
+  await expect(page.getByText(grant.revision, {exact: true})).toBeVisible();
+  const issued = await api<{key: string}>(owner, botPath + botId + '/keys', {
+    requestId: randomUUID(), expectedRevision: '0', scopes: ['transfers'],
+  });
+  const headers = {authorization: 'Bearer ' + issued.key};
+  const rates = await page.request.get('/api/bot/v1/rates', {headers});
+  expect(rates.status()).toBe(200);
+  const effective = await rates.json();
+  expect(effective).toEqual({transfer: grants.transferRate});
+  const transfer = {
+    userId: grant.userId, expectedRevision: grant.revision, expectedRate: effective.transfer,
+    recipient: {kind: 'bot', id: botId}, amountMinor: '30000', message: 'Разговорный клуб',
+  };
+  const delegate = (requestId: string): Promise<APIResponse> =>
+    page.request.post('/api/bot/v1/transfers', {headers, data: {...transfer, requestId}});
+  const sent = await delegate('be08-granted');
+  expect(sent.status()).toBe(200);
+  expect(await sent.json()).toMatchObject({status: 'confirmed', quote: {totalMinor: '30150', feeMinor: '150'}});
   await click(page, 'К разрешениям');
   await page.getByRole('button', {name: '@' + username}).click();
   await expect(page.getByText('698,50 BC', {exact: true})).toBeVisible();
@@ -242,9 +259,13 @@ async function manageGrant(player: Account, botId: string): Promise<void> {
   await click(page, 'Подтвердить отзыв');
   await heading(page, 'Разрешение отозвано');
   const before = ledger();
-  delegate('TestBE08Revoked');
+  const denied = await delegate('be08-revoked');
+  expect(denied.status()).toBe(422);
+  const rejected = await denied.json();
+  expect(rejected).toMatchObject({status: 'rejected', code: 'permission_denied'});
+  expect(rejected.operationId).toBeUndefined();
   expect(ledger()).toBe(before);
-  const permissions = await api<BotPermissions>(player, '/me/transfer-permissions');
+  const permissions = await api<BotPermissions>(player, permissionsPath);
   expect(permissions).toMatchObject({active: '0', total: '1', items: [{botId, revision: '3', status: 'revoked',
     perTransferMinor: '30000', budgetMinor: '100000', spentMinor: '30150', remainingMinor: '69850'}]});
   await capture(page, 'grant-revoked');
@@ -451,7 +472,7 @@ test('be08 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   const initial = await api<Wallet>(player, '/wallet');
   const reserve = systemBalance();
   await fundBot(player, botId);
-  await manageGrant(player, botId);
+  await manageGrant(player, owner, botId);
   const before = ledger();
   const paymentId = await createInvoice(owner, player, botId);
   expect(ledger()).toBe(before);

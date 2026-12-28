@@ -105,6 +105,9 @@ func TestBotHTTPAuth(t *testing.T) {
 		t.Fatal("unsafe key recovery")
 	}
 	call(key, "GET", "wallet", "", 200)
+	if rates := call(key, "GET", "rates", "", 200); len(rates) != 0 {
+		t.Fatal("a history-only connection has no payment rates", rates)
+	}
 	call(key, "GET", "wallet?botId=2", "", 400)
 	call(key, "POST", "wallet", "", 405)
 	call(key, "GET", "markets", "", 403)
@@ -188,25 +191,37 @@ func TestBotHTTPDelegation(t *testing.T) {
 	f := paymentFixture(t)
 	key := issueTestKey(f, f.player, owner1, `["transfers"]`)
 	call := botHTTP(f)
+	rates := call(key, "GET", "rates", "", 200)
+	if len(rates) != 1 || rates["transfer"] != "0.5" {
+		t.Fatal("expected only the transfer rate", rates)
+	}
+	call(key, "GET", "rates?userId=1", "", 400)
 	const cmd = `{"requestId":"first","userId":"2","expectedRevision":"1","expectedRate":"0.5","recipient":{"kind":"user","id":"1"},"amountMinor":"1000"}`
 	denied := call(key, "POST", "transfers", cmd, 422)
 	if denied["code"] != "permission_denied" {
 		t.Fatal("access to wallet without grant")
 	}
 	f.call(f.other, "PUT", "me/transfer-permissions/1", `{"requestId":"grant","action":"grant","expectedRevision":"0","budgetMinor":"1005","perTransferMinor":"1000"}`, 200)
+	f.call(f.other, "PUT", "me/transfer-permissions/1", `{"requestId":"edit","action":"update","expectedRevision":"1","budgetMinor":"1100","perTransferMinor":"1000"}`, 200)
+	page := f.get(f.other, "me/transfer-permissions", 200)
+	permission := page["items"].([]any)[0].(map[string]any)
+	if page["transferRate"] != rates["transfer"] || permission["revision"] == "1" {
+		t.Fatal("new permission terms unavailable")
+	}
 	if !reflect.DeepEqual(denied, call(key, "POST", "transfers", cmd, 422)) {
 		t.Fatal("replayed rejection changed")
 	}
-	pass := strings.Replace(cmd, "first", "next", 1)
+	pass := fmt.Sprintf(`{"requestId":"next","userId":%q,"expectedRevision":%q,"expectedRate":%q,"recipient":{"kind":"user","id":"1"},"amountMinor":"1000"}`,
+		permission["userId"], permission["revision"], rates["transfer"])
 	quote := call(key, "POST", "transfers", pass, 200)["quote"].(map[string]any)
 	if quote["totalMinor"] != "1005" || quote["availableMinor"] != "0" || quote["afterMinor"] != "0" {
 		t.Fatal("invalid delegated receipt")
 	}
-	if call(key, "POST", "transfers", strings.Replace(cmd, "first", "third", 1), 422)["code"] != "permission_budget" {
+	if call(key, "POST", "transfers", strings.Replace(pass, "next", "third", 1), 422)["code"] != "permission_budget" {
 		t.Fatal("fee not charged against budget")
 	}
-	f.call(f.other, "DELETE", "me/transfer-permissions/1", `{"requestId":"stop","expectedRevision":"1"}`, 200)
-	if call(key, "POST", "transfers", strings.Replace(cmd, "first", "fourth", 1), 422)["code"] != "permission_denied" {
+	f.call(f.other, "DELETE", "me/transfer-permissions/1", fmt.Sprintf(`{"requestId":"stop","expectedRevision":%q}`, permission["revision"]), 200)
+	if call(key, "POST", "transfers", strings.Replace(pass, "next", "fourth", 1), 422)["code"] != "permission_denied" {
 		t.Fatal("grant still active")
 	}
 	if call(key, "GET", "requests/next", "", 200)["status"] != "confirmed" {
