@@ -67,6 +67,27 @@ it('opens an unlisted verified bot without an application and keeps its wallet, 
   expect(screen.getByLabelText('Заголовок')).toHaveValue('Переводы');
 });
 
+it('returns from the owner dashboard to the original profile', async (): Promise<void> => {
+  start('/profile', (): Response => Response.json({items: []}));
+  await click('Мои боты', 'link');
+  await screen.findByRole('heading', {name: 'Мои боты'});
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Профиль'});
+});
+
+it.each(['Подписки', 'Портфель'])('returns from %s to all news, then the original profile', async (tab: string): Promise<void> => {
+  start('/profile', (): Response => Response.json({items: []}));
+  await click('Новости', 'link');
+  await click(tab);
+  await screen.findByText('Здесь пока тихо');
+  expect(screen.getByRole('button', {name: tab})).toHaveAttribute('aria-pressed', 'true');
+  await click('Назад');
+  expect(await screen.findByRole('button', {name: 'Все'})).toHaveAttribute('aria-pressed', 'true');
+  expect(window.location.hash).toBe('#/news');
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Профиль'});
+});
+
 it('finds and follows a bot before its first post, independently of the empty subscriptions feed', async (): Promise<void> => {
   const writes = vi.fn();
   const feed = '/news?feed=subscriptions';
@@ -136,7 +157,7 @@ it('keeps filters through a retry, an article, subscription and back, without a 
   expect(screen.getByText('Анна')).toBeInTheDocument();
   expect(document.querySelector('a[href*="/asset/"]')).toBeNull();
   await click('Назад');
-  expect(await screen.findByText('Уроки')).toBeInTheDocument();
+  expect(await screen.findByRole('link', {name: /StudyBot.*Уроки/})).toBeInTheDocument();
   expect(window.location.hash).toBe('#' + filter);
   await click('Портфель');
   expect(await screen.findByText('Здесь пока тихо')).toBeInTheDocument();

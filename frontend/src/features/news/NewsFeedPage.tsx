@@ -71,7 +71,7 @@ export function ConnectedFeed({items, system = false, botName, children}: {
   items: NewsArticle[]; system?: boolean; botName?: string; children?: ReactElement;
 }): ReactElement {
   const navigate = useNavigate();
-  const {pathname, search} = useLocation();
+  const {pathname, search, state} = useLocation();
   const params = new URLSearchParams(search);
   const feed = params.get('feed') ?? 'all';
   const selected = params.get('botId') ?? '';
@@ -79,7 +79,7 @@ export function ConnectedFeed({items, system = false, botName, children}: {
     const next = new URLSearchParams(search);
     if (value) next.set(key, value);
     else next.delete(key);
-    void navigate(pathname + '?' + next);
+    void navigate({pathname, search: next.toString()}, {replace: true, state});
   };
   const origin = new URLSearchParams({origin: pathname + search});
   return <section className={styles.page}>
@@ -89,17 +89,17 @@ export function ConnectedFeed({items, system = false, botName, children}: {
         {Object.entries({all: 'Все', subscriptions: 'Подписки', portfolio: 'Портфель'}).map(([key, title]): ReactElement =>
           <button type="button" key={key} aria-pressed={key === feed} onClick={(): void => set('feed', key)}>{title}</button>)}
       </div>
-      <button className={styles.navigation} type="button" onClick={(): void => {void navigate('/news/bots?' + origin);}}>
+      <button className={styles.navigation} type="button" onClick={(): void => {void navigate('/news/bots?' + origin, {state: {newsBack: true}});}}>
         <span>{botName ? 'Бот · ' + botName : 'Все боты'} <Icon name="chevron-right" /></span>
       </button>
       {selected && <Button variant="secondary" onClick={(): void => set('botId', '')}>Сбросить выбор</Button>}
       <button className={styles.navigation} type="button"
-        onClick={(): void => {void navigate('/news/system?' + origin);}}>
+        onClick={(): void => {void navigate('/news/system?' + origin, {state: {newsBack: true}});}}>
         <span>Новости BOTX <Icon name="chevron-right" /></span>
         <small>Официальные объявления команды</small>
       </button>
       {feed === 'subscriptions' && <Button variant="secondary"
-        onClick={(): void => {void navigate('/news/subscriptions?' + origin);}}>Мои подписки</Button>}
+        onClick={(): void => {void navigate('/news/subscriptions?' + origin, {state: {newsBack: true}});}}>Мои подписки</Button>}
     </>}
     <label className={form.field}>Категория
       <select value={params.get('category') ?? ''} onChange={(event): void => set('category', event.target.value)}>
@@ -110,11 +110,11 @@ export function ConnectedFeed({items, system = false, botName, children}: {
     {items.map((item: NewsArticle): ReactElement => <PublicationCard key={item.publicationId} publication={item} />)}
     {!items.length && <EmptyState icon="briefcase" title="Здесь пока тихо"
       description={feed === 'subscriptions' && !selected ? 'Подпишись на ботов, чтобы видеть их обновления.' : 'Публикаций пока нет.'}>
-      {!system && !selected && <Button onClick={(): void => {void navigate('/news/bots?find=1&' + origin);}}>Найти ботов</Button>}
+      {!system && !selected && <Button onClick={(): void => {void navigate('/news/bots?find=1&' + origin, {state: {newsBack: true}});}}>Найти ботов</Button>}
       <Button onClick={(): void => {void navigate('/news');}}>Все новости</Button>
     </EmptyState>}
     {children}
-    <Button variant="secondary" onClick={(): void => {void navigate(pathname + search, {replace: true});}}>Обновить</Button>
+    <Button variant="secondary" onClick={(): void => {void navigate(pathname + search, {replace: true, state});}}>Обновить</Button>
   </section>;
 }
 
@@ -126,7 +126,7 @@ export function ConnectedSubscriptions({items}: {items: Subscription[]}): ReactE
     const params = new URLSearchParams({feed: 'subscriptions', botId: id, origin: pathname + search});
     const category = new URLSearchParams(previous.split('?')[1]).get('category');
     if (category) params.set('category', category);
-    void navigate('/news?' + params);
+    void navigate('/news?' + params, {state: {newsBack: true}});
   };
   return <section className={styles.page}>
     <h1>Мои подписки</h1>

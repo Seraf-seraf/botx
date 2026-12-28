@@ -381,7 +381,11 @@ async function feeds(page: Page, state: State): Promise<void> {
   await capture(page, 'bot-feed');
   await click(page, 'Назад');
   await expect(page).toHaveURL(chart);
-  await page.goto('/#/news?feed=portfolio');
+  await heading(page, 'ZEN');
+  await click(page, 'Назад');
+  await heading(page, marketTitle);
+  await click(page, 'Назад');
+  await expect(page.getByRole('button', {name: 'Портфель'})).toHaveAttribute('aria-pressed', 'true');
   await expect(posts).toContainText(marketTitle);
   await page.getByRole('button', {name: /Новости BOTX/}).click();
   await heading(page, 'Новости BOTX');

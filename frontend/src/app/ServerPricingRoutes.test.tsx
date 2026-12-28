@@ -1,6 +1,7 @@
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {App} from './App';
+import type {TelegramApp} from '../shared/telegram/bridge';
 
 const scrollTo = HTMLElement.prototype.scrollTo;
 const marketId = '9007199254740993';
@@ -19,11 +20,11 @@ function series(range: string): object {
   ]};
 }
 type Reply = (uri: URL) => Response | Promise<Response>;
-function start(path: string, reply: Reply, admin = false): string[] {
+function start(path: string, reply: Reply, admin = false, back?: TelegramApp['BackButton']): string[] {
   const calls: string[] = [];
   HTMLElement.prototype.scrollTo = vi.fn();
   vi.stubEnv('VITE_DATA_SOURCE', 'server');
-  vi.stubGlobal('Telegram', {WebApp: {initData: 'signed', platform: 'web'}});
+  vi.stubGlobal('Telegram', {WebApp: {initData: 'signed', platform: 'web', BackButton: back}});
   vi.stubGlobal('fetch', async (input: string, init: RequestInit): Promise<Response> => {
     if (input.endsWith('/auth/telegram')) {
       return Response.json({accessToken: 'token', user: {id: '1', roles: admin ? ['admin', 'player'] : ['player']}});
@@ -95,6 +96,50 @@ it('navigates from balance to a real quote, scales adjacent large prices, and re
   fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
   expect(await screen.findByRole('searchbox')).toHaveValue('real');
 });
+
+it.each(['/markets?q=Real&top=votes&direction=asc', '/portfolio'])(
+  'returns through the chart from bot news to the original %s', async (origin: string): Promise<void> => {
+    let press: (() => void) | undefined;
+    const telegram = origin === '/portfolio';
+    const button = {
+      show: vi.fn(), hide: vi.fn(),
+      onClick: (handler: () => void): void => {press = handler;},
+      offClick: (): void => {press = undefined;},
+    };
+    const back = (): void => {
+      if (telegram) act((): void => press!());
+      else fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
+    };
+    start(origin, (uri: URL): Response => {
+      const {pathname, searchParams} = uri;
+      if (pathname.endsWith('/portfolio')) {
+        const valuation = {valueMinor: price, costMinor: price, unrealizedMinor: '0', realizedMinor: '0'};
+        return Response.json({...valuation, availableMinor: '1000', items: [{...valuation, marketId,
+          ticker: 'REAL', username: 'real_bot', status: 'listed', quantity: '1', sharePercent: '100',
+          issuePercent: '1', priceMinor: price}]});
+      }
+      if (pathname.endsWith('/markets')) {
+        const voteSummary = {score: '3.50', rank: '1', n: '6', publishedAt: asOf};
+        return Response.json({publishedAt: asOf, items: [{...quote, voteSummary}]});
+      }
+      if (pathname.endsWith('/news')) return Response.json({items: []});
+      if (pathname.endsWith('/news/bots/4')) {
+        return Response.json({botId: '4', name: 'RealBot', username: quote.username, marketId, subscribed: false});
+      }
+      if (pathname.endsWith('/history')) return Response.json(series(searchParams.get('range') ?? ''));
+      return Response.json(quote);
+    }, false, telegram ? button : undefined);
+    fireEvent.click(await screen.findByRole('link', {name: /REAL/}));
+    fireEvent.click(await screen.findByRole('button', {name: '7Д'}));
+    await waitFor((): void => {expect(screen.getByRole('button', {name: '7Д'})).toHaveAttribute('aria-pressed', 'true');});
+    fireEvent.click(await screen.findByRole('link', {name: /Новости @real_bot/}));
+    await screen.findByRole('heading', {name: 'Новости RealBot'});
+    back();
+    expect(await screen.findByRole('button', {name: '7Д'})).toHaveAttribute('aria-pressed', 'true');
+    back();
+    await screen.findByRole('link', {name: /REAL.*@real_bot/});
+    expect(window.location.hash).toBe('#' + origin);
+  });
 
 it('does not present malformed values as zero and replaces the chart on retry', async (): Promise<void> => {
   let incomplete = true;

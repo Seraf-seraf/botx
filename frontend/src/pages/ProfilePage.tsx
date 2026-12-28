@@ -23,7 +23,7 @@ const menu = [
 
 function ProfileLinks({admin}: {admin: boolean}): ReactElement {
   return <ul className={styles.profileMenu}>
-    <li><Link className={newsStyles.profileLink} to="/news">
+    <li><Link className={newsStyles.profileLink} to="/news" state={{newsBack: true}}>
       <Icon name="receipt" size={20} />Новости<Icon name="chevron-right" size={18} />
     </Link></li>
     <li><Link className={newsStyles.profileLink} to="/owner/bots" state={{ownerBack: true}}>

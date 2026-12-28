@@ -90,12 +90,12 @@ export function ChannelActions({channel, action}: {
   const [following, setFollowing] = useState(channel.subscribed);
   const {botId, name, marketId} = channel;
   const navigate = useNavigate();
-  const {pathname, search} = useLocation();
+  const {pathname, search, state} = useLocation();
   const toggle = (): void => {
     action.run(() => action.client.subscribe(botId, !following), (result): void => {
       setFollowing(result.subscribed === true);
       if (pathname === '/news' && new URLSearchParams(search).get('feed') === 'subscriptions') {
-        void navigate(pathname + search, {replace: true});
+        void navigate(pathname + search, {replace: true, state});
       }
     });
   };
@@ -120,9 +120,9 @@ export function ConnectedArticle({post}: {post: NewsArticle}): ReactElement {
     <p className={styles.muted}>{dateTime.format(new Date(post.publishedAt))}</p>
     <ArticleText content={post.content} />
     <button className={styles.row} type="button" onClick={(): void => {
-      void navigate(location.pathname + '/history' + location.search);
+      void navigate(location.pathname + '/history' + location.search, {state: {newsBack: true}});
     }}>История изменений</button>
     {post.source === 'bot' && botId && <Button variant="secondary"
-      onClick={(): void => {void navigate('/news?' + new URLSearchParams({botId, origin}));}}>Все новости бота</Button>}
+      onClick={(): void => {void navigate('/news?' + new URLSearchParams({botId, origin}), {state: {newsBack: true}});}}>Все новости бота</Button>}
   </article>;
 }

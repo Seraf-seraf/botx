@@ -84,7 +84,7 @@ export function useNewsAction(client: NewsClient): {action: NewsAction; feedback
   const [error, setError] = useState<unknown>();
   const active = useRef(true);
   const navigate = useNavigate();
-  const {pathname, search} = useLocation();
+  const {pathname, search, state} = useLocation();
   useEffect(() => {
     active.current = true;
     return (): void => {active.current = false;};
@@ -109,7 +109,7 @@ export function useNewsAction(client: NewsClient): {action: NewsAction; feedback
   const stale = error instanceof ApiError && error.status === 409;
   return {action, error, feedback: error ? <>
     <p role="alert">{newsMessage(error)}</p>
-    {stale && <Button onClick={(): void => {void navigate(pathname + search, {replace: true});}}>Обновить данные</Button>}
+    {stale && <Button onClick={(): void => {void navigate(pathname + search, {replace: true, state});}}>Обновить данные</Button>}
   </> : null};
 }
 
@@ -216,7 +216,7 @@ function OwnerScreen({id, section, action, author}: {
 }
 
 function ChannelPicker({client}: {client: NewsClient}): ReactElement {
-  const {search} = useLocation();
+  const {search, state} = useLocation();
   const navigate = useNavigate();
   const params = new URLSearchParams(search);
   const origin = backPath('/news/bots', search);
@@ -232,7 +232,7 @@ function ChannelPicker({client}: {client: NewsClient}): ReactElement {
     } else {
       filters.delete('botId');
     }
-    void navigate('/news' + (filters.size ? '?' + filters : ''), {replace: true});
+    void navigate('/news' + (filters.size ? '?' + filters : ''), {replace: true, state});
   };
   return <section className={feedStyles.filterSheet}>
     <h1>Выбрать ботов</h1>
@@ -315,15 +315,26 @@ function backPath(path: string, search: string): string {
 }
 
 export function ServerNewsRoutes({source}: {source: ServerSource}): ReactElement {
-  const {pathname, search} = useLocation();
+  const {pathname, search, state} = useLocation();
   const navigate = useNavigate();
   const owner = useMatch('/owner/bots/:botId/*');
   const id = owner?.params.botId;
   const {action, feedback} = useNewsAction(source.news);
   const user = source.snapshot().user;
   const author = user && 'username' in user && typeof user.username === 'string' && user.username ? user.username : 'Игрок ' + user?.id;
-  return <AppShell title={pathname.startsWith('/owner/') ? 'Мои боты' : 'Новости'} backDisabled={action.busy}
-    onBack={(): void => {void navigate(backPath(pathname, search));}}>
+  const back = (): void => {
+    const params = new URLSearchParams(search);
+    const feed = params.get('feed');
+    if (pathname === '/news' && !params.has('botId') && (feed === 'subscriptions' || feed === 'portfolio')) {
+      params.delete('feed');
+      void navigate({pathname, search: params.toString()}, {replace: true, state});
+    } else if (state?.newsBack || (pathname === '/owner/bots' && state?.ownerBack)) {
+      void navigate(-1);
+    } else {
+      void navigate(backPath(pathname, search), {replace: true});
+    }
+  };
+  return <AppShell title={pathname.startsWith('/owner/') ? 'Мои боты' : 'Новости'} backDisabled={action.busy} onBack={back}>
     <div className={styles.page}>
       {pathname === '/news/recovery' ? <Recovery client={source.news} /> : <>
         {pathname === '/owner/bots' ? <Dashboard source={source} /> :

@@ -338,7 +338,7 @@ export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, refresh
     <Card><Link className={styles.compactLink} state={{fromPricing: true}} to={'/asset/' + quote.marketId + '/metrics'}>
       <Icon name="chart-line" size={20} /> Показатели рынка <span>›</span>
     </Link><RatingLink quote={quote} />
-      <Link className={styles.compactLink} to={'/news?' + feed}>
+      <Link className={styles.compactLink} to={'/news?' + feed} state={{newsBack: true}}>
         <Icon name="robot" size={20} /> Новости @{quote.username} <span>›</span>
       </Link>
     </Card>
