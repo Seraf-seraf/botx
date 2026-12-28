@@ -6,7 +6,7 @@ import {ConnectedBotRewards, ConnectedBotWallet} from '../features/wallet/BotRew
 import {ConnectedRewardForm} from '../features/wallet/RewardFormPage';
 import {ConnectedRewardHistory} from '../features/wallet/BotRewardHistoryPage';
 import {ConnectedRewardResult} from '../features/wallet/RewardResultPage';
-import {WalletScreen} from '../features/wallet/WalletPage';
+import {PendingWalletHistory, WalletScreen} from '../features/wallet/WalletPage';
 import {validMarketId as validId} from '../shared/data/pricing-client';
 import type {ServerSource} from '../shared/data/server-source';
 import type {PaymentOutcome} from '../shared/data/wallet-contracts';
@@ -39,15 +39,16 @@ export function PaymentRecovery({source}: {source: ServerSource}): ReactElement 
     void navigate(path, {replace: true});
   };
   const home = (): void => leave('/balance');
+  const pending = source.payments.references[0];
   return <WalletScreen back={home} busy={busy}>
     {busy ? <p role="status">Проверяем результат…</p> : result ? (
       result.kind === 'reward' ? <ConnectedRewardResult receipt={result} leave={leave} /> :
         <ConnectedPaymentResult result={result} leave={leave} />
     ) : <>
       <h1>Результат пока неизвестен</h1>
-      <p>Проверьте статус перед новой командой. Сверить операции можно в истории кошелька.</p>
+      <p>Проверьте статус перед новой командой.</p>
       <Button onClick={(): void => {void check();}}>Проверить статус</Button>
-      <Button variant="secondary" onClick={(): void => leave('/wallet/history')}>История операций</Button>
+      <PendingWalletHistory wallet={pending?.wallet} reward={pending?.kind === 'reward'} leave={leave} />
       <Button variant="secondary" onClick={home}>К балансу</Button>
     </>}
   </WalletScreen>;

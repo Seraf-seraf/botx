@@ -73,6 +73,21 @@ export function ConnectedWallet({source}: {source: ServerSource}): ReactElement 
   </WalletScreen>;
 }
 
+export function PendingWalletHistory({wallet, reward = false, leave}: {
+  wallet: WalletRef | undefined;
+  reward?: boolean;
+  leave: (path: string) => void;
+}): ReactElement | null {
+  if (!wallet) return null;
+  if (reward && wallet.kind === 'bot') {
+    return <Button variant="secondary" onClick={(): void => leave('/owner/bots/' + wallet.id + '/rewards/history')}>
+      История наград
+    </Button>;
+  }
+  const history = '/wallet/history' + (wallet.kind === 'bot' ? '?botId=' + wallet.id : '');
+  return <Button variant="secondary" onClick={(): void => leave(history)}>История операций</Button>;
+}
+
 export function WalletScreen({back, busy = false, children}: {
   back: () => void;
   busy?: boolean;

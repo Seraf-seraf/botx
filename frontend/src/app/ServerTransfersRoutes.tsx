@@ -6,7 +6,7 @@ import {ConnectedTransferForm} from '../features/wallet/TransferFormPage';
 import {PermissionResult, TransferPermissionsPage} from '../features/wallet/TransferPermissionsPage';
 import {ConnectedTransferResult} from '../features/wallet/TransferResultPage';
 import {ConnectedHistory, ConnectedOperation} from '../features/wallet/WalletHistoryPage';
-import {ConnectedWallet, useWalletHome, WalletScreen} from '../features/wallet/WalletPage';
+import {ConnectedWallet, PendingWalletHistory, useWalletHome, WalletScreen} from '../features/wallet/WalletPage';
 import {validMarketId as validId} from '../shared/data/pricing-client';
 import type {ServerSource} from '../shared/data/server-source';
 import type {TransferOutcome} from '../shared/data/wallet-contracts';
@@ -40,6 +40,7 @@ export function TransferRecovery({source}: {source: ServerSource}): ReactElement
     void navigate(path, {replace: true});
   };
   const home = (): void => leave('/balance');
+  const pending = source.transfers.references;
   return <WalletScreen back={home} busy={busy}>
     {busy ? <p role="status">Проверяем результат…</p> : result ? (
       'quote' in result ? <ConnectedTransferResult receipt={result} leave={leave} /> :
@@ -47,12 +48,12 @@ export function TransferRecovery({source}: {source: ServerSource}): ReactElement
           ? '/admin/permissions' : '/wallet/permissions')} />
     ) : <>
       <h1>Результат пока неизвестен</h1>
-      <p>Проверьте статус перед новой командой. Сверить операции можно в истории кошелька.</p>
-      {source.transfers.references.length > 1 ? source.transfers.references.map(({kind, requestId}, index) =>
+      <p>Проверьте статус перед новой командой.</p>
+      {pending.length > 1 ? pending.map(({kind, requestId}, index) =>
         <Button key={requestId} onClick={(): void => {void check(requestId);}}>
           {kind === 'transfer' ? 'Проверить перевод' : 'Проверить изменение разрешения №' + (index + 1)}
         </Button>) : <Button onClick={(): void => {void check();}}>Проверить статус</Button>}
-      <Button variant="secondary" onClick={(): void => leave('/wallet/history')}>История операций</Button>
+      <PendingWalletHistory wallet={pending.find(({kind}) => kind === 'transfer')?.wallet} leave={leave} />
       <Button variant="secondary" onClick={home}>К балансу</Button>
     </>}
   </WalletScreen>;

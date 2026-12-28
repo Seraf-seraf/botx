@@ -125,6 +125,7 @@ interface Pending<R> {
   reference: string;
   requestId: string;
   kind: string;
+  wallet?: WalletRef;
   send?: () => Promise<unknown>;
   matches?: (result: R) => boolean;
 }
@@ -150,8 +151,8 @@ export class WalletCommands<R extends WalletResultHeader> {
     return this.unresolved && !this.pending[0]?.send;
   }
 
-  get references(): {kind: string; requestId: string}[] {
-    return this.pending.map(({kind, requestId}) => ({kind, requestId}));
+  get references(): {kind: string; requestId: string; wallet: WalletRef | undefined}[] {
+    return this.pending.map(({kind, requestId, wallet}) => ({kind, requestId, wallet}));
   }
 
   open(user: Session['user']): void {
@@ -205,6 +206,7 @@ export class WalletCommands<R extends WalletResultHeader> {
 
   protected async execute(
     kind: R['kind'], method: string, path: string, input: object, matches: (result: R) => boolean,
+    wallet?: WalletRef,
   ): Promise<R> {
     if (!this.userId || this.unresolved && !isRevocation(kind)) invalidWalletData();
     const requestId = crypto.randomUUID();
@@ -215,7 +217,9 @@ export class WalletCommands<R extends WalletResultHeader> {
     const storageKey = this.unresolved ? this.storageKey + '.revoke.' + requestId : this.storageKey;
     sessionStorage.setItem(storageKey, reference);
     const send = (): Promise<unknown> => this.api.request(path, method, body, {keepSessionOnForbidden: true});
-    const command = {storageKey, requestId, reference, kind, send, matches};
+    const command: Pending<R> = {storageKey, requestId, reference, kind, send, matches};
+    // The source wallet is a navigation hint for this session, never part of the stored marker.
+    if (wallet) command.wallet = {kind: wallet.kind, id: wallet.id};
     this.pending.unshift(command);
     try {
       return this.finish(await send(), command);
@@ -313,7 +317,7 @@ export class TransfersClient extends WalletCommands<TransferOutcome> {
       return this.execute(kind, 'POST', '/transfers', body, (r: TransferOutcome): boolean =>
         'quote' in r && sameWallet(r.quote.recipient, recipient) && sameWallet(r.quote.sender, sender) &&
         r.quote.amountMinor === amountMinor && r.quote.message === message &&
-        (r.status === 'rejected' || r.quote.confirmation === confirmation));
+        (r.status === 'rejected' || r.quote.confirmation === confirmation), sender);
     }
     const {expectedRevision} = action;
     if (kind === 'permission_admin_revoke') {

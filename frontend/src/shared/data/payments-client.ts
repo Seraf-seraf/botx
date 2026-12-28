@@ -80,7 +80,8 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
         {recipientId, amountMinor, reason, expectedRate, confirmed: true},
         (r: PaymentOutcome): boolean => 'quote' in r && r.quote.sender.id === botId && r.quote.recipient.id === recipientId &&
           r.quote.amountMinor === amountMinor && r.quote.message === reason &&
-          (r.status === 'rejected' || r.quote.rate === expectedRate && r.quote.feeMinor === walletFee(amountMinor, expectedRate)));
+          (r.status === 'rejected' || r.quote.rate === expectedRate && r.quote.feeMinor === walletFee(amountMinor, expectedRate)),
+        {kind: 'bot', id: botId});
     }
     const {invoice: value} = action;
     const expectedRevision = value.revision;
@@ -94,6 +95,6 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
     if (!confirmation || value.quote?.code) invalidWalletData();
     return this.execute(kind, 'POST', path + '/pay', {expectedRevision, confirmed: true, confirmation},
       (r: PaymentOutcome): boolean => 'quote' in r && paymentTerms(value, r.quote) &&
-        (r.status === 'rejected' || r.quote.confirmation === confirmation));
+        (r.status === 'rejected' || r.quote.confirmation === confirmation), value.payer);
   }
 }

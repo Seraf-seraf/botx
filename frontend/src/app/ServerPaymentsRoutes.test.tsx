@@ -288,6 +288,7 @@ it('retains only the unresolved reference and offers a status check when a looku
   });
   await pay();
   expect(await screen.findByText('Результат пока неизвестен')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'История операций'})).toBeVisible();
   expect(JSON.parse(sessionStorage.getItem('botx.pending.payments')!)).toEqual({
     userId: '1', requestId: calls.find((c: Call): boolean => c.method === 'POST')?.body.requestId, kind: 'payment',
   });
@@ -391,6 +392,30 @@ it.each([false, true])('confirms a trimmed reward once and permits the next, los
     .toEqual(lost ? ['/requests/' + writes[0]?.body.requestId] : []);
   expect(writes[1]?.body).toMatchObject({confirmed: true, expectedRate: '0', recipientId: '2', amountMinor: '5000', reason: 'Успехи'});
   expect(writes[1]?.body.requestId).not.toBe(writes[0]?.body.requestId);
+});
+
+it('opens the source bot reward journal after losing both the reply and the status check', async (): Promise<void> => {
+  const calls = start(ownerPath + '/rewards/new', ({path, method}: Call): Response => {
+    if (path === '/recipients?q=%40student') return Response.json({items: [customer]});
+    if (path === ownerPath + '/rewards' && method === 'GET') return Response.json({
+      ...account, rewardRate: '0', enabled: true, items: [], todayMinor: '0',
+    });
+    return Response.json({code: 'unavailable'}, {status: 503});
+  });
+  await selectCustomer();
+  await enter(/Сумма награды/, '50');
+  await enter(/За что/, 'Успехи');
+  await click('Продолжить');
+  await click('Подтвердить награду');
+  await screen.findByText('Результат пока неизвестен');
+  const marker = sessionStorage.getItem('botx.pending.payments')!;
+  expect(JSON.parse(marker)).toEqual({userId: '1', requestId: expect.any(String), kind: 'reward'});
+  await click('История наград');
+  await screen.findByRole('heading', {name: 'История наград'});
+  expect(window.location.hash).toBe('#' + ownerPath + '/rewards/history');
+  expect(calls.some((call: Call): boolean => call.path === '/wallet/history')).toBe(false);
+  expect(calls.filter((call: Call): boolean => call.method === 'POST')).toHaveLength(1);
+  expect(sessionStorage.getItem('botx.pending.payments')).toBe(marker);
 });
 
 it('rounds a half minor fee upward and checks funds with the fee before confirming a reward', async (): Promise<void> => {
@@ -546,6 +571,8 @@ it('reads another invoice through its own link while an unrelated reward remains
   const calls = start('/balance', ({path}: Call): Response => path === '/payments/3' ? Response.json({...invoice, quote}) :
     Response.json({code: 'not_found'}, {status: 404}));
   await screen.findByText('Результат пока неизвестен');
+  expect(screen.queryByRole('button', {name: 'История операций'})).toBeNull();
+  expect(screen.queryByText(/Сверить операции/)).toBeNull();
   await click('К балансу');
   await click('Открыть счёт');
   await enter(/Номер или ссылка/, window.location.origin + window.location.pathname + '#/payments/3');

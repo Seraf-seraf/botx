@@ -435,6 +435,31 @@ it('does not expose a stale response for a different wallet', async (): Promise<
   expect(document.body).not.toHaveTextContent('private_message');
 });
 
+it('opens the source bot transfer journal when the receipt is unknown', async (): Promise<void> => {
+  const sender = {kind: 'bot', id: '17'};
+  const ownerQuote = {...quote, sender, initiator: 'owner', message: ''};
+  const calls = start('/transfers/new?botId=17', ({path}: Call): Response => {
+    if (path === '/owner/bots/17/wallet') return Response.json({
+      botId: '17', username: 'owner_bot', availableMinor: quote.availableMinor, lockedMinor: '0', revision: '2',
+    });
+    if (path === '/transfers/quote') return Response.json(ownerQuote);
+    if (path === '/wallet/history?botId=17') return Response.json({items: []});
+    return Response.json({code: 'unavailable'}, {status: 503});
+  });
+  await choose();
+  await enter(/Сумма получателю/, '250');
+  await click('Рассчитать');
+  await click('Подтвердить перевод');
+  await screen.findByText('Результат пока неизвестен');
+  await click('История операций');
+  expect(await screen.findByText('Кошелёк бота №17')).toBeVisible();
+  await screen.findByText('Операций пока нет');
+  expect(window.location.hash).toBe('#/wallet/history?botId=17');
+  expect(calls.some((call: Call): boolean => call.path === '/wallet/history')).toBe(false);
+  expect(calls.filter((call: Call): boolean => call.path === '/transfers')).toHaveLength(1);
+  expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual({userId: '1', requestId: expect.any(String), kind: 'transfer'});
+});
+
 it('keeps owner and recipient distinct and submits the largest valid integer amount without rounding', async (): Promise<void> => {
   const max = '9223372036854775807';
   const sender = {kind: 'bot', id: '17'};
