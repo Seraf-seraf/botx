@@ -2,6 +2,7 @@ import {isEditorialRoute, ServerEditorialRoutes} from './ServerEditorialRoutes';
 import {EditorialMenu} from '../features/admin/AdminHomePage';
 import {isNewsRoute, ServerNewsRoutes} from './ServerNewsRoutes';
 import {isIntegrationRoute, ServerIntegrationsRoutes} from './ServerIntegrationsRoutes';
+import {ExternalAgentRequest, validAgentCode} from '../features/integrations/McpAccessPage';
 import {ConnectedProfile} from '../pages/ProfilePage';
 import {ConnectedEconomy} from '../features/admin/AdminEconomyPage';
 import {ConnectedAudit} from '../features/admin/AdminAuditPage';
@@ -63,7 +64,16 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [source, state.user, active]);
-  if (state.expired) return <p role="alert">Откройте приложение заново через Telegram.</p>;
+  if (state.expired) {
+    const code = new URLSearchParams(search).get('authorization') ?? '';
+    if (pathname === '/integrations/mcp' && !getTelegramApp(window)?.initData && validAgentCode(code)) {
+      return <div className={shell.shell}>
+        <header className={shell.header}>BOTX</header>
+        <main className={shell.main}><ExternalAgentRequest code={code} /></main>
+      </div>;
+    }
+    return <p role="alert">Откройте приложение заново через Telegram.</p>;
+  }
   if (!state.user) return <p>Вход через Telegram…</p>;
   const admin = state.user.roles.includes('admin');
   if (integrationRoute) return <ServerIntegrationsRoutes key={state.user.id + pathname + search + key} source={source} user={state.user} />;

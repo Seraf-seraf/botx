@@ -81,7 +81,7 @@ paths:
       - {in: query, name: code_challenge, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
       responses:
         '302':
-          description: Открыть страницу согласия Mini App по одноразовому идентификатору.
+          description: Открыть страницу согласия в Mini App. Во внешнем браузере показан одноразовый идентификатор, который пользователь переносит в раздел «Доступ агента» в BOTX через Telegram.
           headers:
             Location: {schema: {type: string, format: uri}}
         '400': {description: Недопустимый запрос OAuth.}

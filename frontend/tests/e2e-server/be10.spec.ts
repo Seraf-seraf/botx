@@ -73,6 +73,8 @@ async function api<T>({page, session}: Account, path: string, data?: object, sta
 }
 
 async function consent(page: Page, audience: 'client' | 'admin'): Promise<Agent> {
+  const external = await page.context().browser()!.newPage({viewport: {width: 320, height: 640}});
+  await external.route('https://telegram.org/**', (route: Route): Promise<void> => route.abort());
   const callback = process.env.BOTX_E2E_CALLBACK!;
   const verifier = randomBytes(32).toString('base64url');
   const state = randomUUID();
@@ -80,20 +82,34 @@ async function consent(page: Page, audience: 'client' | 'admin'): Promise<Agent>
   const resource = issuer + '/mcp/' + audience;
   const params = new URLSearchParams({response_type: 'code', client_id: client, redirect_uri: callback, resource, state,
     code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url')});
-  await page.goto('/oauth/authorize?' + params);
+  await external.goto('/oauth/authorize?' + params);
+  await expect(external.getByRole('heading', {name: 'Откройте BOTX в Telegram'})).toBeVisible();
+  await expect(external.getByRole('button', {name: 'Выдать доступ'})).toHaveCount(0);
+  const handle = await external.getByLabel('Код подключения').inputValue();
+  expect(/^[A-Z2-7]{26,}$/.test(handle)).toBe(true);
+  await page.goto('/#/balance');
+  await click(page, 'Профиль');
+  await page.getByRole('link', {name: /Доступ агента/}).click();
+  await page.getByRole('button', {name: /Подключить агента|Выдать доступ заново/}).click();
+  await page.getByLabel('Код подключения').fill(handle);
+  await click(page, 'Проверить запрос');
   await expect(page.getByRole('heading', {name: 'Выдать доступ?'})).toBeVisible();
   await expect(page.getByText(client, {exact: true})).toBeVisible();
   await expect(page.getByText(audience === 'client' ? 'Client MCP' : 'Administrative MCP', {exact: true})).toBeVisible();
+  await expect(page.getByText(callback, {exact: true})).toBeVisible();
+  expect((await external.request.get('/api/v1/me/agent-connections')).status()).toBe(401);
   await click(page, 'Выдать доступ');
   await page.waitForURL((url: URL): boolean => url.origin + url.pathname === callback);
   const query = new URL(page.url()).searchParams;
   expect(query.get('state')).toBe(state);
-  const res = await page.request.post('/oauth/token', {form: {
+  const res = await external.request.post('/oauth/token', {form: {
     client_id: client, redirect_uri: callback, code_verifier: verifier, resource,
     code: query.get('code')!, grant_type: 'authorization_code',
   }});
   expect(res.status()).toBe(200);
   const token: string = (await res.json()).access_token;
+  expect(new URL(external.url()).searchParams.has('code')).toBe(false);
+  await external.close();
   await page.goto('/#/balance');
   await expect(page.getByRole('button', {name: 'Профиль'})).toBeVisible();
   return {audience, token};

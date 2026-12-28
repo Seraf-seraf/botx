@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
-import type {ReactElement, RefObject} from 'react';
+import type {ChangeEvent, FocusEvent, FormEvent, ReactElement, RefObject} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
 import {activeFor} from '../../shared/data/integrations-client';
 import type {AgentConnection, AgentIntent, Authorization, IntegrationsClient, SubmitIntegration} from '../../shared/data/integrations-client';
@@ -140,6 +140,24 @@ interface AccessProps {
   submit: SubmitIntegration;
 }
 
+// OAuth.Begin uses crypto/rand.Text. This reference alone cannot grant access.
+export function validAgentCode(code: string): boolean {
+  return /^[A-Z2-7]{26,}$/.test(code);
+}
+
+export function ExternalAgentRequest({code}: {code: string}): ReactElement {
+  return <section className={styles.page}>
+    <h1>Откройте BOTX в Telegram</h1>
+    <p>Скопируйте код. В течение 5 минут откройте «Профиль» → «Доступ агента» и начните подключение.</p>
+    <label className={styles.fieldLabel}>Код подключения
+      <span className={styles.fieldInput}>
+        <input readOnly value={code} onFocus={(event: FocusEvent<HTMLInputElement>): void => event.currentTarget.select()} />
+      </span>
+    </label>
+    <p>Введите код только в BOTX. Перед выдачей доступа проверьте приложение, права и адрес возврата.</p>
+  </section>;
+}
+
 function Identity({agent, userId}: {agent: AgentConnection | Authorization; userId: string}): ReactElement {
   return <div className={styles.card}>
     <strong className={styles.agentName}>{agent.clientId}</strong>
@@ -177,6 +195,7 @@ export function ConnectedAgentAccess({userId, admin, client, submit, agents, int
   const navigate = useNavigate();
   const [revoke, setRevoke] = useState<AgentConnection>();
   const [guide, setGuide] = useState(false);
+  const [code, setCode] = useState('');
   const active = agents.items.filter((a: AgentConnection): boolean => !a.revokedAt);
   const pending = intents?.items.filter((i: AgentIntent): boolean => i.status === 'pending' && activeFor(active, i)) ?? [];
   const history = intents?.items.filter((i: AgentIntent): boolean => i.status !== 'pending') ?? [];
@@ -214,11 +233,21 @@ export function ConnectedAgentAccess({userId, admin, client, submit, agents, int
       <p>Агент не может читать данные или действовать от вашего имени.</p>
     </div>}
     {agents.nextCursor && <Link className={styles.intent} to={'/integrations/mcp?connections=' + agents.nextCursor}>Другие подключения</Link>}
-    {guide ? <div className={styles.card}>
+    {guide ? <form className={styles.card} onSubmit={(event: FormEvent<HTMLFormElement>): void => {
+      event.preventDefault();
+      if (validAgentCode(code)) void navigate('/integrations/mcp?authorization=' + code);
+    }}>
       <strong>Начните подключение в приложении агента</strong>
-      <p>Выберите Client MCP и войдите через BOTX. Проверьте имя агента и полномочия, затем подтвердите доступ в этом профиле.</p>
+      <p>Введите код из окна входа BOTX. Проверяйте только те запросы, которые вы начали сами.</p>
       {admin && <p>Для управления биржей отдельно подключите Administrative MCP.</p>}
-    </div> : <Button onClick={(): void => setGuide(true)}>
+      <label className={styles.fieldLabel}>Код подключения
+        <span className={styles.fieldInput}>
+          <input autoComplete="off" spellCheck={false} value={code}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void => setCode(event.target.value.trim().toUpperCase())} />
+        </span>
+      </label>
+      <Button type="submit" disabled={!validAgentCode(code)}>Проверить запрос</Button>
+    </form> : <Button onClick={(): void => setGuide(true)}>
       {!active.length && agents.items.length ? 'Выдать доступ заново' : 'Подключить агента'}
     </Button>}
     {!!history.length && <><h2>Решения</h2>{history.map(link)}</>}

@@ -403,3 +403,40 @@ it('refuses another account’s proposal even when opened by a direct link', asy
   expect(screen.queryByText('Подтвердить сделку')).toBeNull();
   expect(calls).toEqual(['GET ' + intents + '/21']);
 });
+
+it('hands a request from an external browser to an authenticated Mini App for an explicit decision', async (): Promise<void> => {
+  const handle = 'ABCDEF'.repeat(5);
+  const externalRequest = vi.fn();
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', undefined);
+  vi.stubGlobal('fetch', externalRequest);
+  window.location.hash = '#' + mcp + '?authorization=' + handle;
+  const external = render(<App />);
+  expect(await screen.findByLabelText('Код подключения')).toHaveValue(handle);
+  expect(screen.queryByRole('button', {name: 'Выдать доступ'})).toBeNull();
+  expect(externalRequest).not.toHaveBeenCalled();
+  external.unmount();
+
+  const sent: string[] = [];
+  start(mcp, (path, method): Response => {
+    sent.push(method + ' ' + path);
+    if (path === agents + '?authorization=' + handle) return Response.json({items: [], authorization: {
+      clientId: 'Portfolio', audience: 'client', redirectUri: 'https://agent.example.test/callback',
+      expiresAt: new Date(Date.now() + 300000).toISOString(),
+    }});
+    return Response.json({items: []});
+  });
+  await click('Подключить агента');
+  const input = screen.getByLabelText('Код подключения');
+  fireEvent.change(input, {target: {value: 'https://example.test/'}});
+  expect(screen.getByRole('button', {name: 'Проверить запрос'})).toBeDisabled();
+  fireEvent.change(input, {target: {value: handle}});
+  await click('Проверить запрос');
+  expect(await screen.findByText('Portfolio')).toBeInTheDocument();
+  expect(screen.getByText('https://agent.example.test/callback')).toBeInTheDocument();
+  await click('Отмена');
+  expect(await screen.findByText('Нет подключённых агентов')).toBeInTheDocument();
+  expect(sent).toContain('GET ' + agents + '?authorization=' + handle);
+  expect(sent.every((request: string): boolean => request.startsWith('GET '))).toBe(true);
+  expect(JSON.stringify(sessionStorage)).not.toContain(handle);
+});
