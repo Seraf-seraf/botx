@@ -22,6 +22,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/integrations"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
+	"github.com/Seraf-seraf/botx/backend/internal/rating"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -45,7 +46,7 @@ func TestMCPContract(t *testing.T) {
 
 func TestMCPDisabled(t *testing.T) {
 	mux := http.NewServeMux()
-	RegisterMCP(mux, nil, nil, config.Integrations{}, identity.Policy{})
+	RegisterMCP(mux, nil, nil, config.Integrations{}, identity.Policy{}, nil)
 	for _, path := range []string{"/mcp/client", "/oauth/authorize", "/api/v1/me/agent-intents"} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
@@ -96,7 +97,9 @@ func TestMCPAuthorization(t *testing.T) {
 	const callback = "https://app.example/callback"
 	settings := config.Integrations{Issuer: issuer, Origins: []string{issuer}, Secret: make([]byte, 32), Clients: []config.OAuthClient{{ID: "agent", Audience: "client", RedirectURI: callback}}}
 	svc := integrations.NewService(db, time.Now)
-	RegisterMCP(mux, identity.NewService(db, identity.Options{Now: time.Now}), svc, settings, identity.NewPolicy(nil))
+	sessions := identity.NewService(db, identity.Options{Now: time.Now})
+	votes := RegisterRating(mux, sessions, rating.NewService(db, time.Now), time.Now)
+	RegisterMCP(mux, sessions, svc, settings, identity.NewPolicy(nil), votes)
 	local := server.Client()
 	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, local)

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -54,8 +55,28 @@ func (b *ratingBurst) allow(user int64, key string, at time.Time) bool {
 	return true
 }
 
-func RegisterRating(mux *http.ServeMux, auth *identity.Service, svc *rating.Service, now func() time.Time) {
-	var burst ratingBurst
+var errRatingBurst = errors.New("too many rating commands")
+
+type ratingAPI struct {
+	svc   *rating.Service
+	now   func() time.Time
+	burst ratingBurst
+}
+
+func (api *ratingAPI) check(ctx context.Context, p identity.Principal, key string) error {
+	if api.burst.allow(p.ID, key, api.now()) {
+		return nil
+	}
+	// Committed keys still go through the domain fingerprint and rights checks.
+	_, err := api.svc.Lookup(ctx, p, key)
+	if errors.Is(err, rating.ErrMissing) {
+		return errRatingBurst
+	}
+	return err
+}
+
+func RegisterRating(mux *http.ServeMux, auth *identity.Service, svc *rating.Service, now func() time.Time) *ratingAPI {
+	api := &ratingAPI{svc: svc, now: now}
 	for path, rights := range map[string]map[string]identity.Permission{
 		marketVote:        {"GET": identity.ReadVote, "PUT": identity.WriteVote},
 		adminVotes:        {"GET": identity.ModerateVotes},
@@ -120,24 +141,20 @@ func RegisterRating(mux *http.ServeMux, auth *identity.Service, svc *rating.Serv
 				failure(w, 400, "invalid_request")
 				return
 			}
-			if !burst.allow(p.ID, input.RequestID, now()) {
-				// A previous process or second may have already committed this key.
-				// Re-enter the command path for the full fingerprint and rights check.
-				_, err := svc.Lookup(r.Context(), p, input.RequestID)
-				if errors.Is(err, rating.ErrMissing) {
+			if err := api.check(r.Context(), p, input.RequestID); err != nil {
+				if errors.Is(err, errRatingBurst) {
 					w.Header().Set("Retry-After", "1")
 					failure(w, 429, "too_many_requests")
 					return
 				}
-				if err != nil {
-					ratingResponse(w, r.Method, nil, err)
-					return
-				}
+				ratingResponse(w, r.Method, nil, err)
+				return
 			}
 			result, err := input.apply(r, svc, p, path, id)
 			ratingResponse(w, r.Method, result, err)
 		})
 	}
+	return api
 }
 
 func readRating(r *http.Request, s *rating.Service, p identity.Principal, path string, id int64) (any, error) {

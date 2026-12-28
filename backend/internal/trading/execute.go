@@ -86,17 +86,27 @@ func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) 
 // Execute commits the quote claim, money, shares, fill and response together.
 // The shared policy lock orders competing confirmations even across markets.
 func (s *Service) Execute(ctx context.Context, p identity.Principal, c TradeCommand) (Result, error) {
+	var r Result
+	err := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		var err error
+		r, err = s.ExecuteTx(ctx, tx, p, c)
+		return err
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	return r, nil
+}
+
+// ExecuteTx lets a Mini App decision commit with its domain receipt. Both
+// entry points check the same actor, key, quote, market and fee policy.
+func (s *Service) ExecuteTx(ctx context.Context, tx pgx.Tx, p identity.Principal, c TradeCommand) (Result, error) {
 	if !identity.Can(p, identity.ReadWallet) || !identity.Can(p, identity.ReadMarkets) {
 		return Result{}, identity.ErrForbidden
 	}
 	if !economy.ValidRequestID(c.RequestID) {
 		return Result{}, economy.ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return Result{}, err
-	}
-	defer tx.Rollback(ctx)
 	policy, err := economy.LockTradePolicyTx(ctx, tx)
 	if err != nil {
 		return Result{}, err
@@ -121,9 +131,6 @@ func (s *Service) Execute(ctx context.Context, p identity.Principal, c TradeComm
 		}
 	}
 	if err = saveRequest(ctx, tx, p.ID, c.RequestID, hash, r); err != nil {
-		return Result{}, err
-	}
-	if err = tx.Commit(ctx); err != nil {
 		return Result{}, err
 	}
 	return r, nil

@@ -1,0 +1,479 @@
+//go:build integration
+
+package integrations_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"reflect"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Seraf-seraf/botx/backend/internal/config"
+	"github.com/Seraf-seraf/botx/backend/internal/economy"
+	"github.com/Seraf-seraf/botx/backend/internal/httpapi"
+	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/integrations"
+	"github.com/Seraf-seraf/botx/backend/internal/listing"
+	"github.com/Seraf-seraf/botx/backend/internal/migrate"
+	"github.com/Seraf-seraf/botx/backend/internal/payments"
+	"github.com/Seraf-seraf/botx/backend/internal/pricing"
+	"github.com/Seraf-seraf/botx/backend/internal/rating"
+	"github.com/Seraf-seraf/botx/backend/internal/trading"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/oauth2"
+)
+
+type object = map[string]any
+
+type clientEnv struct {
+	db                   *pgxpool.Pool
+	clock                atomic.Int64
+	svc                  *integrations.Service
+	trade                *trading.Service
+	money                *payments.Service
+	ratings              *rating.Service
+	admin, player, owner identity.Principal
+	session              string
+	server               *httptest.Server
+	mcp                  *mcp.ClientSession
+}
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+func (e *clientEnv) now() time.Time { return time.UnixMicro(e.clock.Load()).UTC() }
+
+func (e *clientEnv) settings(t *testing.T, values map[string]string) {
+	t.Helper()
+	wallet := economy.NewService(e.db)
+	v, err := wallet.GetSettings(t.Context(), e.admin)
+	check(t, err)
+	r, err := wallet.ChangeSettings(t.Context(), e.admin, economy.Change{RequestID: fmt.Sprintf("settings-%d", v.Revision), Revision: v.Revision, Values: values, Confirmed: true, Reason: "policy"})
+	check(t, err)
+	if r.Status != "confirmed" {
+		t.Fatal(r.Code)
+	}
+}
+
+func newClientEnv(t *testing.T) *clientEnv {
+	t.Helper()
+	ctx := t.Context()
+	dsn := os.Getenv("BOTX_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Fatal("missing BOTX_TEST_DATABASE_URL")
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	check(t, err)
+	schema := fmt.Sprintf("client_tools_%d", time.Now().UnixNano())
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	db, err := pgxpool.NewWithConfig(ctx, cfg)
+	check(t, err)
+	t.Cleanup(db.Close)
+	_, err = db.Exec(ctx, "CREATE SCHEMA "+schema)
+	check(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := db.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		check(t, err)
+	})
+	check(t, migrate.Apply(ctx, db))
+	_, err = db.Exec(ctx, `INSERT INTO users(telegram_id,username,created_at) VALUES(10,'operator',now()),(20,'alice',now()),(30,'bob',now());
+ INSERT INTO bots(telegram_id,owner_user_id,username) VALUES(50,3,'quest_bot'),(60,3,'other_bot');
+ INSERT INTO listing_applications(owner_user_id,bot_id,draft,status,verification_status,
+ verification_requested_at,verification_decided_at,verification_reason)
+ VALUES (3,1,'{}','pending','verified',now(),now(),'test'),(3,2,'{}','pending','verified',now(),now(),'test')`)
+	check(t, err)
+	policy := identity.NewPolicy([]int64{10})
+	player := func(id int64) identity.Principal { return policy.Player(identity.User{ID: id, TelegramID: id * 10}) }
+	e := &clientEnv{db: db, admin: player(1), player: player(2), owner: player(3)}
+	e.clock.Store(time.Now().UTC().Truncate(time.Second).UnixMicro())
+	e.svc = integrations.NewService(db, e.now)
+	e.trade = trading.NewService(db, e.now)
+	e.money = payments.NewService(db, e.now)
+	e.ratings = rating.NewService(db, e.now)
+	e.settings(t, map[string]string{"tradeEnabled": "true", "startMinor": "328000"})
+	wallet := economy.NewService(db)
+	order := economy.Order{Kind: "reserve", Target: "system", Amount: 1000000}
+	quote, err := wallet.Preview(ctx, e.admin, order)
+	check(t, err)
+	grant, err := wallet.Submit(ctx, e.admin, economy.TreasuryCommand{Order: order, RequestID: "reserve", Reason: "test", Confirmation: quote.Confirmation, Confirmed: true})
+	check(t, err)
+	if grant.Status != "confirmed" {
+		t.Fatal("reserve", grant.Code)
+	}
+	for _, p := range []identity.Principal{e.player, e.owner} {
+		result, err := wallet.EnsureInitialGrant(ctx, p, "start")
+		check(t, err)
+		if result.Status != "confirmed" {
+			t.Fatal("grant", result.Code)
+		}
+	}
+	for ix, ticker := range []string{"QST", "OTH"} {
+		id := int64(ix + 1)
+		approved, err := listing.NewService(db).Decide(ctx, e.admin, id, listing.Command{RequestID: fmt.Sprintf("00000000-0000-0000-0000-%012d", id), ExpectedRevision: 1},
+			listing.ModerationDecision{Decision: "approve", Ticker: ticker, BasePriceMinor: economy.Amount(24000 / id), IssuedQuantity: 42})
+		check(t, err)
+		if approved.Status != "confirmed" {
+			t.Fatal("approve", approved.Code)
+		}
+		market, err := e.trade.OpenMarket(ctx, e.admin, id, trading.MarketCommand{RequestID: "open-" + ticker, ExpectedRevision: 1, Reason: "test"})
+		check(t, err)
+		if market.Status != "confirmed" {
+			t.Fatal("open", market.Code)
+		}
+	}
+	check(t, e.ratings.Publish(ctx))
+	mux := http.NewServeMux()
+	e.server = httptest.NewTLSServer(mux)
+	t.Cleanup(e.server.Close)
+	iss := e.server.URL
+	const callback = "https://app.example/callback"
+	settings := config.Integrations{Issuer: iss, Secret: make([]byte, 32), Origins: []string{iss}, Clients: []config.OAuthClient{{ID: "agent", Audience: "client", RedirectURI: callback}}}
+	sessions := identity.NewService(db, identity.Options{Policy: policy, Now: e.now})
+	var secret [32]byte
+	rand.Read(secret[:])
+	e.session = base64.RawURLEncoding.EncodeToString(secret[:])
+	digest := sha256.Sum256([]byte(e.session))
+	_, err = db.Exec(ctx, `INSERT INTO auth_sessions(token_hash,init_hash,user_id,created_at,expires_at,replay_until) VALUES($1,$1,$2,$3,$4,$3)`, digest[:], e.player.ID, e.now(), e.now().Add(time.Hour))
+	check(t, err)
+	httpapi.RegisterPayments(mux, sessions, e.money)
+	httpapi.RegisterPricing(mux, sessions, pricing.NewService(db, e.now), pricing.NewSource(db, e.now), e.ratings, e.now)
+	votes := httpapi.RegisterRating(mux, sessions, e.ratings, e.now)
+	httpapi.RegisterMCP(mux, sessions, e.svc, settings, policy, votes)
+	oauth := integrations.NewOAuth(e.svc, settings, policy)
+	verifier := oauth2.GenerateVerifier()
+	handle, err := oauth.Begin(ctx, url.Values{"client_id": {"agent"}, "redirect_uri": {callback}, "response_type": {"code"}, "resource": {iss + "/mcp/client"}, "state": {"player_state"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"}})
+	check(t, err)
+	allowed, err := oauth.Consent(ctx, e.player, "consent", handle)
+	check(t, err)
+	callbackURL, err := url.Parse(allowed.RedirectURI)
+	check(t, err)
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, e.server.Client())
+	oauthClient := oauth2.Config{ClientID: "agent", RedirectURL: callback, Endpoint: oauth2.Endpoint{TokenURL: iss + "/oauth/token", AuthStyle: oauth2.AuthStyleInParams}}
+	token, err := oauthClient.Exchange(ctx, callbackURL.Query().Get("code"), oauth2.VerifierOption(verifier), oauth2.SetAuthURLParam("resource", iss+"/mcp/client"))
+	check(t, err)
+	client := mcp.NewClient(&mcp.Implementation{Name: "botx-player", Version: "1"}, nil)
+	e.mcp, err = client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: iss + "/mcp/client", HTTPClient: oauthClient.Client(ctx, token)}, nil)
+	check(t, err)
+	t.Cleanup(func() { e.mcp.Close() })
+	return e
+}
+
+func (e *clientEnv) http(t *testing.T, method, path string, body object, want int) object {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	check(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), method, e.server.URL+"/api/v1"+path, bytes.NewReader(raw))
+	check(t, err)
+	req.Header.Set("Authorization", "Bearer "+e.session)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := e.server.Client().Do(req)
+	check(t, err)
+	defer res.Body.Close()
+	var result object
+	check(t, json.NewDecoder(res.Body).Decode(&result))
+	if res.StatusCode != want {
+		t.Fatalf("%s %s returned %d (%v)", method, path, res.StatusCode, result["code"])
+	}
+	return result
+}
+
+func (e *clientEnv) call(t *testing.T, name string, in object) object {
+	t.Helper()
+	result, err := e.mcp.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: in})
+	check(t, err)
+	data, ok := result.StructuredContent.(object)
+	if !ok || result.IsError {
+		t.Fatalf("tool %s failed: %v", name, result.Content)
+	}
+	return data
+}
+
+func (e *clientEnv) rejected(t *testing.T, name string, in object) {
+	t.Helper()
+	result, err := e.mcp.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: in})
+	check(t, err)
+	if !result.IsError {
+		t.Fatalf("accepted forbidden arguments for %s", name)
+	}
+	data, ok := result.StructuredContent.(object)
+	if !ok || data["status"] != "rejected" || data["code"] == nil {
+		t.Errorf("missing machine-readable refusal for %s", name)
+	}
+}
+
+func (e *clientEnv) quote(t *testing.T, side string) object {
+	t.Helper()
+	q := e.call(t, "get_trade_quote", object{"marketId": "1", "side": side, "quantity": "2"})
+	if q["quoteId"] == nil || q["feeMinor"] == nil {
+		t.Fatal("expected executable quote", q["code"])
+	}
+	return q
+}
+
+func (e *clientEnv) decide(t *testing.T, i object, action string, want int) object {
+	t.Helper()
+	return e.http(t, "POST", "/me/agent-intents/"+i["intentId"].(string)+"/"+action, object{"requestId": "decide-" + i["requestId"].(string), "expectedRevision": "1"}, want)
+}
+
+func (e *clientEnv) count(t *testing.T, kind string, want int) {
+	t.Helper()
+	var n int
+	check(t, e.db.QueryRow(t.Context(), "SELECT count(*) FROM operations WHERE kind=$1", kind).Scan(&n))
+	if n != want {
+		t.Fatalf("%s operations %d want %d", kind, n, want)
+	}
+}
+
+func TestClientReadAndTops(t *testing.T) {
+	e := newClientEnv(t)
+	list, err := e.mcp.ListTools(t.Context(), nil)
+	check(t, err)
+	var names []string
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+	}
+	for _, name := range []string{"list_bots", "get_market", "get_balance", "get_portfolio", "list_operations", "get_operation", "list_news", "get_news", "list_transfer_permissions", "get_my_access", "get_trade_quote", "buy_shares", "sell_shares", "transfer_bc", "pay_request", "set_vote"} {
+		if !slices.Contains(names, name) {
+			t.Errorf("missing %s", name)
+		}
+	}
+	for _, name := range []string{"issue_bc", "confirm", "grant_access", "approve_listing"} {
+		if slices.Contains(names, name) {
+			t.Errorf("unexpected %s", name)
+		}
+	}
+	for _, top := range []string{"price", "trades", "votes"} {
+		for _, dir := range []string{"asc", "desc"} {
+			page := e.call(t, "list_bots", object{"top": top, "direction": dir})
+			ui := e.http(t, "GET", "/markets?top="+top+"&direction="+dir, nil, 200)
+			if !reflect.DeepEqual(page, ui) || len(page["items"].([]any)) != 2 {
+				t.Fatalf("top %s %s differs", top, dir)
+			}
+		}
+	}
+	market := e.call(t, "get_market", object{"marketId": "1", "range": "1d"})
+	if !reflect.DeepEqual(market["market"], e.http(t, "GET", "/markets/1", nil, 200)) || !reflect.DeepEqual(market["history"], e.http(t, "GET", "/markets/1/history?range=1d", nil, 200)) {
+		t.Fatal("market components or history differ")
+	}
+	if e.call(t, "get_balance", object{})["availableMinor"] != "328000" || e.call(t, "get_portfolio", object{})["availableMinor"] != "328000" {
+		t.Fatal("wrong wallet")
+	}
+	e.rejected(t, "get_portfolio", object{"userId": "3"})
+	e.rejected(t, "get_operation", object{"id": "1", "botId": "1"})
+	if got := e.call(t, "get_my_access", object{}); got["userId"] != "2" {
+		t.Fatal("wrong principal")
+	}
+	for _, name := range []string{"list_news", "list_transfer_permissions", "list_operations", "list_my_bots", "list_subscriptions", "list_trades", "list_my_listings", "list_agent_connections", "list_agent_intents"} {
+		if e.call(t, name, object{})["items"] == nil {
+			t.Error("empty collection missing", name)
+		}
+	}
+	e.rejected(t, "list_bot_connections", object{"botId": "1"})
+}
+
+func TestClientBuyAndSell(t *testing.T) {
+	e := newClientEnv(t)
+	for _, side := range []string{"buy", "sell"} {
+		q := e.quote(t, side)
+		name := side + "_shares"
+		input := object{"quoteId": q["quoteId"], "requestId": side}
+		e.rejected(t, name, object{"quoteId": q["quoteId"], "requestId": side, "confirmed": true})
+		if side == "buy" {
+			e.rejected(t, "sell_shares", input)
+		}
+		pending := e.call(t, name, input)
+		if pending["status"] != "pending_confirmation" || pending["intentId"] == nil || pending["expiresAt"] != q["expiresAt"] {
+			t.Fatal("unexpected intent", pending)
+		}
+		if repeat := e.call(t, name, input); !reflect.DeepEqual(pending, repeat) {
+			t.Fatal("duplicate intent")
+		}
+		e.count(t, side, 0)
+		saved := e.http(t, "GET", "/me/agent-intents/"+pending["intentId"].(string), nil, 200)
+		if !reflect.DeepEqual(saved["terms"], q) {
+			t.Fatal("changed terms")
+		}
+		result := e.decide(t, pending, "confirm", 200)
+		if result["status"] != "confirmed" {
+			t.Fatal(result["status"])
+		}
+		e.count(t, side, 1)
+		repeat := e.call(t, name, input)
+		if repeat["status"] != "confirmed" || repeat["intentId"] != pending["intentId"] {
+			t.Fatal("intent receipt unavailable")
+		}
+		direct, err := e.trade.Execute(t.Context(), e.player, trading.TradeCommand{RequestID: side, QuoteID: q["quoteId"].(string)})
+		check(t, err)
+		if direct.Status != "confirmed" || direct.Receipt == nil {
+			t.Fatal("domain receipt missing")
+		}
+		e.count(t, side, 1)
+		got := e.call(t, "get_operation", object{"requestId": side})
+		if got["status"] != "confirmed" {
+			t.Fatal("operation did not recover")
+		}
+		portfolio := e.call(t, "get_portfolio", object{})
+		if side == "buy" && portfolio["items"].([]any)[0].(object)["quantity"] != "2" {
+			t.Fatal("missing shares")
+		}
+		if side == "sell" && len(portfolio["items"].([]any)) != 0 {
+			t.Fatal("sold shares retained")
+		}
+	}
+}
+
+func TestClientStaleTrade(t *testing.T) {
+	e := newClientEnv(t)
+	for _, scenario := range []string{"decline", "expiry", "fee", "price"} {
+		quote := e.quote(t, "buy")
+		input := object{"quoteId": quote["quoteId"], "requestId": scenario}
+		i := e.call(t, "buy_shares", input)
+		var want string
+		switch scenario {
+		case "decline":
+			want = "declined"
+			e.decide(t, i, "decline", 200)
+		case "expiry":
+			want = "expired"
+			e.clock.Add((30 * time.Second).Microseconds())
+			e.decide(t, i, "confirm", 422)
+		case "fee", "price":
+			want = "rejected"
+			if scenario == "fee" {
+				e.settings(t, map[string]string{"buyRate": "3"})
+			} else {
+				q, err := e.trade.Quote(t.Context(), e.owner, trading.Order{MarketID: 1, Side: "buy", Quantity: 3})
+				check(t, err)
+				r, err := e.trade.Execute(t.Context(), e.owner, trading.TradeCommand{RequestID: "move", QuoteID: q.QuoteID})
+				check(t, err)
+				if r.Status != "confirmed" {
+					t.Fatal("change market price", r.Code)
+				}
+			}
+			action := e.decide(t, i, "confirm", 422)
+			if action["result"].(object)["code"] != "quote_changed" {
+				t.Fatal("no reconfirmation on condition change")
+			}
+		}
+		if saved := e.call(t, "buy_shares", input); saved["status"] != want {
+			t.Fatal(scenario, saved["status"])
+		}
+		input["requestId"] = "retry-" + scenario
+		e.rejected(t, "buy_shares", input)
+	}
+	var own int
+	check(t, e.db.QueryRow(t.Context(), "SELECT count(*) FROM trade_receipts WHERE player_id=2").Scan(&own))
+	if own != 0 {
+		t.Fatal("unapproved trade")
+	}
+}
+
+func TestClientCompetingOrders(t *testing.T) {
+	e := newClientEnv(t)
+	q := e.quote(t, "buy")
+	var wg sync.WaitGroup
+	var accepted atomic.Int32
+	for i := range 2 {
+		wg.Go(func() {
+			res, err := e.mcp.CallTool(t.Context(), &mcp.CallToolParams{Name: "buy_shares", Arguments: object{"quoteId": q["quoteId"], "requestId": fmt.Sprint("order-", i)}})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if !res.IsError {
+				accepted.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if accepted.Load() != 1 {
+		t.Fatal("one quote produced", accepted.Load(), "pending orders")
+	}
+	e.count(t, "buy", 0)
+}
+
+func TestClientDecisionRollback(t *testing.T) {
+	e := newClientEnv(t)
+	q := e.quote(t, "buy")
+	i := e.call(t, "buy_shares", object{"requestId": "atomic", "quoteId": q["quoteId"]})
+	if e.call(t, "get_agent_intent", object{"id": i["intentId"]})["status"] != "pending" {
+		t.Fatal("missing request")
+	}
+	_, err := e.db.Exec(t.Context(), "ALTER TABLE integration_events ADD CONSTRAINT fail_decision CHECK (kind<>'intent_confirm')")
+	check(t, err)
+	e.decide(t, i, "confirm", 503)
+	e.count(t, "buy", 0)
+	if e.call(t, "get_operation", object{"requestId": "atomic"})["status"] != "pending_confirmation" {
+		t.Fatal("partial confirmation")
+	}
+	_, err = e.db.Exec(t.Context(), "ALTER TABLE integration_events DROP CONSTRAINT fail_decision")
+	check(t, err)
+	e.decide(t, i, "confirm", 200)
+	e.count(t, "buy", 1)
+}
+
+func TestClientTransferPayAndVote(t *testing.T) {
+	e := newClientEnv(t)
+	transfer := object{"recipient": object{"kind": "user", "id": "3"}, "amountMinor": "10000", "message": "test"}
+	quote := e.call(t, "get_transfer_quote", transfer)
+	transfer["confirmation"], transfer["requestId"] = quote["confirmation"], "transfer"
+	result := e.call(t, "transfer_bc", transfer)
+	if result["status"] != "confirmed" || result["operationId"] == nil {
+		t.Fatal("transfer rejected", result["code"])
+	}
+	transfer["confirmed"] = true
+	if !reflect.DeepEqual(result, e.http(t, "POST", "/transfers", transfer, 200)) {
+		t.Fatal("different transfer receipt")
+	}
+	e.count(t, "transfer", 1)
+	if e.call(t, "get_operation", object{"id": result["operationId"]})["transfer"] == nil {
+		t.Fatal("missing operation details")
+	}
+	issued, err := e.money.CreatePaymentRequest(t.Context(), e.owner, 1, payments.CreatePaymentCommand{RequestID: "invoice", Payer: economy.WalletRef{Kind: "user", ID: e.player.ID}, Purpose: "service", Amount: 10000, ExpiresAt: e.now().Add(time.Hour)})
+	check(t, err)
+	if issued.Status != "confirmed" {
+		t.Fatal(issued.Code)
+	}
+	id := strconv.FormatInt(issued.Payment.ID, 10)
+	payment := e.call(t, "get_payment_request", object{"paymentId": id})
+	pay := object{"paymentId": id, "requestId": "pay", "expectedRevision": payment["revision"], "confirmation": payment["quote"].(object)["confirmation"]}
+	paid := e.call(t, "pay_request", pay)
+	if paid["status"] != "confirmed" || !reflect.DeepEqual(paid, e.call(t, "pay_request", pay)) {
+		t.Fatal("payment rejected or repeated")
+	}
+	e.count(t, "payment", 1)
+	vote := object{"marketId": "1", "requestId": "vote", "expectedRevision": "0", "value": 5}
+	first := e.call(t, "set_vote", vote)
+	if first["status"] != "confirmed" || e.call(t, "get_my_vote", object{"marketId": "1"})["value"] != json.Number("5") {
+		t.Fatal("missing vote", first)
+	}
+	for i := range 9 {
+		e.http(t, "PUT", "/markets/1/vote", object{"requestId": fmt.Sprint("update-", i), "expectedRevision": strconv.Itoa(i + 1), "value": i%5 + 1}, 200)
+	}
+	e.rejected(t, "set_vote", object{"marketId": "1", "requestId": "burst", "expectedRevision": "10", "value": 2})
+	e.http(t, "PUT", "/markets/1/vote", object{"requestId": "blocked", "expectedRevision": "10", "value": 2}, 429)
+	e.http(t, "PUT", "/markets/1/vote", object{"requestId": "vote", "expectedRevision": "0", "value": 5}, 200)
+	if !reflect.DeepEqual(first, e.call(t, "set_vote", vote)) {
+		t.Fatal("replay blocked after burst")
+	}
+}

@@ -154,7 +154,21 @@ func (r *quoteRecord) save(ctx context.Context, tx pgx.Tx, playerID int64) error
  VALUES ($1,$2,$3,$4,$5) RETURNING id::text`, playerID, r.MarketID, r.IssuedAt, r.ExpiresAt, r).Scan(&r.QuoteID)
 }
 
-func storedQuote(ctx context.Context, tx pgx.Tx, playerID int64, id string) (quoteRecord, bool, error) {
+type quoteReader interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+// QuoteByID returns the player's original terms without regenerating or
+// consuming the quote. ExecuteTx remains the owner of the final price check.
+func (s *Service) QuoteByID(ctx context.Context, p identity.Principal, id string) (Quote, bool, error) {
+	if !identity.Can(p, identity.ReadWallet) || !identity.Can(p, identity.ReadMarkets) {
+		return Quote{}, false, identity.ErrForbidden
+	}
+	r, used, err := storedQuote(ctx, s.db, p.ID, id)
+	return r.Quote, used, err
+}
+
+func storedQuote(ctx context.Context, tx quoteReader, playerID int64, id string) (quoteRecord, bool, error) {
 	var key pgtype.UUID
 	if key.Scan(id) != nil || key.String() != id {
 		return quoteRecord{}, false, economy.ErrInvalid

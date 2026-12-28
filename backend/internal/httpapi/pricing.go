@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"math/big"
 	"net/http"
@@ -113,6 +114,10 @@ func parseMarketQuery(r *http.Request, path string) (marketQuery, error) {
 			return q, err
 		}
 	}
+	return parseMarketFields(q, path, values)
+}
+
+func parseMarketFields(q marketQuery, path string, values url.Values) (marketQuery, error) {
 	if path == marketsPath && (values.Has("top") || values.Has("direction")) {
 		q.top = rating.Query{Top: "price", Direction: "desc"}
 	}
@@ -165,11 +170,14 @@ func parseMarketQuery(r *http.Request, path string) (marketQuery, error) {
 }
 
 func (api pricingAPI) read(r *http.Request, path string, p identity.Principal) (any, error) {
-	ctx := r.Context()
 	q, err := parseMarketQuery(r, path)
 	if err != nil {
 		return nil, err
 	}
+	return api.readQuery(r.Context(), path, p, q)
+}
+
+func (api pricingAPI) readQuery(ctx context.Context, path string, p identity.Principal, q marketQuery) (any, error) {
 	switch path {
 	case marketsPath:
 		if q.top.Top != "" {

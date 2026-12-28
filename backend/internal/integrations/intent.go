@@ -10,6 +10,7 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/trading"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -20,6 +21,7 @@ type IntentInput struct {
 	QuoteID   string
 	Terms     any
 	ExpiresAt time.Time
+	quoteUsed bool
 }
 
 type Intent struct {
@@ -55,6 +57,16 @@ func (s *Service) Decide(ctx context.Context, p identity.Principal, id int64, cm
 }
 
 func (s *Service) executeIntentTx(ctx context.Context, tx pgx.Tx, p identity.Principal, i Intent) (string, any, error) {
+	if i.Audience == "client" && (i.Kind == "buy_shares" || i.Kind == "sell_shares") {
+		r, err := trading.NewService(s.db, s.now).ExecuteTx(ctx, tx, p, trading.TradeCommand{RequestID: i.RequestID, QuoteID: i.QuoteID})
+		if errors.Is(err, economy.ErrConflict) {
+			return "rejected", map[string]string{"code": "idempotency_conflict"}, nil
+		}
+		if r.Code == "quote_expired" {
+			return "expired", r, err
+		}
+		return r.Status, r, err
+	}
 	return "", nil, identity.ErrForbidden
 }
 
@@ -108,9 +120,10 @@ func (s *Service) CreateIntent(ctx context.Context, a AgentAccess, cmd IntentInp
 		return Intent{}, err
 	}
 	now := s.now().UTC().Truncate(time.Microsecond)
-	if now.Before(cmd.ExpiresAt.Truncate(time.Microsecond)) {
+	expired := !now.Before(cmd.ExpiresAt.Truncate(time.Microsecond))
+	if !expired && !cmd.quoteUsed {
 		_, err = tx.Exec(ctx, `INSERT INTO agent_intents(connection_id,user_id,request_id,kind,target,fingerprint,quote_id,terms,created_at,expires_at)
- VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8,$9,$10) ON CONFLICT (user_id,request_id) DO NOTHING`,
+ VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8,$9,$10) ON CONFLICT DO NOTHING`,
 			a.ConnectionID, a.Principal.ID, cmd.RequestID, cmd.Kind, cmd.Target, hash[:], cmd.QuoteID, terms, now, cmd.ExpiresAt)
 		if err != nil {
 			return Intent{}, err
@@ -118,6 +131,12 @@ func (s *Service) CreateIntent(ctx context.Context, a AgentAccess, cmd IntentInp
 	}
 	i, err := scanIntent(tx.QueryRow(ctx, intentSelect+" AND i.request_id=$2", a.Principal.ID, cmd.RequestID), now)
 	if errors.Is(err, economy.ErrMissing) {
+		if cmd.QuoteID != "" {
+			if expired {
+				return Intent{}, ErrQuoteExpired
+			}
+			return Intent{}, ErrQuoteUsed
+		}
 		return Intent{}, economy.ErrInvalid
 	}
 	if err != nil {
