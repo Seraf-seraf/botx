@@ -6,6 +6,55 @@ afterEach((): void => {
   vi.unstubAllGlobals();
   sessionStorage.clear();
 });
+
+it.each([401, 403])('clears a rejected command after HTTP %i before reopening the same account', async (status: number): Promise<void> => {
+  const user = {id: '2', roles: ['player', 'admin']};
+  let submissions = 0;
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit): Promise<Response> => {
+    if (path.endsWith('/telegram')) return Response.json({accessToken: 'secret', user});
+    if (path.endsWith('/settings')) {
+      if (++submissions === 1) return Response.json({code: 'denied'}, {status});
+      const {requestId} = JSON.parse(String(options.body));
+      return Response.json({requestId, status: 'confirmed', kind: 'settings'});
+    }
+    if (path.includes('/requests/')) return Response.json({code: 'not_found'}, {status: 404});
+    return Response.json({availableMinor: '0', lockedMinor: '0', granted: true, ready: true});
+  });
+  const first = new ServerSource('signed');
+  await first.start();
+  await expect(first.command('/admin/economy/settings', {}, 'PATCH')).rejects.toMatchObject({status});
+  expect(first.snapshot().expired).toBe(true);
+  const second = new ServerSource('new signature');
+  await second.start();
+  expect(second.snapshot().pending).toBe(false);
+  await expect(second.command('/admin/economy/settings', {}, 'PATCH')).resolves.toMatchObject({status: 'confirmed'});
+  expect(submissions).toBe(2);
+});
+
+it('keeps an uncertain command for reconciliation when a late response arrives after logout', async (): Promise<void> => {
+  let respond!: (response: Response) => void;
+  const reply = new Promise<Response>((resolve) => { respond = resolve; });
+  const user = {id: '2', roles: ['player', 'admin']};
+  vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
+    if (path.endsWith('/telegram')) return Response.json({accessToken: 'secret', user});
+    if (path.endsWith('/session')) return new Response(null, {status: 204});
+    if (path.endsWith('/settings')) return reply;
+    if (path.includes('/requests/'))
+      return Response.json({requestId: path.split('/').pop(), status: 'confirmed', kind: 'settings'});
+    return Response.json({availableMinor: '0', lockedMinor: '0', granted: true, ready: true});
+  });
+  const first = new ServerSource('signed');
+  await first.start();
+  const pending = first.command('/admin/economy/settings', {}, 'PATCH');
+  await first.logout();
+  respond(Response.json({status: 'confirmed'}));
+  await expect(pending).rejects.toMatchObject({code: 'expired'});
+  const second = new ServerSource('new signature');
+  await second.start();
+  expect(second.snapshot().recovered?.kind).toBe('settings');
+  expect(second.snapshot().pending).toBe(false);
+});
+
 it('keeps exact BC and recovers a committed grant after a lost response', async (): Promise<void> => {
   expect(bc('9007199254740993').replace(/\s/g, '')).toBe('90071992547409,93BC');
   const paths: string[] = [];

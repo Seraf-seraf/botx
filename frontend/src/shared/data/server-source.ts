@@ -223,7 +223,8 @@ export class ServerSource {
   async command(path: string, body: object, method = 'POST'): Promise<Receipt> {
     if (this.state.busy || this.pendingKey || !this.state.user) throw Error('pending');
     const requestId = crypto.randomUUID();
-    sessionStorage.setItem(this.storageKey(), requestId);
+    const storageKey = this.storageKey();
+    sessionStorage.setItem(storageKey, requestId);
     this.pendingKey = requestId;
     this.update({busy: true, pending: true, error: '', recovered: undefined});
     const send = (): Promise<Receipt> => this.api.request(path, method, {...body, requestId});
@@ -233,8 +234,10 @@ export class ServerSource {
       try {
         result = await send();
       } catch (e) {
+        // A session change can discard a response even after the command committed.
+        if (e instanceof ApiError && e.code === 'expired') throw e;
         if (e instanceof ApiError && e.status < 500) {
-          sessionStorage.removeItem(this.storageKey());
+          if (sessionStorage.getItem(storageKey) === requestId) sessionStorage.removeItem(storageKey);
           this.pendingKey = '';
           this.replay = undefined;
           this.update({pending: false, error: 'Запрос отклонён. Проверьте данные и права.'});
