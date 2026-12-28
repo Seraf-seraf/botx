@@ -7,14 +7,20 @@ import {createAppDataSource} from '../shared/data/createAppDataSource';
 import {AppRoutes} from './routes';
 import {TelegramLifecycle} from './TelegramLifecycle';
 
-export function App({source: suppliedSource}: {source?: AppDataSource}): ReactElement {
-  if (!suppliedSource && import.meta.env.VITE_DATA_SOURCE === 'server')
+export function App({source}: {source?: AppDataSource}): ReactElement {
+  return source ? <DemoApp source={source} /> : <ConfiguredApp />;
+}
+
+// The browser entry has no injected source. Keep its choice static so
+// Vite can discard the demo router and fixtures from a server build.
+export function ConfiguredApp(): ReactElement {
+  if (import.meta.env.VITE_DATA_SOURCE === 'server')
     return (
       <TelegramLifecycle>
         <ServerRoutes />
       </TelegramLifecycle>
     );
-  return <DemoApp {...(suppliedSource ? {source: suppliedSource} : {})} />;
+  return <DemoApp />;
 }
 
 function DemoApp({source: suppliedSource}: {source?: AppDataSource}): ReactElement {

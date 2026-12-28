@@ -2,6 +2,7 @@ import {StrictMode} from 'react';
 import {render, screen, fireEvent} from '@testing-library/react';
 import {afterEach, it, expect, vi} from 'vitest';
 import {App} from './App';
+import {createAppDataSource} from '../shared/data/createAppDataSource';
 afterEach((): void => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -9,6 +10,17 @@ afterEach((): void => {
   sessionStorage.clear();
   window.location.hash = '';
 });
+it('honours an explicitly supplied source even when the default is the server', async (): Promise<void> => {
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  window.location.hash = '#/balance';
+  render(<App source={createAppDataSource()} />);
+  expect(await screen.findByText(/3\s280 BC/)).toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('does not fall back to demo or repeat Telegram login under StrictMode', async (): Promise<void> => {
   vi.stubEnv('VITE_DATA_SOURCE', 'server');
   vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});
