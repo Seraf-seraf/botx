@@ -1,3 +1,4 @@
+import {pressTelegramBack} from './telegram-back';
 import {expect, test} from '@playwright/test';
 
 test('opens a permission, cancels and revokes it with a recorded reason', async ({page}) => {
@@ -36,7 +37,7 @@ test('supports back, keyboard and responsive widths', async ({page}) => {
   await page.keyboard.press('Enter');
   await page.getByRole('button', {name: 'Отозвать'}).click();
   await page.getByLabel('Причина').fill('Сохранить ввод');
-  await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+  await pressTelegramBack(page);
   await expect(page.getByText('Действует', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Отозвать'}).click();
   await expect(page.getByLabel('Причина')).toHaveValue('Сохранить ввод');

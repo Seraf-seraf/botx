@@ -1,3 +1,4 @@
+import {pressTelegramBack} from './telegram-back';
 import {expect, test} from '@playwright/test';
 
 test('issues a reward and continues with current balances', async ({page}) => {
@@ -59,13 +60,13 @@ test('shows processing until the command completes and Telegram Back returns fro
   await page.goto('/#/owner/bots/telegram-1001/rewards/new');
   await page.getByRole('button', {name: 'Продолжить'}).click();
   await expect(page.getByRole('heading', {name: 'Подтверди награду'})).toBeVisible();
-  await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+  await pressTelegramBack(page);
   await expect(page.getByRole('heading', {name: 'Награда от QuestBot'})).toBeVisible();
   await page.getByRole('button', {name: 'Продолжить'}).click();
   await page.getByRole('button', {name: 'Выдать 50 BC'}).click();
   await expect(page.getByRole('heading', {name: 'Подготавливаем награду'})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Отправляем…'})).toBeDisabled();
-  await page.evaluate(() => (window as Window & {releaseReward: () => void}).releaseReward());
+  await page.evaluate(() => (window as typeof window & {releaseReward: () => void}).releaseReward());
   await expect(page.getByRole('heading', {name: 'Выдаём награду'})).toBeVisible();
   await expect(page.getByText('BX-R-208')).toBeVisible();
   await expect(page.getByRole('heading', {name: 'Награда выдана'})).toBeVisible();

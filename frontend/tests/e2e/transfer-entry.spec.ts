@@ -1,3 +1,4 @@
+import {pressTelegramBack} from './telegram-back';
 import {expect, test} from '@playwright/test';
 
 test('search selection, calculation, and correction preserve input', async ({page}) => {
@@ -58,7 +59,7 @@ test('Telegram Back returns to recipient search without discarding the amount', 
   await page.goto('/?scenario=transfer-ready&session=transfer-back#/transfers/new');
   await page.getByRole('button', {name: /Мария/}).click();
   await page.getByLabel('Получатель получит').fill('250');
-  await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+  await pressTelegramBack(page);
   await expect(page.getByLabel('Username или ID')).toBeVisible();
   await page.getByRole('button', {name: /Мария/}).click();
   await expect(page.getByLabel('Получатель получит')).toHaveValue('250');

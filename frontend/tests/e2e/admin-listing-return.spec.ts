@@ -1,3 +1,4 @@
+import {pressTelegramBack} from './telegram-back';
 import {expect, test} from '@playwright/test';
 
 test('returns a listing, preserves the reason and allows the owner to resubmit', async ({page}) => {
@@ -41,12 +42,12 @@ test('cancel leaves the listing pending and the flow fits required widths with T
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await expect(page.locator('main > section')).toHaveCSS('animation-duration', '0.22s');
   await page.getByRole('button', {name: 'Продолжить'}).click();
-  await page.evaluate(() => (window as unknown as {backClick: () => void}).backClick());
+  await pressTelegramBack(page);
   await expect(page.getByLabel('Причина')).toHaveValue('Причина');
   await expect(page.getByRole('button', {name: 'Продолжить'})).toBeFocused();
   await page.emulateMedia({reducedMotion: 'reduce'});
   await expect(page.locator('main > section')).toHaveCSS('animation-name', 'none');
-  await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+  await pressTelegramBack(page);
   await expect(page.getByText('На проверке', {exact: true}).first()).toBeVisible();
   await page.reload();
   await expect(page.getByText('На проверке', {exact: true}).first()).toBeVisible();

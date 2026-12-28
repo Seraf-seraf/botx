@@ -4,7 +4,7 @@ test('wallet history shows operation direction and survives reload', async ({pag
   await page.addInitScript(() => {
     const make = (requestId: string, kind: string, sourceWalletId: string, destinationWalletId: string, amountMinor: number, feeMinor: number) => {
       const parameters = {requestId, kind, initiatorId: 'user', sourceWalletId, destinationWalletId, amountMinor, feeMinor};
-      return {id: requestId, kind, date: 1_795_340_000_000, amount: amountMinor, ...parameters,
+      return {id: requestId, date: 1_795_340_000_000, amount: amountMinor, ...parameters,
         debitMinor: amountMinor + feeMinor, createdAt: 1_795_340_000_000, status: 'confirmed', result: 'confirmed',
         fingerprint: JSON.stringify([kind, 'user', sourceWalletId, destinationWalletId, amountMinor, feeMinor]), parameters};
     };
@@ -55,7 +55,7 @@ test('browser locks serialize simultaneous account writes across tabs', async ({
   await first.waitForFunction(() => (window as Window & {lockHeld?: boolean}).lockHeld === true);
   await Promise.all([first.getByRole('button', {name: /Ежедневный бонус/}).click(), second.getByRole('button', {name: /Ежедневный бонус/}).click()]);
   await expect.poll(async () => first.evaluate(async () => (await navigator.locks.query()).pending?.filter((lock) => lock.name === 'botx.demo.v2').length)).toBe(2);
-  await first.evaluate(() => (window as Window & {releaseLock: () => void}).releaseLock());
+  await first.evaluate(() => (window as typeof window & {releaseLock: () => void}).releaseLock());
   await expect.poll(async () => first.evaluate(() => JSON.parse(localStorage.getItem('botx.demo.v2') ?? '{}').operations?.filter((item: {id: string}) => item.id.startsWith('bonus-')).length)).toBe(1);
   await expect(first.getByRole('button', {name: /Бонус получен/})).toBeDisabled();
   await expect(second.getByRole('button', {name: /Бонус получен/})).toBeDisabled();

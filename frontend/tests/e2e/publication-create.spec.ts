@@ -1,3 +1,4 @@
+import {pressTelegramBack} from './telegram-back';
 import {expect, test} from '@playwright/test';
 
 test('edits, previews, saves and submits a publication without publishing it', async ({page}) => {
@@ -51,12 +52,12 @@ test('supports category selection, Escape, Telegram Back and responsive widths',
     await page.setViewportSize({width, height: 844});
     await page.goto(`/?scenario=publication-new&session=publication-${width}#/owner/bots/telegram-1001/publications/new`);
     await page.getByRole('button', {name: 'Обновление'}).click();
-    await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+    await pressTelegramBack(page);
     await expect(page.getByRole('heading', {name: 'Новая публикация'})).toBeVisible();
     await page.getByRole('button', {name: 'Обновление'}).click();
     await page.getByRole('button', {name: /Патчноут/}).click();
     await page.getByLabel('Заголовок').fill('Проверка');
-    await page.evaluate(() => (window as unknown as {backClick: () => void}).backClick());
+    await pressTelegramBack(page);
     await expect(page.getByText('Есть изменения')).toBeVisible();
     await page.getByRole('button', {name: 'Продолжить писать'}).click();
     await expect(page.getByLabel('Заголовок')).toHaveValue('Проверка');

@@ -1,3 +1,4 @@
+import {pressTelegramBack} from './telegram-back';
 import {expect, test} from '@playwright/test';
 
 test('profile, QuestBot filter, article and history retain context', async ({page}) => {
@@ -141,9 +142,9 @@ test('connected news supports keyboard, Telegram Back and required widths', asyn
     await expect(page.getByText('Версия 2.4')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByRole('button', {name: /История изменений/}).click();
-    await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+    await pressTelegramBack(page);
     await expect(page.getByText('Версия 2.4')).toBeVisible();
-    await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+    await pressTelegramBack(page);
     await expect(page.getByRole('button', {name: 'Патчноуты'})).toHaveAttribute('aria-pressed', 'true');
   }
 });
@@ -170,23 +171,23 @@ test('wallet Back returns to balance after reload with and without a reward', as
     };
     window.Telegram = {WebApp: {platform: 'android', BackButton}};
   `}));
-  const pressTelegramBack = async (): Promise<void> => {
+  const pressVisibleBack = async (): Promise<void> => {
     await expect.poll(() => page.evaluate(() => (
       (window as Window & {Telegram?: {WebApp: {BackButton: {isVisible: boolean}}}})
         .Telegram?.WebApp.BackButton.isVisible
     ))).toBe(true);
-    await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+    await pressTelegramBack(page);
   };
   for (const scenario of ['wallet-after-reward', 'wallet-history-empty']) {
     await page.goto(`/?scenario=${scenario}&session=wallet-origin-${scenario}#/balance`);
     await page.getByRole('button', {name: 'Перевести BC'}).click();
     await expect(page).toHaveURL(/#\/wallet$/);
     await page.reload();
-    await pressTelegramBack();
+    await pressVisibleBack();
     await expect(page).toHaveURL(/#\/balance$/);
     await page.getByRole('button', {name: 'Перевести BC'}).click();
     await expect(page).toHaveURL(/#\/wallet$/);
-    await pressTelegramBack();
+    await pressVisibleBack();
     await expect(page).toHaveURL(/#\/balance$/);
     await page.getByRole('button', {name: 'Перевести BC'}).click();
     await expect(page).toHaveURL(/#\/wallet$/);
@@ -212,13 +213,13 @@ test('wallet history and receipt retain balance origin across reload and Telegra
     await page.getByRole('button', {name: /История операций/}).click();
     await page.getByRole('button', {name: receipt}).click();
     await page.reload();
-    await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+    await pressTelegramBack(page);
     await expect(page).toHaveURL(/#\/wallet\/history/);
     await expect(page.getByRole('heading', {name: 'История операций'})).toBeVisible();
-    await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+    await pressTelegramBack(page);
     await expect(page).toHaveURL(/#\/wallet$/);
     await page.reload();
-    await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+    await pressTelegramBack(page);
     await expect(page).toHaveURL(/#\/balance$/);
   }
 });

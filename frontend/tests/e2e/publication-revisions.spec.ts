@@ -201,7 +201,7 @@ test('waits for the locked draft write before reading the saved account', async 
   await page.getByRole('button', {name: 'Сохранить черновик'}).click();
   await expect(page.getByRole('button', {name: 'Сохранить черновик'})).toBeDisabled();
   expect(await page.evaluate(() => localStorage.getItem('botx.demo.v2'))).toBeNull();
-  await page.evaluate(() => (window as Window & {releaseDraftLock: () => void}).releaseDraftLock());
+  await page.evaluate(() => (window as typeof window & {releaseDraftLock: () => void}).releaseDraftLock());
   await expect(page.getByRole('button', {name: /Проверка сохранения/})).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('botx.demo.v2'))).not.toBeNull();
 });
@@ -239,7 +239,7 @@ test('locks editor input and navigation while a draft save is pending', async ({
   await expect(page.getByLabel('Текст', {exact: true})).toHaveValue('Текст до сохранения');
   await expect(page.getByLabel('Текст', {exact: true})).toBeDisabled();
 
-  await page.evaluate(() => (window as Window & {releaseDraftLock: () => void}).releaseDraftLock());
+  await page.evaluate(() => (window as typeof window & {releaseDraftLock: () => void}).releaseDraftLock());
   await expect(page.getByRole('button', {name: /Черновик под блокировкой/})).toBeVisible();
   await page.getByRole('button', {name: /Черновик под блокировкой/}).click();
   await expect(page.getByLabel('Текст', {exact: true})).toHaveValue('Текст до сохранения');
@@ -260,7 +260,7 @@ test('locks editor input and navigation while a draft save is pending', async ({
   await expect(page.getByRole('button', {name: 'Продолжить писать'})).toBeDisabled();
   await expect(page.getByRole('button', {name: 'Выйти без сохранения'})).toBeDisabled();
 
-  await page.evaluate(() => (window as Window & {releaseDraftLock: () => void}).releaseDraftLock());
+  await page.evaluate(() => (window as typeof window & {releaseDraftLock: () => void}).releaseDraftLock());
   await expect(page.getByRole('heading', {name: 'Мои публикации'})).toBeVisible();
   await page.getByRole('button', {name: /Черновик под блокировкой/}).click();
   await expect(page.getByLabel('Текст', {exact: true})).toHaveValue('Изменение, ожидающее сохранения');

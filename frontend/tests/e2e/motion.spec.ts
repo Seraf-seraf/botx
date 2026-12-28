@@ -9,7 +9,7 @@ async function holdTrades(page: Page): Promise<void> {
         if (held) return Promise.resolve().then(run);
         held = true;
         return new Promise((resolve, reject) => {
-          const controls = window as Window & {releaseTrade: () => void; rejectTrade: () => void};
+          const controls = window as typeof window & {releaseTrade: () => void; rejectTrade: () => void};
           controls.releaseTrade = () => { try { resolve(run()); } catch (error) { reject(error); } };
           controls.rejectTrade = () => reject(new Error('storage unavailable'));
         });
@@ -20,7 +20,7 @@ async function holdTrades(page: Page): Promise<void> {
 
 async function settleTrade(page: Page, fail = false): Promise<void> {
   await page.evaluate((reject) => {
-    const controls = window as Window & {releaseTrade: () => void; rejectTrade: () => void};
+    const controls = window as typeof window & {releaseTrade: () => void; rejectTrade: () => void};
     if (reject) controls.rejectTrade(); else controls.releaseTrade();
   }, fail);
 }
@@ -85,7 +85,7 @@ test('a pending trade cannot be closed by Escape, a background click, or Telegra
   await expect(sheet.getByRole('button', {name: 'Покупаем…'})).toBeDisabled();
   await page.keyboard.press('Escape');
   await page.mouse.click(190, 800);
-  await page.evaluate(() => (window as Window & {triggerTelegramBack: () => void}).triggerTelegramBack());
+  await page.evaluate(() => (window as typeof window & {triggerTelegramBack: () => void}).triggerTelegramBack());
   await expect(sheet).toBeVisible();
   await expect(sheet).not.toHaveAttribute('data-closing', 'true');
   await settleTrade(page);

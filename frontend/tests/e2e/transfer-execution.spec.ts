@@ -104,7 +104,7 @@ test('failed status check keeps the unknown transfer and allows checking again',
   await expect(page.getByRole('heading', {name: 'Проверяем перевод'})).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('Не удалось проверить статус');
   await expect(page.getByText('BX-T-1048')).toBeVisible();
-  await page.evaluate(() => (window as Window & {restoreStorage: () => void}).restoreStorage());
+  await page.evaluate(() => (window as typeof window & {restoreStorage: () => void}).restoreStorage());
   await page.getByRole('button', {name: 'Проверить статус'}).click();
   await expect(page.getByRole('heading', {name: 'Перевод выполнен'})).toBeVisible();
   await expect(page.getByText('BX-T-1048')).toBeVisible();

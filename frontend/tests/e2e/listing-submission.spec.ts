@@ -1,3 +1,4 @@
+import {pressTelegramBack} from './telegram-back';
 import {expect, test} from '@playwright/test';
 
 test('verified owner submits once and reload keeps the pending application', async ({page}) => {
@@ -51,7 +52,7 @@ test('processing and status screens fit narrow and wide displays, retain focus a
   await expect(page.getByRole('heading', {name: 'Отправляем заявку'})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Отправляем…'})).toBeDisabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+  await pressTelegramBack(page);
   await expect(page.getByRole('heading', {name: 'Мои боты'})).toBeVisible();
   await page.goto('/?scenario=listing-returned&session=status-responsive#/owner/applications/study-bot/status');
   await expect(page.locator('main > section')).toHaveCSS('animation-duration', '0.22s');
@@ -61,7 +62,7 @@ test('processing and status screens fit narrow and wide displays, retain focus a
   await expect(page.locator('main > section')).toHaveCSS('animation-name', 'none');
   await page.setViewportSize({width: 1440, height: 844});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.evaluate(() => (window as unknown as {backClick: () => void}).backClick());
+  await pressTelegramBack(page);
   await expect(page.getByRole('link', {name: /StudyBot/})).toContainText('Нужны изменения');
 });
 

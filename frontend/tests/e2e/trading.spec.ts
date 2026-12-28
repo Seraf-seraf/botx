@@ -1,5 +1,11 @@
 import {expect, test} from '@playwright/test';
 
+function clickTwice(button: HTMLElement | SVGElement): void {
+  if (!(button instanceof HTMLButtonElement)) throw Error('Expected a button');
+  button.click();
+  button.click();
+}
+
 test.beforeEach(async ({page}) => {
   await page.route('https://telegram.org/js/**', (route) => route.fulfill({body: ''}));
 });
@@ -185,10 +191,7 @@ test('S04: selling all positions leads to the empty portfolio with a market link
 test('S08: rapid bonus clicks yield one credit, and claimed state survives reload', async ({page}) => {
   await page.goto('/#/balance');
   const action = page.getByRole('button', {name: /Ежедневный бонус/});
-  await action.evaluate((button) => {
-    button.click();
-    button.click();
-  });
+  await action.evaluate(clickTwice);
   await expect(page.getByRole('button', {name: /Бонус получен/})).toBeDisabled();
   await expect(page.getByText(/3\s380 BC/)).toBeVisible();
   await page.reload();
@@ -222,7 +225,7 @@ test('unknown trade survives reload and status check never submits twice', async
 
 test('pending trade survives reload and rapid clicks do not execute twice', async ({page}) => {
   await page.goto('/?scenario=portfolio-empty#/asset/QST/buy');
-  await page.getByRole('button', {name: 'Купить 3 акции'}).evaluate((button) => { button.click(); button.click(); });
+  await page.getByRole('button', {name: 'Купить 3 акции'}).evaluate(clickTwice);
   await expect(page.getByText('Операция выполняется')).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', {name: 'Проверить статус'})).toBeVisible();

@@ -67,7 +67,7 @@ test('supports Telegram Back, reduced motion and narrow screens', async ({page})
       offClick(handler) { handlers.delete(handler); },
     }}};
   `}));
-  const pressBack = (): Promise<void> => page.evaluate(() => (window as Window & {pressBack: () => void}).pressBack());
+  const pressBack = (): Promise<void> => page.evaluate(() => (window as typeof window & {pressBack: () => void}).pressBack());
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await page.goto('/?scenario=news-all&session=back#/news');
   const trigger = page.getByRole('button', {name: /Все боты/});

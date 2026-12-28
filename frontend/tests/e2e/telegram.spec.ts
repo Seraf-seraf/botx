@@ -16,14 +16,14 @@ test('Telegram Back closes payment confirmation before leaving the payment page'
   await payment.click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByRole('dialog').locator('> header')).toHaveCount(0);
-  await page.evaluate(() => (window as Window & {pressBack: () => void}).pressBack());
+  await page.evaluate(() => (window as typeof window & {pressBack: () => void}).pressBack());
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(payment).toBeVisible();
-  await expect.poll(() => page.evaluate(() => (window as Window & {backState: {visible: boolean}}).backState.visible)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as typeof window & {backState: {visible: boolean}}).backState.visible)).toBe(true);
   await payment.click();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => (window as Window & {backState: {visible: boolean}}).backState.visible)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as typeof window & {backState: {visible: boolean}}).backState.visible)).toBe(true);
 });
 
 test('works outside Telegram when the SDK request fails', async ({page}) => {

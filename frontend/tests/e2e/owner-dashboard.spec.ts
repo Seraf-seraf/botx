@@ -1,3 +1,4 @@
+import {pressTelegramBack} from './telegram-back';
 import {expect, test} from '@playwright/test';
 
 test('opens the owner dashboard from profile and returns', async ({page}) => {
@@ -57,7 +58,7 @@ test('supports keyboard, Telegram Back and responsive motion', async ({page}) =>
   await expect(page.getByRole('heading', {name: 'Мои боты'})).toBeVisible();
   await expect(page.locator('main')).toHaveAttribute('data-transition', 'forward');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.evaluate(() => (window as unknown as {backClick: () => void}).backClick());
+  await pressTelegramBack(page);
   await expect(page.getByRole('heading', {name: 'Профиль'})).toBeVisible();
   await expect(page.locator('main')).toHaveAttribute('data-transition', 'back');
   await page.emulateMedia({reducedMotion: 'reduce'});
@@ -68,7 +69,7 @@ test('supports keyboard, Telegram Back and responsive motion', async ({page}) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await page.goto('/?scenario=owner-ready&session=direct#/owner/bots');
-  await page.evaluate(() => (window as Window & {backClick: () => void}).backClick());
+  await pressTelegramBack(page);
   await expect(page.getByRole('heading', {name: 'Профиль'})).toBeVisible();
   expect(await page.locator('main').evaluate((element) => getComputedStyle(element).animationDuration)).toBe('0.18s');
 });
