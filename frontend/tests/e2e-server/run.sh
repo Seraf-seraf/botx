@@ -216,7 +216,8 @@ GO
   go test -c -tags=integration -overlay "$tmp/overlay.json" -o "$BOTX_E2E_MCP" ./cmd/botx)
 "$tmp/botx" migrate -config "$tmp/config.yaml"
 "$tmp/fixture" -test.run '^TestBE05Snapshot$'
-VITE_DATA_SOURCE=server npm run build -- --outDir "$BOTX_TEST_DIST"
+# This output belongs to the current mktemp directory, outside the Vite root.
+VITE_DATA_SOURCE=server npm run build -- --outDir "$BOTX_TEST_DIST" --emptyOutDir
 for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing' \
     'be05 initial' 'be05 restart' 'be06 initial' 'be06 restart' 'be07 initial' 'be07 restart' \
     'be08 initial' 'be08 restart' 'be09 initial' 'be09 restart' 'be10 initial' 'be10 restart'; do
