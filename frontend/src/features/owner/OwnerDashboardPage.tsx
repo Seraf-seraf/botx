@@ -70,12 +70,12 @@ export function ConnectedOwnerDashboard({bots, listingPending}: {bots: OwnedBot[
         <div><strong>{bot.name || 'Новый бот'}</strong>{bot.username && <span>@{bot.username}</span>}</div>
       </div>;
       return <Card className={styles.botCard ?? ''} key={account ? path : 'application-' + bot.application?.id}>
-        {account && <Link className={formStyles.cardLink} to={path}>{name}</Link>}
+        {account && <Link className={formStyles.cardLink} to={path} state={{ownerBack: true}}>{name}</Link>}
         {bot.application && <ApplicationLink item={bot.application} symbol={account?.issue?.symbol}>
           {account ? undefined : name}
         </ApplicationLink>}
         {account && <>
-          <Button onClick={(): void => {void navigate(path);}}>В кабинет бота</Button>
+          <Button onClick={(): void => {void navigate(path, {state: {ownerBack: true}});}}>В кабинет бота</Button>
           <Button variant="secondary" onClick={(): void => {void navigate(path + '/wallet');}}>Кошелёк @{bot.username}</Button>
         </>}
       </Card>;

@@ -75,6 +75,50 @@ it('returns from the owner dashboard to the original profile', async (): Promise
   await screen.findByRole('heading', {name: 'Профиль'});
 });
 
+it.each(['/profile', '/balance'])('returns from inside the cabinet via the dashboard to %s', async (origin: string): Promise<void> => {
+  start(origin, (path: string): Response => {
+    if (path === '/owner/bots') return Response.json({items: [bot]});
+    if (path === cabinet) return Response.json(bot);
+    return Response.json({items: []});
+  });
+  await click('Мои боты', origin === '/profile' ? 'link' : 'button');
+  await click(/StudyBot/, 'link');
+  await screen.findByRole('heading', {name: bot.name});
+  await click('Обновить');
+  await screen.findByRole('heading', {name: bot.name});
+  await click('Публикации');
+  await screen.findByRole('heading', {name: 'Мои публикации'});
+  await click('Назад');
+  await screen.findByRole('heading', {name: bot.name});
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Мои боты'});
+  await click('Назад');
+  await screen.findByRole('heading', {name: origin === '/profile' ? 'Профиль' : 'Баланс'});
+  expect(window.location.hash).toBe('#' + origin);
+});
+
+it.each([false, true])('returns to the profile in one step after a directory reset (bot chosen %s)',
+  async (chooseBot: boolean): Promise<void> => {
+    const channel = {...bot, subscribed: false};
+    start('/profile', (path: string): Response => {
+      if (path === '/news/bots') return Response.json({items: [channel]});
+      if (path === '/news/bots/' + id) return Response.json(channel);
+      return Response.json({items: [article]});
+    });
+    await click('Новости', 'link');
+    await click('Все боты');
+    await screen.findByLabelText('Поиск');
+    if (chooseBot) {
+      await click(/StudyBot.*@study_bot/);
+      await click('Показать публикации');
+      await screen.findByRole('heading', {name: 'Новости StudyBot'});
+    }
+    await click('Сбросить выбор');
+    await screen.findByRole('heading', {name: 'Новости'});
+    await click('Назад');
+    await screen.findByRole('heading', {name: 'Профиль'});
+  });
+
 it.each(['Подписки', 'Портфель'])('returns from %s to all news, then the original profile', async (tab: string): Promise<void> => {
   start('/profile', (): Response => Response.json({items: []}));
   await click('Новости', 'link');

@@ -231,6 +231,10 @@ function ChannelPicker({client}: {client: NewsClient}): ReactElement {
   const term = query.trim();
   const tooLong = Array.from(term).length > maxChannelSearchCharacters;
   const apply = (id: string): void => {
+    if (state?.newsBack && id === (filters.get('botId') ?? '')) {
+      void navigate(-1);
+      return;
+    }
     if (id) {
       if (params.get('find') === '1') filters.delete('feed');
       filters.set('botId', id);
@@ -337,7 +341,7 @@ export function ServerNewsRoutes({source}: {source: ServerSource}): ReactElement
     if (pathname === '/news' && !params.has('botId') && (feed === 'subscriptions' || feed === 'portfolio')) {
       params.delete('feed');
       void navigate({pathname, search: params.toString()}, {replace: true, state});
-    } else if (state?.newsBack || (pathname === '/owner/bots' && state?.ownerBack)) {
+    } else if (state?.newsBack || state?.ownerBack) {
       void navigate(-1);
     } else {
       void navigate(backPath(pathname, search), {replace: true});

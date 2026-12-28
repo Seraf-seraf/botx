@@ -1,7 +1,7 @@
 import {ApplicationLink} from './OwnerDashboardPage';
 import type {RegisteredBot} from '../../shared/data/owner-contracts';
 import type {ReactElement} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {useLocation, useNavigate} from 'react-router-dom';
 import type {AppSnapshot} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
@@ -38,10 +38,13 @@ export const reviewLabels = {in_review: 'Сведения на проверке'
 
 export function ConnectedOwnerBot({bot}: {bot: RegisteredBot}): ReactElement {
   const navigate = useNavigate();
+  const {state} = useLocation();
   const path = '/owner/bots/' + bot.botId;
   const {issue, review} = bot;
   const row = (title: string, url: string): ReactElement =>
-    <button className={styles.row} type="button" onClick={(): void => {void navigate(url);}}>
+    <button className={styles.row} type="button" onClick={(): void => {
+      void navigate(url, {state: url.startsWith('/asset/') ? {fromPricing: true} : {ownerBack: true}});
+    }}>
       <span>{title}<Icon name="chevron-right" /></span>
     </button>;
   const status = issue ? {awaiting_open: 'Ожидает открытия', listed: 'Торги открыты', suspended: 'Торги приостановлены',
@@ -64,6 +67,6 @@ export function ConnectedOwnerBot({bot}: {bot: RegisteredBot}): ReactElement {
     {row('История операций', '/wallet/history?botId=' + bot.botId)}
     {issue && row('Параметры листинга', path + '/listing')}
     {issue && marketAvailable(issue.status) && row('На бирже', '/asset/' + issue.marketId)}
-    <Button variant="secondary" onClick={(): void => {void navigate(path, {replace: true});}}>Обновить</Button>
+    <Button variant="secondary" onClick={(): void => {void navigate(path, {replace: true, state});}}>Обновить</Button>
   </section>;
 }

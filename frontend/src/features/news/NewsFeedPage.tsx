@@ -121,6 +121,11 @@ export function ConnectedFeed({items, system = false, botName, children}: {
   const open = (path: string): void => {
     void navigate(path + '?' + origin, {state: {newsBack: true}});
   };
+  const resetBot = (): void => {
+    const previous = params.get('origin')?.split('?')[0];
+    if (state?.newsBack && previous === '/news') void navigate(-1);
+    else set('botId', '');
+  };
   const filter = <label className={form.field}>Категория
     <select value={category} onChange={(event): void => set('category', event.target.value)}>
       <option value="">Все категории</option>
@@ -153,7 +158,7 @@ export function ConnectedFeed({items, system = false, botName, children}: {
       <button className={styles.navigation} type="button" onClick={(): void => open('/news/bots')}>
         <span>Бот · {botName} <Icon name="chevron-right" /></span>
       </button>
-      <Button variant="secondary" onClick={(): void => set('botId', '')}>Сбросить выбор</Button>
+      <Button variant="secondary" onClick={resetBot}>Сбросить выбор</Button>
       <FeedTabs bot />
       {filter}
     </>}
