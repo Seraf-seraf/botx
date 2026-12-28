@@ -376,7 +376,9 @@ export class IntegrationsClient {
         {keepSessionOnForbidden: true});
       return this.result(ref, result, false);
     } catch (error) {
-      if (error instanceof ApiError && error.status < 500 && this.pending.includes(ref)) {
+      // A direct refusal closes the session before the response reaches this client.
+      if (error instanceof ApiError && error.status < 500 &&
+        (this.pending.includes(ref) || error.status === 401 && error.code === 'unauthorized')) {
         if (error.status === 422 && validIntent(error.details, this.user)) return this.result(ref, error.details, false);
         this.forget(ref);
       }

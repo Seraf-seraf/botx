@@ -55,6 +55,25 @@ it('keeps an uncertain command for reconciliation when a late response arrives a
   expect(second.snapshot().pending).toBe(false);
 });
 
+it('keeps only the unresolved integration command after a direct refusal closes the session', async (): Promise<void> => {
+  const user = {id: '2', roles: ['player']};
+  vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
+    if (path.endsWith('/telegram')) return Response.json({accessToken: 'secret', user});
+    if (path.endsWith('/wallet')) return Response.json({availableMinor: '0', lockedMinor: '0', granted: true, ready: true});
+    if (path.endsWith('/7/keys')) throw Error('lost response');
+    return Response.json({code: 'unauthorized'}, {status: 401});
+  });
+  const first = new ServerSource('signed');
+  await first.start();
+  await expect(first.integrations.issue('7', [])).rejects.toThrow();
+  await expect(first.integrations.issue('8', [])).rejects.toMatchObject({status: 401});
+  expect(first.snapshot().expired).toBe(true);
+
+  const second = new ServerSource('new signature');
+  await second.start();
+  expect(second.integrations.references).toMatchObject([{botId: '7', kind: 'key_issue'}]);
+});
+
 it('keeps exact BC and recovers a committed grant after a lost response', async (): Promise<void> => {
   expect(bc('9007199254740993').replace(/\s/g, '')).toBe('90071992547409,93BC');
   const paths: string[] = [];
