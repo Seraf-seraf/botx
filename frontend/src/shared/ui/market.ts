@@ -1,3 +1,14 @@
+import type {TradingStatus} from '../data/contracts';
+
+export const tradingLabels: Record<TradingStatus, string> = {
+  awaiting_open: 'Ожидает открытия', listed: 'Торги открыты', suspended: 'Торги приостановлены',
+  sell_only: 'Только продажа', settled: 'Выкуп завершён', delisted: 'Рынок исключён',
+};
+
+export function marketAvailable(status: TradingStatus | undefined): boolean {
+  return status === 'listed' || status === 'suspended' || status === 'sell_only';
+}
+
 const money = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2});
 const decimal = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 1, maximumFractionDigits: 1});
 const plurals = new Intl.PluralRules('ru-RU');
@@ -39,4 +50,11 @@ export function pluralCount(count: number, forms: readonly [string, string, stri
 
 export function shares(count: number): string {
   return pluralCount(count, ['акцию', 'акции', 'акций']);
+}
+
+export function shareQuantity(value: string): string {
+  const count = BigInt(value);
+  const rule = plurals.select(Number(count % 100n));
+  const unit = rule === 'one' ? 'акция' : rule === 'few' ? 'акции' : 'акций';
+  return count.toLocaleString('ru-RU') + ' ' + unit;
 }

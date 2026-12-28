@@ -3,7 +3,7 @@ import {bc} from '../../shared/data/economy-client';
 import type {ReactElement} from 'react';
 import type {OwnerBot} from '../../shared/data/owner-contracts';
 import {Card} from '../../shared/ui/Card';
-import {formatBc} from '../../shared/ui/market';
+import {formatBc, shareQuantity} from '../../shared/ui/market';
 import styles from './OwnerBotProfile.module.css';
 
 export function ListingParametersPage({bot}: {bot?: OwnerBot | undefined}): ReactElement {
@@ -14,14 +14,24 @@ export function ListingParametersPage({bot}: {bot?: OwnerBot | undefined}): Reac
 export function ConnectedListingParameters({bot}: {bot: RegisteredBot}): ReactElement {
   const {issue} = bot;
   if (!issue) return <p role="alert">У бота нет выпуска акций.</p>;
+  const capitalization = BigInt(issue.basePriceMinor) * BigInt(issue.issuedQuantity);
+  const issuedAt = new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+  }).format(new Date(issue.createdAt)).replace(' в ', ', ');
   return <section className={styles.page}>
     <h1>Листинг {bot.name}</h1>
     <Card><div className={styles.details}>
       <strong>Начальные параметры</strong>
       <p>Тикер <b>{issue.symbol}</b></p>
-      <p>Дата выпуска <b>{new Date(issue.createdAt).toLocaleDateString('ru-RU')}</b></p>
       <p>Базовая цена <b>{bc(issue.basePriceMinor)}</b></p>
       <p>Выпущено акций <b>{BigInt(issue.issuedQuantity).toLocaleString('ru-RU')}</b></p>
+      <p>Капитализация <b>{bc(String(capitalization))}</b></p>
+    </div></Card>
+    <h2>История выпуска</h2>
+    <Card><div className={styles.details}>
+      <strong><time dateTime={issue.createdAt}>{issuedAt} UTC</time></strong>
+      <p>Событие <b>Первичное размещение</b></p>
+      <p>Выпуск <b>{shareQuantity(issue.issuedQuantity)}</b></p>
     </div></Card>
   </section>;
 }

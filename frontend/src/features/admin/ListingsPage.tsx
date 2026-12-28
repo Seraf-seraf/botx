@@ -2,7 +2,8 @@ import {Fragment, useEffect, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
 import type {ListingApplication} from '../../shared/data/contracts';
-import {ApiError} from '../../shared/data/economy-client';
+import {ApiError, bc} from '../../shared/data/economy-client';
+import {shareQuantity, tradingLabels} from '../../shared/ui/market';
 import {listingMessage} from '../../shared/data/listing-client';
 import type {AdminListingClient} from '../../shared/data/listing-client';
 import {statusLabels, verificationLabels} from '../../shared/data/listing-contracts';
@@ -94,9 +95,12 @@ function QueueItems({client, filter}: {client: AdminListingClient; filter: Listi
           <Link className={styles.card + ' ' + styles.listing + ' ' + styles.applicationLink} to={'/admin/listings/' + id}>
             <strong>{draft.name || 'Новый бот'}</strong>
             <p>{draft.username && '@' + draft.username}</p>
-            <span>{label}</span>
+            <span>{label}{item.trading && ' · ' + tradingLabels[item.trading.status]}</span>
             <span className={styles.chevron}><Icon name="chevron-right" /></span>
-            <p>№{id}{item.market && ' · ' + item.market.ticker}</p>
+            <p>№{id}{item.market && ' · ' + item.market.ticker}
+              {item.market && item.trading?.openingPriceMinor &&
+                ' · Цена открытия ' + bc(item.trading.openingPriceMinor) + ' · ' + shareQuantity(item.market.issuedQuantity)}
+            </p>
           </Link>
           {item.market && <Link to={'/admin/markets/' + item.market.id} state={{fromTrading: true}}>Торги · {item.market.ticker}</Link>}
           </Fragment>

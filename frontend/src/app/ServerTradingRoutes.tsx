@@ -7,8 +7,8 @@ import {
   ConnectedMarketEvents,
   ConnectedMarketManagement,
   ConnectedMarketTrades,
-  tradingLabels,
 } from '../features/admin/AdminMarketPage';
+import {tradingLabels} from '../shared/ui/market';
 import {ConnectedTradeReceipt} from '../features/trading/TradeReceipt';
 import {ConnectedTradeSheet} from '../features/trading/TradeSheet';
 import {ConnectedPortfolio, ConnectedTrades} from '../pages/PortfolioPage';

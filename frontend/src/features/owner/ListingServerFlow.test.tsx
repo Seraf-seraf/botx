@@ -205,7 +205,7 @@ it.each(['revision', 'rejected'] as const)('shows the server %s reason without a
 });
 
 it('shows only exact base prices and reserve of an approved market awaiting trading', async () => {
-  open('/owner/applications/36/edit', () => Response.json({...record, status: 'approved', market: {
+  open('/owner/applications/36/edit', () => Response.json({...record, status: 'approved', botId: '57', market: {
     id: '5', ticker: 'REAL', status: 'awaiting_open', basePriceMinor: '1',
     issuedQuantity: '9223372036854775807', reserveQuantity: '9223372036854775807',
     baseCapitalizationMinor: '9223372036854775807',
@@ -218,6 +218,8 @@ it('shows only exact base prices and reserve of an approved market awaiting trad
   expect(screen.getByText('В резерве')).toBeInTheDocument();
   expect(screen.getByText(/Торги ещё не открыты/)).toBeInTheDocument();
   expect(screen.queryByText('Торги открыты')).toBeNull();
+  expect(screen.queryByRole('link', {name: 'Текущий статус на бирже'})).toBeNull();
+  expect(screen.getByRole('link', {name: /Публикации Реальный бот/})).toHaveAttribute('href', '#/owner/bots/57/publications');
 });
 
 it('after reload treats missing receipt and old draft as inconclusive, allows comparison and retry, never writes', async () => {

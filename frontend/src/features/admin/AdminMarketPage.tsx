@@ -11,7 +11,7 @@ import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
-import {formatBc, pluralCount} from '../../shared/ui/market';
+import {formatBc, pluralCount, tradingLabels} from '../../shared/ui/market';
 import styles from './AdminMarketPage.module.css';
 
 interface Props { snapshot: AppSnapshot; source: AppDataSource; backRef: MutableRefObject<(() => void) | undefined>; onPendingChange: (pending: boolean) => void }
@@ -86,11 +86,6 @@ export function AdminMarketPage({snapshot, source, backRef, onPendingChange}: Pr
     {step === 'result' && event && <><h1>Торги {resultPaused ? 'приостановлены' : 'возобновлены'}</h1><div className={styles.state}><span className={`${styles.symbol} ${styles.success}`}><Icon name="check" /></span><h2>{resultPaused ? 'Готово' : 'Рынок активен'}</h2><p>Новые сделки {quote.name} {resultPaused ? 'недоступны' : 'снова доступны'}.</p></div>{resultPaused && <button className={styles.row} onClick={() => { move('detail'); setReason(''); }}><span>{identity}<Icon name="chevron-right" /></span><small>Торги приостановлены</small></button>}<Card className={styles.card ?? ''}><strong>{resultPaused ? 'Решение' : `Событие ${event.id}`}</strong><Pair label="Администратор" value={event.actorName} />{!resultPaused && <Pair label="Причина" value={event.reason} />}<Pair label="Время" value={new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(event.time)} />{resultPaused && <Pair label="Причина" value={event.reason} />}{resultPaused && <Pair label="Событие" value={event.id} />}</Card><Button className={styles.action} onClick={() => void navigate('/admin')}>К администрированию</Button></>}
   </section>;
 }
-
-export const tradingLabels = {
-  awaiting_open: 'Ожидает открытия', listed: 'Торги открыты', suspended: 'Торги приостановлены',
-  sell_only: 'Только продажа', settled: 'Выкуп завершён', delisted: 'Рынок исключён',
-};
 
 const commands: Record<MarketAction, {label: string; confirm: string; note: string}> = {
   open: {label: 'Открыть торги', confirm: 'Подтвердить открытие', note: 'Сервер опубликует первую цену для уже выпущенных акций.'},

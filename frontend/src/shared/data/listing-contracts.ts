@@ -1,4 +1,4 @@
-import type {ListingApplication} from './contracts';
+import type {ListingApplication, TradingStatus} from './contracts';
 import type {
   BotVerification, ListingDraftErrors, ListingDraftInput, ListingDraftResult, ManagementVerification,
   OwnerBot, OwnerState,
@@ -52,6 +52,11 @@ export interface ListingRecord {
   moderation: {reason?: string};
   updatedAt: string;
   market?: ListingMarket;
+  trading?: {
+    status: TradingStatus;
+    reserveQuantity: string;
+    openingPriceMinor?: string;
+  };
   events?: ListingEvent[];
 }
 
@@ -70,6 +75,8 @@ export interface OwnerApplication extends Omit<ListingApplication, 'revision' | 
   revision?: string | number;
   verification?: Omit<BotVerification, 'requestId'> & {requestId?: string};
   terms?: ListingTerms;
+  marketId?: string;
+  trading?: ListingRecord['trading'];
 }
 
 export interface OwnerCard extends Pick<OwnerBot, 'name' | 'username' | 'applicationId' | 'balanceMinor' | 'publicationCount' | 'updatedAt'> {
@@ -120,7 +127,7 @@ export function ownerApplication(record: ListingRecord): OwnerApplication {
     ...(submitted && {submittedAt: Date.parse(submitted.createdAt)}),
     ...(decision && {decisionAt: Date.parse(decision.createdAt)}),
     ...(moderation.reason && {reason: moderation.reason}),
-    ...(record.market && {terms: record.market}),
+    ...(record.market && {terms: record.market, marketId: record.market.id, trading: record.trading}),
   };
 }
 

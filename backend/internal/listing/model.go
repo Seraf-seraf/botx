@@ -44,18 +44,19 @@ type Moderation struct {
 
 // Application is a saved revision. Only a detail read includes history.
 type Application struct {
-	Moderation    Moderation   `json:"moderation"`
-	Market        *Market      `json:"market,omitempty"`
-	BotID         int64        `json:"botId,string,omitempty"`
-	TelegramBotID int64        `json:"telegramBotId,string,omitempty"`
-	ID            int64        `json:"id,string"`
-	OwnerID       int64        `json:"ownerId,string"`
-	Revision      int64        `json:"revision,string"`
-	Status        string       `json:"status"`
-	Draft         Draft        `json:"draft"`
-	Verification  Verification `json:"verification"`
-	UpdatedAt     time.Time    `json:"updatedAt"`
-	Events        []Event      `json:"events,omitempty"`
+	Trading       *TradingState `json:"trading,omitempty"`
+	Moderation    Moderation    `json:"moderation"`
+	Market        *Market       `json:"market,omitempty"`
+	BotID         int64         `json:"botId,string,omitempty"`
+	TelegramBotID int64         `json:"telegramBotId,string,omitempty"`
+	ID            int64         `json:"id,string"`
+	OwnerID       int64         `json:"ownerId,string"`
+	Revision      int64         `json:"revision,string"`
+	Status        string        `json:"status"`
+	Draft         Draft         `json:"draft"`
+	Verification  Verification  `json:"verification"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
+	Events        []Event       `json:"events,omitempty"`
 }
 
 // EventParameters records the identity or market confirmed by a moderator.

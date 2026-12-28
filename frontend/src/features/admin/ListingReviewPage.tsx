@@ -10,7 +10,7 @@ import {demoApproval, demoListingDefaults} from '../../shared/data/listing-demo-
 import {Button} from '../../shared/ui/Button';
 import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Icon} from '../../shared/ui/Icon';
-import {formatBc} from '../../shared/ui/market';
+import {formatBc, tradingLabels} from '../../shared/ui/market';
 import {ListingFacts, ListingHistory, ListingVerificationReview, MarketRows} from './ListingVerificationReview';
 import styles from './Admin.module.css';
 
@@ -26,7 +26,7 @@ type Props = (DemoReview | AdminListingActions) & {
 
 function DecisionResult({record}: {record: ListingRecord}): ReactElement {
   const navigate = useNavigate();
-  const {status, verification, moderation, draft, market} = record;
+  const {status, verification, moderation, draft, market, trading} = record;
   const rejected = status === 'rejected' || verification.status === 'failed';
   const heading = status === 'approved' ? 'Заявка одобрена'
     : status === 'rejected' ? 'Заявка отклонена'
@@ -39,7 +39,8 @@ function DecisionResult({record}: {record: ListingRecord}): ReactElement {
         </span>
         <h1>{heading}</h1>
         <p>{draft.name} · @{draft.username}</p>
-        {market && <p>На момент одобрения весь выпуск в резерве. Торги ещё не открыты.</p>}
+        {market && <p>{trading && trading.status !== 'awaiting_open' ? tradingLabels[trading.status] :
+          'На момент одобрения весь выпуск в резерве. Торги ещё не открыты.'}</p>}
         {moderation.reason && <p>{moderation.reason}</p>}
         {verification.reason && <p>{verification.reason}</p>}
       </div>
@@ -49,7 +50,10 @@ function DecisionResult({record}: {record: ListingRecord}): ReactElement {
         {market && (
           <>
             <div className={styles.row}><span>ID рынка</span><span>{market.id}</span></div>
-            <MarketRows terms={market} />
+            <MarketRows terms={{...market, reserveQuantity: trading?.reserveQuantity ?? market.reserveQuantity}} />
+            {trading?.openingPriceMinor && <div className={styles.row}>
+              <span>Цена открытия</span><span>{bc(trading.openingPriceMinor)}</span>
+            </div>}
           </>
         )}
       </div>

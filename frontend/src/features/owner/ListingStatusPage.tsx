@@ -7,13 +7,14 @@ import {listingMessage} from '../../shared/data/listing-client';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
+import {marketAvailable, shareQuantity, tradingLabels} from '../../shared/ui/market';
 import styles from './ListingSubmission.module.css';
 
 function date(value: number | undefined): string {
   return value === undefined ? '—' : new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'UTC'}).format(value).replace(' г.', '').replace(' в ', ', ');
 }
 function quantity(value: string | undefined): string {
-  return value === undefined ? '—' : BigInt(value).toLocaleString('ru-RU') + ' акций';
+  return value === undefined ? '—' : shareQuantity(value);
 }
 
 export function ListingStatusPage({source, application, backRef, onHeaderChange}: {source: OwnerListingSource; application?: OwnerApplication | undefined; backRef: MutableRefObject<(() => void) | undefined>; onHeaderChange: (title: string) => void}): ReactElement {
@@ -55,15 +56,41 @@ export function ListingStatusPage({source, application, backRef, onHeaderChange}
       return source.server ? bc(minor) : bc(minor).replace(',00 BC', ' BC');
     };
     const ticker = terms?.ticker ?? item.symbol;
-    const marketId = source.server && terms && 'id' in terms && typeof terms.id === 'string' ? terms.id : undefined;
-    return <section className={`${styles.page} ${styles.forward}`}><h1>{item.name} {approved ? 'одобрен' : 'размещён'}</h1>{state(approved ? 'Заявка одобрена' : 'Торги открыты', approved ? (source.server ? 'На момент одобрения выпуск в резерве. Торги ещё не открыты.' : 'Параметры размещения сохранены. Торги ещё не открыты.') : `${item.name} · ${item.username}`)}<Card className={styles.card ?? ''}><strong>{approved ? 'Параметры' : ticker ?? '—'}</strong>{approved && row('Тикер', ticker ?? '—')}{row(source.server ? 'Базовая цена' : approved ? 'Начальная цена' : 'Цена при открытии', money(terms?.basePriceMinor))}
-      {row('Выпуск', quantity(terms?.issuedQuantity))}
-      {terms?.reserveQuantity && row('В резерве', quantity(terms.reserveQuantity))}
-      {row(source.server ? 'Базовая капитализация' : 'Капитализация', money(terms?.baseCapitalizationMinor))}</Card>
-      {marketId && <Link className={styles.linkRow} to={'/asset/' + marketId} state={{fromPricing: true}}>
-        Текущий статус на бирже
-      </Link>}
-      {!approved && <p className={styles.muted}>Параметры размещения сохранены в истории.</p>}{error && <p className={styles.error} role="alert">{error}</p>}<div className={styles.actions}>{approved && <Button busy={busy} onClick={() => { void check(); }}>Проверить статус</Button>}<Button variant={approved ? 'secondary' : 'primary'} disabled={busy} onClick={goList}>К моим ботам</Button></div></section>;
+    const live = item.trading;
+    const waiting = approved && (!live || live.status === 'awaiting_open');
+    const onMarket = marketAvailable(live?.status);
+    const reserve = live?.reserveQuantity ?? terms?.reserveQuantity;
+    const label = waiting ? 'Заявка одобрена' : live ? tradingLabels[live.status] : 'Торги открыты';
+    const note = waiting ? (source.server ? 'Торги ещё не открыты. Администратор откроет их отдельно.' :
+      'Параметры размещения сохранены. Торги ещё не открыты.') : item.name + ' · ' + item.username;
+    return <section className={`${styles.page} ${styles.forward}`}>
+      <h1>{item.name}{waiting ? ' одобрен' : !live || onMarket ? ' размещён' : ''}</h1>
+      {state(label, note)}
+      <Card className={styles.card ?? ''}>
+        <strong>{waiting ? 'Параметры' : ticker ?? '—'}</strong>
+        {waiting && row('Тикер', ticker ?? '—')}
+        {row(source.server ? 'Базовая цена' : approved ? 'Начальная цена' : 'Цена при открытии', money(terms?.basePriceMinor))}
+        {live?.openingPriceMinor && row('Цена при открытии', money(live.openingPriceMinor))}
+        {row('Выпуск', quantity(terms?.issuedQuantity))}
+        {reserve && row('В резерве', quantity(reserve))}
+        {row(source.server ? 'Базовая капитализация' : 'Капитализация', money(terms?.baseCapitalizationMinor))}
+      </Card>
+      {source.server && item.botId &&
+        <Link className={styles.linkRow} to={'/owner/bots/' + item.botId + '/publications'}>
+          <span>Публикации {item.name}<Icon name="chevron-right" /></span>
+          {waiting && <small>Доступны до открытия торгов</small>}
+        </Link>}
+      {onMarket && item.marketId &&
+        <Link className={styles.linkRow} to={'/asset/' + item.marketId} state={{fromPricing: true}}>
+          Текущий статус на бирже
+        </Link>}
+      {!waiting && <p className={styles.muted}>Параметры размещения сохранены в истории.</p>}
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      <div className={styles.actions}>
+        {waiting && <Button busy={busy} onClick={() => { void check(); }}>Проверить статус</Button>}
+        <Button variant={waiting ? 'secondary' : 'primary'} disabled={busy} onClick={goList}>К моим ботам</Button>
+      </div>
+    </section>;
   }
   if (item.status === 'pending') return <section className={`${styles.page} ${styles.forward}`}><h1>Заявка отправлена</h1>{state('На рассмотрении', `${item.name} · ${item.username}`)}<Card className={styles.card ?? ''}><strong>Заявка {item.applicationNumber ?? item.id}</strong>{row('Отправлена', date(item.submittedAt))}{row('Управление', item.managementVerification === 'verified' ? 'Подтверждено' : '—')}{row('Категория', item.draft?.category ?? '—')}</Card><p className={styles.muted}>Результат проверки появится здесь. Повторно отправлять заявку не нужно.</p>
     {error && <p className={styles.error} role="alert">{error}</p>}

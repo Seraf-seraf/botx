@@ -13,6 +13,13 @@ const maxTickerBytes = 16
 
 var tickerPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9]*$`)
 
+// TradingState belongs to the current read model, never to an issue event.
+type TradingState struct {
+	Status            string         `json:"status"`
+	ReserveQuantity   int64          `json:"reserveQuantity,string"`
+	OpeningPriceMinor economy.Amount `json:"openingPriceMinor,string,omitempty"`
+}
+
 // Market describes the initial share reserve before trading opens.
 // The base capitalization is calculated from P_base and the issue size.
 type Market struct {

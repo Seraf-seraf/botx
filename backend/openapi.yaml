@@ -4806,9 +4806,9 @@ components:
       additionalProperties: false
       required: [id, status, ticker, basePriceMinor, issuedQuantity, reserveQuantity, baseCapitalizationMinor]
       description: >
-        Весь первичный выпуск находится в резерве акций. Капитализация по базовой
-        цене равна произведению basePriceMinor и issuedQuantity. Торги не открыты,
-        актуальных котировок нет. Баланс BC при одобрении не меняется.
+        Неизменные условия выпуска на момент одобрения до открытия торгов.
+        Весь выпуск поступает в резерв. Базовая капитализация равна произведению
+        basePriceMinor и issuedQuantity. Баланс BC при одобрении не меняется.
       properties:
         id: {$ref: '#/components/schemas/ListingPositive'}
         status: {type: string, enum: [awaiting_open]}
@@ -4897,6 +4897,15 @@ components:
           properties:
             reason: {$ref: '#/components/schemas/ListingReason'}
         market: {$ref: '#/components/schemas/ListingMarket'}
+        trading:
+          type: object
+          description: Текущее состояние торгов в списке и карточке заявки. Цена открытия доступна с первой котировки.
+          additionalProperties: false
+          required: [status, reserveQuantity]
+          properties:
+            status: {$ref: '#/components/schemas/TradingStatus'}
+            reserveQuantity: {$ref: '#/components/schemas/MarketCount'}
+            openingPriceMinor: {$ref: '#/components/schemas/ListingPositive'}
         updatedAt: {type: string, format: date-time}
         events:
           type: array

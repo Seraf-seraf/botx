@@ -241,6 +241,19 @@ async function enterTerms(ticker: string, price: string, quantity: string): Prom
   await screen.findByText('Подтвердить листинг');
 }
 
+it('distinguishes a live market from the approved original issue in queue and detail', async (): Promise<void> => {
+  const listing = changed(pending, {decision: 'approve', ticker: 'STUDY', basePriceMinor: '10000',
+    issuedQuantity: '50', requestId: crypto.randomUUID()});
+  const item = {...listing, trading: {status: 'listed', reserveQuantity: '42', openingPriceMinor: '10100'}};
+  open('/admin/listings', (path: string): Response =>
+    Response.json(path === root + '/' + listing.id ? item : {items: [item]}));
+  fireEvent.click(await screen.findByRole('link', {name: /Торги открыты/}));
+  expect(await screen.findByText('Торги открыты')).toBeVisible();
+  expect(screen.getByText('42 шт.')).toBeVisible();
+  expect(screen.getByText('101,00 BC')).toBeVisible();
+  expect(screen.queryByText(/Торги ещё не открыты/)).toBeNull();
+});
+
 it.each([
   {id: '36', name: 'Реальный бот', ticker: 'a1', price: '100', amount: '10000', quantity: '10000', capital: '1 000 000,00 BC'},
   {id: '62', name: 'Другой бот', ticker: 'b17', price: '90071992547409,93', amount: '9007199254740993', quantity: '2', capital: '180 143 985 094 819,86 BC'},

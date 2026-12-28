@@ -246,6 +246,8 @@ async function expectApproved(owner: Page): Promise<void> {
   await expect(owner.getByText('1 000 000,00 BC', {exact: true})).toBeVisible();
   await expect(owner.getByText('10 000 акций')).toHaveCount(2);
   await expect(owner.getByText(/Торги ещё не открыты/)).toBeVisible();
+  await expect(owner.getByRole('link', {name: 'Текущий статус на бирже'})).toHaveCount(0);
+  await expect(owner.getByRole('link', {name: /Публикации/})).toBeVisible();
 }
 
 // Keep the undelivered command in its own tab so the main flow can proceed

@@ -754,6 +754,8 @@ it('shows approval in My bots and opens the live market from the historical list
     id: '36',
     ownerId: '1',
     status: 'approved',
+    botId: '4',
+    trading: {status: 'listed', reserveQuantity: '95', openingPriceMinor: '25000'},
     revision: '2',
     updatedAt: issuedAt,
     draft: {username: 'real_bot', name: 'Реальный бот', description: 'Поиск', category: 'Сервисы', links: ''},
@@ -780,7 +782,10 @@ it('shows approval in My bots and opens the live market from the historical list
   const status = await screen.findByRole('link', {name: /Одобрен.*REAL/});
   expect(status).not.toHaveTextContent('Торги ещё не открыты');
   fireEvent.click(status);
-  expect(await screen.findByText(/На момент одобрения/)).toBeInTheDocument();
+  expect(await screen.findByText('Торги открыты')).toBeInTheDocument();
+  expect(screen.queryByText(/Торги ещё не открыты/)).toBeNull();
+  expect(screen.getByText('95 акций')).toBeInTheDocument();
+  expect(screen.getByText('250,00 BC')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('link', {name: 'Текущий статус на бирже'}));
   expect(await screen.findByRole('button', {name: 'Купить'})).toBeEnabled();
   expect(screen.getByText(/Доступно для покупки · 95/)).toBeInTheDocument();

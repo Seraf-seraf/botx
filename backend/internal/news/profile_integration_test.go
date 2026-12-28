@@ -4,6 +4,7 @@ package news
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -187,6 +188,23 @@ func TestOwnerMarketLifecycle(t *testing.T) {
 		if b.BotID != a.BotID || b.Issue == nil || b.Issue.Status != want || b.Issue.BasePriceMinor != 500 ||
 			b.Issue.IssuedQuantity != 100 || b.Issue.Symbol != "STUDY" {
 			t.Fatalf("want %s, got %+v", want, b.Issue)
+		}
+		detail, err := l.OwnerDetail(ctx, owner, a.ID)
+		must(t, err)
+		queue, err := l.AdminListings(ctx, admin(1), "all", 0)
+		must(t, err)
+		for _, record := range []listing.Application{detail, queue.Items[0]} {
+			raw, err := json.Marshal(record)
+			must(t, err)
+			var view struct {
+				Trading map[string]string `json:"trading"`
+			}
+			must(t, json.Unmarshal(raw, &view))
+			if view.Trading["status"] != want || view.Trading["reserveQuantity"] != "100" ||
+				(want != "awaiting_open") != (view.Trading["openingPriceMinor"] != "") ||
+				!reflect.DeepEqual(record.Market, a.Market) {
+				t.Fatalf("listing %d: want %s and initial issue, got %+v, %+v", record.ID, want, view.Trading, record.Market)
+			}
 		}
 	}
 	step := func(fn func(context.Context, identity.Principal, int64, trading.MarketCommand) (trading.MarketResult, error), want string, revision int64) trading.Market {

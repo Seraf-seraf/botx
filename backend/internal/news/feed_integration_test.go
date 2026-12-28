@@ -241,6 +241,11 @@ func TestPortfolioFeedAndNoMoneyEffects(t *testing.T) {
 		}
 	}
 	transact("buy")
+	detail, err := l.OwnerDetail(ctx, player(2), a.ID)
+	must(t, err)
+	if detail.Trading == nil || detail.Trading.ReserveQuantity != 41 || detail.Market.ReserveQuantity != 42 {
+		t.Fatal("current reserve and original issue", detail.Trading, detail.Market)
+	}
 	snapshot := func() [3]int64 {
 		var data [3]int64
 		must(t, s.db.QueryRow(ctx, `SELECT revision,price_minor,(SELECT count(*) FROM operations)

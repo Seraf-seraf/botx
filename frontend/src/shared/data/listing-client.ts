@@ -1,4 +1,5 @@
 import {ApiError} from './economy-client';
+import {count, tradingStatus} from './pricing-client';
 import type {EconomyClient, Session} from './economy-client';
 import {maxReasonCodePoints, ownerApplication, positiveId, validateOwnerDraft} from './listing-contracts';
 import type {AdminDecision, ListingFilter, ListingPage, ListingReceipt, ListingRecord, OwnerApplication, OwnerListingSource} from './listing-contracts';
@@ -112,10 +113,14 @@ export class ListingCommands {
     }
     if (record.status === 'approved') {
       const market = record.market;
-      if (!market || market.status !== 'awaiting_open' || market.reserveQuantity !== market.issuedQuantity
+      if (!market || !positiveId(market.id) || market.status !== 'awaiting_open' || market.reserveQuantity !== market.issuedQuantity
         || ![market.basePriceMinor, market.issuedQuantity, market.baseCapitalizationMinor].every(
           (value) => typeof value === 'string' && positiveId(value),
         )) throw Error('Unexpected market');
+      const live = record.trading;
+      if (live && (!tradingStatus(live.status) || !count(live.reserveQuantity) ||
+        BigInt(live.reserveQuantity) > BigInt(market.issuedQuantity) ||
+        (live.status !== 'awaiting_open' && !positiveId(live.openingPriceMinor ?? '')))) throw Error('Unexpected trading state');
     }
   }
 

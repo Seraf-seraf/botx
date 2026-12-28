@@ -250,6 +250,8 @@ test('be06 initial', async ({browser}): Promise<void> => {
   await expect(approved).toBeVisible();
   await expect(approved).not.toContainText('Торги ещё не открыты');
   await approved.click();
+  await expect(owner.getByText('Торги открыты', {exact: true})).toBeVisible();
+  await expect(owner.getByText('9 994 акции', {exact: true})).toBeVisible();
   await owner.getByRole('link', {name: 'Текущий статус на бирже'}).click();
   await execute(owner, 'buy', '7');
   await admin.getByRole('link', {name: 'Исключение и выкуп'}).click();

@@ -354,6 +354,13 @@ it('keeps the approved application separate from the live market and earlier rej
   expect(await screen.findByText('Снят с торгов · STUDY2')).toBeInTheDocument();
   expect(screen.queryByText('На бирже')).toBeNull();
   expect(screen.getByText('Публикации')).toBeInTheDocument();
+  await click('Параметры листинга');
+  expect(await screen.findByText('История выпуска')).toBeVisible();
+  expect(screen.getByText('Первичное размещение')).toBeVisible();
+  expect(screen.getByText('963,00 BC')).toBeVisible();
+  expect(screen.getByText('321 акция')).toBeVisible();
+  expect(screen.getByText('19 марта, 13:15 UTC')).toBeVisible();
+  expect(screen.queryByText('Администратор')).toBeNull();
 });
 
 it('keeps the filtered subscriptions as the return destination when browsing a single bot', async (): Promise<void> => {

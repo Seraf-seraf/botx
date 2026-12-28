@@ -14,9 +14,12 @@ const applicationQuery = `SELECT a.id,a.owner_user_id,a.revision,a.status,a.draf
  a.verification_requested_at,a.verification_decided_at,a.verification_reason,a.updated_at,
  COALESCE(b.id,0),COALESCE(b.telegram_id,0),a.moderation_reason,
  COALESCE(m.id,0),COALESCE(m.status,''),COALESCE(m.ticker,''),COALESCE(m.base_price_minor,0),
- COALESCE(m.issued_quantity,0),COALESCE(m.reserve_quantity,0)
+ COALESCE(m.issued_quantity,0),COALESCE(m.reserve_quantity,0),
+ COALESCE(t.status,''),COALESCE(t.reserve_quantity,0),COALESCE(q.price_minor,0)
  FROM listing_applications a LEFT JOIN bots b ON b.id=a.bot_id AND a.verification_status='verified'
- LEFT JOIN markets m ON m.application_id=a.id`
+ LEFT JOIN markets m ON m.application_id=a.id
+ LEFT JOIN trading_markets t ON t.market_id=m.id
+ LEFT JOIN quote_history q ON q.market_id=t.market_id AND q.revision=t.opening_revision`
 
 // A previously requested check remains in the audit history after a rename.
 // Never expose individual drafts that have not entered either queue.
@@ -32,9 +35,11 @@ func (a *Application) forOwner() {
 func scanApplication(row pgx.Row) (Application, error) {
 	var a Application
 	var m Market
+	var trading TradingState
 	v := &a.Verification
 	err := row.Scan(&a.ID, &a.OwnerID, &a.Revision, &a.Status, &a.Draft, &v.Status, &v.RequestedAt, &v.DecidedAt, &v.Reason, &a.UpdatedAt, &a.BotID, &a.TelegramBotID, &a.Moderation.Reason,
-		&m.ID, &m.Status, &m.Ticker, &m.BasePriceMinor, &m.IssuedQuantity, &m.ReserveQuantity)
+		&m.ID, &m.Status, &m.Ticker, &m.BasePriceMinor, &m.IssuedQuantity, &m.ReserveQuantity,
+		&trading.Status, &trading.ReserveQuantity, &trading.OpeningPriceMinor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Application{}, ErrMissing
 	}
@@ -47,6 +52,9 @@ func scanApplication(row pgx.Row) (Application, error) {
 			return Application{}, err
 		}
 		a.Market = &m
+		if trading.Status != "" {
+			a.Trading = &trading
+		}
 	}
 	a.UpdatedAt = a.UpdatedAt.UTC()
 	if v.RequestedAt != nil {

@@ -6,7 +6,7 @@ import type {AppSnapshot} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
-import {formatBc} from '../../shared/ui/market';
+import {formatBc, marketAvailable} from '../../shared/ui/market';
 import styles from './OwnerBotProfile.module.css';
 
 export function OwnerBotPage({snapshot, botId}: {snapshot: AppSnapshot; botId: string}): ReactElement {
@@ -63,7 +63,7 @@ export function ConnectedOwnerBot({bot}: {bot: RegisteredBot}): ReactElement {
     {row('Подключения', path + '/connections')}
     {row('История операций', '/wallet/history?botId=' + bot.botId)}
     {issue && row('Параметры листинга', path + '/listing')}
-    {issue && ['listed', 'sell_only', 'suspended'].includes(issue.status) && row('На бирже', '/asset/' + issue.marketId)}
+    {issue && marketAvailable(issue.status) && row('На бирже', '/asset/' + issue.marketId)}
     <Button variant="secondary" onClick={(): void => {void navigate(path, {replace: true});}}>Обновить</Button>
   </section>;
 }
