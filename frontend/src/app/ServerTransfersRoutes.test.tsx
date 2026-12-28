@@ -486,8 +486,14 @@ it.each(['К балансу', 'История операций'])(
     expect(screen.queryByText('Доступно')).toBeNull();
     expect(screen.getByText('Последний подтверждённый баланс')).toBeVisible();
     expect(screen.getByText('3 280,00 BC')).toBeVisible();
-    expect(screen.getByRole('button', {name: 'Разрешения ботам'})).toBeEnabled();
-    await click('Проверить результат перевода или разрешения');
+    expect(screen.getByRole('button', {name: /^Разрешения ботам/})).toBeEnabled();
+    if (exit === 'История операций') {
+      expect(window.location.hash).toBe('#/wallet');
+      await click('Назад');
+    } else {
+      expect(window.location.hash).toBe('#/balance');
+      await click('Проверить результат перевода или разрешения');
+    }
     await screen.findByText('Результат пока неизвестен');
     expect(calls.filter(({path}: Call): boolean => path === '/transfers')).toHaveLength(1);
   },

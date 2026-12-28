@@ -35,14 +35,15 @@ export function TransferRecovery({source}: {source: ServerSource}): ReactElement
     started.current = true;
     void check();
   }, [source, check]);
-  const leave = (path: string): void => {
-    source.showTransferRecovery(false);
-    void navigate(path, {replace: true});
-  };
-  const home = (): void => leave('/balance');
   const pending = source.transfers.references;
   const debit = pending.find(({kind}) => kind === 'transfer')?.debit;
   const sender = result && 'quote' in result ? result.quote.sender : debit?.sender;
+  const leave = (path: string): void => {
+    const state = debit && path === '/wallet/history' ? {origin: 'wallet'} : null;
+    source.showTransferRecovery(false);
+    void navigate(path, {replace: true, state});
+  };
+  const home = (): void => leave('/balance');
   const back = (): void => leave(sender?.kind === 'bot' ? '/owner/bots/' + sender.id + '/wallet' : debit ? '/wallet' : '/balance');
   return <WalletScreen back={back} busy={busy}>
     {busy ? <p role="status">Проверяем результат…</p> : result ? (

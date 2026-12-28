@@ -225,6 +225,12 @@ async function fundBot({page}: Account, botId: string): Promise<void> {
   await expect(page.getByText('Доступно', {exact: true})).toHaveCount(0);
   await click(page, 'Проверить результат перевода или разрешения');
   await heading(page, 'Проверяем перевод');
+  await click(page, 'История операций');
+  await heading(page, 'История операций');
+  await click(page, 'Назад');
+  await expect(page).toHaveURL(/#\/wallet$/);
+  await click(page, 'Назад');
+  await heading(page, 'Проверяем перевод');
   await click(page, 'Назад');
   await expect(page.getByText('Последний подтверждённый баланс')).toBeVisible();
   await capture(page, 'R44');

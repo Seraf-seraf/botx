@@ -52,7 +52,11 @@ export function ConnectedWallet({source}: {source: ServerSource}): ReactElement 
   const {wallet, error} = source.snapshot();
   const pending = source.transfers.pendingTransfer();
   const open = (path: string): void => {void navigate(path, {state: {origin: 'wallet'}});};
-  return <WalletScreen back={(): void => {void navigate('/profile', {replace: true});}}>
+  const back = (): void => {
+    if (pending) source.showTransferRecovery(true);
+    else void navigate('/profile', {replace: true});
+  };
+  return <WalletScreen back={back}>
     <h1>Баланс</h1>
     {wallet && !error ? (
       <Card className={styles.card ?? ''}>
