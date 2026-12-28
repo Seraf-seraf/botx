@@ -88,6 +88,26 @@ it.each(['Подписки', 'Портфель'])('returns from %s to all news, 
   await screen.findByRole('heading', {name: 'Профиль'});
 });
 
+it('keeps the news tabs operable during loading and after a failed request', async (): Promise<void> => {
+  let finish: (value: Response) => void;
+  const pending = new Promise<Response>((resolve): void => {finish = resolve;});
+  start('/news', (path: string): Response | Promise<Response> => {
+    if (path === '/news?feed=all') return pending;
+    if (path === '/news?feed=subscriptions') return Response.json({}, {status: 503});
+    return Response.json({items: [article]});
+  });
+  await screen.findByRole('status', {name: 'Загрузка новостей'});
+  await click('Подписки');
+  await screen.findByText('Не удалось загрузить новости');
+  expect(screen.getByRole('heading', {name: 'Подписки'})).toBeInTheDocument();
+  await click('Портфель');
+  await screen.findByRole('heading', {name: 'Из портфеля'});
+  await screen.findByRole('link', {name: /StudyBot.*Уроки/});
+  await act(async (): Promise<void> => {finish(Response.json({items: []})); await pending;});
+  expect(screen.getByText('Уроки')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('finds and follows a bot before its first post, independently of the empty subscriptions feed', async (): Promise<void> => {
   const writes = vi.fn();
   const feed = '/news?feed=subscriptions';

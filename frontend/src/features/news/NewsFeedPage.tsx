@@ -54,7 +54,7 @@ export function NewsFeedPage({snapshot, source}: {snapshot: AppSnapshot; source:
       <div className={styles.notice}><strong>Ты подписан</strong><p>Новые публикации {bot.name} появятся в твоей ленте.</p></div>
       {items.slice(0, 1).map((item) => <PublicationCard key={item.publicationId} publication={item} bot={bot} summary={item.botSummary} />)}
       <div className={styles.primaryActions}><Button onClick={() => void navigate('/news?tab=following')}>К подпискам</Button><Button variant="secondary" busy={pending} onClick={() => void subscribe(false)}>Отписаться</Button></div>
-    </> : snapshot.news.status === 'loading' ? <div className={styles.skeletons} role="status" aria-label="Загрузка новостей">{[1, 2, 3].map((n) => <div key={n}><i /><i /><i /></div>)}</div> : snapshot.news.status === 'error' ?
+    </> : snapshot.news.status === 'loading' ? <NewsSkeletons /> : snapshot.news.status === 'error' ?
       <div className={styles.feedback}><EmptyState icon="x" tone="negative" title="Не удалось загрузить новости" description="Проверь соединение и попробуй ещё раз. Выбранные фильтры сохранены."><Button onClick={() => void source.reloadNews()}>Повторить</Button></EmptyState></div> : <>
         {!bot && tab === 'all' && <button type="button" className={styles.navigation} onClick={() => setSheet(true)}><span>Все боты <Icon name="chevron-right" /></span><small>{selected.length ? selected.map((id) => snapshot.news.bots.find((item) => item.id === id)?.name).join(', ') : 'Выбрать ботов'}</small></button>}
         {items.length ? items.map((item) => <PublicationCard key={item.publicationId} publication={item} bot={snapshot.news.bots.find((entry) => entry.id === item.botId)} summary={bot ? item.botSummary : tab === 'portfolio' ? item.portfolioSummary : undefined} />) : <div className={`${styles.feedback} ${styles.emptyFeedback}`}><EmptyState icon="briefcase" title="Здесь пока тихо" description={tab === 'following' ? 'Подпишись на ботов, чтобы видеть их обновления в этой ленте.' : 'Здесь пока нет публикаций.'}><div className={styles.actions}><Button onClick={() => setSheet(true)}>Найти ботов</Button><Button variant="secondary" onClick={() => update('tab', 'all')}>Все новости</Button></div></EmptyState></div>}
@@ -65,6 +65,35 @@ export function NewsFeedPage({snapshot, source}: {snapshot: AppSnapshot; source:
     {error && <p role="alert">Не удалось сохранить подписку. Попробуй ещё раз.</p>}
     {sheet && <BotFilterSheet bots={snapshot.news.bots} selected={selected} onClose={() => setSheet(false)} onReset={() => { setSheet(false); const next = new URLSearchParams(location.search); next.delete('bots'); next.set('tab', 'all'); void navigate(`/news?${next}`); }} onApply={(ids) => {setSheet(false); if (ids.length === 1) { const back = new URLSearchParams(location.search); back.set('bots', ids[0]!); void navigate(`/news/bots/${ids[0]}?${new URLSearchParams({from: `?${back}`})}`); } else update('bots', ids.join(','));}} />}
   </div>;
+}
+
+export function NewsSkeletons(): ReactElement {
+  return <div className={styles.skeletons} role="status" aria-label="Загрузка новостей">
+    {[1, 2, 3].map((n: number): ReactElement => <div key={n}><i /><i /><i /></div>)}
+  </div>;
+}
+
+export function ConnectedFeedHeader({botName}: {botName?: string}): ReactElement {
+  const navigate = useNavigate();
+  const {pathname, search, state} = useLocation();
+  const params = new URLSearchParams(search);
+  const feed = params.get('feed') ?? 'all';
+  const select = (key: string): void => {
+    if (key === 'all') params.delete('feed');
+    else params.set('feed', key);
+    void navigate({pathname, search: params.toString()}, {replace: true, state});
+  };
+  const title = feed === 'subscriptions' ? 'Подписки' : feed === 'portfolio' ? 'Из портфеля' : 'Новости';
+  return <>
+    <h1>{botName ? 'Новости ' + botName : title}</h1>
+    {!botName && feed !== 'subscriptions' && <p className={styles.muted}>
+      {feed === 'portfolio' ? 'Публикации ботов, акции которых есть у тебя' : 'Обновления ботов и события экосистемы'}
+    </p>}
+    <div className={styles.tabs} aria-label="Лента новостей">
+      {Object.entries({all: 'Все', subscriptions: 'Подписки', portfolio: 'Портфель'}).map(([key, title]): ReactElement =>
+        <button type="button" key={key} aria-pressed={key === feed} onClick={(): void => select(key)}>{title}</button>)}
+    </div>
+  </>;
 }
 
 export function ConnectedFeed({items, system = false, botName, children}: {
@@ -84,11 +113,7 @@ export function ConnectedFeed({items, system = false, botName, children}: {
   const origin = new URLSearchParams({origin: pathname + search});
   return <section className={styles.page}>
     {!system && <>
-      <h1>{botName ? 'Новости ' + botName : 'Новости'}</h1>
-      <div className={styles.tabs} aria-label="Лента новостей">
-        {Object.entries({all: 'Все', subscriptions: 'Подписки', portfolio: 'Портфель'}).map(([key, title]): ReactElement =>
-          <button type="button" key={key} aria-pressed={key === feed} onClick={(): void => set('feed', key)}>{title}</button>)}
-      </div>
+      {botName && <ConnectedFeedHeader botName={botName} />}
       <button className={styles.navigation} type="button" onClick={(): void => {void navigate('/news/bots?' + origin, {state: {newsBack: true}});}}>
         <span>{botName ? 'Бот · ' + botName : 'Все боты'} <Icon name="chevron-right" /></span>
       </button>

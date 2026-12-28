@@ -2,7 +2,7 @@ import {useCallback, useEffect, useEffectEvent, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link, Navigate, useLocation, useMatch, useNavigate} from 'react-router-dom';
 import {ListingRecovery} from './ServerListingRoutes';
-import {ConnectedFeed, ConnectedSubscriptions} from '../features/news/NewsFeedPage';
+import {ConnectedFeed, ConnectedFeedHeader, ConnectedSubscriptions, NewsSkeletons} from '../features/news/NewsFeedPage';
 import {ConnectedOwnerPublications} from '../features/news/OwnerPublicationsPage';
 import {ConnectedEditor} from '../features/news/PublicationEditorPage';
 import {ConnectedPublicationHistory} from '../features/news/PublicationHistoryPage';
@@ -23,6 +23,7 @@ import {validMarketId as validId} from '../shared/data/pricing-client';
 import type {ServerSource} from '../shared/data/server-source';
 import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';
+import {EmptyState} from '../shared/ui/EmptyState';
 import {Icon} from '../shared/ui/Icon';
 import feedStyles from '../features/news/NewsFeed.module.css';
 import styles from '../features/owner/OwnerDashboard.module.css';
@@ -33,9 +34,10 @@ export function isNewsRoute(path: string): boolean {
 }
 
 // The router keys the screen by account and location. A late read must never replace a newer screen.
-export function NewsResource<T>({load, children, errorTitle}: {
+export function NewsResource<T>({load, children, errorTitle, loading}: {
   load: (signal: AbortSignal) => Promise<T>; children: (value: T) => ReactElement;
   errorTitle?: string | undefined;
+  loading?: ReactElement | undefined;
 }): ReactElement {
   const [value, setValue] = useState<{data: T} | {error: string}>();
   const [attempt, retry] = useState(0);
@@ -50,22 +52,23 @@ export function NewsResource<T>({load, children, errorTitle}: {
     });
     return (): void => controller.abort();
   }, [attempt]);
-  if (!value) return <p role="status">Загрузка…</p>;
-  if ('error' in value) return <>
-    {errorTitle && <h1>{errorTitle}</h1>}
-    <p role="alert">{value.error}</p>
-    <Button onClick={(): void => {setValue(undefined); retry(attempt + 1);}}>Повторить</Button>
-  </>;
-  return children(value.data);
+  if (!value) return loading ?? <p role="status">Загрузка…</p>;
+  if ('data' in value) return children(value.data);
+  const repeat = <Button onClick={(): void => {setValue(undefined); retry(attempt + 1);}}>Повторить</Button>;
+  if (!errorTitle) return <><p role="alert">{value.error}</p>{repeat}</>;
+  return <div className={feedStyles.feedback} role="alert">
+    <EmptyState icon="x" tone="negative" title={errorTitle} description={value.error}>{repeat}</EmptyState>
+  </div>;
 }
 
-export function NewsList<T>({load, children, errorTitle}: {
+export function NewsList<T>({load, children, errorTitle, loading}: {
   load: (cursor: string, signal: AbortSignal) => Promise<NewsPage<T>>; children: (items: T[]) => ReactElement;
   errorTitle?: string;
+  loading?: ReactElement;
 }): ReactElement {
   const [cursor, setCursor] = useState('');
   const [previous, setPrevious] = useState<T[]>([]);
-  return <NewsResource errorTitle={errorTitle} key={cursor} load={(signal) => load(cursor, signal)}>
+  return <NewsResource errorTitle={errorTitle} loading={loading} key={cursor} load={(signal) => load(cursor, signal)}>
     {({items, nextCursor}): ReactElement => {
       const shown = [...previous, ...items];
       return <>
@@ -273,7 +276,7 @@ function ReaderScreen({action}: {action: NewsAction}): ReactElement {
     const botId = params.get('botId');
     if (category) filters.set('category', category);
     if (!system && botId) filters.set('botId', botId);
-    return <NewsList errorTitle="Не удалось загрузить новости"
+    const list = <NewsList errorTitle="Не удалось загрузить новости" loading={<NewsSkeletons />}
       load={(cursor, signal) => client.articles('/news', filters.toString(), cursor, signal)}>
       {(items) => system ? <ConnectedSystemNews items={items} /> : !botId ? <ConnectedFeed items={items} /> :
         <NewsResource load={(signal) => client.channel(botId, signal)}>
@@ -282,6 +285,8 @@ function ReaderScreen({action}: {action: NewsAction}): ReactElement {
           </ConnectedFeed>}
         </NewsResource>}
     </NewsList>;
+    if (system || botId) return list;
+    return <section className={feedStyles.page}><ConnectedFeedHeader />{list}</section>;
   }
   if (!validId(id)) return <Navigate replace to="/news" />;
   if (match?.params['*'] === 'history') return <NewsList
