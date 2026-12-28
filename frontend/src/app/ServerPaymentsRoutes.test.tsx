@@ -43,6 +43,28 @@ async function enter(label: RegExp, value: string): Promise<void> {
   fireEvent.change(await screen.findByLabelText(label), {target: {value}});
 }
 
+it('allows retrying just the failed audit page while keeping earlier rows', async (): Promise<void> => {
+  const event = (id: number): object => ({
+    id: String(id), actorId: '1', createdAt, kind: 'settings', reason: 'Настройка ' + id,
+    result: {status: 'confirmed'}, parameters: {},
+  });
+  let page = 0;
+  const calls = start('/admin/audit', ({path}: Call): Response => {
+    if (path === '/admin/economy/audit') return Response.json({items: Array.from({length: 20}, (_, i) => event(21 - i))});
+    expect(path).toBe('/admin/economy/audit?cursor=2');
+    page++;
+    return page === 1 ? Response.json({}, {status: 503}) : Response.json({items: [event(1)]});
+  }, true);
+  await click('Показать ещё');
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(screen.getAllByRole('link')).toHaveLength(20);
+  expect(screen.queryByRole('button', {name: 'Показать ещё'})).toBeNull();
+  await click('Повторить');
+  expect(await screen.findByText('Настройка 1')).toHaveAttribute('href', '#/admin/audit/1');
+  expect(screen.getAllByRole('link')).toHaveLength(21);
+  expect(calls.filter(({path}) => path.includes('cursor=2'))).toHaveLength(2);
+});
+
 it('keeps the reward switch and never offers or sends retired quota settings', async (): Promise<void> => {
   const calls = start('/admin/settings/limits', ({method, body}: Call): Response => method === 'PATCH'
     ? Response.json({kind: 'settings', requestId: body.requestId, status: 'confirmed', createdAt})

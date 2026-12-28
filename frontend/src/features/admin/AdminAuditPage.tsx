@@ -1,7 +1,8 @@
 import type {EconomyEvent} from '../../shared/data/economy-client';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
-import {useEffect, useState} from 'react';
+import {useCallback, useState} from 'react';
+import {useWalletData} from '../wallet/WalletPage';
 import {Button} from '../../shared/ui/Button';
 import panel from './AdminInitialBalancePage.module.css';
 import {groups} from './EconomySettingsForm';
@@ -116,39 +117,23 @@ function EventDetail({event}: {event: EconomyEvent}): ReactElement {
 }
 export function ConnectedAudit({source}: {source: ServerSource}): ReactElement {
   const {eventId, operationId} = useParams();
-  const [items, setItems] = useState<EconomyEvent[]>([]);
-  const [cursor, setCursor] = useState('');
-  const [status, setStatus] = useState('Загрузка…');
-  const [more, setMore] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    async function load(): Promise<void> {
-      const path = '/admin/economy/audit';
-      const query = operationId
-        ? '?operationId=' + encodeURIComponent(operationId)
-        : cursor
-          ? '?cursor=' + cursor
-          : '';
-      const events = eventId
-        ? [await source.api.request<EconomyEvent>(path + '/' + encodeURIComponent(eventId))]
-        : (await source.api.request<{items: EconomyEvent[]}>(path + query)).items;
-      if (alive) {
-        setItems((prev) => (cursor ? [...prev, ...events] : events));
-        setMore(events.length === 20);
-        setStatus('Нет записей');
-      }
+  const [previous, setPrevious] = useState<EconomyEvent[]>([]);
+  const cursor = previous.at(-1)?.id;
+  const read = useCallback(async (signal: AbortSignal): Promise<EconomyEvent[]> => {
+    const path = '/admin/economy/audit';
+    if (eventId) {
+      return [await source.api.request<EconomyEvent>(path + '/' + encodeURIComponent(eventId), 'GET', undefined, {signal})];
     }
-    void load().catch(() => {
-      if (alive) setStatus('Записи недоступны');
-    });
-    return () => {
-      alive = false;
-    };
+    const query = operationId ? '?operationId=' + encodeURIComponent(operationId) : cursor ? '?cursor=' + cursor : '';
+    const page = await source.api.request<{items: EconomyEvent[]}>(path + query, 'GET', undefined, {signal});
+    return page.items;
   }, [source, eventId, operationId, cursor]);
+  const {data, notice} = useWalletData(read);
+  const items = data ? [...previous, ...data] : previous;
   return (
     <div className={panel.page}>
       <h1>Журнал аудита</h1>
-      {!items.length && <p>{status}</p>}
+      {data && !items.length && <p>Нет записей</p>}
       {items.map((e) =>
         eventId || operationId ? (
           <EventDetail event={e} key={e.id} />
@@ -165,7 +150,8 @@ export function ConnectedAudit({source}: {source: ServerSource}): ReactElement {
           </Link>
         ),
       )}
-      {more && <Button onClick={() => setCursor(items.at(-1)?.id ?? '')}>Показать ещё</Button>}
+      {notice}
+      {data?.length === 20 && <Button onClick={() => setPrevious(items)}>Показать ещё</Button>}
     </div>
   );
 }
