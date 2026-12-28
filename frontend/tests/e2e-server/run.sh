@@ -8,6 +8,7 @@ if [[ ! "${PGHOST:-}" =~ ^/tmp/botx-be03\.[[:alnum:]]+$ || ! -O "$PGHOST" ||
   exit 1
 fi
 unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS PGPASSWORD
+unset BOTX_OAUTH_SECRET BOTX_WEBHOOK_KEY BOTX_CLIENT_E2E
 export PGUSER=botx_test PGPORT=5432 PGDATABASE=postgres
 tmp="$(mktemp -d "$PGHOST/e2e.XXXXXXXX")"
 database="be03_${BASHPID}_${RANDOM}"
@@ -43,6 +44,7 @@ export BOTX_E2E_PRICING="$tmp/pricing.json"
 export BOTX_E2E_TRADING="$tmp/trading.json"
 export BOTX_E2E_RATING="$tmp/rating.json"
 export BOTX_E2E_NEWS="$tmp/news.json"
+export BOTX_E2E_INTEGRATIONS="$tmp/integrations.json" BOTX_E2E_MCP="$tmp/mcp"
 export BOTX_E2E_PAYMENTS="$tmp/payments.json" BOTX_E2E_FIXTURE="$tmp/fixture"
 export BOTX_TEST_DIST="$tmp/dist" BOTX_E2E_PREVIEW=1
 sed -e 's/127.0.0.1:8090/127.0.0.1:18093/' -e 's/admin_telegram_ids: \[\]/admin_telegram_ids: [100]/' \
@@ -53,6 +55,10 @@ node --input-type=module > "$tmp/provider" <<'JS' &
 import {createServer} from 'node:http';
 const server = createServer((request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
+  if (url.pathname === '/callback') {
+    response.setHeader('Cache-Control', 'no-store');
+    return response.end('Local agent callback');
+  }
   const previous = /^\/(\d+)\/v5\/market\/tickers$/.exec(url.pathname);
   const symbol = url.searchParams.get('symbol');
   if ((!previous && url.pathname !== '/v5/market/tickers') || url.searchParams.get('category') !== 'spot' ||
@@ -76,7 +82,32 @@ link="-X=github.com/Seraf-seraf/botx/backend/internal/pricing.bybitURL=$endpoint
 
 # The fixture is compiled only into a separate test binary. The overlay
 # supplies the helper from this run's private directory, outside the checkout.
-printf '{"Replace":{"internal/pricing/be05_e2e_test.go":"%s/fixture_test.go"}}\n' "$tmp" > "$tmp/overlay.json"
+printf '{"Replace":{"internal/pricing/be05_e2e_test.go":"%s/fixture_test.go","cmd/botx/be10_e2e_test.go":"%s/agent_test.go"}}\n' \
+  "$tmp" "$tmp" > "$tmp/overlay.json"
+# Run the same official SDK client as TestMCPAudiences. Tokens travel only on stdin.
+cat > "$tmp/agent_test.go" <<'GO'
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
+
+func TestBE10Agent(t *testing.T) {
+	var request struct {
+		Audience, Token, Tool string
+		Args                  map[string]any
+	}
+	if err := json.NewDecoder(os.Stdin).Decode(&request); err != nil {
+		t.Fatal("invalid agent request")
+	}
+	result := callAgent(t, "http://127.0.0.1:4176", request.Audience, request.Token, request.Tool, request.Args, false)
+	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		t.Fatal("invalid agent response")
+	}
+}
+GO
 cat > "$tmp/fixture_test.go" <<'GO'
 package pricing
 
@@ -207,13 +238,14 @@ func TestBE08Revoked(t *testing.T) {
 }
 GO
 (cd ../backend && go build -ldflags "$link" -o "$tmp/botx" ./cmd/botx &&
-  go test -c -overlay "$tmp/overlay.json" -ldflags "$link" -o "$tmp/fixture" ./internal/pricing)
+  go test -c -overlay "$tmp/overlay.json" -ldflags "$link" -o "$tmp/fixture" ./internal/pricing &&
+  go test -c -tags=integration -overlay "$tmp/overlay.json" -o "$BOTX_E2E_MCP" ./cmd/botx)
 "$tmp/botx" migrate -config "$tmp/config.yaml"
 "$tmp/fixture" -test.run '^TestBE05Snapshot$'
 VITE_DATA_SOURCE=server npm run build -- --outDir "$BOTX_TEST_DIST"
 for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing' \
     'be05 initial' 'be05 restart' 'be06 initial' 'be06 restart' 'be07 initial' 'be07 restart' \
-    'be08 initial' 'be08 restart' 'be09 initial' 'be09 restart'; do
+    'be08 initial' 'be08 restart' 'be09 initial' 'be09 restart' 'be10 initial' 'be10 restart'; do
   kill -0 "$provider"
   if [[ "$scenario" == 'be05 initial' ]]; then
     postings_before=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
@@ -256,6 +288,22 @@ INSERT INTO trading_markets(market_id,reserve_quantity) SELECT id,reserve_quanti
 SQL
   elif [[ "$scenario" == 'be07 restart' ]]; then
     "$tmp/fixture" -test.v -test.run '^TestBE07Snapshot$'
+  elif [[ "$scenario" == 'be10 initial' ]]; then
+    # Bind the confidential client to the verified bot from BE09. The new
+    # process in the restart phase reads the same configuration and secrets.
+    bot_id=$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT id FROM bots WHERE username='study_be09_bot'")
+    BOTX_OAUTH_SECRET=$(node -p "require('node:crypto').randomBytes(32).toString('base64url')")
+    BOTX_CLIENT_E2E=$(node -p "require('node:crypto').randomBytes(32).toString('base64url')")
+    export BOTX_OAUTH_SECRET BOTX_CLIENT_E2E BOTX_E2E_CALLBACK="$endpoint/callback"
+    cat >> "$tmp/config.yaml" <<YAML
+integrations:
+  issuer: http://127.0.0.1:4176
+  origins: [http://127.0.0.1:4176]
+  clients:
+    - {id: be10-client, audience: client, redirect_uri: "$BOTX_E2E_CALLBACK"}
+    - {id: be10-admin, audience: admin, redirect_uri: "$BOTX_E2E_CALLBACK"}
+    - {id: be10-merchant, audience: bot, bot_id: ${bot_id:?Missing BE09 bot}, secret_env: BOTX_CLIENT_E2E}
+YAML
   fi
   "$tmp/botx" serve -config "$tmp/config.yaml" &
   server=$!

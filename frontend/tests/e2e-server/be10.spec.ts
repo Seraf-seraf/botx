@@ -1,0 +1,317 @@
+import {execFileSync} from 'node:child_process';
+import {createHash, createHmac, randomBytes, randomUUID} from 'node:crypto';
+import {readFileSync, writeFileSync} from 'node:fs';
+import {expect, test} from '@playwright/test';
+import type {Browser, Page, Response, Route} from '@playwright/test';
+import type {ExecutionQuote, PersonalReceipt} from '../../src/shared/data/contracts';
+import type {Session} from '../../src/shared/data/economy-client';
+import type {AgentIntent, BotConnection} from '../../src/shared/data/integrations-client';
+import type {RegisteredBot} from '../../src/shared/data/owner-contracts';
+import type {Invoice, InvoiceResult, WalletReceipt} from '../../src/shared/data/wallet-contracts';
+
+const checkpoint = process.env.BOTX_E2E_INTEGRATIONS!;
+const issuer = 'http://127.0.0.1:4176';
+const mcp = '/#/integrations/mcp';
+const intents = '/me/agent-intents';
+const reason = 'Возврат ошибочного начисления';
+type Audience = 'client' | 'admin' | 'bot';
+
+interface Account {page: Page; session: Session}
+interface Agent {audience: Audience; token: string}
+interface Proposal {requestId: string; intentId: string; status: string}
+interface Checkpoint {
+  botId: string;
+  mask: string;
+  playerConnection: string;
+  trade: Proposal;
+  decisionId: string;
+  receiptId: string;
+  pendingId: string;
+  adjustment: Proposal;
+  paymentId: string;
+  paymentOperation: string;
+  operations: string;
+}
+
+function launch(id: number): string {
+  const values = new URLSearchParams({
+    auth_date: String(Math.floor(Date.now() / 1000)), query_id: randomUUID(), user: JSON.stringify({id}),
+  });
+  const key = createHmac('sha256', 'WebAppData').update(process.env.BOTX_TELEGRAM_BOT_TOKEN!).digest();
+  const data = [...values].map(([k, v]: [string, string]): string => k + '=' + v).join('\n');
+  values.set('hash', createHmac('sha256', key).update(data).digest('hex'));
+  return values.toString();
+}
+
+function response(page: Page, path: string, method = 'POST'): Promise<Response> {
+  return page.waitForResponse((res: Response): boolean =>
+    res.url().endsWith('/api/v1' + path) && res.request().method() === method);
+}
+
+async function click(page: Page, name: string): Promise<void> {
+  await page.getByRole('button', {name, exact: true}).click();
+}
+
+async function open(browser: Browser, id: number): Promise<Account> {
+  const page = await browser.newPage({viewport: {width: 320, height: 640}});
+  await page.route('https://telegram.org/**', (route: Route): Promise<void> => route.fulfill({
+    contentType: 'application/javascript',
+    body: 'window.Telegram = ' + JSON.stringify({WebApp: {initData: launch(id), platform: 'web'}}),
+  }));
+  const login = response(page, '/auth/telegram');
+  await page.goto('/#/balance');
+  await expect(page.getByRole('heading', {name: 'Баланс', exact: true})).toBeVisible();
+  return {page, session: await (await login).json()};
+}
+
+async function api<T>({page, session}: Account, path: string, data?: object, status = 200): Promise<T> {
+  const res = await page.request.fetch('/api/v1' + path, {
+    method: data ? 'POST' : 'GET', headers: {authorization: 'Bearer ' + session.accessToken}, ...(data && {data}),
+  });
+  expect(res.status(), path).toBe(status);
+  return res.json();
+}
+
+async function consent(page: Page, audience: 'client' | 'admin'): Promise<Agent> {
+  const callback = process.env.BOTX_E2E_CALLBACK!;
+  const verifier = randomBytes(32).toString('base64url');
+  const state = randomUUID();
+  const client = 'be10-' + audience;
+  const resource = issuer + '/mcp/' + audience;
+  const params = new URLSearchParams({response_type: 'code', client_id: client, redirect_uri: callback, resource, state,
+    code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url')});
+  await page.goto('/oauth/authorize?' + params);
+  await expect(page.getByRole('heading', {name: 'Выдать доступ?'})).toBeVisible();
+  await expect(page.getByText(client, {exact: true})).toBeVisible();
+  await expect(page.getByText(audience === 'client' ? 'Client MCP' : 'Administrative MCP', {exact: true})).toBeVisible();
+  await click(page, 'Выдать доступ');
+  await page.waitForURL((url: URL): boolean => url.origin + url.pathname === callback);
+  const query = new URL(page.url()).searchParams;
+  expect(query.get('state')).toBe(state);
+  const res = await page.request.post('/oauth/token', {form: {
+    client_id: client, redirect_uri: callback, code_verifier: verifier, resource,
+    code: query.get('code')!, grant_type: 'authorization_code',
+  }});
+  expect(res.status()).toBe(200);
+  const token: string = (await res.json()).access_token;
+  await page.goto('/#/balance');
+  await expect(page.getByRole('button', {name: 'Профиль'})).toBeVisible();
+  return {audience, token};
+}
+
+async function merchant(page: Page): Promise<Agent> {
+  const basic = Buffer.from('be10-merchant:' + process.env.BOTX_CLIENT_E2E).toString('base64');
+  const res = await page.request.post('/oauth/token', {
+    headers: {authorization: 'Basic ' + basic}, form: {grant_type: 'client_credentials', resource: issuer + '/mcp/bot'},
+  });
+  expect(res.status()).toBe(200);
+  return {audience: 'bot', token: (await res.json()).access_token};
+}
+
+// Only the process running the official Go client sees the bearer. stdout starts
+// with its structured result, followed by the Go test runner's PASS line.
+function tool<T>(agent: Agent, name: string, args: object = {}): T {
+  const output = execFileSync(process.env.BOTX_E2E_MCP!, ['-test.run', '^TestBE10Agent$', '-test.timeout=10s'], {
+    input: JSON.stringify({...agent, tool: name, args}), encoding: 'utf8',
+  });
+  return JSON.parse(output.split('\n')[0]!);
+}
+
+function operations(): string {
+  return execFileSync('psql', ['-XAt', '-v', 'ON_ERROR_STOP=1', '-c', `
+    SELECT (SELECT count(*) FROM operations WHERE status='confirmed'),
+           (SELECT count(*) FROM postings), (SELECT count(*) FROM market_fills),
+           (SELECT count(*) FROM payment_events WHERE status='paid'),
+           (SELECT jsonb_agg(available_minor ORDER BY id) FROM wallets)`], {encoding: 'utf8'}).trim();
+}
+
+async function connectBot(owner: Account, botId: string): Promise<string> {
+  const page = owner.page;
+  await page.goto('/#/owner/bots/' + botId);
+  await click(page, 'Подключения');
+  await click(page, 'Создать ключ');
+  await page.getByRole('checkbox', {name: /Запросы оплаты/}).check();
+  await page.getByRole('checkbox', {name: /Своя история/}).check();
+  await click(page, 'Сохранить доступ');
+  const issued = response(page, '/owner/bots/' + botId + '/keys');
+  await click(page, 'Подтвердить');
+  const result: {connection: BotConnection; key: string} = await (await issued).json();
+  expect(result.connection.botId).toBe(botId);
+  expect(await page.locator('code').textContent() === result.key).toBe(true);
+  const wallet = await page.request.get('/api/bot/v1/wallet', {headers: {authorization: 'Bearer ' + result.key}});
+  expect(wallet.status()).toBe(200);
+  expect((await wallet.json()).botId).toBe(botId);
+  await click(page, 'К интеграции');
+  await expect(page.getByText(result.connection.mask, {exact: true})).toBeVisible();
+  await expect(page.locator('code')).toHaveCount(0);
+  expect(await page.evaluate((): string => JSON.stringify(sessionStorage) + JSON.stringify(localStorage))
+    .then((storage: string): boolean => storage.includes(result.key))).toBe(false);
+  return result.connection.mask;
+}
+
+function order(agent: Agent, marketId: string, side: 'buy' | 'sell'): Proposal {
+  const quote = tool<ExecutionQuote>(agent, 'get_trade_quote', {marketId, side, quantity: '1'});
+  expect(quote).toMatchObject({ticker: 'ALTO', side, quantity: '1', quoteId: expect.any(String)});
+  const command = {requestId: randomUUID(), quoteId: quote.quoteId};
+  const proposed = tool<Proposal>(agent, side + '_shares', command);
+  expect(proposed).toMatchObject({...command, status: 'pending_confirmation'});
+  return proposed;
+}
+
+async function tradeOnce(player: Account, agent: Agent, marketId: string): Promise<Pick<Checkpoint,
+  'playerConnection' | 'trade' | 'decisionId' | 'receiptId' | 'pendingId'>> {
+  const page = player.page;
+  const access = tool<{connectionId: string; userId: string}>(agent, 'get_my_access');
+  expect(access.userId).toBe(player.session.user.id);
+  const before = operations();
+  const trade = order(agent, marketId, 'buy');
+  await click(page, 'Профиль');
+  await page.getByRole('link', {name: /Доступ агента/}).click();
+  await page.getByRole('link', {name: /Покупка · ALTO/}).click();
+  await expect(page.getByText('К списанию', {exact: true})).toBeVisible();
+  expect(await page.locator('main').evaluate((main: HTMLElement): boolean => main.scrollWidth === main.clientWidth)).toBe(true);
+  expect(operations()).toBe(before);
+  const attempts: string[] = [];
+  const path = intents + '/' + trade.intentId + '/confirm';
+  await page.route('**/api/v1' + path, async (route: Route): Promise<void> => {
+    attempts.push(route.request().postDataJSON().requestId);
+    // Drop the reply only after the actual transaction has committed.
+    const committed = await route.fetch();
+    const outcome: {status: string; result?: {code?: string}} = await committed.json();
+    expect(committed.status(), outcome.result?.code ?? outcome.status).toBe(200);
+    await route.abort('failed');
+  });
+  await click(page, 'Подтвердить сделку');
+  await expect(page.getByText('Результат операции пока неизвестен.')).toBeVisible();
+  expect(attempts).toHaveLength(1);
+  const decisionId = attempts[0]!;
+  await page.goto('/#/balance');
+  await page.reload();
+  const restored = response(page, intents + '?requestId=' + decisionId, 'GET');
+  await click(page, 'Проверить результат подключения или поручения');
+  await expect(page.getByRole('heading', {name: 'Покупка исполнена'})).toBeVisible();
+  const result: AgentIntent = await (await restored).json();
+  expect(result).toMatchObject({id: trade.intentId, requestId: trade.requestId, status: 'confirmed'});
+  const receipt = tool<{result: {receipt: PersonalReceipt}}>(agent, 'get_operation', {requestId: trade.requestId}).result.receipt;
+  expect(result.result).toMatchObject({receipt});
+  expect(attempts).toHaveLength(1);
+  const after = operations();
+  const pending = order(agent, marketId, 'sell');
+  await click(page, 'К поручениям');
+  await expect(page.getByRole('link', {name: /Продажа · ALTO/})).toBeVisible();
+  await click(page, 'Отозвать доступ');
+  await click(page, 'Отозвать доступ');
+  await expect(page.getByRole('heading', {name: 'Доступ отозван'})).toBeVisible();
+  const refused = await page.request.post('/mcp/client', {headers: {authorization: 'Bearer ' + agent.token}});
+  expect(refused.status()).toBe(401);
+  await api(player, intents + '/' + pending.intentId + '/confirm', {requestId: randomUUID(), expectedRevision: '1'}, 409);
+  expect(operations()).toBe(after);
+  return {playerConnection: access.connectionId, trade, decisionId, receiptId: receipt.id, pendingId: pending.intentId};
+}
+
+async function adjust(admin: Account, playerId: string): Promise<Proposal> {
+  const page = admin.page;
+  const agent = await consent(page, 'admin');
+  const before = operations();
+  const {revision} = tool<{revision: string}>(agent, 'get_economy');
+  const proposed = tool<Proposal>(agent, 'adjust_bc', {requestId: randomUUID(), expectedRevision: revision, reason,
+    target: 'user', ownerId: playerId, amountMinor: '-100'});
+  expect(proposed.status).toBe('pending_confirmation');
+  await page.goto(mcp);
+  await page.getByRole('link', {name: /Скорректировать баланс/}).click();
+  await expect(page.getByText(reason, {exact: true})).toBeVisible();
+  await expect(page.getByText('Сумма · −1,00 BC', {exact: true})).toBeVisible();
+  expect(operations()).toBe(before);
+  await click(page, 'Подтвердить действие');
+  await expect(page.getByRole('heading', {name: 'Поручение выполнено'})).toBeVisible();
+  const result = tool<{result: {operationId: string}}>(agent, 'get_operation', {requestId: proposed.requestId});
+  const audit = tool<{items: object[]}>(agent, 'list_audit_events', {operationId: result.result.operationId});
+  expect(audit.items).toMatchObject([{actorId: admin.session.user.id, reason}]);
+  return proposed;
+}
+
+async function charge(owner: Account, player: Account, botId: string): Promise<Pick<Checkpoint, 'paymentId' | 'paymentOperation'>> {
+  const agent = await merchant(owner.page);
+  const before = operations();
+  const payer = {kind: 'user', id: player.session.user.id};
+  const command = {payer, amountMinor: '10000', purpose: 'Занятие по произношению', requestId: randomUUID(),
+    expiresAt: new Date(Date.now() + 600000).toISOString()};
+  const {payment} = tool<InvoiceResult>(agent, 'create_payment_request', command);
+  expect(payment).toMatchObject({providerBotId: botId, status: 'open', payer});
+  const page = player.page;
+  const path = '/payments/' + payment.id;
+  await page.goto('/#' + path);
+  await click(page, 'Оплатить');
+  expect(operations()).toBe(before);
+  const paid = response(page, path + '/pay');
+  await click(page, 'Подтвердить оплату');
+  await expect(page.getByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
+  const receipt: WalletReceipt = await (await paid).json();
+  expect(receipt).toMatchObject({kind: 'payment', status: 'confirmed', quote: {paymentId: payment.id, totalMinor: '10050'}});
+  const view = tool<Invoice>(agent, 'get_operation', {paymentId: payment.id});
+  expect(view).toMatchObject({status: 'paid', operationId: receipt.operationId});
+  expect(view.balanceAfterMinor).toBeUndefined();
+  return {paymentId: payment.id, paymentOperation: receipt.operationId!};
+}
+
+test('be10 initial', async ({browser}: {browser: Browser}): Promise<void> => {
+  const owner = await open(browser, 200);
+  const player = await open(browser, 300);
+  const admin = await open(browser, 100);
+  const bots = await api<{items: RegisteredBot[]}>(owner, '/owner/bots');
+  const bot = bots.items.find((b: RegisteredBot): boolean => b.username === 'study_be09_bot')!;
+  expect(bot.issue).toBeUndefined();
+  // BE09 traded ZEN. Use the other open market so price decay from
+  // that fill cannot change the approved terms during UI navigation.
+  const market = bots.items.find((b: RegisteredBot): boolean => b.issue?.symbol === 'ALTO')!.issue!;
+  const mask = await connectBot(owner, bot.botId);
+  const agent = await consent(player.page, 'client');
+  const before = operations().split('|').map(Number);
+  const trade = await tradeOnce(player, agent, market.marketId);
+  const adjustment = await adjust(admin, player.session.user.id);
+  const payment = await charge(owner, player, bot.botId);
+  const after = operations();
+  const [confirmed, , fills, payments] = after.split('|').map(Number);
+  expect(confirmed).toBe(before[0]! + 3);
+  expect(fills).toBe(before[2]! + 1);
+  expect(payments).toBe(before[3]! + 1);
+  const state: Checkpoint = {botId: bot.botId, mask, ...trade, adjustment, ...payment, operations: after};
+  writeFileSync(checkpoint, JSON.stringify(state), {mode: 0o600});
+});
+
+test('be10 restart', async ({browser}: {browser: Browser}): Promise<void> => {
+  const state: Checkpoint = JSON.parse(readFileSync(checkpoint, 'utf8'));
+  const player = await open(browser, 300);
+  const admin = await open(browser, 100);
+  const owner = await open(browser, 200);
+  await player.page.goto(mcp);
+  await expect(player.page.getByText('Разрешения отозваны')).toBeVisible();
+  await player.page.getByRole('link', {name: /Покупка · ALTO/}).click();
+  await expect(player.page.getByText('Чек №' + state.receiptId, {exact: false})).toBeVisible();
+  const exact = await api<AgentIntent>(player, intents + '/' + state.trade.intentId + '/confirm',
+    {requestId: state.decisionId, expectedRevision: '1'});
+  expect(exact).toMatchObject({status: 'confirmed', result: {receipt: {id: state.receiptId}}});
+  await api(owner, intents + '/' + state.trade.intentId, undefined, 404);
+  const fresh = await consent(player.page, 'client');
+  expect(tool<{connectionId: string}>(fresh, 'get_my_access').connectionId).not.toBe(state.playerConnection);
+  await player.page.goto(mcp + '/intents/' + state.pendingId);
+  await expect(player.page.getByText('Поручение №' + state.pendingId, {exact: false})).toBeVisible();
+  await expect(player.page.getByRole('button', {name: 'Подтвердить сделку'})).toHaveCount(0);
+  await api(player, intents + '/' + state.pendingId + '/confirm', {requestId: randomUUID(), expectedRevision: '1'}, 409);
+  await admin.page.goto(mcp + '/intents/' + state.adjustment.intentId);
+  await expect(admin.page.getByRole('heading', {name: 'Поручение выполнено'})).toBeVisible();
+  await expect(admin.page.getByText(reason)).toBeVisible();
+  const bot = await merchant(owner.page);
+  expect(tool<Invoice>(bot, 'get_operation', {paymentId: state.paymentId})).toMatchObject({
+    status: 'paid', operationId: state.paymentOperation,
+  });
+  await owner.page.goto('/#/owner/bots/' + state.botId + '/connections');
+  await expect(owner.page.getByText(state.mask, {exact: true})).toBeVisible();
+  await expect(owner.page.locator('code')).toHaveCount(0);
+  await click(owner.page, 'Отозвать ключ');
+  await click(owner.page, 'Отозвать ключ');
+  await expect(owner.page.getByRole('heading', {name: 'Ключ отозван'})).toBeVisible();
+  const denied = await owner.page.request.post('/mcp/bot', {headers: {authorization: 'Bearer ' + bot.token}});
+  expect(denied.status()).toBe(401);
+  expect(operations()).toBe(state.operations);
+});

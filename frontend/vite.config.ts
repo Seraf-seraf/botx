@@ -4,7 +4,9 @@ import {defineConfig} from 'vitest/config';
 export default defineConfig({
   base: './',
   plugins: [react()],
-  ...(process.env.BOTX_E2E_PREVIEW === '1' ? {preview: {proxy: {'/api': 'http://127.0.0.1:18093'}}} : {}),
+  ...(process.env.BOTX_E2E_PREVIEW === '1' ? {preview: {
+    proxy: Object.fromEntries(['/api', '/oauth', '/mcp', '/.well-known'].map((path: string) => [path, 'http://127.0.0.1:18093'])),
+  }} : {}),
   test: {
     environment: 'jsdom',
     include: ['src/**/*.test.{ts,tsx}'],
