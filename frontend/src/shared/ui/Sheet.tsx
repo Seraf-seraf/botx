@@ -6,7 +6,6 @@ import {Icon} from './Icon';
 import {Button} from './Button';
 import styles from './Sheet.module.css';
 
-const SHEET_CLOSE_MS = 220;
 const SheetCloseContext = createContext<{requestClose: () => void; disabled: boolean} | null>(null);
 
 export function SheetClose({styled = false, ...props}: ButtonHTMLAttributes<HTMLButtonElement> & {styled?: boolean}): ReactElement {
@@ -28,21 +27,17 @@ interface SheetProps {
 export function Sheet({headingId, children, className = '', onClose, topTitle, closeDisabled = false}: SheetProps): ReactElement {
   const ref = useRef<HTMLDialogElement>(null);
   const [closing, setClosing] = useState(false);
-  const closingRef = useRef(false);
-  const timer = useRef<number | undefined>(undefined);
   const {app} = useTelegram();
   const disabled = closeDisabled || closing;
 
   function requestClose(): void {
-    if (closeDisabled || closingRef.current) return;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (disabled) return;
+    if (!window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
       onClose();
       return;
     }
-    closingRef.current = true;
     ref.current?.focus();
     setClosing(true);
-    timer.current = window.setTimeout(onClose, SHEET_CLOSE_MS);
   }
 
   useTelegramBack(requestClose, {dialog: true, enabled: !disabled});
@@ -51,10 +46,7 @@ export function Sheet({headingId, children, className = '', onClose, topTitle, c
     const element = ref.current;
     if (!element) return;
     element.showModal();
-    return () => {
-      window.clearTimeout(timer.current);
-      element.close();
-    };
+    return (): void => element.close();
   }, []);
 
   return (
@@ -84,7 +76,10 @@ export function Sheet({headingId, children, className = '', onClose, topTitle, c
           <button type="button" aria-label="Назад" disabled={disabled} onClick={requestClose}><Icon name="arrow-left" size={20} /></button>
         </div>
       )}
-      <div className={styles.panel} data-sheet-panel="" inert={closing || undefined}>
+      <div className={styles.panel} data-sheet-panel="" inert={closing || undefined}
+        onAnimationEnd={(event): void => {
+          if (closing && event.target === event.currentTarget) onClose();
+        }}>
         <SheetCloseContext.Provider value={{requestClose, disabled}}>{children}</SheetCloseContext.Provider>
       </div>
     </dialog>

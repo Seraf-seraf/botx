@@ -11,9 +11,7 @@ export function BotFilterSheet({bots, selected, onApply, onReset, onClose}: {bot
   const [query, setQuery] = useState('');
   const ids = selected;
   return <Sheet className={styles.fullSheet ?? ''} headingId={headingId} onClose={onClose} topTitle="BOTX">
-    <div className={styles.filterSheet} onAnimationEnd={(event) => {
-      if (event.target === event.currentTarget && event.currentTarget.closest('dialog')?.dataset.closing === 'true') onClose();
-    }}>
+    <div className={styles.filterSheet}>
       <h1 id={headingId}>Выбрать ботов</h1>
       <label>Поиск<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Поиск" /></label>
       {bots.filter((bot) => `${bot.name} ${bot.username}`.toLowerCase().includes(query.toLowerCase())).map((bot) =>

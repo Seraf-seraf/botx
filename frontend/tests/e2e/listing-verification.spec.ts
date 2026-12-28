@@ -1,4 +1,5 @@
 import {expect, test} from '@playwright/test';
+import {slide} from './slide';
 
 test('requests verification, restores the same request from owner cabinet and checks it', async ({page}) => {
   await page.goto('/?scenario=listing-draft-filled&session=verification-flow#/owner/applications/new');
@@ -94,10 +95,9 @@ test('animates verification state changes and respects reduced motion', async ({
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await page.goto('/?scenario=owner-verification-failed&session=verification-motion#/owner/applications/study-bot/verification');
   await expect(page.getByText('Управление не подтверждено')).toHaveCSS('color', 'rgb(255, 197, 91)');
-  await page.getByRole('button', {name: 'Дополнить данные'}).click();
-  await expect(page.locator('main > section')).toHaveCSS('animation-duration', '0.22s');
-  const frames = await page.locator('main > section').evaluate((element) => { const animation = element.getAnimations()[0]; return animation ? (animation.effect as KeyframeEffect).getKeyframes().map((frame) => frame.transform) : []; });
-  expect(frames).toContain('translate(12px)');
+  const forward = await slide(page, 'main > section', () => page.getByRole('button', {name: 'Дополнить данные'}).click());
+  expect(forward.duration).toBeCloseTo(0.22);
+  expect(forward.frames).toContain('translate(12px)');
   await page.getByRole('button', {name: 'Запросить проверку'}).click();
   await expect(page.getByRole('heading', {name: 'Проверяем управление'})).toBeVisible();
   await expect(page.locator('main > section')).toHaveCSS('animation-duration', '0.22s');

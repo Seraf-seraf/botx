@@ -1,4 +1,5 @@
 import {expect, test} from '@playwright/test';
+import {slide} from './slide';
 
 test('pauses and resumes the selected market while keeping the result across reload', async ({page}) => {
   await page.goto('/?scenario=admin-market-lifecycle&session=market-lifecycle#/admin');
@@ -50,12 +51,12 @@ test('supports keyboard, Telegram Back and narrow and wide layouts', async ({pag
 test('animates forward and back transitions and respects reduced motion', async ({page}) => {
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await page.goto('/?scenario=admin-market-lifecycle&session=market-motion#/admin/markets/QST');
-  await page.getByRole('button', {name: 'Приостановить торги'}).click();
-  await expect(page.locator('main section')).toHaveCSS('animation-duration', '0.22s');
-  expect(await page.locator('main section').evaluate((element) => new DOMMatrixReadOnly((element.getAnimations()[0]?.effect as KeyframeEffect | undefined)?.getKeyframes()[0]?.transform).m41)).toBeGreaterThan(0);
-  await page.getByRole('button', {name: 'Назад'}).click();
-  await expect(page.locator('main section')).toHaveCSS('animation-duration', '0.18s');
-  expect(await page.locator('main section').evaluate((element) => new DOMMatrixReadOnly((element.getAnimations()[0]?.effect as KeyframeEffect | undefined)?.getKeyframes()[0]?.transform).m41)).toBeLessThan(0);
+  const forward = await slide(page, 'main section', () => page.getByRole('button', {name: 'Приостановить торги'}).click());
+  expect(forward.duration).toBeCloseTo(0.22);
+  expect(forward.frames[0]).toBe('translate(16px)');
+  const back = await slide(page, 'main section', () => page.getByRole('button', {name: 'Назад'}).click());
+  expect(back.duration).toBeCloseTo(0.18);
+  expect(back.frames[0]).toBe('translate(-16px)');
   await page.emulateMedia({reducedMotion: 'reduce'});
   await page.getByRole('button', {name: 'Приостановить торги'}).click();
   await expect(page.locator('main section')).toHaveCSS('animation-name', 'none');

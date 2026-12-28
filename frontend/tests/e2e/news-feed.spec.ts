@@ -1,4 +1,5 @@
 import {expect, test} from '@playwright/test';
+import {slide} from './slide';
 
 test('profile opens news and switches between feed filters', async ({page}) => {
   await page.goto('/?scenario=news-all&session=feed#/profile');
@@ -136,25 +137,9 @@ test('bot filter closes when its 180ms exit animation completes', async ({page})
   const dialog = page.getByRole('dialog');
   const row = dialog.getByRole('button', {name: /QuestBot/});
   await expect(row.locator('span[aria-hidden="true"]')).toBeVisible();
-  await page.waitForTimeout(250);
-  const closeEvidence = page.evaluate(() => new Promise<{duration: string; delay: number}>((resolve) => {
-    const sheet = document.querySelector('dialog');
-    const panel = sheet?.querySelector('h1')?.parentElement;
-    if (!sheet || !panel) throw new Error('sheet missing');
-    panel.addEventListener('animationstart', () => {
-      const duration = getComputedStyle(panel).animationDuration;
-      panel.addEventListener('animationend', () => {
-        const ended = performance.now();
-        const observer = new MutationObserver(() => {
-          if (!document.querySelector('dialog')) { observer.disconnect(); resolve({duration, delay: performance.now() - ended}); }
-        });
-        observer.observe(document.body, {childList: true, subtree: true});
-      }, {once: true});
-    }, {once: true});
-  }));
-  await page.keyboard.press('Escape');
-  const evidence = await closeEvidence;
-  expect(evidence.duration).toBe('0.18s');
-  expect(evidence.delay).toBeLessThan(35);
+  const exit = await slide(page, 'dialog [data-sheet-panel]', () => page.keyboard.press('Escape'));
+  expect(exit.duration).toBeCloseTo(0.18);
+  expect(exit.frames.at(-1)).toBe('translate(100%)');
+  await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();
 });

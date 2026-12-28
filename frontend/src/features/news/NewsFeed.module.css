@@ -47,11 +47,11 @@
 .feedback section > button, .feedback section .actions { margin-top: var(--botx-space-24); }
 .publication { animation: news-fade var(--botx-motion-tab) ease-out; }
 @keyframes news-fade { from { opacity: 0; } to { opacity: 1; } }
-.fullSheet > [data-sheet-panel] { animation: news-enter var(--botx-motion-forward) ease-out; }
-.fullSheet[data-closing='true'] > [data-sheet-panel] { animation: news-exit var(--botx-motion-back) ease-in forwards; }
+.fullSheet[open] > [data-sheet-panel] { animation: news-enter var(--botx-motion-forward) ease-out; }
+.fullSheet[open][data-closing='true'] > [data-sheet-panel] { animation: news-exit var(--botx-motion-back) ease-in forwards; }
 @keyframes news-enter { from { transform: translateX(100%); } to { transform: translateX(0); } }
 @keyframes news-exit { from { transform: translateX(0); } to { transform: translateX(100%); } }
-@media (prefers-reduced-motion: reduce) { .publication, .fullSheet > [data-sheet-panel], .fullSheet[data-closing='true'] > [data-sheet-panel] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .publication, .fullSheet[open] > [data-sheet-panel], .fullSheet[open][data-closing='true'] > [data-sheet-panel] { animation: none; } }
 
 .feedback section > span > span { width: 24px; height: 24px; }
 
@@ -59,9 +59,6 @@
 .emptyFeedback section > span[class] { background: var(--botx-surface); }
 
 .botRow > span { display: flex; align-items: center; justify-content: space-between; width: 100%; }
-.fullSheet[data-closing='true'] .filterSheet { animation: news-close-wait var(--botx-motion-back) linear; }
-@keyframes news-close-wait { from { opacity: 1; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .fullSheet[data-closing='true'] .filterSheet { animation: none; } }
 
 .primaryActions { display: flex; flex-direction: column; gap: var(--botx-space-8); padding-top: var(--botx-space-8); }
 
