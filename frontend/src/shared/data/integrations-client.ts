@@ -206,7 +206,7 @@ export class IntegrationsClient {
   private user: Session['user'] = {id: '', roles: []};
   private pending: Reference[] = [];
 
-  constructor(private readonly api: EconomyClient) {}
+  constructor(private readonly api: EconomyClient, private readonly onIntentConfirmed: () => void) {}
 
   open(user: Session['user']): void {
     this.close();
@@ -361,6 +361,7 @@ export class IntegrationsClient {
       }
     }
     this.forget(ref);
+    if (!('connection' in result) && result.status === 'confirmed') this.onIntentConfirmed();
     return result;
   }
 

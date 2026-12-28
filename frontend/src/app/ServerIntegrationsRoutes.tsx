@@ -111,7 +111,6 @@ export function ServerIntegrationsRoutes({source, user}: {source: ServerSource; 
         return;
       }
       setResult(outcome);
-      if (!('connection' in outcome) && outcome.status === 'confirmed') void source.refresh();
     }).catch((failure: unknown): void => {
       if (mounted.current) setError(failure instanceof UnresolvedIntegration ? failure : integrationMessage(failure));
     }).finally((): void => {if (mounted.current) setBusy(false);});

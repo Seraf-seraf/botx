@@ -11,18 +11,22 @@ const bot = {name: 'StudyBot', username: 'study_bot', botId: id, telegramBotId: 
 const date = '2026-03-19T13:15:00Z';
 
 type RequestHandler = (path: string, method: string, body: Record<string, unknown>) => Response | Promise<Response>;
-function start(path: string, handler: RequestHandler, userId = '7', admin = false, back?: TelegramApp['BackButton']): ReturnType<typeof render> {
+function start(path: string, handler: RequestHandler, userId = '7', admin = false, back?: TelegramApp['BackButton']): {
+  unmount: () => void; setBalance: (balance: string) => void;
+} {
+  let availableMinor = '50';
   HTMLElement.prototype.scrollTo = vi.fn();
   vi.stubEnv('VITE_DATA_SOURCE', 'server');
   vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed', BackButton: back}});
   vi.stubGlobal('fetch', async (url: string, options: RequestInit): Promise<Response> => {
     const endpoint = url.slice('/api/v1'.length);
     if (endpoint === '/auth/telegram') return Response.json({accessToken: 'token', user: {id: userId, roles: admin ? ['player', 'admin'] : ['player']}});
-    if (endpoint === '/wallet') return Response.json({availableMinor: '50', lockedMinor: '0', ready: true, granted: true});
+    if (endpoint === '/wallet') return Response.json({availableMinor, lockedMinor: '0', ready: true, granted: true});
     return handler(endpoint, options.method ?? 'GET', JSON.parse(String(options.body ?? '{}')));
   });
   window.location.hash = '#' + path;
-  return render(<App />);
+  const {unmount} = render(<App />);
+  return {unmount, setBalance: (balance: string): void => {availableMinor = balance;}};
 }
 
 async function click(name: string | RegExp, role = 'button'): Promise<void> {
@@ -113,6 +117,31 @@ it('does not execute a changed quote and opens a different proposal only by a ne
   await click('Отклонить');
   expect(await screen.findByText('Поручение отклонено')).toBeInTheDocument();
   expect(sent).toEqual([intents + '/21/confirm', intents + '/22/decline']);
+});
+
+it('refreshes the personal balance after recovering an agent trade in the same session', async (): Promise<void> => {
+  const current = proposal();
+  const writes: string[] = [];
+  const page = start(card, (path, method, body): Response => {
+    if (path === agents) return Response.json({items: [agent]});
+    if (path === intents + '/21') return Response.json(current);
+    if (method === 'POST') {
+      writes.push(String(body.requestId));
+      page.setBalance(receipt.balanceMinor);
+      throw new TypeError('response lost');
+    }
+    expect(path).toBe(intents + '?requestId=' + writes[0]);
+    return Response.json({...current, revision: '2', status: 'confirmed', decidedAt: date,
+      result: {kind: 'trade', status: 'confirmed', requestId: current.requestId, receipt, createdAt: date}});
+  });
+  page.setBalance(terms.availableMinor);
+  await click('Подтвердить сделку');
+  await click('Проверить результат');
+  await screen.findByText('Покупка исполнена');
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Баланс'});
+  expect(await screen.findByText('0,41 BC')).toBeVisible();
+  expect(writes).toHaveLength(1);
 });
 
 it('checks a lost result by decision request, without repeating a trade after reload', async (): Promise<void> => {
