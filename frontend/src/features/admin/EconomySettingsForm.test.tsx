@@ -19,6 +19,31 @@ describe('Настройки экономики', () => {
     expect(parseSetting('rate', '0')).toBe('0');
     expect(parseSetting('bc', '0,001')).toBeNull();
   });
+  it('shows the cost after a reset separately from an explicit zero and warns about unused rates', async () => {
+    const source = new ServerSource('signed');
+    vi.spyOn(source.api, 'request').mockResolvedValue({
+      revision: '2', values: {transferRate: '0'}, resetValues: {transferRate: '0.5', paymentRate: '0.5'},
+    });
+    render(<EconomySettingsForm source={source} group="fees" />);
+    const field = await screen.findByLabelText('Перевод, %');
+    expect(screen.getByText('Сейчас · 0,5% по умолчанию')).toBeInTheDocument();
+    expect(screen.getByText(/Ставка административных начислений сохраняется, но не применяется/)).toBeInTheDocument();
+    fireEvent.change(field, {target: {value: ''}});
+    fireEvent.change(screen.getByLabelText('Причина'), {target: {value: 'Стандартная ставка'}});
+    fireEvent.click(screen.getByText('Проверить изменения'));
+    expect(screen.getByText('0% → 0,5% по умолчанию')).toBeInTheDocument();
+  });
+  it('discloses a permission that becomes enabled on reset', async () => {
+    const source = new ServerSource('signed');
+    vi.spyOn(source.api, 'request').mockResolvedValue({
+      revision: '3', values: {rewardEnabled: 'false'}, resetValues: {rewardEnabled: 'true'},
+    });
+    render(<EconomySettingsForm source={source} group="limits" />);
+    fireEvent.change(await screen.findByLabelText('Награды'), {target: {value: ''}});
+    fireEvent.change(screen.getByLabelText('Причина'), {target: {value: 'Возобновить'}});
+    fireEvent.click(screen.getByText('Проверить изменения'));
+    expect(screen.getByText('Запрещено → Разрешено по умолчанию')).toBeInTheDocument();
+  });
   it('requires review and reloads a changed revision', async () => {
     const source = new ServerSource('signed');
     vi.spyOn(source.api, 'request')

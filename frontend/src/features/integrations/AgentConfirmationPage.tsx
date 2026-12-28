@@ -46,7 +46,10 @@ function Setting({name, value}: {name: string; value: string | undefined}): Reac
   const display = !value ? 'Снять ограничение' : kind === 'bc' ? bc(value) :
     kind === 'flag' ? value === 'true' ? 'Разрешено' : 'Запрещено' :
       kind === 'rate' ? value.replace('.', ',') + '%' : value;
-  return <div className={styles.row}><span>{label}</span><strong>{display}</strong></div>;
+  return <div className={styles.row}>
+    <span>{label}{name === 'adminRate' && ' · ставка не применяется'}</span>
+    <strong>{display}</strong>
+  </div>;
 }
 
 function AdminTerms({item}: {item: Extract<AgentIntent, {audience: 'admin'}>}): ReactElement {

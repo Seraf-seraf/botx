@@ -1,4 +1,5 @@
 .page { display: grid; gap: 16px; padding-top: 2px; }
+.currentRate { display: block; color: var(--botx-muted); font: var(--botx-font-tiny); }
 .page h1, .page h2 { margin: 0; font: var(--botx-font-heading); }
 .label { display: grid; gap: 8px; color: var(--botx-muted); font: var(--botx-font-caption); }
 .label input, .label textarea { width: 100%; padding: 12px; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-10); font: var(--botx-font-body); }

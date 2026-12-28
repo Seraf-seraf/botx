@@ -3,6 +3,7 @@ package economy
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -11,8 +12,15 @@ import (
 )
 
 type Settings struct {
-	Revision int64             `json:"revision,string"`
-	Values   map[string]string `json:"values"`
+	Revision    int64             `json:"revision,string"`
+	Values      map[string]string `json:"values"`
+	ResetValues map[string]string `json:"resetValues,omitempty"`
+}
+
+var settingDefaults = map[string]string{
+	"transferRate": "0.5", "paymentRate": "0.5", "rewardRate": "0", "adminRate": "0",
+	"tradeEnabled": "false", "issueUser": "false", "issueBot": "false", "issueSystem": "false",
+	"transferEnabled": "true", "paymentEnabled": "true", "rewardEnabled": "true",
 }
 
 // EffectiveValue applies the same defaults after a reset as on first use.
@@ -21,17 +29,7 @@ func (s Settings) EffectiveValue(key string) string {
 	if v := s.Values[key]; v != "" {
 		return v
 	}
-	switch key {
-	case "transferRate", "paymentRate":
-		return "0.5"
-	case "rewardRate", "adminRate":
-		return "0"
-	case "tradeEnabled", "issueUser", "issueBot", "issueSystem":
-		return "false"
-	case "transferEnabled", "paymentEnabled", "rewardEnabled":
-		return "true"
-	}
-	return ""
+	return settingDefaults[key]
 }
 
 type Change struct {
@@ -74,6 +72,7 @@ func (s *Service) GetSettings(ctx context.Context, p identity.Principal) (Settin
 	}
 	var v Settings
 	err := s.db.QueryRow(ctx, "SELECT revision,values_json FROM economy_settings WHERE singleton").Scan(&v.Revision, &v.Values)
+	v.ResetValues = maps.Clone(settingDefaults)
 	return v, err
 }
 

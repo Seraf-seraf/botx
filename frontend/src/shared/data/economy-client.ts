@@ -89,6 +89,7 @@ export class EconomyClient {
 export interface Policy {
   revision: string;
   values: Record<string, string>;
+  resetValues?: Record<string, string>;
 }
 
 export interface TreasurySummary {

@@ -5160,7 +5160,7 @@ components:
       - confirmation
     Settings:
       type: object
-      description: По умолчанию transferRate и paymentRate равны 0.5%, rewardRate и adminRate равны 0%. Значение false у transferEnabled, paymentEnabled или rewardEnabled запрещает соответствующую операцию. Отсутствие флага разрешает её при наличии прав.
+      description: По умолчанию transferRate и paymentRate равны 0.5%, rewardRate и adminRate равны 0%. Ставка adminRate сохраняется, но не применяется. Значение false у transferEnabled, paymentEnabled или rewardEnabled запрещает соответствующую операцию. Отсутствие флага разрешает её при наличии прав.
       additionalProperties: false
       properties:
         revision:
@@ -5170,9 +5170,15 @@ components:
           type: object
           additionalProperties:
             type: string
+        resetValues:
+          type: object
+          description: Значения по умолчанию после сброса. Для снятого лимита ключ отсутствует.
+          additionalProperties:
+            type: string
       required:
       - revision
       - values
+      - resetValues
     Change:
       type: object
       additionalProperties: false

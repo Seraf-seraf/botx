@@ -502,17 +502,17 @@ func registerAdminEconomy(srv *mcp.Server, c *integrations.AdminTools) {
 	addTool(srv, "get_economy", "Резерв, объём BC в обращении и ревизия настроек.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.Wallet.GetEconomy(ctx, a.Principal)
 	})
-	addTool(srv, "get_fee_rules", "Действующие ставки комиссий в процентах и ревизия.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+	addTool(srv, "get_fee_rules", "Ставки комиссий в процентах и ревизия. adminRate хранится, но не взимается.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.FeeRules(ctx, a.Principal)
 	})
-	addTool(srv, "get_platform_settings", "Настройки экономики и их ревизия.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+	addTool(srv, "get_platform_settings", "Настройки экономики, значения после сброса и ревизия. adminRate хранится, но не взимается.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.Wallet.GetSettings(ctx, a.Principal)
 	})
 	for name, description := range map[string]string{
 		"set_fee_rules":         "Изменить ставки комиссий",
 		"set_platform_settings": "Изменить настройки экономики",
 	} {
-		addTool(srv, name, description+" после подтверждения в Mini App. values задаёт значения, clear снимает настройки.", func(ctx context.Context, a integrations.AgentAccess, in integrations.SettingsAction) (any, error) {
+		addTool(srv, name, description+" после подтверждения в Mini App. values задаёт значения, clear возвращает значения по умолчанию или снимает лимит. adminRate хранится, но не взимается.", func(ctx context.Context, a integrations.AgentAccess, in integrations.SettingsAction) (any, error) {
 			return c.RequestSettings(ctx, a, name, in)
 		})
 	}

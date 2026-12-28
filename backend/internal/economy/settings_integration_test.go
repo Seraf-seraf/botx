@@ -3,6 +3,7 @@
 package economy
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
@@ -59,6 +60,17 @@ func TestSettings(t *testing.T) {
 	must(t, e)
 	if v.Revision != 2 || v.Values["startMinor"] != "4200000" || v.Values["transferRate"] != "0" {
 		t.Fatal(v)
+	}
+	data, err := json.Marshal(v)
+	must(t, err)
+	var view struct {
+		ResetValues map[string]string `json:"resetValues"`
+	}
+	must(t, json.Unmarshal(data, &view))
+	if view.ResetValues["transferRate"] != "0.5" || view.ResetValues["rewardRate"] != "0" ||
+		view.ResetValues["paymentEnabled"] != "true" || view.ResetValues["issueSystem"] != "false" ||
+		view.ResetValues["tradeLimitMinor"] != "" {
+		t.Fatal(view)
 	}
 }
 

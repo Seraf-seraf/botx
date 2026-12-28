@@ -6,6 +6,7 @@ import {Card} from '../../shared/ui/Card';
 import type {ServerSource} from '../../shared/data/server-source';
 import type {Policy} from '../../shared/data/economy-client';
 import styles from './AdminInitialBalancePage.module.css';
+import admin from './Admin.module.css';
 import {AdminInitialBalancePageFields} from './AdminInitialBalancePage';
 import {FeesPageFields} from './FeesPage';
 import {AdminGlobalLimitsPageFields} from './AdminGlobalLimitsPage';
@@ -52,9 +53,12 @@ function display(kind: FieldKind, value?: string): string {
   if (kind === 'bc') return String(BigInt(value) / 100n) + ',' + String(BigInt(value) % 100n).padStart(2, '0');
   return value;
 }
-function readable(kind: FieldKind, value?: string): string {
-  if (!value) return 'Не задано';
-  return kind === 'flag' ? (value === 'true' ? 'Разрешено' : 'Запрещено') : display(kind, value);
+function readable(kind: FieldKind, value?: string, fallback?: string): string {
+  const raw = value || fallback;
+  if (!raw) return 'Не задано';
+  const text = kind === 'flag' ? (raw === 'true' ? 'Разрешено' : 'Запрещено') :
+    kind === 'rate' ? raw.replace('.', ',') + '%' : display(kind, raw);
+  return value ? text : text + ' по умолчанию';
 }
 
 export function EconomySettingsForm({
@@ -106,7 +110,7 @@ export function EconomySettingsForm({
       <div key={key}>
         <p>{label}</p>
         <strong>
-          {readable(kind, policy.values[key])} → {readable(kind, v)}
+          {readable(kind, policy.values[key], policy.resetValues?.[key])} → {readable(kind, v, policy.resetValues?.[key])}
         </strong>
       </div>,
     );
@@ -137,8 +141,48 @@ export function EconomySettingsForm({
       );
     }
   }
+  const inputs = fields.map(([key, label, kind]): ReactElement => {
+    const value = draft[key] ?? display(kind, policy.values[key]);
+    const edit = (v: string): void => {
+      setDraft((old) => ({...old, [key]: v}));
+      setMessage('');
+    };
+    const current = readable(kind, policy.values[key], policy.resetValues?.[key]);
+    if (kind === 'rate') {
+      return (
+        <label key={key} className={admin.feeRow}>
+          <span>
+            {label.replace(', %', '')}
+            <small className={styles.currentRate}>Сейчас · {current}</small>
+          </span>
+          <span className={admin.feeInput}>
+            <input aria-label={label} inputMode="decimal" value={value}
+              placeholder={policy.resetValues?.[key]?.replace('.', ',')} onChange={(e) => edit(e.target.value)} />
+            <span>%</span>
+          </span>
+        </label>
+      );
+    }
+    return (
+      <div key={key}>
+        <label className={styles.label}>
+          {label}
+          {kind === 'flag' ? (
+            <select className={styles.row} value={value} onChange={(e) => edit(e.target.value)}>
+              <option value="">{readable(kind, '', policy.resetValues?.[key])}</option>
+              <option value="true">Разрешено</option>
+              <option value="false">Запрещено</option>
+            </select>
+          ) : (
+            <input inputMode="decimal" value={value} placeholder="Не задано" onChange={(e) => edit(e.target.value)} />
+          )}
+        </label>
+        <small className={styles.caption}>Сейчас · {current}</small>
+      </div>
+    );
+  });
   return (
-    <div className={styles.page}>
+    <div className={group === 'fees' ? admin.page : styles.page}>
       <h1>{title}</h1>
       <p className={styles.caption}>Версия {policy.revision} · Вся платформа</p>
       {group === 'start' && (
@@ -153,6 +197,7 @@ export function EconomySettingsForm({
         <p className={styles.notice}>
           Комиссии покупки и продажи применяются к новым сделкам.
           При переводе, оплате и выдаче награды комиссия добавляется к сумме получателя.
+          Ставка административных начислений сохраняется, но не применяется.
         </p>
       )}
       {group === 'limits' && (
@@ -177,35 +222,18 @@ export function EconomySettingsForm({
         </>
       ) : (
         <>
-          {fields.map(([key, label, kind]) => {
-            const value = draft[key] ?? display(kind, policy.values[key]);
-            const edit = (v: string): void => {
-              setDraft((old) => ({...old, [key]: v}));
-              setMessage('');
-            };
-            return (
-              <div key={key}>
-                <label className={styles.label}>
-                  {label}
-                  {kind === 'flag' ? (
-                    <select className={styles.row} value={value} onChange={(e) => edit(e.target.value)}>
-                      <option value="">Не задано</option>
-                      <option value="true">Разрешено</option>
-                      <option value="false">Запрещено</option>
-                    </select>
-                  ) : (
-                    <input
-                      inputMode="decimal"
-                      value={value}
-                      placeholder="Не задано"
-                      onChange={(e) => edit(e.target.value)}
-                    />
-                  )}
-                </label>
-                <small className={styles.caption}>Сейчас · {readable(kind, policy.values[key])}</small>
+          {group === 'fees' ? (
+            <>
+              <div className={`${admin.card} ${admin.feeCard}`}>
+                <strong>Торговля акциями</strong>
+                {inputs.slice(0, 2)}
               </div>
-            );
-          })}
+              <div className={`${admin.card} ${admin.feeCard} ${admin.feeOperations}`}>
+                <strong>Другие операции</strong>
+                {inputs.slice(2)}
+              </div>
+            </>
+          ) : inputs}
           <label className={styles.label}>
             Причина
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
