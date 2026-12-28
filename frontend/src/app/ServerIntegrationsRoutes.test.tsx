@@ -440,3 +440,57 @@ it('hands a request from an external browser to an authenticated Mini App for an
   expect(sent.every((request: string): boolean => request.startsWith('GET '))).toBe(true);
   expect(JSON.stringify(sessionStorage)).not.toContain(handle);
 });
+
+it.each(['lost', 'reload', 'refused'])('checks a later revocation independently of a missing key request (%s)', async (mode: string): Promise<void> => {
+  const calls: string[] = [];
+  let issue = '';
+  let revoke = '';
+  const handler: RequestHandler = (path, method, body): Response => {
+    if (path === cabinet) return Response.json(bot);
+    if (path === connections) return Response.json({items: [], webhooksAvailable: false});
+    if (path === agents) return Response.json({items: [agent]});
+    if (path === intents) return Response.json({items: []});
+    calls.push(method + ' ' + path);
+    if (path === cabinet + '/keys') {
+      issue = String(body.requestId);
+      throw new TypeError('not sent');
+    }
+    if (path === agents + '/10/revoke') {
+      revoke = String(body.requestId);
+      if (mode === 'refused') return Response.json({code: 'stale'}, {status: 409});
+      throw new TypeError('lost reply');
+    }
+    if (path === agents + '?requestId=' + revoke) return Response.json({requestId: revoke, kind: 'agent_revoke',
+      status: 'confirmed', connection: {...agent, revision: '2', revokedAt: date}});
+    return Response.json({code: 'not_found'}, {status: 404});
+  };
+  const page = start(connections, handler);
+  await click('Создать ключ');
+  await click('Сохранить доступ');
+  await click('Подтвердить');
+  await click('Проверить результат');
+  expect(await screen.findByText(/Результат ещё не найден/)).toBeInTheDocument();
+
+  window.location.hash = '#' + mcp;
+  await click('Отозвать доступ');
+  await click('Отозвать доступ');
+  const expected = ['POST ' + cabinet + '/keys', 'GET ' + connections + '?requestId=' + issue, 'POST ' + agents + '/10/revoke'];
+  if (mode === 'refused') {
+    expect(await screen.findByText(/Условия изменились/)).toBeInTheDocument();
+    expect(screen.queryByText(/Результат операции пока неизвестен/)).toBeNull();
+  } else {
+    await screen.findByText('Результат операции пока неизвестен.');
+    if (mode === 'reload') {
+      page.unmount();
+      start('/balance', handler);
+      await click(/Проверить результат.*подключен/);
+      expect(await screen.findByRole('button', {name: /Выдача ключа/})).toBeInTheDocument();
+      await click(/Отзыв доступа агента/);
+    } else await click('Проверить результат');
+    expect(await screen.findByText('Доступ отозван')).toBeInTheDocument();
+    expected.push('GET ' + agents + '?requestId=' + revoke);
+  }
+  expect(calls).toEqual(expected);
+  expect(JSON.stringify(sessionStorage)).toContain(issue);
+  expect(JSON.stringify(sessionStorage)).not.toContain(revoke);
+});

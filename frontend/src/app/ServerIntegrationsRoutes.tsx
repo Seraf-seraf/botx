@@ -5,8 +5,8 @@ import {AdminConnection} from '../features/admin/AdminPermissionsPage';
 import {AgentConfirmationPage} from '../features/integrations/AgentConfirmationPage';
 import {ApiAccessResult, ConnectedApiAccess} from '../features/integrations/ApiAccessPage';
 import {AgentConsent, AgentResult, ConnectedAgentAccess} from '../features/integrations/McpAccessPage';
-import {integrationMessage} from '../shared/data/integrations-client';
-import type {IntegrationResult, SubmitIntegration} from '../shared/data/integrations-client';
+import {integrationMessage, UnresolvedIntegration} from '../shared/data/integrations-client';
+import type {IntegrationKind, IntegrationResult, SubmitIntegration} from '../shared/data/integrations-client';
 import type {Session} from '../shared/data/economy-client';
 import {validMarketId as validId} from '../shared/data/pricing-client';
 import type {ServerSource} from '../shared/data/server-source';
@@ -16,6 +16,17 @@ import styles from '../features/integrations/Integrations.module.css';
 
 const mcp = '/integrations/mcp';
 const recovery = '/integrations/recovery';
+const recoveryLabels: Record<IntegrationKind, string> = {
+  key_issue: 'Выдача ключа', key_rotate: 'Замена ключа', key_revoke: 'Отзыв ключа', key_scopes: 'Права ключа',
+  webhook_set: 'Настройка уведомлений', webhook_disable: 'Отключение уведомлений',
+  agent_consent: 'Подключение агента', agent_revoke: 'Отзыв доступа агента',
+  intent_confirm: 'Подтверждение поручения', intent_decline: 'Отклонение поручения',
+};
+
+function recoveryPath(requestId: string): string {
+  return recovery + '?requestId=' + encodeURIComponent(requestId);
+}
+
 export function isIntegrationRoute(path: string): boolean {
   return path === mcp || path.startsWith(mcp + '/intents/') || path === recovery ||
     /^\/owner\/bots\/[^/]+\/connections$/.test(path) || /^\/admin\/connections(?:\/[^/]+)?$/.test(path);
@@ -77,10 +88,10 @@ export function ServerIntegrationsRoutes({source, user}: {source: ServerSource; 
   const handle = params.get('authorization');
   const cursor = params.get('cursor') ?? '';
   const older = params.get('connections');
-  // Finishing the lookup removes its marker. Keep the receipt on screen across wallet refreshes.
-  const [restoring] = useState((): boolean => pathname === recovery && client.unresolved);
+  // Finishing a lookup removes its marker. Keep the selected receipt on screen across wallet refreshes.
+  const [references] = useState(() => pathname === recovery ? client.references : []);
   const [result, setResult] = useState<IntegrationResult>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<string | UnresolvedIntegration>();
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
   useBlocker(busy);
@@ -100,7 +111,7 @@ export function ServerIntegrationsRoutes({source, user}: {source: ServerSource; 
       setResult(outcome);
       if (!('connection' in outcome) && outcome.status === 'confirmed') void source.refresh();
     }).catch((failure: unknown): void => {
-      if (mounted.current) setError(integrationMessage(failure));
+      if (mounted.current) setError(failure instanceof UnresolvedIntegration ? failure : integrationMessage(failure));
     }).finally((): void => {if (mounted.current) setBusy(false);});
   };
   if (inspect && !admin || [botId, intentId, inspectId].some((id): boolean => id !== undefined && !validId(id))) {
@@ -113,17 +124,28 @@ export function ServerIntegrationsRoutes({source, user}: {source: ServerSource; 
     if (busy) return <p role="status">Сохраняем решение…</p>;
     if (result) return <Result value={result} />;
     if (error) return <section className={styles.page}>
-      {client.unresolved ? <>
+      {error instanceof UnresolvedIntegration ? <>
         <p role="alert">Результат операции пока неизвестен.</p>
-        <Button onClick={(): void => void navigate(recovery, {replace: true})}>Проверить результат</Button>
+        <Button onClick={(): void => void navigate(recoveryPath(error.requestId), {replace: true})}>Проверить результат</Button>
       </> : <>
         <p role="alert">{error}</p>
         <Button onClick={(): void => void navigate(pathname + search, {replace: true})}>Обновить данные</Button>
       </>}
     </section>;
-    if (pathname === recovery) return restoring
-      ? <Resource load={(signal) => client.recover(signal)}>{(value): ReactElement => <Result value={value} />}</Resource>
-      : <Navigate replace to="/balance" />;
+    if (pathname === recovery) {
+      if (!references.length) return <Navigate replace to="/balance" />;
+      const requestId = params.get('requestId') ?? (references.length === 1 ? references[0]?.requestId : undefined);
+      if (requestId) return <Resource load={(signal) => client.recover(requestId, signal)}>
+        {(value): ReactElement => <Result value={value} />}
+      </Resource>;
+      return <section className={styles.page}>
+        <h1>Какой результат проверить?</h1>
+        {references.map((ref, index): ReactElement =>
+          <Button key={ref.requestId} onClick={(): void => void navigate(recoveryPath(ref.requestId))}>
+            {index + 1}. {recoveryLabels[ref.kind]}{ref.botId ? ' · Бот №' + ref.botId : ref.id && ' · №' + ref.id}
+          </Button>)}
+      </section>;
+    }
     if (inspectId) return <Resource load={(signal) => client.inspect(inspectId, signal)}>
       {(connection): ReactElement => <AdminConnection connection={connection} />}
     </Resource>;
@@ -153,7 +175,7 @@ export function ServerIntegrationsRoutes({source, user}: {source: ServerSource; 
     </Resource>;
   }
   return <AppShell title="Интеграции" backDisabled={busy} onBack={(): void => void navigate(back, {replace: true})}>
-    {client.unresolved && !restoring && !error && !result && !busy && <Button
+    {client.unresolved && pathname !== recovery && !error && !result && !busy && <Button
       onClick={(): void => void navigate(recovery)}>Проверить результат подключения или поручения</Button>}
     {screen()}
   </AppShell>;

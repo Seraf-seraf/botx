@@ -87,12 +87,18 @@ export interface ConnectionResult {
 export type IntegrationResult = ConnectionResult | AgentIntent;
 export type SubmitIntegration = (command: () => Promise<IntegrationResult>) => void;
 
-type Kind = ConnectionKind | 'intent_confirm' | 'intent_decline';
+export type IntegrationKind = ConnectionKind | 'intent_confirm' | 'intent_decline';
 interface Reference {
   requestId: string;
-  kind: Kind;
+  kind: IntegrationKind;
   id?: string;
   botId?: string;
+}
+
+export class UnresolvedIntegration extends Error {
+  constructor(readonly requestId: string) {
+    super('Integration outcome unknown');
+  }
 }
 
 function invalid(): never {
@@ -233,6 +239,10 @@ export class IntegrationsClient {
     return this.pending.length > 0;
   }
 
+  get references(): readonly Reference[] {
+    return this.pending;
+  }
+
   private read<T>(path: string, signal: AbortSignal): Promise<T> {
     return this.api.request<T>(path, 'GET', undefined, {keepSessionOnForbidden: true, signal});
   }
@@ -368,12 +378,13 @@ export class IntegrationsClient {
         if (error.status === 422 && validIntent(error.details, this.user)) return this.result(ref, error.details, false);
         this.forget(ref);
       }
+      if (this.pending.includes(ref)) throw new UnresolvedIntegration(ref.requestId);
       throw error;
     }
   }
 
-  async recover(signal: AbortSignal): Promise<IntegrationResult> {
-    const ref = this.pending[0];
+  async recover(requestId: string, signal: AbortSignal): Promise<IntegrationResult> {
+    const ref = this.pending.find((item: Reference): boolean => item.requestId === requestId);
     if (!ref) return invalid();
     const path = ref.botId ? botPath(ref.botId) + '/connections' : ref.kind.startsWith('intent_') ? intentPath : agentPath;
     try {
