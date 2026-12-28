@@ -255,6 +255,13 @@ async function manageGrant(player: Account, owner: Account, botId: string): Prom
   await page.getByRole('button', {name: '@' + username}).click();
   await expect(page.getByText('698,50 BC', {exact: true})).toBeVisible();
   await capture(page, 'grant-spent');
+  await click(page, 'Изменить лимиты');
+  await page.getByLabel(/Общий бюджет/).fill('301,50');
+  await expect(page.getByText(/Бюджет исчерпан/)).toBeVisible();
+  await click(page, 'Продолжить');
+  await capture(page, 'grant-exhausted', page.getByText(/Бюджет исчерпан/));
+  await click(page, 'Отменить');
+  await click(page, 'Назад');
   await click(page, 'Отозвать');
   await click(page, 'Подтвердить отзыв');
   await heading(page, 'Разрешение отозвано');

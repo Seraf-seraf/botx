@@ -176,6 +176,29 @@ it('restores a permission from the nonfinancial area and never reads the key as 
   expect(sessionStorage.getItem(storageKey)).toBeNull();
 });
 
+it.each([true, false])('explains exhausted and disabled grants before saving (transfers enabled: %s)',
+  async (transferEnabled: boolean): Promise<void> => {
+    start('/wallet/permissions', (): Response => Response.json({
+      items: [{...permission, budgetMinor: permission.spentMinor, remainingMinor: '0'}],
+      active: '1', total: '1', transferRate: '0.5', transferEnabled,
+    }));
+    await click(/@service_bot/);
+    await click('Изменить лимиты');
+    expect(screen.getByText(/Бюджет исчерпан/)).toBeVisible();
+    expect(screen.queryByText(/сможет отправ|сможет переводить/i)).toBeNull();
+    expect(screen.queryByText('Пример перевода')).toBeNull();
+    await enter(/Общий бюджет/, '302');
+    expect(screen.queryByText(/Бюджет исчерпан/)).toBeNull();
+    if (transferEnabled) expect(screen.getByText(/На такой перевод бюджета не хватит/)).toBeVisible();
+    else expect(screen.queryByText('Пример перевода')).toBeNull();
+    await enter(/Общий бюджет/, '301,50');
+    await click('Продолжить');
+    expect(screen.getByText(/Бюджет исчерпан/)).toBeVisible();
+    if (!transferEnabled) expect(screen.getByText(/Переводы на платформе временно отключены/)).toBeVisible();
+    expect(screen.queryByText(/сможет отправ|сможет переводить/i)).toBeNull();
+    expect(screen.getByRole('button', {name: 'Подтвердить изменение'})).toBeEnabled();
+  });
+
 it.each([['0', '0,00', '300,00'], ['1.25', '3,75', '303,75']])(
   'shows the current rate %s and spend for an edited grant without blocking smaller budgets',
   async (transferRate: string, fee: string, cost: string): Promise<void> => {

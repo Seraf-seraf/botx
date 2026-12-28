@@ -58,8 +58,8 @@ function TransferExample({amount, policy, remaining}: {
     <WalletPair label="Получателю" value={bc(amount)} />
     <WalletPair label={'Комиссия · ' + policy.transferRate.replace('.', ',') + '%'} value={bc(fee)} />
     <WalletPair label="Из бюджета уйдёт" value={bc(String(total))} />
-    {remaining !== undefined && remaining >= 0n && total > remaining &&
-      <p className={styles.caption}>На такой перевод бюджета не хватит. Бот сможет отправить меньшую сумму.</p>}
+    {remaining !== undefined && total > remaining &&
+      <p className={styles.caption}>На такой перевод бюджета не хватит. Уменьшите сумму или увеличьте бюджет.</p>}
   </Card>;
 }
 
@@ -106,6 +106,13 @@ export function TransferPermissionsPage({source, audit}: {
   const budgetMinor = minorUnits(budget);
   const belowSpent = !granting && !!budgetMinor && BigInt(budgetMinor) < BigInt(current.spentMinor);
   const remaining = budgetMinor ? BigInt(budgetMinor) - (granting ? 0n : BigInt(current.spentMinor)) : undefined;
+  const restrictions = <>
+    {data && !data.transferEnabled && <p role="status">Переводы на платформе временно отключены.</p>}
+    {remaining === 0n && <div role="status" className={styles.notice}>
+      <strong>Бюджет исчерпан</strong>
+      <span>Чтобы бот мог переводить BC, увеличьте общий бюджет.</span>
+    </div>}
+  </>;
   const list = (): void => {
     setStep('list');
     setResult(undefined);
@@ -183,12 +190,13 @@ export function TransferPermissionsPage({source, audit}: {
   else if (!admin && step === 'edit' && bot) content = <>
     <h1>{granting ? 'Разрешить переводы' : 'Изменить лимиты'}</h1>
     <strong>@{bot.username} · Бот №{bot.id}</strong>
-    <p className={styles.caption}>Бот сможет отправлять BC с вашего личного кошелька без отдельного подтверждения каждого перевода.</p>
+    <p className={styles.caption}>Разрешение действует для переводов с личного кошелька без отдельного подтверждения каждого перевода.</p>
     <AmountField label="За один перевод" value={limit} change={setLimit} />
     <AmountField label="Общий бюджет" value={budget} change={setBudget} />
     <p className={styles.caption}>Лимит разового перевода относится к сумме получателю. Комиссия входит в общий бюджет. Он не пополняется автоматически.</p>
-    {data && !data.transferEnabled && <p role="status">Переводы на платформе временно отключены.</p>}
-    {data && perTransferMinor && <TransferExample amount={perTransferMinor} policy={data} remaining={remaining} />}
+    {restrictions}
+    {data?.transferEnabled && perTransferMinor && (remaining === undefined || remaining > 0n) &&
+      <TransferExample amount={perTransferMinor} policy={data} remaining={remaining} />}
     {!granting && <WalletPair label="Уже потрачено" value={bc(current.spentMinor)} />}
     {belowSpent && <p role="alert">{failures.budget_below_spent}</p>}
     {(budget && !budgetMinor || limit && !perTransferMinor) && <p role="alert">Укажите положительные суммы до сотых BC.</p>}
@@ -202,7 +210,8 @@ export function TransferPermissionsPage({source, audit}: {
       <WalletPair label="Общий бюджет с комиссией" value={bc(budgetMinor)} />
       {!granting && remaining !== undefined && <WalletPair label="Останется в бюджете" value={bc(String(remaining))} />}
     </Card>
-    <p className={styles.notice}>В пределах лимитов бот сможет переводить BC с вашего кошелька без подтверждения.
+    {restrictions}
+    <p className={styles.notice}>Переводы бота в пределах лимитов не требуют вашего подтверждения.
       Комиссия рассчитывается по ставке на момент перевода.</p>
     <p className={styles.caption}>Оплату услуг вы подтверждаете отдельно.</p>
     <Button busy={busy} onClick={(): void => {
