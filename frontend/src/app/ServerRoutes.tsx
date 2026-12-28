@@ -8,7 +8,7 @@ import {ConnectedEconomy} from '../features/admin/AdminEconomyPage';
 import {ConnectedAudit, operationAuditPath} from '../features/admin/AdminAuditPage';
 import {TreasuryForm} from '../features/admin/AdminReservePage';
 import {EconomySettingsForm, SettingsMenu} from '../features/admin/EconomySettingsForm';
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {ReactElement} from 'react';
 import {createHashRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate} from 'react-router-dom';
 import {getTelegramApp} from '../shared/telegram/bridge';
@@ -31,7 +31,15 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const {pathname, search, key} = useLocation();
   const {state: telegram} = useTelegram();
   const active = telegram.active;
+  // Both tabs open the same sections. A nested screen can replace its own
+  // history entry without changing which tab the user selected.
+  const homeTab = useRef('/balance');
+  useEffect((): void => {
+    if (pathname === '/balance' || pathname === '/profile') homeTab.current = pathname;
+  }, [pathname]);
+  const returnToTab = (): void => {void navigate(homeTab.current, {replace: true});};
   const back = (): void => {
+    if (pathname === '/admin') return returnToTab();
     if (pathname === '/admin/economy/turnover') {
       void navigate('/admin/economy');
       return;
@@ -95,7 +103,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   }
   if (editorialRoute) return admin ? <ServerEditorialRoutes key={state.user.id + pathname + search + key} source={source} /> :
     <Navigate replace to="/balance" />;
-  if (newsRoute) return <ServerNewsRoutes key={state.user.id + pathname + search + key} source={source} />;
+  if (newsRoute) return <ServerNewsRoutes key={state.user.id + pathname + search + key} source={source} returnToTab={returnToTab} />;
   if (paymentRoute) return <ServerPaymentsRoutes key={state.user.id + pathname} source={source} />;
   if (transferRoute) return <ServerTransfersRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (ratingRoute) return <ServerRatingRoutes key={state.user.id + pathname} source={source} admin={admin} />;

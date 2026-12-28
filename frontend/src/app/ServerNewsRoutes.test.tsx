@@ -119,6 +119,8 @@ it.each(['/profile', '/balance'])('returns from inside the cabinet via the dashb
   start(origin, (path: string): Response => {
     if (path === '/owner/bots') return Response.json({items: [bot]});
     if (path === cabinet) return Response.json(bot);
+    if (path === posts) return Response.json({items: [post]});
+    if (path === '/owner/publications/11') return Response.json(post);
     return Response.json({items: []});
   });
   await click('Мои боты', origin === '/profile' ? 'link' : 'button');
@@ -127,6 +129,10 @@ it.each(['/profile', '/balance'])('returns from inside the cabinet via the dashb
   await click('Обновить');
   await screen.findByRole('heading', {name: bot.name});
   await click('Публикации');
+  await screen.findByRole('heading', {name: 'Мои публикации'});
+  await click(/Уроки/);
+  await screen.findByRole('heading', {name: 'Уроки'});
+  await click('Назад');
   await screen.findByRole('heading', {name: 'Мои публикации'});
   await click('Назад');
   await screen.findByRole('heading', {name: bot.name});

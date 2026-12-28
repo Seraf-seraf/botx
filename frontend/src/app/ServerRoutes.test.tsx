@@ -59,6 +59,27 @@ it('shows a restored admin receipt before allowing another command', async () =>
   expect(await screen.findByText(/Восстановлен результат.*34/)).toBeInTheDocument();
 });
 
+it.each(['/profile', '/balance'])('returns to %s after visiting the moderation queue from administration',
+  async (origin: string): Promise<void> => {
+    vi.stubEnv('VITE_DATA_SOURCE', 'server');
+    vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});
+    vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
+      if (path === '/api/v1/auth/telegram') return Response.json({accessToken: 'token', user: {id: '1', roles: ['admin', 'player']}});
+      if (path === '/api/v1/admin/publications') return Response.json({items: []});
+      return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+    });
+    window.location.hash = '#' + origin;
+    render(<App />);
+    fireEvent.click(await screen.findByText('Администрирование'));
+    fireEvent.click(await screen.findByRole('link', {name: 'Модерация публикаций'}));
+    await screen.findByText('Публикаций на проверке нет.');
+    fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
+    await screen.findByRole('link', {name: 'Модерация публикаций'});
+    fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
+    expect(await screen.findByRole('heading', {name: origin === '/profile' ? 'Профиль' : 'Баланс'})).toBeVisible();
+    expect(window.location.hash).toBe('#' + origin);
+  });
+
 it('opens real owner listings from balance and preserves wallet and admin navigation', async () => {
   vi.stubEnv('VITE_DATA_SOURCE', 'server');
   vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});

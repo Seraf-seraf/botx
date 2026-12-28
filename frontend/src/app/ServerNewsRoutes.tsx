@@ -315,7 +315,7 @@ function ReaderScreen({action}: {action: NewsAction}): ReactElement {
 }
 
 function backPath(path: string, search: string): string {
-  if (path === '/owner/bots' || path === '/news/recovery') return '/balance';
+  if (path === '/news/recovery') return '/balance';
   if (path.startsWith('/owner/bots/')) {
     if (path.endsWith('/preview')) return path.slice(0, -'preview'.length) + 'edit';
     return path.slice(0, path.lastIndexOf('/'));
@@ -327,7 +327,7 @@ function backPath(path: string, search: string): string {
   return path === '/news' ? '/balance' : '/news';
 }
 
-export function ServerNewsRoutes({source}: {source: ServerSource}): ReactElement {
+export function ServerNewsRoutes({source, returnToTab}: {source: ServerSource; returnToTab: () => void}): ReactElement {
   const {pathname, search, state} = useLocation();
   const navigate = useNavigate();
   const owner = useMatch('/owner/bots/:botId/*');
@@ -343,6 +343,8 @@ export function ServerNewsRoutes({source}: {source: ServerSource}): ReactElement
       void navigate({pathname, search: params.toString()}, {replace: true, state});
     } else if (state?.newsBack || state?.ownerBack) {
       void navigate(-1);
+    } else if (pathname === '/owner/bots') {
+      returnToTab();
     } else {
       void navigate(backPath(pathname, search), {replace: true});
     }

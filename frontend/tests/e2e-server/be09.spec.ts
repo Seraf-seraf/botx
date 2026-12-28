@@ -147,6 +147,16 @@ async function portfolioFixture(owner: Account, player: Account): Promise<Regist
   const bots = await api<NewsPage<RegisteredBot>>(owner, '/owner/bots');
   const bot = bots.items.find((item: RegisteredBot): boolean => item.issue?.symbol === 'ZEN')!;
   expect(bot.issue?.status).toBe('listed');
+  await click(owner.page, 'Мои боты');
+  await owner.page.locator('a[href="#' + ownerRoute + bot.botId + '"]').click();
+  await click(owner.page, 'На бирже');
+  await heading(owner.page, 'ZEN');
+  await click(owner.page, 'Назад');
+  await heading(owner.page, bot.name);
+  await click(owner.page, 'Назад');
+  await heading(owner.page, 'Мои боты');
+  await click(owner.page, 'Назад');
+  await heading(owner.page, 'Баланс');
   const quote = await api<ExecutionQuote>(player, '/trade/quotes', {side: 'buy', marketId: bot.issue!.marketId, quantity: '1'});
   expect(await api(player, '/trades', {requestId: randomUUID(), quoteId: quote.quoteId})).toMatchObject({status: 'confirmed'});
   return bot;
