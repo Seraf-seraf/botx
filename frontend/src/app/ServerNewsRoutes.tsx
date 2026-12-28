@@ -221,24 +221,26 @@ function OwnerScreen({id, section, action, author}: {
 const maxChannelSearchCharacters = 128;
 
 function ChannelPicker({client}: {client: NewsClient}): ReactElement {
-  const {search, state} = useLocation();
+  const {search, state: picker} = useLocation();
   const navigate = useNavigate();
   const params = new URLSearchParams(search);
   const origin = backPath('/news/bots', search);
   const filters = new URLSearchParams(origin.split('?')[1]);
+  const changing = filters.has('botId');
+  const state = changing ? picker?.channelState : picker;
   const [query, setQuery] = useState('');
   const [selected, select] = useState(filters.get('botId') ?? '');
   const term = query.trim();
   const tooLong = Array.from(term).length > maxChannelSearchCharacters;
   const apply = (id: string): void => {
-    if (state?.newsBack && id === (filters.get('botId') ?? '')) {
+    if (!id && state?.newsBack && (!changing || filters.get('origin')?.split('?')[0] === '/news')) {
       void navigate(-1);
       return;
     }
     if (id) {
       if (params.get('find') === '1') filters.delete('feed');
       filters.set('botId', id);
-      if (!filters.has('origin')) filters.set('origin', origin);
+      if (!changing && !filters.has('origin')) filters.set('origin', origin);
     } else {
       filters.delete('botId');
     }
@@ -346,7 +348,7 @@ export function ServerNewsRoutes({source, returnToTab}: {source: ServerSource; r
     } else if (pathname === '/owner/bots') {
       returnToTab();
     } else {
-      void navigate(backPath(pathname, search), {replace: true});
+      void navigate(backPath(pathname, search), {replace: true, state: state?.channelState});
     }
   };
   return <AppShell title={pathname.startsWith('/owner/') ? 'Мои боты' : 'Новости'} backDisabled={action.busy} onBack={back}>

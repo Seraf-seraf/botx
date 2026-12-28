@@ -126,6 +126,10 @@ export function ConnectedFeed({items, system = false, botName, children}: {
     if (state?.newsBack && previous === '/news') void navigate(-1);
     else set('botId', '');
   };
+  const allNews = (): void => {
+    if (state?.newsBack && params.get('origin') === '/news') void navigate(-1);
+    else void navigate('/news', {replace: true, state});
+  };
   const filter = <label className={form.field}>Категория
     <select value={category} onChange={(event): void => set('category', event.target.value)}>
       <option value="">Все категории</option>
@@ -151,11 +155,14 @@ export function ConnectedFeed({items, system = false, botName, children}: {
       {!system && !botName && <Button onClick={(): void => {
         void navigate('/news/bots?find=1&' + origin, {state: {newsBack: true}});
       }}>Найти ботов</Button>}
-      <Button onClick={(): void => {void navigate('/news', {replace: true, state});}}>Все новости</Button>
+      <Button onClick={allNews}>Все новости</Button>
     </EmptyState>}
     {children}
     {botName && <>
-      <button className={styles.navigation} type="button" onClick={(): void => open('/news/bots')}>
+      <button className={styles.navigation} type="button" onClick={(): void => {
+        // Changing a filter stays on the same history entry, even after several selections.
+        void navigate('/news/bots?' + origin, {replace: true, state: {channelState: state}});
+      }}>
         <span>Бот · {botName} <Icon name="chevron-right" /></span>
       </button>
       <Button variant="secondary" onClick={resetBot}>Сбросить выбор</Button>

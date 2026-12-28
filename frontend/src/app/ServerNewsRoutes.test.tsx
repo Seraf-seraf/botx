@@ -165,6 +165,38 @@ it.each([false, true])('returns to the profile in one step after a directory res
     await screen.findByRole('heading', {name: 'Профиль'});
   });
 
+it.each(['Сбросить выбор', 'Все новости', 'Назад', 'Сбросить в каталоге'])(
+  'returns to a single general feed after replacing the selected bot via %s', async (action: string): Promise<void> => {
+    const first = {...bot, subscribed: false};
+    const other = {botId: '51', name: 'TestBot', username: 'test_bot', subscribed: false};
+    start('/profile', (path: string): Response => {
+      if (path === '/news/bots') return Response.json({items: [first, other]});
+      if (path === '/news/bots/' + id) return Response.json(first);
+      if (path === '/news/bots/51') return Response.json(other);
+      return Response.json({items: []});
+    });
+    await click('Новости', 'link');
+    await click('Все боты');
+    await click(/StudyBot.*@study_bot/);
+    await click('Показать публикации');
+    await click('Бот · StudyBot');
+    await screen.findByLabelText('Поиск');
+    await click('Назад');
+    await click('Бот · StudyBot');
+    await click(/TestBot.*@test_bot/);
+    await click('Показать публикации');
+    await screen.findByRole('heading', {name: 'Новости TestBot'});
+    if (action === 'Сбросить в каталоге') {
+      await click('Бот · TestBot');
+      await screen.findByLabelText('Поиск');
+      await click('Сбросить выбор');
+    } else await click(action);
+    await screen.findByRole('heading', {name: 'Новости'});
+    expect(window.location.hash).toBe('#/news');
+    await click('Назад');
+    await screen.findByRole('heading', {name: 'Профиль'});
+  });
+
 it.each(['Подписки', 'Портфель'])('returns from %s to all news, then the original profile', async (tab: string): Promise<void> => {
   start('/profile', (): Response => Response.json({items: []}));
   await click('Новости', 'link');
