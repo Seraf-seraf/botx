@@ -94,13 +94,9 @@ func (s *Service) DecideVerification(ctx context.Context, p identity.Principal, 
 	})
 }
 
-// A user's first login can race an absent-row check. Wait for in-flight
-// registrations and hold off new ones until this short transaction ends.
-// The separate SELECT takes a fresh READ COMMITTED snapshot after the wait.
+// Verification, submission and approval each recheck the registered players
+// visible at that decision. An unrelated login must not block moderation.
 func checkBotIdentity(ctx context.Context, tx pgx.Tx, telegramID int64) (string, error) {
-	if _, err := tx.Exec(ctx, "LOCK TABLE users IN SHARE MODE"); err != nil {
-		return "", err
-	}
 	var registered bool
 	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE telegram_id=$1)", telegramID).Scan(&registered); err != nil {
 		return "", err

@@ -334,48 +334,33 @@ func TestConcurrentManualIdentity(t *testing.T) {
 	rejected(t, r, err, "duplicate")
 }
 
-func TestConcurrentPlayerRegistration(t *testing.T) {
-	s := fixture(t)
+func TestVerificationDuringUnrelatedLogin(t *testing.T) {
+	s, ctx := fixture(t), t.Context()
 	a := pendingCheck(t, s, player(2), 1, completeDraft())
-	const lockTimeout = 5 * time.Second
-	const pollInterval = time.Millisecond
-	ctx, cancel := context.WithTimeout(t.Context(), lockTimeout)
+	login, err := s.db.Begin(ctx)
+	must(t, err)
+	defer login.Rollback(ctx)
+	_, err = login.Exec(ctx, "INSERT INTO users(telegram_id,created_at) VALUES (501,now())")
+	must(t, err)
+
+	check, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	tx, err := s.db.Begin(ctx)
-	must(t, err)
-	defer tx.Rollback(t.Context())
-	_, err = tx.Exec(ctx, "INSERT INTO users(telegram_id,created_at) VALUES (500,now())")
-	must(t, err)
-	// Force even an unsafe implementation to wait before inserting its bot.
-	_, err = tx.Exec(ctx, "LOCK TABLE bots IN SHARE MODE")
+	result, err := s.DecideVerification(check, admin(1), a.ID, Command{key(3), a.Revision}, proof(a, 500))
+	bot := confirmed(t, result, err)
+	if bot.TelegramBotID != 500 {
+		t.Fatal(bot)
+	}
+	must(t, login.Commit(ctx))
+}
+
+func TestRegistrationBeforeVerification(t *testing.T) {
+	s, ctx := fixture(t), t.Context()
+	a := pendingCheck(t, s, player(2), 1, completeDraft())
+	_, err := s.db.Exec(ctx, "INSERT INTO users(telegram_id,created_at) VALUES (500,now())")
 	must(t, err)
 	cmd := Command{key(3), a.Revision}
-	var result Result
-	var failure error
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		result, failure = s.DecideVerification(ctx, admin(1), a.ID, cmd, proof(a, 500))
-	}()
-	for {
-		var waiting bool
-		must(t, tx.QueryRow(ctx, `SELECT EXISTS(
- SELECT 1 FROM pg_locks WHERE NOT granted AND relation IN ('users'::regclass, 'bots'::regclass)
- AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&waiting))
-		if waiting {
-			break
-		}
-		select {
-		case <-done:
-			t.Fatalf("verification did not wait for registration: %+v %v", result, failure)
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(pollInterval):
-		}
-	}
-	must(t, tx.Commit(ctx))
-	<-done
-	rejected(t, result, failure, "invalid_verification")
+	result, err := s.DecideVerification(ctx, admin(1), a.ID, cmd, proof(a, 500))
+	rejected(t, result, err, "invalid_verification")
 	again, err := s.DecideVerification(ctx, admin(1), a.ID, cmd, proof(a, 500))
 	must(t, err)
 	if !reflect.DeepEqual(again, result) {
