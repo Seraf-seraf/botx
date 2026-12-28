@@ -1,9 +1,9 @@
-import type {NewsArticle, PublicationDraft} from '../../shared/data/news-contracts';
+import type {NewsArticle, NewsChannel, PublicationDraft} from '../../shared/data/news-contracts';
 import type {NewsAction} from '../../shared/data/news-client';
 import {categories as labels} from './PublicationEditorPage';
 import {useState} from 'react';
 import type {ReactElement} from 'react';
-import {useLocation, useNavigate, useParams} from 'react-router-dom';
+import {Link, useLocation, useNavigate, useParams} from 'react-router-dom';
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {readPublication} from '../../shared/data/demo-news';
 import {Button} from '../../shared/ui/Button';
@@ -84,18 +84,29 @@ export function ArticleByline({post}: {post: Pick<NewsArticle, 'source' | 'botNa
   </div>;
 }
 
-export function SubscriptionButton({post, initial, action}: {
-  post: NewsArticle; initial: boolean; action: NewsAction;
+export function ChannelActions({channel, action}: {
+  channel: NewsChannel; action: NewsAction;
 }): ReactElement {
-  const [following, setFollowing] = useState(initial);
-  const {botId, botName} = post;
+  const [following, setFollowing] = useState(channel.subscribed);
+  const {botId, name, marketId} = channel;
+  const navigate = useNavigate();
+  const {pathname, search} = useLocation();
   const toggle = (): void => {
-    if (botId) action.run(() => action.client.subscribe(botId, !following),
-      (result): void => setFollowing(result.subscribed === true));
+    action.run(() => action.client.subscribe(botId, !following), (result): void => {
+      setFollowing(result.subscribed === true);
+      if (pathname === '/news' && new URLSearchParams(search).get('feed') === 'subscriptions') {
+        void navigate(pathname + search, {replace: true});
+      }
+    });
   };
-  return <Button variant={following ? 'secondary' : 'primary'} busy={action.busy} onClick={toggle}>
-    {following ? 'Отписаться от ' : 'Подписаться на '}{botName || 'бота'}
-  </Button>;
+  return <>
+    {marketId && <Link className={styles.row} to={'/asset/' + marketId} state={{fromPricing: true}}>
+      Страница {name} <Icon name="chevron-right" />
+    </Link>}
+    <Button variant={following ? 'secondary' : 'primary'} busy={action.busy} onClick={toggle}>
+      {following ? 'Отписаться от ' : 'Подписаться на '}{name}
+    </Button>
+  </>;
 }
 
 export function ConnectedArticle({post}: {post: NewsArticle}): ReactElement {

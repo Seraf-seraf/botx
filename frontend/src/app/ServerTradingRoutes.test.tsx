@@ -328,7 +328,7 @@ it('distinguishes an empty position from the available shares and links to this 
   expect(await screen.findByText('Ваши акции')).toBeInTheDocument();
   expect(screen.getByText('0 шт.')).toBeInTheDocument();
   expect(screen.getByText('Доступно для покупки · 95 шт.')).toBeInTheDocument();
-  expect(screen.getByRole('link', {name: /Новости @real_bot/})).toHaveAttribute('href', '#/news?botId=4');
+  expect(screen.getByRole('link', {name: /Новости @real_bot/})).toHaveAttribute('href', '#/news?botId=4&origin=%2Fasset%2F' + marketId);
 });
 
 it('allows a sale but never a buy during sell-only and supports an aggregate operation with two players', async (): Promise<void> => {

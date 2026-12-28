@@ -1,6 +1,6 @@
 import {ApiError} from './economy-client';
 import type {EconomyClient, Session} from './economy-client';
-import type {NewsArticle, NewsPage, NewsReceipt, PublicationDraft, PublicationRecord, Subscription} from './news-contracts';
+import type {NewsArticle, NewsChannel, NewsPage, NewsReceipt, PublicationDraft, PublicationRecord} from './news-contracts';
 import type {BotProfile, OwnedBot, RegisteredBot} from './owner-contracts';
 import {count, instant, record, validMarketId as validId} from './pricing-client';
 
@@ -35,6 +35,13 @@ export function validatePost(post: PublicationRecord | NewsArticle): void {
   if ('draft' in post) {
     if (!post.draft || !validId(post.latestRevision) || !instant(post.updatedAt)) throw Error('revision');
   } else if (!post.content || !instant(post.publishedAt)) throw Error('article');
+}
+
+function validateChannel(channel: NewsChannel): void {
+  if (!validId(channel.botId) || typeof channel.name !== 'string' || typeof channel.username !== 'string' ||
+      typeof channel.subscribed !== 'boolean' || (channel.marketId !== undefined && !validId(channel.marketId))) {
+    throw Error('news channel');
+  }
 }
 
 function query(cursor: string, search = ''): string {
@@ -156,14 +163,19 @@ export class NewsClient {
     return post;
   }
 
-  async subscribed(botId: string, signal: AbortSignal): Promise<boolean> {
-    let cursor = '';
-    do {
-      const page = await this.page<Subscription>('/me/subscriptions', cursor, signal);
-      if (page.items.some((item: Subscription): boolean => item.botId === botId)) return true;
-      cursor = page.nextCursor ?? '';
-    } while (cursor);
-    return false;
+  async channels(term: string, cursor: string, signal: AbortSignal): Promise<NewsPage<NewsChannel>> {
+    const search = term ? new URLSearchParams({search: term}).toString() : '';
+    const page = await this.page<NewsChannel>('/news/bots', cursor, signal, search);
+    page.items.forEach(validateChannel);
+    return page;
+  }
+
+  async channel(botId: string, signal: AbortSignal): Promise<NewsChannel> {
+    if (!validId(botId)) throw Error('bot id');
+    const channel = await this.get<NewsChannel>('/news/bots/' + botId, signal);
+    validateChannel(channel);
+    if (channel.botId !== botId) throw Error('news channel');
+    return channel;
   }
 
   subscribe(botId: string, subscribe: boolean): Promise<NewsReceipt> {

@@ -332,6 +332,9 @@ test('be06 restart', async ({browser}): Promise<void> => {
   await expect(player.page.getByText('Выкуп отложен', {exact: true})).toBeVisible();
   await expect(player.page.getByText('5 шт.', {exact: true})).toBeVisible();
   await expect(player.page.getByText(/Выкуплено 0 NAVI · Зачислено 0 BC/)).toBeVisible();
+  const updated = response(player.page, '/markets/' + saved.marketId);
+  await click(player.page, 'Проверить статус');
+  expect(await (await updated).json()).toMatchObject({buyoutPending: true, ownQuantity: '5'});
   await capture(player.page, 'pending-buyout');
   for (const name of ['Купить', 'Продать']) await expect(player.page.getByRole('button', {name})).toBeDisabled();
   expect(financialState()).toBe(saved.finances);
@@ -357,7 +360,9 @@ test('be06 restart', async ({browser}): Promise<void> => {
   );
   await expect(admin.getByText(/Выплачено ·/)).toHaveCount(2);
   const payout = paid.items.find((item: Payout): boolean => item.playerId === player.session.user.id)!;
-  await expect(player.page.getByRole('link', {name: 'Чек выкупа'})).toHaveAttribute('href', '#/trades/' + payout.receiptId, {timeout: workerTimeoutMs});
+  await player.page.bringToFront();
+  // The market refreshes every 15 seconds while the app is visible.
+  await expect(player.page.getByRole('link', {name: 'Чек выкупа'})).toHaveAttribute('href', '#/trades/' + payout.receiptId, {timeout: 20_000});
   await player.page.getByRole('link', {name: 'Чек выкупа'}).click();
   await expect(player.page.getByText(amount(payout.netMinor), {exact: true})).toBeVisible();
   await capture(admin, 'payouts');

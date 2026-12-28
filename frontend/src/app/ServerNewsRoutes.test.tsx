@@ -67,6 +67,51 @@ it('opens an unlisted verified bot without an application and keeps its wallet, 
   expect(screen.getByLabelText('Заголовок')).toHaveValue('Переводы');
 });
 
+it('finds and follows a bot before its first post, independently of the empty subscriptions feed', async (): Promise<void> => {
+  const writes = vi.fn();
+  const feed = '/news?feed=subscriptions';
+  const channel = {botId: id, name: bot.name, username: bot.username, subscribed: false};
+  start(feed, (path: string, method: string, body: Record<string, unknown>): Response => {
+    if (path === '/news/bots?search=Study') return Response.json({items: [channel]});
+    if (path === '/news/bots/' + id) return Response.json(channel);
+    if (path === '/me/subscriptions/' + id) {
+      writes(method);
+      channel.subscribed = true;
+      return Response.json({...body, kind: 'subscription_set', status: 'confirmed', code: 'ok', botId: id, subscribed: true, createdAt: date});
+    }
+    return Response.json({items: []});
+  });
+  await click('Найти ботов');
+  fireEvent.change(await screen.findByLabelText('Поиск'), {target: {value: 'Study'}});
+  await click(/StudyBot.*@study_bot/);
+  await click('Показать публикации');
+  expect(await screen.findByRole('heading', {name: 'Новости StudyBot'})).toBeInTheDocument();
+  expect(screen.getByText('Здесь пока тихо')).toBeInTheDocument();
+  expect(document.querySelector('a[href*="/asset/"]')).toBeNull();
+  await click('Подписаться на StudyBot');
+  expect(await screen.findByText('Отписаться от StudyBot')).toBeInTheDocument();
+  expect(writes).toHaveBeenCalledExactlyOnceWith('PUT');
+  await click('Назад');
+  await waitFor((): void => {expect(window.location.hash).toBe('#' + feed);});
+});
+
+it('links the published market from its feed and article and retains the original chart range', async (): Promise<void> => {
+  const feed = '/news?botId=' + id + '&origin=%2Fasset%2F9%3Frange%3D7d';
+  start(feed, (path: string): Response => {
+    if (path === '/news/bots/' + id) return Response.json({...bot, marketId: '9', subscribed: false});
+    if (path === '/news/11') return Response.json(article);
+    if (path.startsWith('/markets/9')) return Response.json({}, {status: 404});
+    return Response.json({items: [article]});
+  });
+  expect(await screen.findByRole('link', {name: /Страница StudyBot/})).toHaveAttribute('href', '#/asset/9');
+  await click(/StudyBot.*Уроки/, 'link');
+  expect(await screen.findByRole('link', {name: /Страница StudyBot/})).toHaveAttribute('href', '#/asset/9');
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Новости StudyBot'});
+  await click('Назад');
+  await waitFor((): void => {expect(window.location.hash).toBe('#/asset/9?range=7d');});
+});
+
 it('keeps filters through a retry, an article, subscription and back, without a fictional market', async (): Promise<void> => {
   let subscribed = false;
   let loads = 0;
@@ -75,7 +120,7 @@ it('keeps filters through a retry, an article, subscription and back, without a 
     if (path === filter) return ++loads === 1 ? Response.json({}, {status: 503}) : Response.json({items: [article]});
     if (path.startsWith('/news?feed=portfolio')) return Response.json({items: []});
     if (path === '/news/11') return Response.json(article);
-    if (path === '/me/subscriptions') return Response.json({items: subscribed ? [bot] : []});
+    if (path === '/news/bots/' + id) return Response.json({...bot, subscribed});
     if (path === '/me/subscriptions/' + id) {
       subscribed = method === 'PUT';
       return Response.json({...body, kind: 'subscription_set', status: 'confirmed', code: 'ok', botId: id, subscribed, createdAt: date});
@@ -367,6 +412,7 @@ it('keeps the filtered subscriptions as the return destination when browsing a s
   const feed = '/news?feed=subscriptions&category=update';
   start(feed, (path: string): Response => {
     if (path === '/me/subscriptions') return Response.json({items: [bot]});
+    if (path === '/news/bots/' + id) return Response.json({...bot, subscribed: true});
     if (path.startsWith('/news?feed=subscriptions')) return Response.json({items: [article]});
     return Response.json({}, {status: 404});
   });
@@ -412,7 +458,7 @@ it.each([
       }
       if (path === '/news?feed=all') return Response.json({items: [article]});
       if (path === '/news/11') return Response.json(article);
-      if (path === '/me/subscriptions') return Response.json({items: []});
+      if (path === '/news/bots/' + id) return Response.json({...bot, subscribed: false});
       writes(method, path, body.requestId);
       return Response.json({...body, kind: 'subscription_set', status: 'confirmed', code: 'ok', botId: id,
         subscribed: true, createdAt: date});
@@ -468,7 +514,7 @@ it('retains a second lost command independently and lets the account reconcile e
     let second = '';
     const view = start('/news/posts/11', (path: string, method: string, body: Record<string, unknown>): Response => {
       if (path === '/news/11') return Response.json(article);
-      if (path === '/me/subscriptions') return Response.json({items: []});
+      if (path === '/news/bots/' + id) return Response.json({...bot, subscribed: false});
       if (method === 'PUT') second = String(body.requestId);
       return Response.json({}, {status: 503});
     });
@@ -507,7 +553,7 @@ it.each([false, true])('returns from a bot feed via the article to its filtered 
     };
     start(feed, (path: string): Response => {
       if (path === '/news/11') return Response.json(article);
-      if (path === '/me/subscriptions') return Response.json({items: [bot]});
+      if (path === '/news/bots/' + id) return Response.json({...bot, subscribed: true});
       if (path.startsWith('/news?')) return Response.json({items: [article]});
       return Response.json({}, {status: 404});
     }, '7', telegram ? button : undefined);

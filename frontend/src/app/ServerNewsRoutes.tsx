@@ -6,7 +6,7 @@ import {ConnectedFeed, ConnectedSubscriptions} from '../features/news/NewsFeedPa
 import {ConnectedOwnerPublications} from '../features/news/OwnerPublicationsPage';
 import {ConnectedEditor} from '../features/news/PublicationEditorPage';
 import {ConnectedPublicationHistory} from '../features/news/PublicationHistoryPage';
-import {ConnectedArticle, SubscriptionButton} from '../features/news/PublicationPage';
+import {ChannelActions, ConnectedArticle} from '../features/news/PublicationPage';
 import {ConnectedPreview} from '../features/news/PublicationPreviewPage';
 import {ConnectedPublicationStatus} from '../features/news/PublicationStatusPage';
 import {ConnectedSystemNews} from '../features/news/SystemNewsPage';
@@ -18,11 +18,13 @@ import {ApiError} from '../shared/data/economy-client';
 import type {ListingRecord} from '../shared/data/listing-contracts';
 import {newsMessage} from '../shared/data/news-client';
 import type {NewsAction, NewsClient} from '../shared/data/news-client';
-import type {NewsPage, NewsReceipt, Subscription} from '../shared/data/news-contracts';
+import type {NewsChannel, NewsPage, NewsReceipt, Subscription} from '../shared/data/news-contracts';
 import {validMarketId as validId} from '../shared/data/pricing-client';
 import type {ServerSource} from '../shared/data/server-source';
 import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';
+import {Icon} from '../shared/ui/Icon';
+import feedStyles from '../features/news/NewsFeed.module.css';
 import styles from '../features/owner/OwnerDashboard.module.css';
 
 export function isNewsRoute(path: string): boolean {
@@ -213,11 +215,52 @@ function OwnerScreen({id, section, action, author}: {
   </NewsResource>;
 }
 
+function ChannelPicker({client}: {client: NewsClient}): ReactElement {
+  const {search} = useLocation();
+  const navigate = useNavigate();
+  const params = new URLSearchParams(search);
+  const origin = backPath('/news/bots', search);
+  const filters = new URLSearchParams(origin.split('?')[1]);
+  const [query, setQuery] = useState('');
+  const [selected, select] = useState(filters.get('botId') ?? '');
+  const term = query.trim();
+  const apply = (id: string): void => {
+    if (id) {
+      if (params.get('find') === '1') filters.delete('feed');
+      filters.set('botId', id);
+      if (!filters.has('origin')) filters.set('origin', origin);
+    } else {
+      filters.delete('botId');
+    }
+    void navigate('/news' + (filters.size ? '?' + filters : ''), {replace: true});
+  };
+  return <section className={feedStyles.filterSheet}>
+    <h1>Выбрать ботов</h1>
+    <label>Поиск<input type="search" maxLength={128} value={query} placeholder="Имя, @username или тикер"
+      onChange={(event): void => setQuery(event.target.value)} /></label>
+    <NewsList key={term} load={(cursor, signal) => client.channels(term, cursor, signal)}>
+      {(items): ReactElement => <>
+        {!items.length && <p>Боты не найдены</p>}
+        {items.map((bot: NewsChannel): ReactElement =>
+          <button type="button" className={feedStyles.botRow} key={bot.botId} aria-pressed={selected === bot.botId}
+            onClick={(): void => select(bot.botId === selected ? '' : bot.botId)}>
+            <span>{bot.name} <Icon name="chevron-right" /></span>
+            <small>{selected === bot.botId && 'Выбран · '}@{bot.username}</small>
+          </button>)}
+      </>}
+    </NewsList>
+    <p className={feedStyles.muted}>{selected ? 'Выбран 1 бот' : 'Бот не выбран'}</p>
+    <Button disabled={!selected} onClick={(): void => apply(selected)}>Показать публикации</Button>
+    <Button variant="secondary" onClick={(): void => apply('')}>Сбросить выбор</Button>
+  </section>;
+}
+
 function ReaderScreen({action}: {action: NewsAction}): ReactElement {
   const {client} = action;
   const {pathname, search} = useLocation();
   const match = useMatch('/news/posts/:id/*');
   const id = match?.params.id;
+  if (pathname === '/news/bots') return <ChannelPicker client={client} />;
   if (pathname === '/news/subscriptions') return <NewsList
     load={(cursor, signal) => client.page<Subscription>('/me/subscriptions', cursor, signal)}>
     {(items) => <ConnectedSubscriptions items={items} />}
@@ -232,7 +275,12 @@ function ReaderScreen({action}: {action: NewsAction}): ReactElement {
     if (!system && botId) filters.set('botId', botId);
     return <NewsList errorTitle="Не удалось загрузить новости"
       load={(cursor, signal) => client.articles('/news', filters.toString(), cursor, signal)}>
-      {(items) => system ? <ConnectedSystemNews items={items} /> : <ConnectedFeed items={items} />}
+      {(items) => system ? <ConnectedSystemNews items={items} /> : !botId ? <ConnectedFeed items={items} /> :
+        <NewsResource load={(signal) => client.channel(botId, signal)}>
+          {(channel) => <ConnectedFeed items={items} botName={channel.name}>
+            <ChannelActions channel={channel} action={action} />
+          </ConnectedFeed>}
+        </NewsResource>}
     </NewsList>;
   }
   if (!validId(id)) return <Navigate replace to="/news" />;
@@ -245,8 +293,8 @@ function ReaderScreen({action}: {action: NewsAction}): ReactElement {
       const {botId} = post;
       return <>
         <ConnectedArticle post={post} />
-        {post.source === 'bot' && botId && <NewsResource load={(signal) => client.subscribed(botId, signal)}>
-          {(following) => <SubscriptionButton post={post} initial={following} action={action} />}
+        {post.source === 'bot' && botId && <NewsResource load={(signal) => client.channel(botId, signal)}>
+          {(channel) => <ChannelActions channel={channel} action={action} />}
         </NewsResource>}
       </>;
     }}
@@ -262,6 +310,7 @@ function backPath(path: string, search: string): string {
   if (path.endsWith('/history')) return path.slice(0, -'/history'.length) + search;
   const origin = new URLSearchParams(search).get('origin');
   if (origin && /^\/news(?:[/?]|$)/.test(origin)) return origin;
+  if (path === '/news' && origin && /^\/asset\/[1-9]\d*(?:\?range=(?:1h|1d|7d|30d))?$/.test(origin)) return origin;
   return path === '/news' ? '/balance' : '/news';
 }
 

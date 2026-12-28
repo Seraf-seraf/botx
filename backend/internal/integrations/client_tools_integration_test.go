@@ -29,6 +29,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/integrations"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
+	"github.com/Seraf-seraf/botx/backend/internal/news"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"github.com/Seraf-seraf/botx/backend/internal/rating"
@@ -169,6 +170,7 @@ func newAgentEnv(t *testing.T, audience string) *clientEnv {
 	_, err = db.Exec(ctx, `INSERT INTO auth_sessions(token_hash,init_hash,user_id,created_at,expires_at,replay_until) VALUES($1,$1,$2,$3,$4,$3)`, digest[:], actor.ID, e.now(), e.now().Add(time.Hour))
 	check(t, err)
 	httpapi.RegisterPayments(mux, sessions, e.money)
+	httpapi.RegisterNews(mux, sessions, news.NewService(db, e.now))
 	httpapi.RegisterPricing(mux, sessions, pricing.NewService(db, e.now), pricing.NewSource(db, e.now), e.ratings, e.now)
 	votes := httpapi.RegisterRating(mux, sessions, e.ratings, e.now)
 	httpapi.RegisterMCP(mux, sessions, e.svc, settings, policy, votes)
@@ -303,6 +305,24 @@ func TestClientReadAndTops(t *testing.T) {
 		}
 	}
 	e.rejected(t, "list_bot_connections", object{"botId": "1"})
+}
+
+func TestClientNewsBeforeListingOrPublication(t *testing.T) {
+	e := newClientEnv(t)
+	var id string
+	err := e.db.QueryRow(t.Context(), `INSERT INTO bots(telegram_id,owner_user_id,username)
+ VALUES(70,3,'study_bot') RETURNING id::text`).Scan(&id)
+	check(t, err)
+	page := e.call(t, "list_news_bots", object{"search": "Study"})
+	if !reflect.DeepEqual(page, e.http(t, "GET", "/news/bots?search=Study", nil, 200)) || len(page["items"].([]any)) != 1 {
+		t.Fatal("news bot search differs from Mini App")
+	}
+	bot := e.call(t, "get_news_bot", object{"botId": id})
+	if !reflect.DeepEqual(bot, e.http(t, "GET", "/news/bots/"+id, nil, 200)) ||
+		bot["botId"] != id || bot["marketId"] != nil || bot["subscribed"] != false {
+		t.Fatal("news bot details differ from Mini App")
+	}
+	e.rejected(t, "get_my_bot", object{"botId": id})
 }
 
 func TestClientBuyAndSell(t *testing.T) {

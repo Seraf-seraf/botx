@@ -261,7 +261,9 @@ function Buyout({quote, canSell, refresh}: {
 
 export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, refresh, changeRange}: ConnectedAssetProps): ReactElement {
   const navigate = useNavigate();
+  const {pathname, search} = useLocation();
   const {quote, series} = asset;
+  const feed = new URLSearchParams({botId: quote.botId, origin: pathname + search});
   const [ended, setEnded] = useState('');
   const sellOnly = quote.tradingStatus === 'sell_only';
   const {deadline, serverTime} = quote;
@@ -336,7 +338,7 @@ export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, refresh
     <Card><Link className={styles.compactLink} state={{fromPricing: true}} to={'/asset/' + quote.marketId + '/metrics'}>
       <Icon name="chart-line" size={20} /> Показатели рынка <span>›</span>
     </Link><RatingLink quote={quote} />
-      <Link className={styles.compactLink} state={{fromAsset: true}} to={'/news?botId=' + quote.botId}>
+      <Link className={styles.compactLink} to={'/news?' + feed}>
         <Icon name="robot" size={20} /> Новости @{quote.username} <span>›</span>
       </Link>
     </Card>

@@ -81,8 +81,13 @@ func application(t *testing.T, r listing.Result, err error) listing.Application 
 
 func verified(t *testing.T, s *Service) listing.Application {
 	t.Helper()
+	return verifiedNamed(t, s, "StudyBot")
+}
+
+func verifiedNamed(t *testing.T, s *Service, name string) listing.Application {
+	t.Helper()
 	ctx, l, owner := t.Context(), listing.NewService(s.db), player(2)
-	d := listing.Draft{Username: "study_bot", Name: "StudyBot", Description: "Учимся", Category: "Образование", Links: "t.me/study_bot"}
+	d := listing.Draft{Username: "study_bot", Name: name, Description: "Учимся", Category: "Образование", Links: "t.me/study_bot"}
 	r, err := l.CreateDraft(ctx, owner, listingCmd(1, 0).RequestID, d)
 	a := application(t, r, err)
 	r, err = l.RequestVerification(ctx, owner, a.ID, listingCmd(2, a.Revision), "@owner")
@@ -167,7 +172,12 @@ func TestOwnerRegistry(t *testing.T) {
 
 func TestOwnerMarketLifecycle(t *testing.T) {
 	s, ctx, owner := fixture(t), t.Context(), player(2)
-	a := verified(t, s)
+	a := verifiedNamed(t, s, "Словарь")
+	channels, err := s.Channels(ctx, player(3), "слова", "")
+	must(t, err)
+	if len(channels.Items) != 1 || channels.Items[0].Name != "Словарь" || channels.Items[0].MarketID != 0 {
+		t.Fatal(channels)
+	}
 	l := listing.NewService(s.db)
 	r, err := l.Submit(ctx, owner, a.ID, listingCmd(4, a.Revision))
 	a = application(t, r, err)
@@ -185,6 +195,12 @@ func TestOwnerMarketLifecycle(t *testing.T) {
 			t.Fatal(page)
 		}
 		b := page.Items[0]
+		channel, err := s.Channel(ctx, player(3), b.BotID)
+		must(t, err)
+		visible := want == "listed" || want == "suspended" || want == "sell_only"
+		if (channel.MarketID == a.Market.ID) != visible {
+			t.Fatalf("news link at %s: %+v", want, channel)
+		}
 		if b.BotID != a.BotID || b.Issue == nil || b.Issue.Status != want || b.Issue.BasePriceMinor != 500 ||
 			b.Issue.IssuedQuantity != 100 || b.Issue.Symbol != "STUDY" {
 			t.Fatalf("want %s, got %+v", want, b.Issue)

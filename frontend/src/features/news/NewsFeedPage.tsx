@@ -67,17 +67,14 @@ export function NewsFeedPage({snapshot, source}: {snapshot: AppSnapshot; source:
   </div>;
 }
 
-export function ConnectedFeed({items, system = false}: {items: NewsArticle[]; system?: boolean}): ReactElement {
+export function ConnectedFeed({items, system = false, botName, children}: {
+  items: NewsArticle[]; system?: boolean; botName?: string; children?: ReactElement;
+}): ReactElement {
   const navigate = useNavigate();
   const {pathname, search} = useLocation();
   const params = new URLSearchParams(search);
   const feed = params.get('feed') ?? 'all';
   const selected = params.get('botId') ?? '';
-  const bots = new Map<string, string>();
-  for (const item of items) {
-    if (item.source === 'bot' && item.botId) bots.set(item.botId, item.botName ?? 'Бот №' + item.botId);
-  }
-  if (selected && !bots.has(selected)) bots.set(selected, 'Бот №' + selected);
   const set = (key: string, value: string): void => {
     const next = new URLSearchParams(search);
     if (value) next.set(key, value);
@@ -87,17 +84,15 @@ export function ConnectedFeed({items, system = false}: {items: NewsArticle[]; sy
   const origin = new URLSearchParams({origin: pathname + search});
   return <section className={styles.page}>
     {!system && <>
-      <h1>Новости</h1>
+      <h1>{botName ? 'Новости ' + botName : 'Новости'}</h1>
       <div className={styles.tabs} aria-label="Лента новостей">
         {Object.entries({all: 'Все', subscriptions: 'Подписки', portfolio: 'Портфель'}).map(([key, title]): ReactElement =>
           <button type="button" key={key} aria-pressed={key === feed} onClick={(): void => set('feed', key)}>{title}</button>)}
       </div>
-      {bots.size > 0 && <label className={form.field}>Бот
-        <select value={selected} onChange={(event): void => set('botId', event.target.value)}>
-          <option value="">Все боты</option>
-          {Array.from(bots, ([id, name]): ReactElement => <option key={id} value={id}>{name}</option>)}
-        </select>
-      </label>}
+      <button className={styles.navigation} type="button" onClick={(): void => {void navigate('/news/bots?' + origin);}}>
+        <span>{botName ? 'Бот · ' + botName : 'Все боты'} <Icon name="chevron-right" /></span>
+      </button>
+      {selected && <Button variant="secondary" onClick={(): void => set('botId', '')}>Сбросить выбор</Button>}
       <button className={styles.navigation} type="button"
         onClick={(): void => {void navigate('/news/system?' + origin);}}>
         <span>Новости BOTX <Icon name="chevron-right" /></span>
@@ -114,9 +109,11 @@ export function ConnectedFeed({items, system = false}: {items: NewsArticle[]; sy
     </label>
     {items.map((item: NewsArticle): ReactElement => <PublicationCard key={item.publicationId} publication={item} />)}
     {!items.length && <EmptyState icon="briefcase" title="Здесь пока тихо"
-      description={feed === 'subscriptions' ? 'Подпишись на ботов, чтобы видеть их обновления.' : 'Публикаций пока нет.'}>
+      description={feed === 'subscriptions' && !selected ? 'Подпишись на ботов, чтобы видеть их обновления.' : 'Публикаций пока нет.'}>
+      {!system && !selected && <Button onClick={(): void => {void navigate('/news/bots?find=1&' + origin);}}>Найти ботов</Button>}
       <Button onClick={(): void => {void navigate('/news');}}>Все новости</Button>
     </EmptyState>}
+    {children}
     <Button variant="secondary" onClick={(): void => {void navigate(pathname + search, {replace: true});}}>Обновить</Button>
   </section>;
 }

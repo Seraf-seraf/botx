@@ -49,6 +49,11 @@ export interface Subscription {
   symbol?: string;
 }
 
+export interface NewsChannel extends Subscription {
+  marketId?: string;
+  subscribed: boolean;
+}
+
 interface Byline {
   publicationId: string;
   source: 'bot' | 'system';

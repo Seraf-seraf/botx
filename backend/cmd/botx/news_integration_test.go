@@ -19,6 +19,7 @@ func TestNewsAPIAuth(t *testing.T) {
 		{"GET", "owner/publications/1"}, {"PATCH", "owner/publications/1"}, {"POST", "owner/publications/1/submit"},
 		{"GET", "admin/publications"}, {"GET", "admin/publications/1"}, {"POST", "admin/publications/1/decision"},
 		{"POST", "admin/system-news"}, {"GET", "news"}, {"GET", "news/1"}, {"GET", "news/1/history"},
+		{"GET", "news/bots"}, {"GET", "news/bots/1"},
 		{"GET", "me/subscriptions"}, {"PUT", "me/subscriptions/1"}, {"DELETE", "me/subscriptions/1"}, {"GET", "news/requests/history"},
 	} {
 		f.call("", tc.method, tc.path, "", 401)
@@ -115,6 +116,40 @@ func TestNewsAPIProfileAndWallet(t *testing.T) {
 	}
 	f.call(f.player, "PATCH", path, strings.Replace(cmd, "сведения", "данные", 1), 409)
 	f.call(f.player, "PATCH", path, strings.Replace(cmd, `"profile"`, `"different"`, 1), 409)
+}
+
+func TestNewsDirectory(t *testing.T) {
+	f := paymentFixture(t)
+	want := map[string]any{"botId": "1", "name": "service_bot", "username": "service_bot", "subscribed": false}
+	if items := f.get(f.other, "news/bots?search=%40SERVICE", 200)["items"]; !reflect.DeepEqual(items, []any{want}) {
+		t.Fatal("bot without posts or a listing", items)
+	}
+	f.call(f.other, "PUT", "me/subscriptions/1", `{"requestId":"before-posts"}`, 200)
+	if row := f.get(f.player, "news/bots/1", 200); !reflect.DeepEqual(row, want) {
+		t.Fatal("subscription leaked", row)
+	}
+	want["subscribed"] = true
+	if row := f.get(f.other, "news/bots/1", 200); !reflect.DeepEqual(row, want) {
+		t.Fatal(row)
+	}
+	f.get(f.other, "news/bots/2", 404)
+	f.get(f.other, "news/bots/1?userId=1", 400)
+	f.get(f.other, "news/bots?search=bad%00", 400)
+	f.get(f.other, "news/bots?cursor=zero", 400)
+
+	listed := newRatingFixture(t, 21)
+	page := listed.get(listed.player, "news/bots", 200)
+	if len(page["items"].([]any)) != 20 || page["nextCursor"] != "2" {
+		t.Fatal(page)
+	}
+	items := listed.get(listed.player, "news/bots?cursor=2", 200)["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["marketId"] != "1" {
+		t.Fatal("market on second page", items)
+	}
+	byTicker := listed.get(listed.player, "news/bots?search=TEST21", 200)["items"].([]any)
+	if len(byTicker) != 1 || byTicker[0].(map[string]any)["marketId"] != "21" {
+		t.Fatal(byTicker)
+	}
 }
 
 func TestNewsAPIPublication(t *testing.T) {

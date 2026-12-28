@@ -288,6 +288,26 @@ async function systemNews(page: Page): Promise<string> {
   return result.publication!.publicationId;
 }
 
+async function beforeFirstPost(page: Page): Promise<void> {
+  await page.goto('/#/news?feed=subscriptions');
+  await click(page, 'Найти ботов');
+  await page.getByLabel('Поиск').fill('@' + username);
+  await page.getByRole('button', {name: /StudyBot.*@/}).click();
+  await expect(page.getByText('Выбран 1 бот')).toBeVisible();
+  await capture(page, 'directory');
+  await click(page, 'Показать публикации');
+  await heading(page, 'Новости StudyBot');
+  await expect(page.getByText('Здесь пока тихо')).toBeVisible();
+  await expect(page.locator('a[href*="/asset/"]')).toHaveCount(0);
+  await click(page, 'Подписаться на StudyBot');
+  await click(page, 'Отписаться от StudyBot');
+  await expect(page.getByRole('button', {name: 'Подписаться на StudyBot'})).toBeVisible();
+  await click(page, 'Назад');
+  await expect(page).toHaveURL(/#\/news\?feed=subscriptions$/);
+  await page.goto('/#/balance');
+  await heading(page, 'Баланс');
+}
+
 async function subscribe(player: Page, id: string): Promise<void> {
   await click(player, 'Новости');
   await player.getByRole('link', {name: /StudyBot/}).click();
@@ -319,8 +339,12 @@ async function feeds(page: Page, state: State): Promise<void> {
   await expect(posts).toHaveAttribute('data-publication-id', state.publicationId);
   await page.getByLabel('Категория').selectOption('');
   await expect(posts).toHaveCount(3);
-  const botFilter = page.getByRole('combobox', {name: 'Бот', exact: true});
-  await botFilter.selectOption(state.botId);
+  await click(page, 'Все боты');
+  await page.getByLabel('Поиск').fill('Study');
+  await page.getByRole('button', {name: /StudyBot.*@/}).click();
+  await click(page, 'Показать публикации');
+  await expect(page).toHaveURL(new RegExp('botId=' + state.botId + '(&|$)'));
+  await heading(page, 'Новости StudyBot');
   await expect(posts).toHaveCount(1);
   await study.getByRole('link').click();
   await expect(page.getByText('Отписаться от StudyBot')).toBeVisible();
@@ -333,8 +357,9 @@ async function feeds(page: Page, state: State): Promise<void> {
   await click(page, 'Назад');
   await heading(page, title);
   await click(page, 'Назад');
-  await expect(botFilter).toHaveValue(state.botId);
-  await botFilter.selectOption('');
+  await heading(page, 'Новости StudyBot');
+  await expect(page).toHaveURL(new RegExp('botId=' + state.botId + '(&|$)'));
+  await click(page, 'Сбросить выбор');
   await expect(posts).toHaveCount(3);
   await click(page, 'Подписки');
   await expect(posts).toHaveCount(1);
@@ -342,6 +367,21 @@ async function feeds(page: Page, state: State): Promise<void> {
   await click(page, 'Портфель');
   await expect(posts).toHaveCount(1);
   await expect(posts).toHaveAttribute('data-publication-id', state.portfolioId);
+  await expect(posts).toContainText(marketTitle);
+  await posts.getByRole('link').click();
+  await heading(page, marketTitle);
+  await page.getByRole('link', {name: /Страница /}).click();
+  await heading(page, 'ZEN');
+  await click(page, '7Д');
+  await expect(page).toHaveURL(/[?]range=7d$/);
+  const chart = page.url();
+  await page.getByRole('link', {name: /Новости @/}).click();
+  await expect(posts).toContainText(marketTitle);
+  await expect(page.getByRole('link', {name: /Страница /})).toBeVisible();
+  await capture(page, 'bot-feed');
+  await click(page, 'Назад');
+  await expect(page).toHaveURL(chart);
+  await page.goto('/#/news?feed=portfolio');
   await expect(posts).toContainText(marketTitle);
   await page.getByRole('button', {name: /Новости BOTX/}).click();
   await heading(page, 'Новости BOTX');
@@ -385,6 +425,7 @@ test('be09 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   const [owner, reader, admin] = await Promise.all([open(browser, 200, editor), open(browser, 300, 'study_reader'),
     open(browser, 100, moderator)]);
   const botId = await verifyBot(owner, admin);
+  await beforeFirstPost(reader.page);
   const zen = await portfolioFixture(owner, reader);
   const balances = financialState();
   const portfolioId = await publishMarketNews(owner, admin, zen);

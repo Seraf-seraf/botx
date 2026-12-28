@@ -1108,6 +1108,47 @@ paths:
         '404': {$ref: '#/components/responses/ListingMissing'}
         '405': {$ref: '#/components/responses/ListingMethod'}
         '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /news/bots:
+    get:
+      summary: Найти ботов для чтения и подписки
+      description: Требуется news.read. Поиск по имени, username, тикеру или ID независимо от публикаций и торгов. Новые ID идут первыми.
+      parameters:
+      - {in: query, name: search, schema: {type: string, minLength: 1, maxLength: 128}}
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Список ботов со статусом подписки текущего игрока.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/NewsChannel'}}
+                  nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
+  /news/bots/{botId}:
+    get:
+      summary: Источник новостей, статус подписки и доступный рынок
+      description: Требуется news.read. До первой публикации доступны те же сведения о боте.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      responses:
+        '200':
+          description: Данные для ленты и публикации бота.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NewsChannel'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
   /news/{id}:
     get:
       summary: Одобренная редакция публикации
@@ -3638,6 +3679,20 @@ components:
         revision: {$ref: '#/components/schemas/ListingPositive'}
         content: {$ref: '#/components/schemas/NewsContent'}
         publishedAt: {type: string, format: date-time}
+    NewsChannel:
+      type: object
+      additionalProperties: false
+      required: [botId, name, username, subscribed]
+      properties:
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        name: {type: string}
+        username: {type: string}
+        symbol: {type: string}
+        marketId:
+          type: string
+          pattern: '^[1-9][0-9]*$'
+          description: Только после открытия, при паузе или во время исключения, пока доступна карточка.
+        subscribed: {type: boolean}
     NewsSubscription:
       type: object
       additionalProperties: false
@@ -4561,11 +4616,11 @@ components:
           availableToBuy: {$ref: '#/components/schemas/MarketCount'}
           weekPricesMinor: {$ref: '#/components/schemas/WeekPricesMinor'}
           ownQuantity:
-            description: Остаток акций у текущего игрока. Только в личной карточке рынка Mini App.
+            description: Остаток акций у текущего игрока. Доступен в личной карточке рынка в Mini App и Client MCP.
             type: string
             pattern: '^(0|[1-9][0-9]*)$'
           buyoutReceiptId:
-            description: Личный чек состоявшегося выкупа. Только для участника в Mini App.
+            description: Личный чек состоявшегося выкупа. Доступен участнику в Mini App и Client MCP.
             type: string
             pattern: '^[1-9][0-9]*$'
           buyoutPending: {type: boolean, description: После срока выкуп отложен до пополнения резерва.}

@@ -29,6 +29,8 @@ const (
 	publicationDecisionPath = adminPublicationPath + "/decision"
 	systemNewsPath          = "/api/v1/admin/system-news"
 	feedPath                = "/api/v1/news"
+	channelsPath            = feedPath + "/bots"
+	channelPath             = channelsPath + "/{botId}"
 	articlePath             = feedPath + "/{id}"
 	articleActionPath       = articlePath + "/{action}"
 	subscriptionsPath       = "/api/v1/me/subscriptions"
@@ -52,6 +54,8 @@ func RegisterNews(mux *http.ServeMux, auth *identity.Service, svc *news.Service)
 		publicationDecisionPath: {"POST": identity.ModeratePublications},
 		systemNewsPath:          {"POST": identity.PublishSystemNews},
 		feedPath:                {"GET": identity.ReadNews},
+		channelsPath:            {"GET": identity.ReadNews},
+		channelPath:             {"GET": identity.ReadNews},
 		articlePath:             {"GET": identity.ReadNews},
 		articleActionPath:       {"GET": identity.ReadNews},
 		subscriptionsPath:       {"GET": identity.ManageSubscriptions},
@@ -160,6 +164,8 @@ func readNews(r *http.Request, s *news.Service, p identity.Principal, path strin
 		}
 	case feedPath:
 		fields = []string{"cursor", "feed", "botId", "category"}
+	case channelsPath:
+		fields = []string{"cursor", "search"}
 	}
 	q, err := paymentQuery(r, fields...)
 	if err != nil {
@@ -187,6 +193,10 @@ func readNews(r *http.Request, s *news.Service, p identity.Principal, path strin
 			return nil, news.ErrInvalid
 		}
 		return s.Feed(ctx, p, news.Filter{Feed: q.Get("feed"), Category: q.Get("category"), BotID: botID, Cursor: cursor})
+	case channelsPath:
+		return s.Channels(ctx, p, q.Get("search"), cursor)
+	case channelPath:
+		return s.Channel(ctx, p, id)
 	case articlePath:
 		return s.Article(ctx, p, id)
 	case articleActionPath:

@@ -339,6 +339,15 @@ func registerClientPayments(srv *mcp.Server, c *integrations.ClientTools) {
 }
 
 func registerClientNews(srv *mcp.Server, c *integrations.ClientTools) {
+	addTool(srv, "list_news_bots", "Поиск ботов по названию, @username, тикеру или ID, включая ботов без торгов и публикаций.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		Search string `json:"search,omitempty"`
+		Cursor string `json:"cursor,omitempty"`
+	}) (any, error) {
+		return c.News.Channels(ctx, a.Principal, in.Search, in.Cursor)
+	})
+	addTool(srv, "get_news_bot", "Карточка бота в новостях, подписка игрока и доступный рынок.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
+		return c.News.Channel(ctx, a.Principal, in.BotID)
+	})
 	addTool(srv, "list_news", "Новости из ленты all, portfolio, subscriptions или system.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		Feed     string `json:"feed,omitempty"`
 		BotID    int64  `json:"botId,string,omitempty"`
