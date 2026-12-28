@@ -82,8 +82,13 @@ link="-X=github.com/Seraf-seraf/botx/backend/internal/pricing.bybitURL=$endpoint
 
 # The fixture is compiled only into a separate test binary. The overlay
 # supplies the helper from this run's private directory, outside the checkout.
-printf '{"Replace":{"internal/pricing/be05_e2e_test.go":"%s/fixture_test.go","cmd/botx/be10_e2e_test.go":"%s/agent_test.go"}}\n' \
-  "$tmp" "$tmp" > "$tmp/overlay.json"
+cat > "$tmp/overlay.json" <<JSON
+{"Replace":{
+  "internal/pricing/be05_e2e_test.go":"$tmp/fixture_test.go",
+  "internal/pricing/be07_e2e_test.go":"$tmp/rating_test.go",
+  "cmd/botx/be10_e2e_test.go":"$tmp/agent_test.go"
+}}
+JSON
 # Run the same official SDK client as TestMCPAudiences. Tokens travel only on stdin.
 cat > "$tmp/agent_test.go" <<'GO'
 package main
@@ -117,11 +122,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Seraf-seraf/botx/backend/internal/rating"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func fixturePool(t *testing.T) *pgxpool.Pool {
+func FixturePool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool, err := pgxpool.New(t.Context(), os.Getenv("BOTX_DATABASE_URL"))
 	if err != nil {
@@ -133,27 +137,16 @@ func fixturePool(t *testing.T) *pgxpool.Pool {
 
 func TestBE05Snapshot(t *testing.T) {
 	at := time.Now().UTC().Truncate(15 * time.Minute).Add(-5 * time.Minute)
-	source := NewSource(fixturePool(t), func() time.Time { return at })
+	source := NewSource(FixturePool(t), func() time.Time { return at })
 	source.endpoint += "/" + strconv.FormatInt(at.UnixMilli(), 10)
 	if _, err := source.refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// Exercise the real publisher with a controlled clock, while serve is
-// stopped. The current slot belongs to the previous invocation of serve.
-func TestBE07Snapshot(t *testing.T) {
-	const period = 15 * time.Minute
-	at := time.Now().UTC().Truncate(period).Add(period)
-	service := rating.NewService(fixturePool(t), func() time.Time { return at })
-	if err := service.Publish(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestBE05Open(t *testing.T) {
 	ctx := t.Context()
-	pool := fixturePool(t)
+	pool := FixturePool(t)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -192,6 +185,28 @@ func TestBE05Open(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+GO
+# The leaderboard depends on pricing, so exercise its publisher from the
+# external test package in the same fixture binary.
+cat > "$tmp/rating_test.go" <<'GO'
+package pricing_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/Seraf-seraf/botx/backend/internal/pricing"
+	"github.com/Seraf-seraf/botx/backend/internal/rating"
+)
+
+func TestBE07Snapshot(t *testing.T) {
+	const period = 15 * time.Minute
+	at := time.Now().UTC().Truncate(period).Add(period)
+	service := rating.NewService(pricing.FixturePool(t), func() time.Time { return at })
+	if err := service.Publish(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
