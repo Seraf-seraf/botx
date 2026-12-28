@@ -156,6 +156,34 @@ func TestSystemNewsReplayAndAudit(t *testing.T) {
 	}
 }
 
+func TestBotEventFilterBeforePagination(t *testing.T) {
+	s, ctx, reader := fixture(t), t.Context(), player(3)
+	bot := verified(t, s).BotID
+	add := func(category string, n int) {
+		t.Helper()
+		key := fmt.Sprintf("%s-%d", category, n)
+		content := patchnote()
+		content.Category = category
+		r, err := s.CreateDraft(ctx, player(2), bot, "create-"+key, content)
+		pub := confirmed(t, r, err)
+		r, err = s.Submit(ctx, player(2), pub.PublicationID, Command{RequestID: "submit-" + key, ExpectedRevision: pub.Revision})
+		pub = confirmed(t, r, err)
+		r, err = s.Decide(ctx, admin(1), pub.PublicationID, Command{RequestID: "publish-" + key, ExpectedRevision: pub.Revision}, review(pub, "approve"))
+		confirmed(t, r, err)
+	}
+	add("announcement", 1)
+	add("incident", 1)
+	for i := range pageSize {
+		add("patchnote", i)
+	}
+	page, err := s.Feed(ctx, reader, Filter{BotID: bot, Category: "events"})
+	must(t, err)
+	if len(page.Items) != 2 || page.Items[0].Content.Category != "incident" ||
+		page.Items[1].Content.Category != "announcement" || page.NextCursor != "" {
+		t.Fatal(page)
+	}
+}
+
 func TestFeedOrderAndActiveContent(t *testing.T) {
 	s, ctx, p := fixture(t), t.Context(), player(3)
 	bot := verified(t, s).BotID

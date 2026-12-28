@@ -2871,7 +2871,11 @@ components:
     NewsCategoryFilter:
       in: query
       name: category
-      schema: {$ref: '#/components/schemas/NewsCategory'}
+      description: Значение events объединяет анонсы и инциденты. Доступно только при чтении ленты.
+      schema:
+        oneOf:
+        - $ref: '#/components/schemas/NewsCategory'
+        - {type: string, enum: [events]}
     FeedCursor:
       in: query
       name: cursor

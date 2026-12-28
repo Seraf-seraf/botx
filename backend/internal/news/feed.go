@@ -44,13 +44,22 @@ func (s *Service) Feed(ctx context.Context, p identity.Principal, f Filter) (Pag
 		return Page[Article]{}, identity.ErrForbidden
 	}
 	at, after, err := feedCursor(f.Cursor)
-	if err != nil || f.BotID < 0 || f.Category != "" && !validCategory(f.Category) {
+	if err != nil || f.BotID < 0 {
+		return Page[Article]{}, ErrInvalid
+	}
+	var categories []string
+	switch {
+	case f.Category == "events":
+		categories = []string{"announcement", "incident"}
+	case validCategory(f.Category):
+		categories = []string{f.Category}
+	case f.Category != "":
 		return Page[Article]{}, ErrInvalid
 	}
 	query := articleSelect + ` WHERE p.active_revision IS NOT NULL
- AND ($1::bigint=0 OR p.bot_id=$1) AND ($2::text='' OR r.content->>'category'=$2)
+ AND ($1::bigint=0 OR p.bot_id=$1) AND ($2::text[] IS NULL OR r.content->>'category'=ANY($2))
  AND ($3::timestamptz IS NULL OR (p.published_at,p.id)<($3,$4))`
-	args := []any{f.BotID, f.Category, at, after, pageSize + 1}
+	args := []any{f.BotID, categories, at, after, pageSize + 1}
 	switch f.Feed {
 	case "", "all":
 	case "system":

@@ -346,6 +346,14 @@ async function feeds(page: Page, state: State): Promise<void> {
   await expect(page).toHaveURL(new RegExp('botId=' + state.botId + '(&|$)'));
   await heading(page, 'Новости StudyBot');
   await expect(posts).toHaveCount(1);
+  await click(page, 'События');
+  await expect(page.getByText('Здесь пока тихо')).toBeVisible();
+  await expect(posts).toHaveCount(0);
+  await click(page, 'Патчноуты');
+  await expect(posts).toHaveAttribute('data-publication-id', state.publicationId);
+  await capture(page, 'patchnotes');
+  await click(page, 'Все');
+  await expect(page.getByRole('button', {name: 'Все', exact: true})).toHaveAttribute('aria-pressed', 'true');
   await study.getByRole('link').click();
   await expect(page.getByText('Отписаться от StudyBot')).toBeVisible();
   await click(page, 'История изменений');

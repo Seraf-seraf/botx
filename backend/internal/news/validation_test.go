@@ -24,6 +24,7 @@ func TestPublicationContent(t *testing.T) {
 	for _, bad := range []Content{
 		{Category: "update", Title: " ", Body: " "},
 		{Category: "news", Title: "Новость", Body: "текст"},
+		{Category: "events", Title: "Фильтр ленты", Body: "текст"},
 		{Category: "update", Title: "Новость", Body: "текст", Link: "javascript:alert(1)"},
 		{Category: "update", Title: "Новость", Body: "текст", Details: "a\x00b"},
 	} {

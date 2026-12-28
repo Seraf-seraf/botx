@@ -153,6 +153,32 @@ it('links the published market from its feed and article and retains the origina
   await waitFor((): void => {expect(window.location.hash).toBe('#/asset/9?range=7d');});
 });
 
+it('filters the bot feed by events or patch notes before opening an article', async (): Promise<void> => {
+  const announcements = {...article, content: {...content, category: 'announcement', title: 'Анонс сезона'}};
+  const incident = {...article, publicationId: '12', content: {...content, category: 'incident', title: 'Задержка наград'}};
+  const patch = {...article, publicationId: '13', content: {...content, category: 'patchnote', title: 'Новые миссии'}};
+  start('/news?botId=' + id, (path: string): Response => {
+    if (path === '/news/bots/' + id) return Response.json({...bot, subscribed: true});
+    if (path === '/news/11') return Response.json(announcements);
+    if (path === '/news?feed=all&category=events&botId=' + id) return Response.json({items: [incident, announcements]});
+    if (path === '/news?feed=all&category=patchnote&botId=' + id) return Response.json({items: [patch]});
+    return Response.json({items: [patch, announcements, incident]});
+  });
+  await click('События');
+  await screen.findByText('Задержка наград');
+  expect(screen.queryByText('Новые миссии')).toBeNull();
+  await click(/Анонс сезона/, 'link');
+  await screen.findByText('Все новости бота');
+  await click('Назад');
+  expect(await screen.findByRole('button', {name: 'События'})).toHaveAttribute('aria-pressed', 'true');
+  await click('Патчноуты');
+  await screen.findByText('Новые миссии');
+  expect(screen.queryByText('Задержка наград')).toBeNull();
+  await click('Все');
+  expect(await screen.findByText('Задержка наград')).toBeInTheDocument();
+  expect(screen.getByText('Новые миссии')).toBeInTheDocument();
+});
+
 it('keeps filters through a retry, an article, subscription and back, without a fictional market', async (): Promise<void> => {
   let subscribed = false;
   let loads = 0;
