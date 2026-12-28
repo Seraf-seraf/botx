@@ -259,8 +259,33 @@ func TestBotMCPScopesAndRewards(t *testing.T) {
 	payer.rejected(t, "get_operation", object{"requestId": "win"})
 	send["requestId"] = "after"
 	payer.rejected(t, "transfer_bc", send)
-	_, err = e.svc.RevokeConnection(t.Context(), payer.owner, 4, payer.connection.ID, integrations.Command{RequestID: "off", ExpectedRevision: 2})
+
+	cleared, err := e.svc.SetScopes(t.Context(), payer.owner, 4, payer.connection.ID, integrations.Command{RequestID: "clear", ExpectedRevision: edit.Connection.Revision}, []string{})
 	check(t, err)
+	if cleared.Status != "confirmed" {
+		t.Fatal("failed to remove all scopes")
+	}
+	empty := payer.call(t, "list_capabilities", object{})
+	expires, err := time.Parse(time.RFC3339Nano, empty["expiresAt"].(string))
+	check(t, err)
+	if empty["botId"] != "4" || empty["expiresAt"] != caps["expiresAt"] || !expires.After(e.now()) {
+		t.Fatal("scope edit changed the bot or token expiry")
+	}
+	if !reflect.DeepEqual(empty["scopes"], []any{}) || !reflect.DeepEqual(empty["rates"], object{}) {
+		t.Fatal("expected empty scopes and rates")
+	}
+	payer.rejected(t, "get_bot_balance", object{})
+	send["requestId"], send["amountMinor"] = "no-transfers", "10000"
+	payer.rejected(t, "transfer_bc", send)
+	delete(reward, "confirmed")
+	reward["requestId"], reward["amountMinor"] = "no-rewards", "10000"
+	payer.rejected(t, "reward_user", reward)
+	revoked, err := e.svc.RevokeConnection(t.Context(), payer.owner, 4, payer.connection.ID, integrations.Command{RequestID: "off", ExpectedRevision: cleared.Connection.Revision})
+	check(t, err)
+	if revoked.Status != "confirmed" {
+		t.Fatal("failed to revoke connection")
+	}
+	payer.request(t, "POST", "/mcp/bot", payer.accessToken, nil, 401)
 	if _, err := payer.mcp.ListTools(t.Context(), nil); err == nil {
 		t.Fatal("revoked client kept access")
 	}

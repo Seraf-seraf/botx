@@ -335,7 +335,7 @@ func (c commandTx) quote(kind string, terms Terms) (Quote, error) {
 // BotRates shows only enabled operations in the current connection's scopes.
 // The command rechecks access and the accepted rate when it posts the debit.
 func (s *Service) BotRates(ctx context.Context, p BotPrincipal) (map[string]string, error) {
-	if p.ID <= 0 || len(p.Scopes) == 0 {
+	if p.ID <= 0 {
 		return nil, identity.ErrForbidden
 	}
 	var settings economy.Settings
