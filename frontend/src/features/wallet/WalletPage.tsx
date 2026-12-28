@@ -3,7 +3,7 @@ import type {ReactElement, ReactNode} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
 import type {AppDataSource, AppSnapshot, WalletPageData, WalletRecipient, WalletRef} from '../../shared/data/contracts';
 import type {WalletHistoryItem} from '../../shared/data/wallet-contracts';
-import {ApiError} from '../../shared/data/economy-client';
+import {ApiError, bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import {AppShell} from '../../shared/ui/AppShell';
 import {Button} from '../../shared/ui/Button';
@@ -35,6 +35,42 @@ export function WalletPage({snapshot, source}: {snapshot: AppSnapshot; source: A
       {pending ? <Button onClick={() => void navigate(`/transfers/${encodeURIComponent(pending.id)}`, {state: {walletOrigin: location.state?.origin}})}>Проверить статус</Button> : <Button onClick={() => { void navigate('/transfers/new', {state: {next: Boolean(latest), walletOrigin: location.state?.origin}}); }}>{latest ? 'Новый перевод' : 'Перевести BC'}</Button>}
     </>}
   </div>;
+}
+
+export function useWalletHome(): '/wallet' | '/balance' {
+  const {state} = useLocation();
+  return state?.origin === 'wallet' ? '/wallet' : '/balance';
+}
+
+export function ConnectedWallet({source}: {source: ServerSource}): ReactElement {
+  const navigate = useNavigate();
+  const {wallet, error} = source.snapshot();
+  const open = (path: string): void => {void navigate(path, {state: {origin: 'wallet'}});};
+  return <WalletScreen back={(): void => {void navigate('/profile', {replace: true});}}>
+    <h1>Баланс</h1>
+    {wallet && !error ? (
+      <Card className={styles.card ?? ''}>
+        <span className={styles.caption}>Доступно</span>
+        <strong className={styles.amount}>{bc(wallet.availableMinor)}</strong>
+        <span className={styles.caption}>Заблокировано · {bc(wallet.lockedMinor)}</span>
+      </Card>
+    ) : <>
+      {error && <p role="alert">{error}</p>}
+      <Button variant="secondary" onClick={(): void => {void source.refresh();}}>Обновить баланс</Button>
+    </>}
+    <button className={styles.row} type="button" onClick={(): void => open('/wallet/history')}>
+      <span>История операций <Icon name="chevron-right" /></span>
+    </button>
+    <button className={styles.row} type="button" onClick={(): void => open('/wallet/permissions')}>
+      <span>Разрешения ботам <Icon name="chevron-right" /></span>
+      <span className={styles.caption}>Лимиты переводов и отзыв доступа</span>
+    </button>
+    <div className={styles.notice}>
+      <strong>Переводы внутри BOTX</strong>
+      <span>Отправляй BC пользователям и подключённым ботам.</span>
+    </div>
+    <Button onClick={(): void => open('/transfers/new')}>Перевести BC</Button>
+  </WalletScreen>;
 }
 
 export function WalletScreen({back, busy = false, children}: {

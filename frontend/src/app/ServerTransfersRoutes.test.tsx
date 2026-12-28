@@ -359,6 +359,21 @@ it('guards admin navigation for players', async (): Promise<void> => {
   expect(calls.some((c: Call): boolean => c.path.startsWith('/admin'))).toBe(false);
 });
 
+it('preserves the wallet deep link and returns to it from filtered history', async (): Promise<void> => {
+  start('/wallet', ({path}: Call): Response => path.startsWith('/wallet/history') ? Response.json({items: []}) : missing());
+  await screen.findByRole('heading', {name: 'Баланс'});
+  expect(window.location.hash).toBe('#/wallet');
+  await click('История операций');
+  await screen.findByText('Операций пока нет');
+  expect(window.location.hash).toBe('#/wallet/history');
+  await click('Переводы');
+  await screen.findByText('Операций пока нет');
+  expect(window.location.hash).toBe('#/wallet/history?kind=transfer');
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Баланс'});
+  expect(window.location.hash).toBe('#/wallet');
+});
+
 it('loads both kinds of transfers, follows cursors and keeps private fields out of incoming receipts', async (): Promise<void> => {
   const entry = {
     kind: 'transfer', operationId: '51', amountMinor: '25000', afterMinor: '35000', feeMinor: '125', createdAt,

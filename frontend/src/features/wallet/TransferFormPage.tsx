@@ -9,7 +9,7 @@ import {parseTransferAmount} from '../../shared/data/wallet-operations';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import {minorUnits} from '../../shared/data/transfers-client';
-import {AmountField, WalletChooser, WalletScreen, useWalletData, walletError, walletName} from './WalletPage';
+import {AmountField, WalletChooser, WalletScreen, useWalletData, useWalletHome, walletError, walletName} from './WalletPage';
 import {ConnectedTransferResult, QuoteDetails, TransferRefusal} from './TransferResultPage';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
@@ -115,6 +115,7 @@ interface ServerDraft {
 
 export function ConnectedTransferForm({source, botId}: {source: ServerSource; botId: string}): ReactElement {
   const navigate = useNavigate();
+  const walletHome = useWalletHome();
   const [recipient, setRecipient] = useState<WalletRecipient>();
   const [amount, setAmount] = useState('');
   const [message, setMessage] = useState('');
@@ -150,12 +151,12 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
   const back = (): void => {
     if (busy) return;
     setError('');
-    if (result && !changed) leave('/balance');
+    if (result && !changed) leave(walletHome);
     else if (draft) {
       setResult(undefined);
       setDraft(undefined);
     } else if (recipient) setRecipient(undefined);
-    else leave(bot.data ? '/owner/bots/' + botId + '/wallet' : '/balance');
+    else leave(bot.data ? '/owner/bots/' + botId + '/wallet' : walletHome);
   };
   const send = async (): Promise<void> => {
     if (busy || !quote?.confirmation || quote.code) return;

@@ -3,7 +3,7 @@ import {useCallback, useState} from 'react';
 import type {WalletEntry} from '../../shared/data/wallet-contracts';
 import type {ServerSource} from '../../shared/data/server-source';
 import {Card} from '../../shared/ui/Card';
-import {useWalletData, WalletPair, WalletScreen, walletName} from './WalletPage';
+import {useWalletData, useWalletHome, WalletPair, WalletScreen, walletName} from './WalletPage';
 import {TransferTerms} from './TransferResultPage';
 import type {ReactElement} from 'react';
 import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
@@ -85,6 +85,8 @@ const directions = [['', 'Оба'], ['incoming', 'Входящие'], ['outgoing
 
 export function ConnectedHistory({source, botId}: {source: ServerSource; botId: string}): ReactElement {
   const navigate = useNavigate();
+  const walletHome = useWalletHome();
+  const {state} = useLocation();
   const [params, setParams] = useSearchParams();
   const kind = params.get('kind') ?? '';
   const direction = params.get('direction') ?? '';
@@ -92,9 +94,9 @@ export function ConnectedHistory({source, botId}: {source: ServerSource; botId: 
     const next = new URLSearchParams(params);
     if (value) next.set(name, value);
     else next.delete(name);
-    void setParams(next, {replace: true});
+    void setParams(next, {replace: true, state});
   };
-  return <WalletScreen back={(): void => {void navigate(botId ? '/owner/bots/' + botId + '/wallet' : '/balance');}}>
+  return <WalletScreen back={(): void => {void navigate(botId ? '/owner/bots/' + botId + '/wallet' : walletHome);}}>
     <h1>История операций</h1>
     {botId && <p>Кошелёк бота №{botId}</p>}
     <div className={styles.filters} role="group" aria-label="Вид операции">

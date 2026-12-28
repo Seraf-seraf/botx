@@ -162,6 +162,34 @@ async function choose(page: Page, userId?: string): Promise<void> {
   await page.getByRole('button', {name: label}).click();
 }
 
+async function checkPlayerWallet({page}: Account): Promise<void> {
+  await page.goto('/#/wallet');
+  await heading(page, 'Баланс');
+  await expect(page.getByText('Переводы внутри BOTX')).toBeVisible();
+  await expect(page).toHaveURL(/#\/wallet$/);
+  await capture(page, 'R01');
+  await click(page, 'История операций');
+  await heading(page, 'История операций');
+  await click(page, 'Переводы');
+  await expect(page).toHaveURL(/#\/wallet\/history\?kind=transfer$/);
+  await click(page, 'Назад');
+  await expect(page).toHaveURL(/#\/wallet$/);
+  await page.getByRole('button', {name: /^Разрешения ботам/}).click();
+  await heading(page, 'Разрешения ботам');
+  await click(page, 'Назад');
+  await expect(page).toHaveURL(/#\/wallet$/);
+  await click(page, 'Перевести BC');
+  await heading(page, 'Новый перевод');
+  await click(page, 'Назад');
+  await expect(page).toHaveURL(/#\/wallet$/);
+  await click(page, 'Назад');
+  await heading(page, 'Профиль');
+  await capture(page, 'profile');
+  await click(page, 'Назад');
+  await heading(page, 'Баланс');
+  await expect(page).toHaveURL(/#\/balance$/);
+}
+
 async function fundBot({page}: Account, botId: string): Promise<void> {
   await click(page, 'Перевести BC');
   await choose(page);
@@ -455,6 +483,7 @@ test('be08 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   const botId = await verifyBot(owner, admin);
   const initial = await api<Wallet>(player, '/wallet');
   const reserve = systemBalance();
+  await checkPlayerWallet(player);
   await fundBot(player, botId);
   await manageGrant(player, owner, botId);
   const before = ledger();

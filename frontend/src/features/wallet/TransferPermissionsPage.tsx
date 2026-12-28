@@ -9,7 +9,7 @@ import type {BotPermission, BotPermissions, PermissionReceipt, TransferAction} f
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
-import {AmountField, WalletChooser, WalletPair, WalletScreen, useWalletData, walletError} from './WalletPage';
+import {AmountField, WalletChooser, WalletPair, WalletScreen, useWalletData, useWalletHome, walletError} from './WalletPage';
 import styles from './TransferEntry.module.css';
 import adminStyles from '../admin/AdminPermissionsPage.module.css';
 
@@ -87,6 +87,7 @@ export function TransferPermissionsPage({source, audit}: {
 }): ReactElement {
   const navigate = useNavigate();
   const admin = Boolean(audit);
+  const walletHome = useWalletHome();
   const busy = Boolean(source.snapshot().transferBusy);
   const pending = source.transfers.unresolved && !busy;
   const [cursor, setCursor] = useState('');
@@ -126,7 +127,7 @@ export function TransferPermissionsPage({source, audit}: {
     if (busy) return;
     setError('');
     if (result) list();
-    else if (step === 'list') void navigate(admin ? '/admin' : '/balance');
+    else if (step === 'list') void navigate(admin ? '/admin' : walletHome);
     else if (step === 'confirm') setStep('edit');
     else if (step === 'edit' || step === 'revoke') setStep(current ? 'details' : 'choose');
     else list();

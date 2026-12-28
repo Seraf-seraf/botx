@@ -6,14 +6,14 @@ import {ConnectedTransferForm} from '../features/wallet/TransferFormPage';
 import {PermissionResult, TransferPermissionsPage} from '../features/wallet/TransferPermissionsPage';
 import {ConnectedTransferResult} from '../features/wallet/TransferResultPage';
 import {ConnectedHistory, ConnectedOperation} from '../features/wallet/WalletHistoryPage';
-import {WalletScreen} from '../features/wallet/WalletPage';
+import {ConnectedWallet, useWalletHome, WalletScreen} from '../features/wallet/WalletPage';
 import {validMarketId as validId} from '../shared/data/pricing-client';
 import type {ServerSource} from '../shared/data/server-source';
 import type {TransferOutcome} from '../shared/data/wallet-contracts';
 import {Button} from '../shared/ui/Button';
 
 export function isTransferRoute(path: string): boolean {
-  return ['/transfers/new', '/wallet/history', '/wallet/permissions', '/admin/permissions'].includes(path) ||
+  return ['/transfers/new', '/wallet', '/wallet/history', '/wallet/permissions', '/admin/permissions'].includes(path) ||
     path.startsWith('/operations/');
 }
 
@@ -60,6 +60,7 @@ export function TransferRecovery({source}: {source: ServerSource}): ReactElement
 
 export function ServerTransfersRoutes({source, admin}: {source: ServerSource; admin: boolean}): ReactElement {
   const {pathname} = useLocation();
+  const walletHome = useWalletHome();
   const [params] = useSearchParams();
   const botId = params.get('botId') ?? '';
   const operation = useMatch('/operations/:id');
@@ -67,6 +68,7 @@ export function ServerTransfersRoutes({source, admin}: {source: ServerSource; ad
   const state = source.snapshot();
   useBlocker((): boolean => Boolean(source.snapshot().transferBusy));
   if (params.has('botId') && (!validId(botId) || params.getAll('botId').length !== 1)) return <Navigate to="/balance" replace />;
+  if (pathname === '/wallet') return <ConnectedWallet source={source} />;
   if (pathname === '/wallet/history') return <ConnectedHistory source={source} botId={botId} />;
   if (operation && validId(operation.params.id)) {
     return <ConnectedOperation source={source} operationId={operation.params.id} botId={botId} />;
@@ -74,7 +76,7 @@ export function ServerTransfersRoutes({source, admin}: {source: ServerSource; ad
   if (pathname === '/admin/permissions' && !admin) return <Navigate to="/balance" replace />;
   if (pathname === '/admin/permissions') return <ConnectedAdminPermissions source={source} />;
   if (pathname === '/wallet/permissions') return <TransferPermissionsPage source={source} />;
-  if (source.transfers.unresolved && !state.transferBusy) return <WalletScreen back={(): void => {void navigate('/balance');}}>
+  if (source.transfers.unresolved && !state.transferBusy) return <WalletScreen back={(): void => {void navigate(walletHome);}}>
     <h1>Результат пока неизвестен</h1>
     <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить статус</Button>
   </WalletScreen>;
