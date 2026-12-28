@@ -13,6 +13,7 @@ import {validMarketId} from '../shared/data/pricing-client';
 import type {AssetData, PricingClient} from '../shared/data/pricing-client';
 import {useTelegram} from '../shared/telegram/useTelegram';
 import {AppShell} from '../shared/ui/AppShell';
+import {serverTabs} from '../shared/ui/BottomNav';
 import {Button} from '../shared/ui/Button';
 import {LoadingState} from '../shared/ui/LoadingState';
 import styles from '../pages/Pages.module.css';
@@ -184,7 +185,7 @@ export function ServerPricingRoutes({client, admin, balance}: MarketProps): Reac
     else if (adminMetrics) void navigate('/admin/markets', {replace: true});
     else void navigate(internal ? '/admin' : '/balance', {replace: true});
   };
-  return <AppShell onBack={back}>
+  return <AppShell onBack={back} navigation={pathname === '/markets' ? serverTabs : null}>
     {asset ? <Asset id={asset.params.id ?? ''} client={client} admin={admin} /> :
       playerMetrics ? <PlayerMetrics id={playerMetrics.params.id ?? ''} client={client} /> :
       adminMetrics ? <AdminMetrics id={adminMetrics.params.id ?? ''} client={client} /> :

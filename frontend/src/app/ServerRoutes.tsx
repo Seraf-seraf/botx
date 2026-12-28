@@ -23,6 +23,7 @@ import {isPaymentRoute, PaymentRecovery, ServerPaymentsRoutes} from './ServerPay
 import {isTransferRoute, ServerTransfersRoutes, TransferRecovery} from './ServerTransfersRoutes';
 import {ConnectedBalance} from '../pages/BalancePage';
 import {AppShell} from '../shared/ui/AppShell';
+import {serverTabs} from '../shared/ui/BottomNav';
 import styles from '../pages/Pages.module.css';
 
 function SessionRoutes({source}: {source: ServerSource}): ReactElement {
@@ -77,11 +78,11 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (state.expired) {
     const code = new URLSearchParams(search).get('authorization') ?? '';
     if (pathname === '/integrations/mcp' && !getTelegramApp(window)?.initData && validAgentCode(code)) {
-      return <AppShell showTabs={false}><ExternalAgentRequest code={code} /></AppShell>;
+      return <AppShell navigation={null}><ExternalAgentRequest code={code} /></AppShell>;
     }
-    return <AppShell showTabs={false}><p role="alert">Откройте приложение заново через Telegram.</p></AppShell>;
+    return <AppShell navigation={null}><p role="alert">Откройте приложение заново через Telegram.</p></AppShell>;
   }
-  if (!state.user) return <AppShell showTabs={false}><p>Вход через Telegram…</p></AppShell>;
+  if (!state.user) return <AppShell navigation={null}><p>Вход через Telegram…</p></AppShell>;
   const admin = state.user.roles.includes('admin');
   if (integrationRoute) return <ServerIntegrationsRoutes key={state.user.id + pathname + search + key} source={source} user={state.user} />;
   if (state.tradeRecovery) return <TradingRecovery key={state.user.id} source={source} />;
@@ -110,7 +111,8 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
     return <ServerListingRoutes key={state.user.id} client={source.listing} admin={adminListings} />;
   }
   return (
-    <AppShell showTabs={false} title={'BOTX · ' + state.user.id} {...(pathname !== '/balance' ? {onBack: back} : {})}>
+    <AppShell title={'BOTX · ' + state.user.id} navigation={pathname === '/balance' || pathname === '/profile' ? serverTabs : null}
+      {...(pathname !== '/balance' ? {onBack: back} : {})}>
       <div key={pathname} className={styles.page}>
         {state.recovered && state.recovered.kind !== 'grant' && (
           <p role="status">
@@ -200,14 +202,6 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
           )}
           <Route path="*" element={<Navigate replace to="/balance" />} />
         </Routes>
-        {pathname === '/balance' && (
-          <>
-            <Button variant="secondary" onClick={(): void => {void navigate('/markets');}}>Биржа</Button>
-            <Button variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>Портфель</Button>
-            <Button variant="secondary" onClick={(): void => {void navigate('/news');}}>Новости</Button>
-            <Button variant="secondary" onClick={(): void => {void navigate('/profile');}}>Профиль</Button>
-          </>
-        )}
         {admin && pathname === '/admin' && <EditorialMenu />}
         {admin && (pathname === '/admin' || pathname === '/admin/settings') && <>
           <Button variant="secondary" onClick={(): void => {void navigate('/admin/markets');}}>Рынки</Button>
@@ -217,9 +211,10 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
           <Button variant="secondary" onClick={(): void => {void navigate('/admin/settings/quotes');}}>Криптокотировки</Button>
         </>}
         {pathname === '/balance' && (
-          <Button variant="secondary" onClick={() => void navigate('/owner/bots')}>
-            Мои боты
-          </Button>
+          <>
+            <Button variant="secondary" onClick={(): void => {void navigate('/news');}}>Новости</Button>
+            <Button variant="secondary" onClick={(): void => {void navigate('/owner/bots');}}>Мои боты</Button>
+          </>
         )}
         {admin && pathname === '/balance' && (
           <Button variant="secondary" onClick={() => void navigate('/admin')}>

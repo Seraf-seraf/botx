@@ -71,7 +71,7 @@ it('navigates from balance to a real quote, scales adjacent large prices, and re
     if (uri.pathname.endsWith('/history')) return Response.json(series(uri.searchParams.get('range') ?? ''));
     return Response.json(quote);
   });
-  fireEvent.click(await screen.findByRole('button', {name: 'Биржа'}));
+  fireEvent.click(await screen.findByRole('link', {name: 'Биржа'}));
   const field = await screen.findByRole('searchbox');
   fireEvent.change(field, {target: {value: 'real'}});
   fireEvent.click(await screen.findByRole('link', {name: /REAL/}));
@@ -176,7 +176,7 @@ it('paginates, ignores late search responses, and stops polling after leaving th
   await act(async (): Promise<void> => {resolveOld(Response.json({items: [quote]}));});
   expect(screen.queryByRole('link', {name: /REAL/})).toBeNull();
   fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
-  expect(await screen.findByRole('button', {name: 'Биржа'})).toBeInTheDocument();
+  expect(await screen.findByRole('link', {name: 'Биржа'})).toBeInTheDocument();
   const last = calls.length;
   fireEvent.focus(window);
   expect(calls).toHaveLength(last);
@@ -184,7 +184,7 @@ it('paginates, ignores late search responses, and stops polling after leaving th
 
 it('blocks administrative diagnostics for a player without querying the admin API', async (): Promise<void> => {
   const calls = start('/admin/settings/quotes', (): Response => Response.json({}));
-  expect(await screen.findByRole('button', {name: 'Биржа'})).toBeInTheDocument();
+  expect(await screen.findByRole('link', {name: 'Биржа'})).toBeInTheDocument();
   expect(calls).toHaveLength(0);
 });
 
@@ -223,7 +223,7 @@ it('refreshes an open list in place every 15 seconds and releases its timer on e
   expect(await screen.findByText('SECOND')).toBeInTheDocument();
   expect(screen.queryByText('FIRST')).toBeNull();
   fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
-  expect(await screen.findByRole('button', {name: 'Биржа'})).toBeInTheDocument();
+  expect(await screen.findByRole('link', {name: 'Биржа'})).toBeInTheDocument();
   const total = calls.length;
   await act(async (): Promise<void> => {await vi.advanceTimersByTimeAsync(30_000);});
   expect(calls).toHaveLength(total);

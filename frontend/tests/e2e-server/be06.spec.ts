@@ -218,7 +218,7 @@ test('be06 initial', async ({browser}): Promise<void> => {
     WHERE m.ticker='NAVI' AND a.status='approved' AND m.status='awaiting_open'`);
   expect(marketId).toMatch(/^[1-9]\d*$/);
   await openMarket(admin, marketId);
-  await click(player, 'Биржа');
+  await player.getByRole('link', {name: 'Биржа', exact: true}).click();
   await player.getByRole('link', {name: /NAVI/}).click();
   const bought = await execute(player, 'buy', '3');
   await capture(player, 'receipt');
@@ -311,7 +311,7 @@ test('be06 restart', async ({browser}): Promise<void> => {
   await expect(admin.getByText(/Не хватает 1\s080,54 BC/)).toBeVisible();
   await expect(admin.getByRole('button', {name: 'Завершить исключение'})).toBeDisabled();
   await capture(admin, 'deficit');
-  await click(player.page, 'Портфель');
+  await player.page.getByRole('link', {name: 'Портфель', exact: true}).click();
   const holding = player.page.getByRole('link', {name: /NAVI/});
   await expect(holding).toContainText('Идёт исключение');
   await expect(holding).toContainText('Выкуп отложен');

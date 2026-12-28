@@ -207,7 +207,7 @@ it('replays only the exact live command after 404, then restores by key only and
   expect(reloaded.some((c: Call): boolean => c.method !== 'GET')).toBe(false);
   cleanup();
   const other = start('/balance', missing, {userId: '2'});
-  await screen.findByText('Баланс');
+  await screen.findByRole('heading', {name: 'Баланс'});
   expect(sessionStorage.getItem(storageKey)).toBeNull();
   expect(other.some((c: Call): boolean => c.path.startsWith('/requests/'))).toBe(false);
 });
@@ -355,7 +355,7 @@ it('limits the admin to actual totals, the audit and revocation with a reason', 
 
 it('guards admin navigation for players', async (): Promise<void> => {
   const calls = start('/admin/permissions', missing);
-  expect(await screen.findByText('Баланс')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', {name: 'Баланс'})).toBeInTheDocument();
   expect(calls.some((c: Call): boolean => c.path.startsWith('/admin'))).toBe(false);
 });
 
@@ -490,7 +490,7 @@ it('never changes the source to a personal wallet after an owner lookup fails', 
   expect(screen.queryByText('Личный кошелёк')).toBeNull();
   expect(calls.some((c: Call): boolean => c.method === 'POST')).toBe(false);
   await click('Назад');
-  expect(await screen.findByText('Баланс')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', {name: 'Баланс'})).toBeInTheDocument();
 });
 
 it('leaves the amount editable on self-transfer and never sends a debit', async (): Promise<void> => {

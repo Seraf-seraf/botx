@@ -91,7 +91,7 @@ async function consent(page: Page, audience: 'client' | 'admin'): Promise<Agent>
   const handle = await external.getByLabel('Код подключения').inputValue();
   expect(/^[A-Z2-7]{26,}$/.test(handle)).toBe(true);
   await page.goto('/#/balance');
-  await click(page, 'Профиль');
+  await page.getByRole('link', {name: 'Профиль', exact: true}).click();
   await page.getByRole('link', {name: /Доступ агента/}).click();
   await page.getByRole('button', {name: /Подключить агента|Выдать доступ заново/}).click();
   await page.getByLabel('Код подключения').fill(handle);
@@ -114,7 +114,7 @@ async function consent(page: Page, audience: 'client' | 'admin'): Promise<Agent>
   expect(new URL(external.url()).searchParams.has('code')).toBe(false);
   await external.close();
   await page.goto('/#/balance');
-  await expect(page.getByRole('button', {name: 'Профиль'})).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Профиль', exact: true})).toBeVisible();
   return {audience, token};
 }
 
@@ -185,7 +185,7 @@ async function tradeOnce(player: Account, agent: Agent, marketId: string): Promi
   expect(access.userId).toBe(player.session.user.id);
   const before = operations();
   const trade = order(agent, marketId, 'buy');
-  await click(page, 'Профиль');
+  await page.getByRole('link', {name: 'Профиль', exact: true}).click();
   await page.getByRole('link', {name: /Доступ агента/}).click();
   await page.getByRole('link', {name: /Покупка · ALTO/}).click();
   await expect(page.getByText('К списанию', {exact: true})).toBeVisible();

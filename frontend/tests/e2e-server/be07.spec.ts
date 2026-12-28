@@ -167,7 +167,7 @@ test('be07 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   await openMarket(admin, zen);
   const finances = financialState();
   const quote = await preview(player, alto);
-  await click(player.page, 'Биржа');
+  await player.page.getByRole('link', {name: 'Биржа', exact: true}).click();
   await player.page.getByRole('link', {name: /ALTO/}).click();
   await player.page.getByRole('link', {name: /Оценить бота/}).click();
   const first = await vote(player.page, alto, 1);
@@ -245,7 +245,7 @@ test('be07 restart', async ({browser}: {browser: Browser}): Promise<void> => {
   expect(await own.json()).toEqual(saved.last.vote);
   expect(voteState()).toBe(saved.votes);
 
-  await click(page, 'Биржа');
+  await page.getByRole('link', {name: 'Биржа', exact: true}).click();
   await expect(page.getByRole('link', {name: /ALTO/})).toBeVisible();
   await expect(page.getByRole('link', {name: /NAVI/})).toHaveCount(0);
   for (const asc of [false, true]) {

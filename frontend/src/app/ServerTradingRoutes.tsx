@@ -19,6 +19,7 @@ import {validMarketId} from '../shared/data/pricing-client';
 import type {ServerSource} from '../shared/data/server-source';
 import type {TradingOutcome} from '../shared/data/trading-client';
 import {AppShell} from '../shared/ui/AppShell';
+import {serverTabs} from '../shared/ui/BottomNav';
 import {Button} from '../shared/ui/Button';
 import {LoadingState} from '../shared/ui/LoadingState';
 import {useLiveData} from './ServerPricingRoutes';
@@ -351,7 +352,7 @@ export function ServerTradingRoutes({source, admin}: Screen & {admin: boolean}):
     void navigate(target, {replace: true});
   };
   return (
-    <AppShell onBack={back} backDisabled={Boolean(snapshot.tradeBusy)}>
+    <AppShell onBack={back} backDisabled={Boolean(snapshot.tradeBusy)} navigation={pathname === '/portfolio' ? serverTabs : null}>
       <section
         key={pathname + search}
         className={styles.section}

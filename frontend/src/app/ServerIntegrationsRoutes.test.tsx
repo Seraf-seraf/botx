@@ -70,7 +70,7 @@ it('opens MCP from the profile without a bot and confirms the immutable quote on
     return Response.json({...current, revision: '2', status: 'confirmed', decidedAt: date,
       result: {kind: 'trade', status: 'confirmed', requestId: current.requestId, receipt, createdAt: date}});
   });
-  await click('Профиль');
+  fireEvent.click(await screen.findByRole('link', {name: 'Профиль'}));
   await click(/Доступ агента/, 'link');
   expect(await screen.findByText('Portfolio')).toBeInTheDocument();
   expect(screen.getByText('Переводы и голосование')).toBeInTheDocument();
@@ -236,7 +236,7 @@ it('does not store a webhook secret or recover another account’s command', asy
   expect(JSON.stringify(sessionStorage)).not.toContain(url);
   page.unmount();
   start('/balance', (path): Response => {sent.push(path); return Response.json({});}, '8');
-  expect(await screen.findByRole('button', {name: 'Профиль'})).toBeInTheDocument();
+  expect(await screen.findByRole('link', {name: 'Профиль'})).toBeInTheDocument();
   expect(screen.queryByText(/Проверить результат/)).toBeNull();
   expect(sessionStorage.length).toBe(0);
   expect(sent).toEqual([{path: connections + '/22', method: 'PATCH',

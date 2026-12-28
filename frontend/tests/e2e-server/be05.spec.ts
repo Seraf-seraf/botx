@@ -107,8 +107,10 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
   expect(query(`SELECT count(*) FROM markets m LEFT JOIN market_price_state s ON s.market_id=m.id
     WHERE ticker='NAVI' AND status='awaiting_open' AND s.revision IS NULL`)).toBe('1');
   const [player, admin] = await Promise.all([open(browser, playerId), open(browser, adminId)]);
-  await player.getByRole('button', {name: 'Биржа'}).click();
+  if (!previous) await capture(player, 'be05-T06');
+  await player.getByRole('link', {name: 'Биржа', exact: true}).click();
   await expect(player.getByRole('link', {name: /ORBIT/})).toBeVisible();
+  if (!previous) await capture(player, 'be05-T01');
   await expect(player.getByText('NAVI')).toHaveCount(0);
   await admin.getByRole('button', {name: 'Администрирование'}).click();
   await admin.getByRole('button', {name: 'Рынки'}).click();

@@ -1,5 +1,5 @@
 import {StrictMode} from 'react';
-import {render, screen, fireEvent} from '@testing-library/react';
+import {render, screen, fireEvent, within} from '@testing-library/react';
 import {afterEach, beforeEach, it, expect, vi} from 'vitest';
 import {App} from './App';
 import {createAppDataSource} from '../shared/data/createAppDataSource';
@@ -62,6 +62,35 @@ it('shows a restored admin receipt before allowing another command', async () =>
   window.location.hash = '#/balance';
   render(<App />);
   expect(await screen.findByText(/Восстановлен результат.*34/)).toBeInTheDocument();
+});
+
+it('keeps the four primary sections in the tab bar and hides it inside administration', async (): Promise<void> => {
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});
+  vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
+    if (path === '/api/v1/auth/telegram') return Response.json({accessToken: 'token', user: {id: '1', roles: ['admin', 'player']}});
+    if (path.includes('/markets')) return Response.json({items: []});
+    if (path.includes('/portfolio')) return Response.json({
+      items: [], valueMinor: '0', costMinor: '0', unrealizedMinor: '0', realizedMinor: '0', availableMinor: '12300',
+    });
+    return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+  });
+  window.location.hash = '#/balance';
+  render(<App />);
+  const nav = {name: 'Разделы BOTX'};
+  const tabs = within(await screen.findByRole('navigation', nav));
+  expect(tabs.getAllByRole('link').map((link: HTMLElement): string | null => link.textContent))
+    .toEqual(['Биржа', 'Портфель', 'Баланс', 'Профиль']);
+  expect(tabs.getByRole('link', {name: 'Баланс'})).toHaveAttribute('aria-current', 'page');
+  for (const [label, path] of [['Биржа', 'markets'], ['Портфель', 'portfolio'], ['Профиль', 'profile']] as const) {
+    fireEvent.click(within(screen.getByRole('navigation', nav)).getByRole('link', {name: label}));
+    await screen.findByRole('heading', {name: label});
+    expect(window.location.hash).toBe('#/' + path);
+    expect(within(screen.getByRole('navigation', nav)).getByRole('link', {name: label})).toHaveAttribute('aria-current', 'page');
+  }
+  fireEvent.click(screen.getByText('Администрирование'));
+  await screen.findByText('Экономика и резерв');
+  expect(screen.queryByRole('navigation', nav)).toBeNull();
 });
 
 it('uses the Telegram viewport and safe area on the balance and economy screens', async (): Promise<void> => {

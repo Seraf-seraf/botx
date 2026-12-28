@@ -3,10 +3,13 @@ import type {CSSProperties, ReactElement, ReactNode} from 'react';
 import {useLocation, useNavigationType} from 'react-router-dom';
 import {getTelegramBackButton} from '../telegram/bridge';
 import {useTelegram, useTelegramBack} from '../telegram/useTelegram';
-import {BottomNav, tabs} from './BottomNav';
+import {BottomNav, tabs, serverTabs} from './BottomNav';
+import type {Tab} from './BottomNav';
 import {Icon} from './Icon';
 import {ScreenBackContext} from './useScreenBackDisabled';
 import styles from './AppShell.module.css';
+
+const tabPaths = new Set([...tabs, ...serverTabs].map(({path}: Tab): string => path));
 
 interface AppShellProps {
   children: ReactNode;
@@ -19,12 +22,12 @@ interface AppShellProps {
   pausedAsset?: boolean;
   brand?: string;
   compactHeader?: boolean;
-  showTabs?: boolean;
+  navigation?: readonly Tab[] | null;
 }
 
 export function AppShell({
   children, title = 'BOTX', onBack, backInDialog = false, backDisabled = false, backHidden = false,
-  backIconSize = 20, pausedAsset = false, brand = 'BOTX', compactHeader = false, showTabs = true,
+  backIconSize = 20, pausedAsset = false, brand = 'BOTX', compactHeader = false, navigation = onBack ? null : tabs,
 }: AppShellProps): ReactElement {
   const {pathname, state: routeState} = useLocation();
   const main = useRef<HTMLElement>(null);
@@ -53,12 +56,11 @@ export function AppShell({
     element.scrollTo(0, 0);
     const screen = (path: string): string => path.replace(/\/(buy|sell)$/, '');
     if (screen(previous) === screen(pathname)) return;
-    const tabPaths: readonly string[] = tabs.map(({path}) => path);
     const back = routeState?.transition === 'back' || navigationType === 'POP' ||
-      navigationType === 'REPLACE' && (previous.startsWith('/asset/') && tabPaths.includes(pathname) ||
+      navigationType === 'REPLACE' && (previous.startsWith('/asset/') && tabPaths.has(pathname) ||
         previous.startsWith('/payments/') && pathname === '/balance' ||
         (previous.startsWith('/admin/listings/') || previous === '/admin/fees') && pathname === '/admin/listings');
-    const transition = tabPaths.includes(previous) && tabPaths.includes(pathname)
+    const transition = tabPaths.has(previous) && tabPaths.has(pathname)
       ? 'tab' : back ? 'back' : 'forward';
     delete element.dataset.transition;
     void element.offsetWidth;
@@ -84,7 +86,7 @@ export function AppShell({
       <main ref={main} className={styles.main} id="main-content">
         <ScreenBackContext.Provider value={setScreenBackDisabled}>{children}</ScreenBackContext.Provider>
       </main>
-      {showTabs && !onBack && <BottomNav />}
+      {navigation && <BottomNav items={navigation} />}
     </div>
   );
 }

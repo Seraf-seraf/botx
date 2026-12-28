@@ -80,7 +80,7 @@ export function ConnectedBalance({wallet, check}: {wallet: Wallet; check: () => 
   return (
     <div className={styles.page}>
       <h1>Баланс</h1>
-      <Card className={grantStyles.summary ?? ''}>
+      <Card className={styles.balanceSummary ?? ''}>
         <p className={styles.caption}>Доступно</p>
         <strong className={styles.total}>{bc(wallet.availableMinor)}</strong>
         <p className={styles.caption}>Заблокировано · {bc(wallet.lockedMinor)}</p>

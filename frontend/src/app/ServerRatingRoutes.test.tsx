@@ -66,14 +66,18 @@ function confirmed(requestId: unknown, vote: typeof saved = saved): Response {
   return Response.json({requestId, kind: 'set_vote', createdAt: asOf, status: 'confirmed', vote});
 }
 
-it('keeps published ordering, search and direction across paging, the asset and all six sorts', async (): Promise<void> => {
+function startRankedMarket(path: string): Call[] {
   const second = {...ranked, marketId: '7', ticker: 'OTHER', voteSummary: {...voteSummary, rank: '2'}};
-  const calls = start('/markets?q=real', ({url}: Call): Response => {
+  return start(path, ({url}: Call): Response => {
     if (url.pathname.endsWith('/vote')) return Response.json(own);
     if (!url.searchParams.has('top')) return Response.json({items: [quote]});
     if (url.searchParams.has('cursor')) return Response.json({items: [{...second, ticker: 'NEXT'}], publishedAt});
     return Response.json({items: [ranked, second], publishedAt, nextCursor: 'opaque_cursor'});
   });
+}
+
+it('keeps published ordering and search across all six sorts', async (): Promise<void> => {
+  const calls = startRankedMarket('/markets?q=real');
   await screen.findByRole('link', {name: /REAL/});
   for (const [label, top] of [['Цена', 'price'], ['Сделки', 'trades'], ['Голоса', 'votes']] as const) {
     click(label);
@@ -91,6 +95,13 @@ it('keeps published ordering, search and direction across paging, the asset and 
     }
   }
   expect(screen.getByRole('link', {name: /REAL/})).toHaveTextContent('#1');
+  const params = new URLSearchParams(window.location.hash.split('?')[1]);
+  expect(Object.fromEntries(params)).toMatchObject({q: 'real', top: 'votes', direction: 'asc'});
+});
+
+it('keeps the ranking, search and direction across paging and a round trip through the asset', async (): Promise<void> => {
+  const calls = startRankedMarket('/markets?q=real&top=votes&direction=asc');
+  expect(await screen.findByRole('link', {name: /REAL/})).toHaveTextContent('#1');
   fireEvent.click(screen.getByRole('link', {name: 'Следующая страница'}));
   await screen.findByRole('link', {name: /NEXT/});
   expect(calls.at(-1)?.url.searchParams.get('cursor')).toBe('opaque_cursor');
@@ -216,7 +227,7 @@ it('shows a block, then accepts a fresh vote after revocation without preselecti
 
 it('denies the admin route before requesting votes for an ordinary player', async (): Promise<void> => {
   const calls = start('/admin/votes', (): Response => failure(403));
-  await screen.findByRole('button', {name: 'Биржа'});
+  await screen.findByRole('link', {name: 'Биржа'});
   expect(calls).toHaveLength(0);
 });
 
@@ -280,7 +291,7 @@ it('keeps the selected market readable when a lost moderation receipt becomes fo
   click('Вернуться');
   await screen.findByRole('button', {name: 'Голоса'});
   click('Назад');
-  fireEvent.click(await screen.findByRole('button', {name: 'Биржа'}));
+  fireEvent.click(await screen.findByRole('link', {name: 'Биржа'}));
   fireEvent.click(await screen.findByRole('link', {name: /REAL/}));
   fireEvent.click(await screen.findByRole('link', {name: /Оценить бота/}));
   await screen.findByText(/Недостаточно прав/);

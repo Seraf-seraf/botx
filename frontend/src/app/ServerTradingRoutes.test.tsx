@@ -318,7 +318,7 @@ it('checks a persisted key on reopen without reconstructing a lost order', async
 it('drops another account’s pending key and does not request admin data for a player', async (): Promise<void> => {
   sessionStorage.setItem('botx.pending.trading', JSON.stringify({userId: '11', requestId: crypto.randomUUID()}));
   const calls = start(adminMarket, (): Response => Response.json({}));
-  expect(await screen.findByRole('button', {name: 'Биржа'})).toBeInTheDocument();
+  expect(await screen.findByRole('link', {name: 'Биржа'})).toBeInTheDocument();
   expect(calls.every(({path}: Call): boolean => path === '/wallet')).toBe(true);
   expect(sessionStorage.length).toBe(0);
 });
