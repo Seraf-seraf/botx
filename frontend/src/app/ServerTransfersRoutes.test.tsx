@@ -26,7 +26,12 @@ interface Call {
   body: Record<string, unknown>;
 }
 type Reply = (call: Call) => Response | Promise<Response>;
-function start(path: string, reply: Reply, admin = false, userId = '1'): Call[] {
+function balance(availableMinor = '328000'): Response {
+  return Response.json({granted: true, ready: true, availableMinor, lockedMinor: '0'});
+}
+function start(path: string, reply: Reply, {admin = false, userId = '1', wallet = balance}: {
+  admin?: boolean; userId?: string; wallet?: () => Response | Promise<Response>;
+} = {}): Call[] {
   const calls: Call[] = [];
   HTMLElement.prototype.scrollTo = vi.fn();
   vi.stubEnv('VITE_DATA_SOURCE', 'server');
@@ -38,7 +43,7 @@ function start(path: string, reply: Reply, admin = false, userId = '1'): Call[] 
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer secret');
     const call = {path: input.slice('/api/v1'.length), method: init.method!, body: init.body ? JSON.parse(String(init.body)) : {}};
     calls.push(call);
-    if (call.path === '/wallet') return Response.json({granted: true, ready: true, availableMinor: '328000', lockedMinor: '0'});
+    if (call.path === '/wallet') return wallet();
     if (call.path === query) return Response.json({items: [{...user, username: 'service_bot'}, recipient]});
     return reply(call);
   });
@@ -118,6 +123,49 @@ it('requires new consent for a changed quote and checks the original key on a lo
   expect(document.body).not.toHaveTextContent(/quote_2|secret/);
 });
 
+it('does not present the old balance as available for a new transfer while a refresh is pending or failed', async (): Promise<void> => {
+  let resolve!: (response: Response) => void;
+  const pending = new Promise<Response>((done): void => {resolve = done;});
+  let wallet: () => Response | Promise<Response> = balance;
+  const calls = start('/balance', ({path, body}: Call): Response => {
+    if (path === '/transfers/quote') return Response.json(quote);
+    if (path !== '/transfers') return missing();
+    wallet = (): Promise<Response> => pending;
+    return Response.json({requestId: body.requestId, kind: 'transfer', status: 'confirmed', quote, createdAt, operationId: '96'});
+  }, {wallet: (): Response | Promise<Response> => wallet()});
+  await draft();
+  await click('Подтвердить перевод');
+  await screen.findByText('Перевод выполнен');
+  await click('Новый перевод');
+  await screen.findByRole('heading', {name: 'Новый перевод'});
+  expect(screen.queryByText(/Доступно 3 280,00/)).toBeNull();
+  await act(async (): Promise<void> => {resolve(new Response(null, {status: 503}));});
+  expect(await screen.findByText('Баланс не обновлён.')).toBeVisible();
+  expect(screen.queryByText(/Доступно 3 280,00/)).toBeNull();
+  wallet = (): Response => balance(quote.afterMinor);
+  await click('Обновить баланс');
+  expect(await screen.findByText('Доступно 3 028,75 BC')).toBeVisible();
+  expect(calls.filter((call: Call): boolean => call.path === '/transfers')).toHaveLength(1);
+});
+
+it('keeps recipient, amount and message after retrying a failed balance refresh', async (): Promise<void> => {
+  let available = true;
+  start('/transfers/new', missing, {wallet: (): Response => available ? balance() : new Response(null, {status: 503})});
+  await choose();
+  await enter(/Сумма получателю/, '30');
+  await enter(/Сообщение/, 'Занятие');
+  available = false;
+  fireEvent.focus(window);
+  expect(await screen.findByText('Баланс не обновлён.')).toBeVisible();
+  expect(screen.queryByText(/Доступно 3 280,00/)).toBeNull();
+  available = true;
+  await click('Обновить баланс');
+  expect(await screen.findByText('Доступно 3 280,00 BC')).toBeVisible();
+  expect(screen.getByText(/@service_bot/)).toBeVisible();
+  expect(screen.getByLabelText(/Сумма получателю/)).toHaveValue('30');
+  expect(screen.getByLabelText(/Сообщение/)).toHaveValue('Занятие');
+});
+
 it('limits BC input to integer hundredths, shows a shortfall and lets the user correct it', async (): Promise<void> => {
   const calls = start('/transfers/new', ({path}: Call): Response => path === '/transfers/quote'
     ? Response.json({...quote, availableMinor: '25000', afterMinor: '0', confirmation: undefined,
@@ -158,7 +206,7 @@ it('replays only the exact live command after 404, then restores by key only and
   expect(reloaded.some((c: Call): boolean => c.path === '/requests/' + requestId)).toBe(true);
   expect(reloaded.some((c: Call): boolean => c.method !== 'GET')).toBe(false);
   cleanup();
-  const other = start('/balance', missing, false, '2');
+  const other = start('/balance', missing, {userId: '2'});
   await screen.findByText('Баланс');
   expect(sessionStorage.getItem(storageKey)).toBeNull();
   expect(other.some((c: Call): boolean => c.path.startsWith('/requests/'))).toBe(false);
@@ -288,7 +336,7 @@ it('limits the admin to actual totals, the audit and revocation with a reason', 
       permission: {...permission, status: 'revoked', revision: '3'},
     });
     return missing();
-  }, true, '4');
+  }, {admin: true, userId: '4'});
   await click('Разрешения ботам');
   expect(await screen.findByText(/Действуют.*3.*Всего.*9/)).toBeInTheDocument();
   expect(screen.queryByText('Выдать разрешение')).toBeNull();
@@ -492,7 +540,7 @@ it.each([false, true])('keeps revocation available with a lost transfer, admin=%
       permission: {...permission, status: 'revoked', revision: '3'},
     });
     return missing();
-  }, admin, userId);
+  }, {admin, userId});
   await screen.findByText('Результат пока неизвестен');
   await click('К балансу');
   if (admin) await click('Администрирование');
@@ -507,7 +555,7 @@ it.each([false, true])('keeps revocation available with a lost transfer, admin=%
   }]);
   expect(sessionStorage.getItem(storageKey)).toBe(marker);
   cleanup();
-  const recovered = start('/balance', missing, admin, userId);
+  const recovered = start('/balance', missing, {admin, userId});
   await screen.findByText('Результат пока неизвестен');
   expect(recovered.some((c: Call): boolean => c.path === '/requests/' + restoredId)).toBe(true);
   expect(recovered.every((c: Call): boolean => c.method === 'GET')).toBe(true);

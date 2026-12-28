@@ -127,6 +127,7 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
   const readBot = useCallback((signal: AbortSignal): Promise<BotBalance> => source.transfers.bot(botId, signal), [botId, source]);
   const bot = useWalletData(botId ? readBot : undefined);
   const funds = botId ? bot.data : state.wallet;
+  const balanceError = !botId && state.error;
   const read = useCallback((signal: AbortSignal): Promise<WalletQuote> => {
     if (!draft) throw Error('missing draft');
     const {id, kind} = draft.recipient;
@@ -191,12 +192,16 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
       </> : <>
         <h1>Новый перевод</h1>
         {bot.notice}
+        {balanceError && <>
+          <p role="alert">{balanceError}</p>
+          <Button onClick={(): void => {void source.refresh();}}>Обновить баланс</Button>
+        </>}
         {funds ? <>
-          <Card className={styles.card ?? ''}>
+          {!balanceError && <Card className={styles.card ?? ''}>
             <span className={styles.caption}>{bot.data ? '@' + bot.data.username + ' · Бот №' + botId : 'Личный кошелёк'}</span>
             <strong className={styles.amount}>Доступно {bc(funds.availableMinor)}</strong>
             <span className={styles.caption}>Заблокировано · {bc(funds.lockedMinor)}</span>
-          </Card>
+          </Card>}
           {recipient ? <>
             <button type="button" className={styles.row} onClick={back}>
               <span>{recipient.username && '@' + recipient.username + ' · '}{walletName(recipient)}</span>
@@ -214,10 +219,7 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
             <h2>Получатель</h2>
             <WalletChooser source={source} select={setRecipient} />
           </>}
-        </> : !botId && (state.error ? <>
-          <p role="alert">{state.error}</p>
-          <Button onClick={(): void => {void source.refresh();}}>Обновить баланс</Button>
-        </> : <p role="status">Обновляем баланс…</p>)}
+        </> : !botId && !balanceError && <p role="status">Обновляем баланс…</p>}
       </>}
   </WalletScreen>;
 }

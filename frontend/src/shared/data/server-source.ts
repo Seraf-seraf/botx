@@ -15,7 +15,7 @@ import type {Wallet, Receipt, Session} from './economy-client';
 
 interface State {
   user?: Session['user'];
-  wallet?: Wallet;
+  wallet?: Wallet | undefined;
   busy: boolean;
   pending: boolean;
   error?: string;
@@ -122,12 +122,17 @@ export class ServerSource {
       if (generation === this.generation) this.update({error: 'Баланс не обновлён.'});
     }
   }
+  private refreshAfterTransaction(): void {
+    // A receipt confirms the operation, but the cached wallet predates it.
+    this.update({wallet: undefined, error: ''});
+    void this.refresh();
+  }
   async transfer(command?: TransferAction, recoveryId?: string): Promise<TransferOutcome> {
     if (!this.state.user || this.state.transferBusy) throw Error('pending');
     this.update({transferBusy: true});
     try {
       const result = command ? await this.transfers.submit(command) : await this.transfers.recover(recoveryId);
-      if (result.kind === 'transfer' && result.status === 'confirmed') void this.refresh();
+      if (result.kind === 'transfer' && result.status === 'confirmed') this.refreshAfterTransaction();
       return result;
     } catch (error: unknown) {
       this.update({transferRecovery: this.transfers.unresolved});
@@ -146,7 +151,7 @@ export class ServerSource {
     this.update({paymentBusy: true});
     try {
       const result = command ? await this.payments.submit(command) : await this.payments.recover();
-      if ('quote' in result && result.status === 'confirmed') void this.refresh();
+      if ('quote' in result && result.status === 'confirmed') this.refreshAfterTransaction();
       return result;
     } catch (error: unknown) {
       this.update({paymentRecovery: this.payments.unresolved});
@@ -167,7 +172,7 @@ export class ServerSource {
       const result = command ? await this.trading.submit(command) : await this.trading.recover();
       if (result.kind === 'trade' && result.receipt) {
         this.update({latestReceipt: result.receipt});
-        void this.refresh();
+        this.refreshAfterTransaction();
       }
       return result;
     } catch (error: unknown) {
