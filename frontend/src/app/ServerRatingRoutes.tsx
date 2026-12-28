@@ -12,6 +12,7 @@ import type {RatingAction, RatingReceipt} from '../shared/data/rating-client';
 import type {ServerSource} from '../shared/data/server-source';
 import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';
+import {useMarketPath} from '../shared/ui/MarketNavigation';
 import {Card} from '../shared/ui/Card';
 import {useLiveData} from './ServerPricingRoutes';
 import styles from '../pages/Pages.module.css';
@@ -116,6 +117,7 @@ interface Submission {
 
 export function ServerRatingRoutes({source, admin}: {source: ServerSource; admin: boolean}): ReactElement {
   const navigate = useNavigate();
+  const marketPath = useMarketPath();
   const {state, pathname} = useLocation();
   const player = useMatch('/asset/:id/vote');
   const detail = useMatch('/admin/votes/:id');
@@ -153,7 +155,7 @@ export function ServerRatingRoutes({source, admin}: {source: ServerSource; admin
   if (denied) return <Navigate replace to="/balance" />;
   if (internal && !detail && pathname !== '/admin/votes') return <Navigate replace to="/admin/votes" />;
   if (detail && !validMarketId(detail.params.id)) return <Navigate replace to="/admin/votes" />;
-  if (player && !validMarketId(player.params.id)) return <Navigate replace to="/markets" />;
+  if (player && !validMarketId(player.params.id)) return <Navigate replace to={marketPath} />;
   const submit = (action: RatingAction): void => {
     if (!busy) void execute({action, requestId: crypto.randomUUID()});
   };
@@ -167,7 +169,7 @@ export function ServerRatingRoutes({source, admin}: {source: ServerSource; admin
   const check = (): void => {
     if (result?.vote && result.vote.marketId !== player?.params.id) {
       void navigate('/asset/' + result.vote.marketId + '/vote', {replace: true});
-    } else if (recovery) void navigate(result?.moderation && admin ? '/admin/votes' : '/markets', {replace: true});
+    } else if (recovery) void navigate(result?.moderation && admin ? '/admin/votes' : marketPath, {replace: true});
     else {
       setError('');
       setResult(undefined);

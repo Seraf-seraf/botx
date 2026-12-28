@@ -4,12 +4,11 @@ import {useLocation, useNavigationType} from 'react-router-dom';
 import {getTelegramBackButton} from '../telegram/bridge';
 import {useTelegram, useTelegramBack} from '../telegram/useTelegram';
 import {BottomNav, tabs, serverTabs} from './BottomNav';
-import type {Tab} from './BottomNav';
 import {Icon} from './Icon';
 import {ScreenBackContext} from './useScreenBackDisabled';
 import styles from './AppShell.module.css';
 
-const tabPaths = new Set([...tabs, ...serverTabs].map(({path}: Tab): string => path));
+const tabPaths = new Set([...tabs, ...serverTabs].map(({path}): string => path));
 
 interface AppShellProps {
   children: ReactNode;
@@ -22,12 +21,12 @@ interface AppShellProps {
   pausedAsset?: boolean;
   brand?: string;
   compactHeader?: boolean;
-  navigation?: readonly Tab[] | null;
+  navigation?: 'demo' | 'server' | null;
 }
 
 export function AppShell({
   children, title = 'BOTX', onBack, backInDialog = false, backDisabled = false, backHidden = false,
-  backIconSize = 20, pausedAsset = false, brand = 'BOTX', compactHeader = false, navigation = onBack ? null : tabs,
+  backIconSize = 20, pausedAsset = false, brand = 'BOTX', compactHeader = false, navigation = onBack ? null : 'demo',
 }: AppShellProps): ReactElement {
   const {pathname, state: routeState} = useLocation();
   const main = useRef<HTMLElement>(null);
@@ -86,7 +85,7 @@ export function AppShell({
       <main ref={main} className={styles.main} id="main-content">
         <ScreenBackContext.Provider value={setScreenBackDisabled}>{children}</ScreenBackContext.Provider>
       </main>
-      {navigation && <BottomNav items={navigation} />}
+      {navigation && <BottomNav server={navigation === 'server'} />}
     </div>
   );
 }

@@ -19,7 +19,6 @@ import {validMarketId} from '../shared/data/pricing-client';
 import type {ServerSource} from '../shared/data/server-source';
 import type {TradingOutcome} from '../shared/data/trading-client';
 import {AppShell} from '../shared/ui/AppShell';
-import {serverTabs} from '../shared/ui/BottomNav';
 import {Button} from '../shared/ui/Button';
 import {LoadingState} from '../shared/ui/LoadingState';
 import {useLiveData} from './ServerPricingRoutes';
@@ -31,11 +30,12 @@ interface Screen {
 
 function Pagination({next}: {next: string | undefined}): ReactElement {
   const [params, setParams] = useSearchParams();
+  const {state} = useLocation();
   const go = (cursor: string): void => {
     const query = new URLSearchParams(params);
     if (cursor) query.set('cursor', cursor);
     else query.delete('cursor');
-    void setParams(query, {replace: true});
+    void setParams(query, {replace: true, state});
   };
   return (
     <>
@@ -334,7 +334,7 @@ export function ServerTradingRoutes({source, admin}: Screen & {admin: boolean}):
     return <Navigate to="/balance" replace />;
   }
   const back = (): void => {
-    if (state?.fromTrading) {
+    if (state?.fromTrading || pathname === '/portfolio' && state?.fromTab) {
       void navigate(-1);
       return;
     }
@@ -352,7 +352,7 @@ export function ServerTradingRoutes({source, admin}: Screen & {admin: boolean}):
     void navigate(target, {replace: true});
   };
   return (
-    <AppShell onBack={back} backDisabled={Boolean(snapshot.tradeBusy)} navigation={pathname === '/portfolio' ? serverTabs : null}>
+    <AppShell onBack={back} backDisabled={Boolean(snapshot.tradeBusy)} navigation={pathname === '/portfolio' ? 'server' : null}>
       <section
         key={pathname + search}
         className={styles.section}

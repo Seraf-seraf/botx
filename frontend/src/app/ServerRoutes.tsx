@@ -23,13 +23,13 @@ import {isPaymentRoute, PaymentRecovery, ServerPaymentsRoutes} from './ServerPay
 import {isTransferRoute, ServerTransfersRoutes, TransferRecovery} from './ServerTransfersRoutes';
 import {ConnectedBalance} from '../pages/BalancePage';
 import {AppShell} from '../shared/ui/AppShell';
-import {serverTabs} from '../shared/ui/BottomNav';
+import {MarketNavigation} from '../shared/ui/MarketNavigation';
 import styles from '../pages/Pages.module.css';
 
 function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const state = useSyncExternalStore(source.subscribe, source.snapshot);
   const navigate = useNavigate();
-  const {pathname, search, key} = useLocation();
+  const {pathname, search, key, state: routeState} = useLocation();
   const {state: telegram} = useTelegram();
   const active = telegram.active;
   // Both tabs open the same sections. A nested screen can replace its own
@@ -40,6 +40,10 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   }, [pathname]);
   const returnToTab = (): void => {void navigate(homeTab.current, {replace: true});};
   const back = (): void => {
+    if (pathname === '/profile' && routeState?.fromTab) {
+      void navigate(-1);
+      return;
+    }
     if (pathname === '/admin') return returnToTab();
     if (pathname === '/admin/economy/turnover') {
       void navigate('/admin/economy');
@@ -111,7 +115,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
     return <ServerListingRoutes key={state.user.id} client={source.listing} admin={adminListings} />;
   }
   return (
-    <AppShell title={'BOTX · ' + state.user.id} navigation={pathname === '/balance' || pathname === '/profile' ? serverTabs : null}
+    <AppShell title={'BOTX · ' + state.user.id} navigation={pathname === '/balance' || pathname === '/profile' ? 'server' : null}
       {...(pathname !== '/balance' ? {onBack: back} : {})}>
       <div key={pathname} className={styles.page}>
         {state.recovered && state.recovered.kind !== 'grant' && (
@@ -232,7 +236,9 @@ export function ServerRoutes(): ReactElement {
   const [source] = useState(() => new ServerSource(getTelegramApp(window)?.initData ?? ''));
   const [router, setRouter] = useState<ReturnType<typeof createHashRouter>>();
   useEffect(() => {
-    const instance = createHashRouter([{path: '*', element: <SessionRoutes source={source} />}]);
+    const instance = createHashRouter([{
+      path: '*', element: <MarketNavigation><SessionRoutes source={source} /></MarketNavigation>,
+    }]);
     // oxlint-disable-next-line react/set-state-in-effect -- Router creation and disposal are coupled.
     setRouter(instance);
     return () => instance.dispose();

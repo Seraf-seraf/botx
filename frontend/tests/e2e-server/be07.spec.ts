@@ -266,6 +266,16 @@ test('be07 restart', async ({browser}: {browser: Browser}): Promise<void> => {
     await expect(page.getByRole('link', {name: /ORBIT/})).toContainText('Без места');
   }
   await capture(page, 'top');
+  const ranking = page.url();
+  await page.getByRole('link', {name: 'Портфель', exact: true}).click();
+  await expect(page.getByRole('heading', {name: 'Портфель', exact: true})).toBeVisible();
+  await page.getByRole('link', {name: 'Биржа', exact: true}).click();
+  await expect(page).toHaveURL(ranking);
+  await page.getByRole('link', {name: 'Мой портфель', exact: true}).click();
+  await page.getByRole('link', {name: 'На биржу', exact: true}).click();
+  await expect(page).toHaveURL(ranking);
+  await expect(page.getByRole('button', {name: 'Голоса', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', {name: /По возрастанию/})).toBeVisible();
   await page.getByRole('link', {name: /ALTO/}).click();
   await page.getByRole('link', {name: /Показатели рынка/}).click();
   await expect(page.getByText('#2')).toBeVisible();

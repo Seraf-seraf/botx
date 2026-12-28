@@ -13,9 +13,9 @@ import {validMarketId} from '../shared/data/pricing-client';
 import type {AssetData, PricingClient} from '../shared/data/pricing-client';
 import {useTelegram} from '../shared/telegram/useTelegram';
 import {AppShell} from '../shared/ui/AppShell';
-import {serverTabs} from '../shared/ui/BottomNav';
 import {Button} from '../shared/ui/Button';
 import {LoadingState} from '../shared/ui/LoadingState';
+import {useMarketPath} from '../shared/ui/MarketNavigation';
 import styles from '../pages/Pages.module.css';
 
 const pollIntervalMs = 15_000;
@@ -95,6 +95,7 @@ interface MarketProps extends ScreenProps {
 }
 
 function Markets({client, admin, balance}: MarketProps): ReactElement {
+  const {state} = useLocation();
   const [params, setParams] = useSearchParams();
   const search = params.get('q') ?? '';
   const cursor = params.get('cursor') ?? '';
@@ -106,7 +107,7 @@ function Markets({client, admin, balance}: MarketProps): ReactElement {
   const {data, viewedAt, notice} = useLiveData(request);
   const order: MarketOrder | undefined = top ? {top, direction} : undefined;
   const change = (term: string, next: MarketOrder | undefined): void => {
-    void setParams({...(term ? {q: term} : {}), ...next}, {replace: true});
+    void setParams({...(term ? {q: term} : {}), ...next}, {replace: true, state});
   };
   return <section className={styles.section}>
     <ConnectedMarketPage admin={admin} balance={balance} search={search} cursor={cursor} data={data} viewedAt={viewedAt} order={order}
@@ -171,6 +172,7 @@ export function isPricingRoute(path: string): boolean {
 }
 
 export function ServerPricingRoutes({client, admin, balance}: MarketProps): ReactElement {
+  const marketPath = useMarketPath();
   const {pathname, state} = useLocation();
   const navigate = useNavigate();
   const asset = useMatch('/asset/:id');
@@ -179,13 +181,13 @@ export function ServerPricingRoutes({client, admin, balance}: MarketProps): Reac
   const internal = pathname.startsWith('/admin/');
   if (internal && !admin) return <Navigate replace to="/balance" />;
   const back = (): void => {
-    if (state?.fromPricing) void navigate(-1);
+    if (state?.fromPricing || pathname === '/markets' && state?.fromTab) void navigate(-1);
     else if (playerMetrics) void navigate('/asset/' + playerMetrics.params.id, {replace: true});
-    else if (asset) void navigate('/markets', {replace: true});
+    else if (asset) void navigate(marketPath, {replace: true});
     else if (adminMetrics) void navigate('/admin/markets', {replace: true});
     else void navigate(internal ? '/admin' : '/balance', {replace: true});
   };
-  return <AppShell onBack={back} navigation={pathname === '/markets' ? serverTabs : null}>
+  return <AppShell onBack={back} navigation={pathname === '/markets' ? 'server' : null}>
     {asset ? <Asset id={asset.params.id ?? ''} client={client} admin={admin} /> :
       playerMetrics ? <PlayerMetrics id={playerMetrics.params.id ?? ''} client={client} /> :
       adminMetrics ? <AdminMetrics id={adminMetrics.params.id ?? ''} client={client} /> :

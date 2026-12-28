@@ -10,6 +10,7 @@ import {Badge} from '../shared/ui/Badge';
 import {Card} from '../shared/ui/Card';
 import {EmptyState} from '../shared/ui/EmptyState';
 import {FilterChips} from '../shared/ui/FilterChips';
+import {useMarketPath} from '../shared/ui/MarketNavigation';
 import {OperationList} from '../shared/ui/OperationList';
 import {QuoteRow} from '../shared/ui/QuoteRow';
 import {changePercent, formatBc, pluralCount, signedPercent, weekTrend} from '../shared/ui/market';
@@ -112,6 +113,7 @@ function WeeklyChange({position}: {position: PortfolioPosition}): ReactElement |
 }
 
 export function ConnectedPortfolio({portfolio: pf}: {portfolio: Portfolio}): ReactElement {
+  const marketPath = useMarketPath();
   return <section className={styles.page}>
     <div className={styles.heading}>
       <h1>Портфель</h1>
@@ -128,7 +130,7 @@ export function ConnectedPortfolio({portfolio: pf}: {portfolio: Portfolio}): Rea
       <div className={panel.pair}><span>Результат продаж</span><strong>{bc(pf.realizedMinor)}</strong></div>
     </Card>
     {!pf.items.length ? <EmptyState icon="briefcase" title="Пока нет акций" description="Выберите первого бота на бирже">
-      <Link to="/markets" className={styles.emptyAction}>На биржу</Link>
+      <Link to={marketPath} className={styles.emptyAction}>На биржу</Link>
     </EmptyState> : <>
       <h2>Мои акции</h2>
       {pf.items.map((p: PortfolioPosition): ReactElement => <Link key={p.marketId} className={panel.row}

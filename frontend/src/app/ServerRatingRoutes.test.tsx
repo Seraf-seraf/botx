@@ -66,15 +66,69 @@ function confirmed(requestId: unknown, vote: typeof saved = saved): Response {
   return Response.json({requestId, kind: 'set_vote', createdAt: asOf, status: 'confirmed', vote});
 }
 
-function startRankedMarket(path: string): Call[] {
+function startRankedMarket(path: string, admin = false): Call[] {
   const second = {...ranked, marketId: '7', ticker: 'OTHER', voteSummary: {...voteSummary, rank: '2'}};
   return start(path, ({url}: Call): Response => {
+    if (url.pathname.endsWith('/portfolio')) return Response.json({
+      items: [], valueMinor: '0', costMinor: '0', unrealizedMinor: '0', realizedMinor: '0', availableMinor: '1000',
+    });
     if (url.pathname.endsWith('/vote')) return Response.json(own);
     if (!url.searchParams.has('top')) return Response.json({items: [quote]});
     if (url.searchParams.has('cursor')) return Response.json({items: [{...second, ticker: 'NEXT'}], publishedAt});
     return Response.json({items: [ranked, second], publishedAt, nextCursor: 'opaque_cursor'});
-  });
+  }, admin);
 }
+
+it.each(['Биржа', 'Портфель → Биржа', 'Портфель → Назад', 'Профиль → Баланс → Биржа'])(
+  'retains the selected market ranking when using tabs: %s', async (steps: string): Promise<void> => {
+    const path = '/markets?q=real&top=votes&direction=asc';
+    startRankedMarket(path);
+    await screen.findByRole('link', {name: /REAL/});
+    for (const step of steps.split(' → ')) {
+      if (step === 'Назад') click('Назад');
+      else fireEvent.click(within(screen.getByRole('navigation', {name: 'Разделы BOTX'})).getByRole('link', {name: step}));
+      await screen.findByRole('heading', {name: step === 'Назад' ? 'Биржа' : step});
+    }
+    expect(window.location.hash).toBe('#' + path);
+    expect(await screen.findByRole('button', {name: 'Голоса'})).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', {name: /По возрастанию/})).toBeVisible();
+    expect(screen.getByRole('searchbox')).toHaveValue('real');
+  },
+);
+
+it.each([
+  ['Мой портфель', 'Портфель', 'Биржа'],
+  ['Портфель', 'Портфель', 'На биржу'],
+  [/^Баланс ·/, 'Баланс', 'Биржа'],
+] as const)(
+  'returns to the same ranking via %s and %s → %s', async (link: string | RegExp, title: string, back: string): Promise<void> => {
+    const path = '/markets?q=real&top=votes&direction=asc';
+    startRankedMarket(path);
+    await screen.findByRole('link', {name: /REAL/});
+    fireEvent.click(await screen.findByRole('link', {name: link}));
+    await screen.findByRole('heading', {name: title});
+    fireEvent.click(await screen.findByRole('link', {name: back}));
+    await screen.findByRole('heading', {name: 'Биржа'});
+    expect(window.location.hash).toBe('#' + path);
+    expect(await screen.findByRole('button', {name: 'Голоса'})).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('searchbox')).toHaveValue('real');
+  },
+);
+
+it('keeps admin filters separate and respects an explicit reset of the player list', async (): Promise<void> => {
+  const path = '/markets?q=real&top=votes&direction=asc';
+  startRankedMarket(path, true);
+  await screen.findByRole('link', {name: /REAL/});
+  window.location.hash = '#/admin/markets?q=other&top=trades&direction=desc';
+  await screen.findByRole('heading', {name: 'Рынки'});
+  expect(screen.getByRole('searchbox')).toHaveValue('other');
+  window.location.hash = '#/portfolio';
+  expect(await screen.findByRole('link', {name: 'На биржу'})).toHaveAttribute('href', '#' + path);
+  window.location.hash = '#/markets';
+  await screen.findByRole('heading', {name: 'Биржа'});
+  fireEvent.click(screen.getByRole('link', {name: 'Портфель'}));
+  expect(await screen.findByRole('link', {name: 'На биржу'})).toHaveAttribute('href', '#/markets');
+});
 
 it('keeps published ordering and search across all six sorts', async (): Promise<void> => {
   const calls = startRankedMarket('/markets?q=real');
