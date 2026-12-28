@@ -286,6 +286,7 @@ export interface AppDataSource {
 }
 
 export type MarketRange = '1h' | '1d' | '7d' | '30d';
+export const daysPerWeek = 7;
 export type SourceStatus = 'fresh' | 'stale' | 'unavailable';
 
 export interface MarketIdentity {

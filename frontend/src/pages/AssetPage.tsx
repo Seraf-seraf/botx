@@ -1,7 +1,8 @@
 import {QuotePrice, QuoteUpdate, RatingLink} from '../features/market/MarketMetricsPage';
 import {bc} from '../shared/data/economy-client';
 import type {AssetData} from '../shared/data/pricing-client';
-import type {MarketPoint, MarketRange, PricePoint} from '../shared/data/contracts';
+import {daysPerWeek} from '../shared/data/contracts';
+import type {MarketPoint, MarketRange} from '../shared/data/contracts';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link, useBlocker, useLocation, useNavigate} from 'react-router-dom';
@@ -14,7 +15,7 @@ import {Button} from '../shared/ui/Button';
 import {Card} from '../shared/ui/Card';
 import {FilterChips} from '../shared/ui/FilterChips';
 import {Icon} from '../shared/ui/Icon';
-import {changePercent, formatBc, signedPercent} from '../shared/ui/market';
+import {changePercent, formatBc, priceChart, signedPercent} from '../shared/ui/market';
 import styles from './AssetPage.module.css';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -23,7 +24,7 @@ const DAY_MS = HOUR_MS * 24;
 const ranges = [
   {value: 'hour', label: '1Ч', ms: HOUR_MS},
   {value: 'day', label: '1Д', ms: DAY_MS},
-  {value: 'week', label: '7Д', ms: 7 * DAY_MS},
+  {value: 'week', label: '7Д', ms: daysPerWeek * DAY_MS},
   {value: 'month', label: '30Д', ms: 30 * DAY_MS},
 ] as const;
 
@@ -59,7 +60,7 @@ export function AssetPage({quote, snapshot, side, onBack, onRetryMarket, onTrade
   const location = useLocation();
   const publishedMetadata = snapshot.owner.bots.find((bot) => bot.symbol === quote.symbol)?.publishedMetadata;
   const held = snapshot.holdings[quote.symbol]?.quantity ?? 0;
-  const duration = ranges.find(({value}) => value === range)?.ms ?? 7 * DAY_MS;
+  const duration = ranges.find(({value}) => value === range)?.ms ?? daysPerWeek * DAY_MS;
   const points = historySince(quote.history, duration);
   const lastAt = points.at(-1)?.at;
   const change = changePercent(quote.price, range === 'week' ? quote.priorPrice : points[0]?.price ?? quote.price);
@@ -210,7 +211,6 @@ const serverRanges = [
   {value: '1h', label: '1Ч'}, {value: '1d', label: '1Д'},
   {value: '7d', label: '7Д'}, {value: '30d', label: '30Д'},
 ] as const;
-const chartScale = 1_000_000n;
 
 interface ConnectedAssetProps {
   asset: AssetData;
@@ -279,20 +279,9 @@ export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, refresh
   const {points, range} = series;
   const first = points[0]!;
   const last = points[points.length - 1]!;
-  let low = BigInt(first.priceMinor);
-  let high = low;
-  for (const point of points) {
-    const amount = BigInt(point.priceMinor);
-    if (amount < low) low = amount;
-    if (amount > high) high = amount;
-  }
-  // Normalize in integers before converting chart coordinates. Adjacent
-  // minor units above Number.MAX_SAFE_INTEGER must still be distinguishable.
   const sameTime = Date.parse(first.asOf) === Date.parse(last.asOf);
-  const line = points.map((point: MarketPoint, index: number): PricePoint => ({
-    at: sameTime ? index : Date.parse(point.asOf),
-    price: high === low ? 0 : Number((BigInt(point.priceMinor) - low) * chartScale / (high - low)),
-  }));
+  const {points: line, low, high} = priceChart(points.map((point: MarketPoint): bigint => BigInt(point.priceMinor)),
+    sameTime ? undefined : (index: number): number => Date.parse(points[index]!.asOf));
   const change = BigInt(last.priceMinor) - BigInt(first.priceMinor);
   const tone = change > 0n ? 'positive' : change < 0n ? 'negative' : 'neutral';
   const period = range === '1h' ? 'час' : range === '1d' ? '24 часа' : range === '7d' ? '7 дней' : '30 дней';

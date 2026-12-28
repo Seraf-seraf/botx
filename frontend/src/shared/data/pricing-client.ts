@@ -1,4 +1,5 @@
 import type {MarketDiagnostics, QuoteSourceInfo} from './admin-contracts';
+import {daysPerWeek} from './contracts';
 import type {MarketIdentity, MarketOrder, MarketPageData, MarketPoint, MarketRange, MarketSeries, PublishedMarket,
   PublishedRating, RankedMarket, SourceStatus, TradingStatus} from './contracts';
 import type {EconomyClient} from './economy-client';
@@ -50,7 +51,7 @@ function summary(v: unknown): v is PublishedRating {
 }
 
 export function weeklyPrices(v: unknown): boolean {
-  return v === undefined || (Array.isArray(v) && v.length <= 7 && v.every(validMarketId));
+  return v === undefined || (Array.isArray(v) && v.length <= daysPerWeek && v.every(validMarketId));
 }
 
 function leaderboard(v: unknown): v is RankedMarket {

@@ -11,6 +11,7 @@ import type {Session} from '../../src/shared/data/economy-client';
 const checkpoint = process.env.BOTX_E2E_TRADING!;
 const dayMs = 24 * 60 * 60 * 1_000;
 const workerTimeoutMs = 12_000;
+const marketRefreshTimeoutMs = 20_000;
 const adminId = 100;
 const ownerId = 200;
 const playerId = 300;
@@ -362,7 +363,8 @@ test('be06 restart', async ({browser}): Promise<void> => {
   const payout = paid.items.find((item: Payout): boolean => item.playerId === player.session.user.id)!;
   await player.page.bringToFront();
   // The market refreshes every 15 seconds while the app is visible.
-  await expect(player.page.getByRole('link', {name: 'Чек выкупа'})).toHaveAttribute('href', '#/trades/' + payout.receiptId, {timeout: 20_000});
+  await expect(player.page.getByRole('link', {name: 'Чек выкупа'})).toHaveAttribute(
+    'href', '#/trades/' + payout.receiptId, {timeout: marketRefreshTimeoutMs});
   await player.page.getByRole('link', {name: 'Чек выкупа'}).click();
   await expect(player.page.getByText(amount(payout.netMinor), {exact: true})).toBeVisible();
   await capture(admin, 'payouts');
