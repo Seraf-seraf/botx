@@ -1,7 +1,8 @@
-import type {Preview} from '../../shared/data/economy-client';
+import type {Preview, Receipt} from '../../shared/data/economy-client';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
-import {useSyncExternalStore} from 'react';
+import {useAdminCommand} from './useAdminCommand';
+import {operationAuditPath} from './AdminAuditPage';
 import {useParams} from 'react-router-dom';
 import {MintTarget} from './AdminMintPage';
 import {AdjustmentDirection} from './AdminAdjustmentPage';
@@ -102,8 +103,15 @@ export function TreasuryForm({
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState('');
-  const {busy, pending} = useSyncExternalStore(source.subscribe, source.snapshot);
+  const [done, setDone] = useState<Receipt>();
+  const {busy, pending, send} = useAdminCommand(source, (result): void => {
+    if (result.status === 'confirmed') {
+      setDone(result);
+    } else {
+      setPreview(undefined);
+      setError(refusals[result.code ?? ''] ?? 'Операция отклонена.');
+    }
+  });
   const navigate = useNavigate();
   const value = parseSetting('bc', amount);
   const valid =
@@ -129,17 +137,14 @@ export function TreasuryForm({
         return;
       }
       const path = kind === 'adjust' ? 'adjustments' : kind;
-      const result = await source.command('/admin/economy/' + path, {
+      await send('/admin/economy/' + path, {
         ...order,
         confirmed: true,
         reason,
         confirmation: preview.confirmation,
       });
-      setPreview(undefined);
-      if (result.status === 'confirmed') setDone(result.operationId!);
-      else setError(refusals[result.code ?? ''] ?? 'Операция отклонена.');
     } catch {
-      setPreview(undefined);
+      if (!source.snapshot().pending) setPreview(undefined);
       setError(
         source.snapshot().pending
           ? 'Проверьте результат перед новой операцией.'
@@ -149,13 +154,25 @@ export function TreasuryForm({
       setLoading(false);
     }
   }
-  if (done)
+  if (done?.operationId && preview)
     return (
       <section className={styles.page}>
-        <h1>Операция №{done} выполнена</h1>
-        <p>
-          {financeTitles[kind]} · {bc(order.amountMinor)}
-        </p>
+        <h1>Операция №{done.operationId} выполнена</h1>
+        <div className={styles.state}>
+          <span className={`${styles.symbol} ${styles.success}`}><Icon name="check" /></span>
+          <h2>{financeTitles[kind]} · {bc(order.amountMinor)}</h2>
+        </div>
+        <Card className={styles.card ?? ''}>
+          <strong>Квитанция</strong>
+          {done.feeMinor && <p>Комиссия · {bc(done.feeMinor)}</p>}
+          <p>Системный кошелёк · {bc(preview.reserveAfterMinor)}</p>
+          {target !== 'system' && <p>{target === 'bot' ? 'Бот' : 'Игрок'} №{owner} · {bc(preview.targetAfterMinor)}</p>}
+          <p>BC в обращении · {bc(preview.supplyAfterMinor)}</p>
+          <p>Администратор №{source.snapshot().user?.id}</p>
+          <p>Причина · {reason}</p>
+          {done.createdAt && <p>Время · {new Date(done.createdAt).toLocaleString('ru-RU')}</p>}
+        </Card>
+        <Link className={view.primaryLink} to={operationAuditPath(kind, done.operationId)}>Событие аудита</Link>
         <Button onClick={() => void navigate('/admin/economy')}>К обзору экономики</Button>
         <Button variant="secondary" onClick={() => void navigate('/admin/audit')}>
           Журнал аудита
@@ -188,7 +205,7 @@ export function TreasuryForm({
             Выпуск · {bc(preview.supplyMinor)} → {bc(preview.supplyAfterMinor)}
           </p>
           <p>Причина · {reason}</p>
-          <Button variant="secondary" disabled={loading || busy} onClick={() => setPreview(undefined)}>
+          <Button variant="secondary" disabled={loading || busy || pending} onClick={() => setPreview(undefined)}>
             Отмена
           </Button>
         </Card>

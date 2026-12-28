@@ -59,6 +59,11 @@ const names: Record<string, string> = {
   reserve: 'Начальный резерв',
   issuance: 'Эмиссия BC',
 };
+export function operationAuditPath(kind: string, operationId: string): string {
+  const base = kind === 'adjust' ? '/admin/adjustments' :
+    kind === 'reserve' ? '/admin/settings/reserve' : '/admin/economy/mint';
+  return base + '/' + encodeURIComponent(operationId);
+}
 function EventDetail({event}: {event: EconomyEvent}): ReactElement {
   const {result: r, parameters: p} = event;
   const changed = [...Object.keys(p.values ?? {}), ...(p.clear ?? [])];

@@ -16,6 +16,8 @@ export interface Receipt {
   kind: string;
   requestId: string;
   operationId?: string;
+  feeMinor?: string;
+  createdAt?: string;
   status: 'confirmed' | 'rejected';
   code?: string;
   amountMinor: string;

@@ -199,6 +199,9 @@ export class ServerSource {
     await this.refresh();
     return r;
   }
+  get pendingRequestId(): string | undefined {
+    return this.state.pending ? this.pendingKey : undefined;
+  }
   private async reconcile(): Promise<Receipt> {
     try {
       return await this.api.request<Receipt>('/requests/' + encodeURIComponent(this.pendingKey));

@@ -88,7 +88,7 @@ describe('Настройки экономики', () => {
     expect(send).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Подтвердить'));
     expect(await screen.findByText(/Данные изменились/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Стартовый баланс, BC')).toHaveValue('42000');
+    expect(await screen.findByLabelText('Стартовый баланс, BC')).toHaveValue('42000');
     expect(send).toHaveBeenCalledWith(
       '/admin/economy/settings',
       expect.objectContaining({values: {startMinor: '4200000'}, expectedRevision: '1'}),

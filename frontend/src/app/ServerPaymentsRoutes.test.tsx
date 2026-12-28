@@ -43,6 +43,72 @@ async function enter(label: RegExp, value: string): Promise<void> {
   fireEvent.change(await screen.findByLabelText(label), {target: {value}});
 }
 
+it.each([false, true])('links a confirmed issuance to its own audit event, recovery %s', async (lost: boolean) => {
+  let requestId = '';
+  let lookups = 0;
+  const receipt = (): object => ({
+    requestId, kind: 'issuance', status: 'confirmed', operationId: '37', amountMinor: '500', feeMinor: '0',
+    createdAt, revision: '2',
+  });
+  const calls = start('/admin/economy/mint', ({path, body}: Call): Response => {
+    if (path === '/admin/economy/preview') return Response.json({
+      confirmation: 'p', reserveMinor: '200', reserveAfterMinor: '700', supplyMinor: '600', supplyAfterMinor: '1100',
+    });
+    if (path === '/admin/economy/issuance') {
+      requestId = String(body.requestId);
+      return lost ? Response.json({}, {status: 503}) : Response.json(receipt());
+    }
+    if (path === '/requests/' + requestId) {
+      lookups++;
+      return lookups === 1 ? Response.json({}, {status: 503}) : Response.json(receipt());
+    }
+    expect(path).toBe('/admin/economy/audit?operationId=37');
+    return Response.json({items: [{
+      id: '18', kind: 'issuance', reason: 'Зачислить в резерв', actorId: '1', createdAt,
+      parameters: {target: 'system', amountMinor: '500'}, result: receipt(),
+    }]});
+  }, true);
+  await enter(/Сумма, BC/, '5');
+  await enter(/Причина/, 'Зачислить в резерв');
+  await click('Проверить операцию');
+  await click('Подтвердить');
+  if (lost) await click('Проверить результат операции');
+  expect(await screen.findByRole('heading', {name: 'Операция №37 выполнена'})).toBeVisible();
+  expect(screen.queryByLabelText('Сумма, BC')).toBeNull();
+  expect(screen.queryByText('Проверьте результат перед новой операцией.')).toBeNull();
+  fireEvent.click(screen.getByRole('link', {name: 'Событие аудита'}));
+  expect(await screen.findByText('Операция №37 · 5,00 BC')).toBeVisible();
+  expect(screen.getByText('Причина · Зачислить в резерв')).toBeVisible();
+  expect(calls.filter(({path}) => path === '/admin/economy/issuance')).toHaveLength(1);
+  expect(lookups).toBe(lost ? 2 : 0);
+});
+
+it('reloads the effective settings after recovering an accepted change', async (): Promise<void> => {
+  let requestId = '';
+  let lookups = 0;
+  const calls = start('/admin/economy/initial-balance', ({path, body, method}: Call): Response => {
+    if (method === 'PATCH') {
+      requestId = String(body.requestId);
+      return Response.json({}, {status: 503});
+    }
+    if (path === '/requests/' + requestId) {
+      lookups++;
+      return lookups === 1 ? Response.json({}, {status: 503}) :
+        Response.json({requestId, kind: 'settings', status: 'confirmed', revision: '2'});
+    }
+    return Response.json({revision: requestId ? '2' : '1', values: {startMinor: requestId ? '900' : '700'}});
+  }, true);
+  await enter(/Стартовый баланс, BC/, '9');
+  await enter(/Причина/, 'Новая сумма');
+  await click('Проверить изменения');
+  await click('Подтвердить');
+  await click('Проверить результат операции');
+  expect(await screen.findByText('Настройки сохранены.')).toBeVisible();
+  expect(await screen.findByLabelText('Стартовый баланс, BC')).toHaveValue('9,00');
+  expect(screen.getByLabelText('Причина')).toHaveValue('');
+  expect(calls.filter(({method}) => method === 'PATCH')).toHaveLength(1);
+});
+
 it('allows retrying just the failed audit page while keeping earlier rows', async (): Promise<void> => {
   const event = (id: number): object => ({
     id: String(id), actorId: '1', createdAt, kind: 'settings', reason: 'Настройка ' + id,

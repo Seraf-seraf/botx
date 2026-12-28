@@ -5,12 +5,12 @@ import {isIntegrationRoute, ServerIntegrationsRoutes} from './ServerIntegrations
 import {ExternalAgentRequest, validAgentCode} from '../features/integrations/McpAccessPage';
 import {ConnectedProfile} from '../pages/ProfilePage';
 import {ConnectedEconomy} from '../features/admin/AdminEconomyPage';
-import {ConnectedAudit} from '../features/admin/AdminAuditPage';
+import {ConnectedAudit, operationAuditPath} from '../features/admin/AdminAuditPage';
 import {TreasuryForm} from '../features/admin/AdminReservePage';
 import {EconomySettingsForm, SettingsMenu} from '../features/admin/EconomySettingsForm';
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import type {ReactElement} from 'react';
-import {createHashRouter, RouterProvider, Routes, Route, Navigate, useLocation, useNavigate} from 'react-router-dom';
+import {createHashRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate} from 'react-router-dom';
 import {getTelegramApp} from '../shared/telegram/bridge';
 import {useTelegram, useTelegramBack} from '../shared/telegram/useTelegram';
 import {Button} from '../shared/ui/Button';
@@ -116,6 +116,8 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
               Восстановлен результат{' '}
               {state.recovered.operationId ? 'операции №' + state.recovered.operationId : 'изменения настроек'} ·{' '}
               {state.recovered.status === 'confirmed' ? 'Выполнено' : 'Отказ'}
+              {admin && state.recovered.operationId && ['issuance', 'adjust', 'reserve'].includes(state.recovered.kind) &&
+                <Link to={operationAuditPath(state.recovered.kind, state.recovered.operationId)}> · Открыть запись</Link>}
             </p>
           )}
           {state.error && <p role="alert">{state.error}</p>}
@@ -173,6 +175,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
                   '/admin/audit',
                   '/admin/audit/:eventId',
                   '/admin/economy/mint/:operationId',
+                  '/admin/settings/reserve/:operationId',
                   '/admin/adjustments/:operationId',
                 ].map((path) => (
                   <Route key={path} path={path} element={<ConnectedAudit source={source} />} />

@@ -1,9 +1,10 @@
-import {useCallback, useState, useSyncExternalStore} from 'react';
+import {useCallback, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {useWalletData} from '../wallet/WalletPage';
+import {useAdminCommand} from './useAdminCommand';
 import type {ServerSource} from '../../shared/data/server-source';
 import type {Policy} from '../../shared/data/economy-client';
 import styles from './AdminInitialBalancePage.module.css';
@@ -74,11 +75,19 @@ export function EconomySettingsForm({
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState('');
   const [review, setReview] = useState(false);
-  const {busy, pending} = useSyncExternalStore(source.subscribe, source.snapshot);
   const path = '/admin/economy/settings';
   const read = useCallback((signal: AbortSignal): Promise<Policy> =>
     source.api.request<Policy>(path, 'GET', undefined, {signal}), [source]);
   const {data: policy, notice, refresh} = useWalletData(read);
+  const {busy, pending, send} = useAdminCommand(source, (result): void => {
+    setReview(false);
+    if (result.status === 'confirmed') {
+      setDraft({});
+      setReason('');
+      setMessage('Настройки сохранены.');
+    } else setMessage('Данные изменились. Сверьте значения и подтвердите заново.');
+    refresh();
+  });
   const pageStyle = group === 'fees' ? admin.page : styles.page;
   const heading = <>
     <h1>{title}</h1>
@@ -112,20 +121,13 @@ export function EconomySettingsForm({
   async function save(): Promise<void> {
     if (!policy || busy || pending) return;
     try {
-      const result = await source.command(
+      await send(
         path,
         {values, clear, reason, confirmed: true, expectedRevision: policy.revision},
         'PATCH',
       );
-      setReview(false);
-      if (result.status === 'confirmed') {
-        setDraft({});
-        setReason('');
-        setMessage('Настройки сохранены.');
-      } else setMessage('Данные изменились. Сверьте значения и подтвердите заново.');
-      refresh();
     } catch {
-      setReview(false);
+      if (!source.snapshot().pending) setReview(false);
       setMessage(
         source.snapshot().pending
           ? 'Проверьте результат операции.'
@@ -207,7 +209,7 @@ export function EconomySettingsForm({
           <Button disabled={pending} busy={busy} onClick={() => void save()}>
             Подтвердить
           </Button>
-          <Button variant="secondary" disabled={busy} onClick={() => setReview(false)}>
+          <Button variant="secondary" disabled={pending || busy} onClick={() => setReview(false)}>
             Отмена
           </Button>
         </>
