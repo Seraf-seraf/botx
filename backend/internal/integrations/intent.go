@@ -22,6 +22,7 @@ type IntentInput struct {
 	Terms     any
 	ExpiresAt time.Time
 	quoteUsed bool
+	preview   func(context.Context, pgx.Tx) (any, error)
 }
 
 type Intent struct {
@@ -57,6 +58,9 @@ func (s *Service) Decide(ctx context.Context, p identity.Principal, id int64, cm
 }
 
 func (s *Service) executeIntentTx(ctx context.Context, tx pgx.Tx, p identity.Principal, i Intent) (string, any, error) {
+	if i.Audience == "admin" {
+		return s.executeAdminTx(ctx, tx, p, i)
+	}
 	if i.Audience == "client" && (i.Kind == "buy_shares" || i.Kind == "sell_shares") {
 		r, err := trading.NewService(s.db, s.now).ExecuteTx(ctx, tx, p, trading.TradeCommand{RequestID: i.RequestID, QuoteID: i.QuoteID})
 		if errors.Is(err, economy.ErrConflict) {
@@ -120,6 +124,29 @@ func (s *Service) CreateIntent(ctx context.Context, a AgentAccess, cmd IntentInp
 		return Intent{}, err
 	}
 	now := s.now().UTC().Truncate(time.Microsecond)
+	load := func() (Intent, error) {
+		i, err := scanIntent(tx.QueryRow(ctx, intentSelect+" AND i.request_id=$2", a.Principal.ID, cmd.RequestID), now)
+		if err == nil && !bytes.Equal(i.fingerprint, hash[:]) {
+			return Intent{}, economy.ErrConflict
+		}
+		return i, err
+	}
+	// A balance change cannot alter the terms of a pending proposal or
+	// affect replay of its receipt. Only a new request takes a snapshot.
+	if cmd.preview != nil {
+		i, err := load()
+		if !errors.Is(err, economy.ErrMissing) {
+			return i, err
+		}
+		v, err := cmd.preview(ctx, tx)
+		if err != nil {
+			return Intent{}, err
+		}
+		terms, err = json.Marshal(v)
+		if err != nil {
+			return Intent{}, err
+		}
+	}
 	expired := !now.Before(cmd.ExpiresAt.Truncate(time.Microsecond))
 	if !expired && !cmd.quoteUsed {
 		_, err = tx.Exec(ctx, `INSERT INTO agent_intents(connection_id,user_id,request_id,kind,target,fingerprint,quote_id,terms,created_at,expires_at)
@@ -129,7 +156,7 @@ func (s *Service) CreateIntent(ctx context.Context, a AgentAccess, cmd IntentInp
 			return Intent{}, err
 		}
 	}
-	i, err := scanIntent(tx.QueryRow(ctx, intentSelect+" AND i.request_id=$2", a.Principal.ID, cmd.RequestID), now)
+	i, err := load()
 	if errors.Is(err, economy.ErrMissing) {
 		if cmd.QuoteID != "" {
 			if expired {
@@ -142,13 +169,25 @@ func (s *Service) CreateIntent(ctx context.Context, a AgentAccess, cmd IntentInp
 	if err != nil {
 		return Intent{}, err
 	}
-	if !bytes.Equal(i.fingerprint, hash[:]) {
-		return Intent{}, economy.ErrConflict
-	}
 	if err = tx.Commit(ctx); err != nil {
 		return Intent{}, err
 	}
 	return i, nil
+}
+
+// IntentStatus limits an agent's receipt lookup to its originating connection.
+func (s *Service) IntentStatus(ctx context.Context, a AgentAccess, key string) (AgentAction, error) {
+	if !canUse(a.Principal, a.Audience) {
+		return AgentAction{}, identity.ErrForbidden
+	}
+	if !economy.ValidRequestID(key) {
+		return AgentAction{}, economy.ErrInvalid
+	}
+	i, err := scanIntent(s.db.QueryRow(ctx, intentSelect+" AND i.request_id=$2 AND i.connection_id=$3", a.Principal.ID, key, a.ConnectionID), s.now())
+	if err != nil {
+		return AgentAction{}, err
+	}
+	return action(i)
 }
 
 func (s *Service) Intent(ctx context.Context, p identity.Principal, id int64) (Intent, error) {

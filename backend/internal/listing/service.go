@@ -12,13 +12,24 @@ import (
 
 // Service owns listing transactions and their read models.
 type Service struct {
-	db *pgxpool.Pool
+	db           *pgxpool.Pool
+	beginCommand func(context.Context) (pgx.Tx, error)
 }
 
 // NewService uses the application's PostgreSQL pool.
 func NewService(db *pgxpool.Pool) *Service {
-	return &Service{db: db}
+	return &Service{db: db, beginCommand: func(ctx context.Context) (pgx.Tx, error) {
+		return db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	}}
 }
+
+// WithCommandTx binds listing commands to savepoints in the caller's transaction.
+func (s Service) WithCommandTx(tx pgx.Tx) *Service {
+	s.beginCommand = tx.Begin
+	return &s
+}
+
+func ValidRequestID(key string) bool { return requestIDPattern.MatchString(strings.ToLower(key)) }
 
 type change struct {
 	reason     string
@@ -49,7 +60,7 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key string,
 	if err != nil {
 		return Result{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	tx, err := s.beginCommand(ctx)
 	if err != nil {
 		return Result{}, err
 	}

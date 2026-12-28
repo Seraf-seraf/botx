@@ -1,0 +1,322 @@
+//go:build integration
+
+package integrations_test
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/Seraf-seraf/botx/backend/internal/economy"
+	"github.com/Seraf-seraf/botx/backend/internal/httpapi"
+	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/payments"
+	"github.com/Seraf-seraf/botx/backend/internal/trading"
+)
+
+func (e *clientEnv) pending(t *testing.T, tool string, in object) object {
+	t.Helper()
+	r := e.call(t, tool, in)
+	if r["status"] != "pending_confirmation" || r["intentId"] == nil {
+		t.Fatalf("%s not awaiting confirmation: %v", tool, r["code"])
+	}
+	detail := e.http(t, "GET", "/me/agent-intents/"+r["intentId"].(string), nil, 200)
+	terms := detail["terms"].(object)
+	if terms["reason"] != in["reason"] || terms["expectedRevision"] != in["expectedRevision"] || detail["userId"] != "1" || detail["audience"] != "admin" {
+		t.Fatal("missing decision terms", tool)
+	}
+	return r
+}
+
+func (e *clientEnv) confirm(t *testing.T, tool string, in object) object {
+	t.Helper()
+	i := e.pending(t, tool, in)
+	r := e.decide(t, i, "confirm", 200)
+	if r["status"] != "confirmed" {
+		t.Fatal("decision", tool, r["status"])
+	}
+	again := e.call(t, tool, in)
+	if again["status"] != "confirmed" || again["intentId"] != i["intentId"] {
+		t.Fatal("lost original decision", tool)
+	}
+	return r["result"].(object)
+}
+
+func TestAdminMCPSettingsTreasuryAndAudit(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	fees := e.call(t, "get_fee_rules", object{})
+	rev := fees["revision"]
+	before := fees["values"].(object)
+	if before["buyRate"] == nil || before["startMinor"] != nil {
+		t.Fatal("fee rules not scoped")
+	}
+	e.rejected(t, "set_fee_rules", object{"requestId": "policy", "reason": "invalid", "expectedRevision": rev, "values": object{"issueUser": "true"}})
+	e.rejected(t, "set_platform_settings", object{"requestId": "policy", "reason": "invalid", "expectedRevision": rev, "values": object{"weights": "1"}})
+	e.rejected(t, "set_platform_settings", object{"requestId": "policy", "reason": "invalid", "expectedRevision": rev, "values": object{"admin": "true"}})
+	patch := object{"requestId": "fee", "expectedRevision": rev, "values": object{"buyRate": "3"}, "reason": "market costs"}
+	intent := e.pending(t, "set_fee_rules", patch)
+	if !reflect.DeepEqual(fees, e.call(t, "get_fee_rules", object{})) {
+		t.Fatal("changed fee without confirmation")
+	}
+	e.decide(t, intent, "confirm", 200)
+	e.decide(t, intent, "confirm", 200)
+	if e.call(t, "set_fee_rules", patch)["status"] != "confirmed" {
+		t.Fatal("fee replay")
+	}
+	settings := e.call(t, "get_platform_settings", object{})
+	if settings["values"].(object)["buyRate"] != "3" {
+		t.Fatal("fee missing")
+	}
+	e.confirm(t, "set_platform_settings", object{"requestId": "policy", "reason": "enable player issue", "expectedRevision": settings["revision"], "values": object{"issueUser": "true"}})
+	summary := e.call(t, "get_economy", object{})
+	issue := object{"requestId": "mint", "reason": "approved issue", "expectedRevision": summary["revision"], "target": "user", "ownerId": "2", "amountMinor": "500"}
+	mint := e.pending(t, "issue_bc", issue)
+	detail := e.http(t, "GET", "/me/agent-intents/"+mint["intentId"].(string), nil, 200)
+	preview := detail["terms"].(object)["preview"].(object)
+	if preview["targetBeforeMinor"] != "328000" || preview["targetAfterMinor"] != "328500" || preview["amountMinor"] != "500" {
+		t.Fatal("incomplete issuance preview")
+	}
+	e.count(t, "issuance", 0)
+	original := e.decide(t, mint, "confirm", 200)
+	e.count(t, "issuance", 1)
+	repeat, err := economy.NewService(e.db).Submit(t.Context(), e.admin, economy.TreasuryCommand{
+		Order:     economy.Order{Kind: "issuance", Target: "user", Owner: 2, Amount: 500},
+		RequestID: "mint", Reason: "approved issue", Confirmed: true, Confirmation: preview["confirmation"].(string),
+	})
+	check(t, err)
+	if strconv.FormatInt(repeat.OperationID, 10) != original["result"].(object)["operationId"] {
+		t.Fatal("different receipt via economy service")
+	}
+	if e.call(t, "issue_bc", issue)["status"] != "confirmed" {
+		t.Fatal("replayed issue not found")
+	}
+	issue["amountMinor"] = "600"
+	e.rejected(t, "issue_bc", issue)
+	checkResult := e.call(t, "get_operation", object{"requestId": "mint"})
+	if checkResult["status"] != "confirmed" || checkResult["intentId"] != mint["intentId"] {
+		t.Fatal("status unavailable")
+	}
+	e.count(t, "issuance", 1)
+	r := original["result"].(object)
+	audit := e.call(t, "list_audit_events", object{"operationId": r["operationId"]})
+	items := audit["items"].([]any)
+	if len(items) != 1 || items[0].(object)["actorId"] != "1" || items[0].(object)["reason"] != "approved issue" {
+		t.Fatal("invalid audit")
+	}
+	var n int
+	check(t, e.db.QueryRow(t.Context(), "SELECT count(*) FROM admin_audit WHERE actor_id=1 AND request_id IN ('fee','policy','mint')").Scan(&n))
+	if n != 3 {
+		t.Fatal("duplicate admin events", n)
+	}
+	e.confirm(t, "adjust_bc", object{"requestId": "subtract", "reason": "correct issue", "expectedRevision": summary["revision"], "target": "user", "ownerId": "2", "amountMinor": "-100"})
+	wallet, err := economy.NewService(e.db).Wallet(t.Context(), e.player)
+	check(t, err)
+	if wallet.Available != 328400 {
+		t.Fatal("unexpected balance", wallet.Available)
+	}
+}
+
+func TestAdminMCPStaleAndRollback(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	e.settings(t, map[string]string{"issueUser": "true"})
+	summary := e.call(t, "get_economy", object{})
+	in := object{"requestId": "mint", "reason": "test", "expectedRevision": summary["revision"], "target": "user", "ownerId": "2", "amountMinor": "500"}
+	stale := e.pending(t, "issue_bc", in)
+	e.settings(t, map[string]string{"issueUser": "false"})
+	result := e.decide(t, stale, "confirm", 422)
+	if result["result"].(object)["code"] != "stale" {
+		t.Fatal("accepted changed preview")
+	}
+	if e.call(t, "issue_bc", in)["status"] != "rejected" {
+		t.Fatal("lost original rejection")
+	}
+	// BE03 retains the rejected issuance receipt for the actor and key.
+	e.count(t, "issuance", 1)
+	var status, code string
+	check(t, e.db.QueryRow(t.Context(), "SELECT status,code FROM operations WHERE kind='issuance' AND request_id='mint'").Scan(&status, &code))
+	if status != "rejected" || code != "stale" {
+		t.Fatal("issuance receipt", status, code)
+	}
+	e.settings(t, map[string]string{"issueUser": "true"})
+	in["requestId"] = "retry"
+	in["expectedRevision"] = e.call(t, "get_economy", object{})["revision"]
+	pending := e.pending(t, "issue_bc", in)
+	_, err := e.db.Exec(t.Context(), "ALTER TABLE integration_events ADD CONSTRAINT fail_admin CHECK (kind<>'intent_confirm' OR request_id<>'decide-retry')")
+	check(t, err)
+	e.decide(t, pending, "confirm", 503)
+	e.count(t, "issuance", 1)
+	if e.call(t, "get_operation", object{"requestId": "retry"})["status"] != "pending_confirmation" {
+		t.Fatal("failed commit lost pending decision")
+	}
+	wallet, err := economy.NewService(e.db).Wallet(t.Context(), e.player)
+	check(t, err)
+	if wallet.Available != 328000 {
+		t.Fatal("failed issuance changed the wallet", wallet.Available)
+	}
+	_, err = e.db.Exec(t.Context(), "ALTER TABLE integration_events DROP CONSTRAINT fail_admin")
+	check(t, err)
+	if e.decide(t, pending, "confirm", 200)["status"] != "confirmed" {
+		t.Fatal("retry failed")
+	}
+	e.count(t, "issuance", 2)
+}
+
+func TestAdminMCPListingAndMarkets(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	ctx := t.Context()
+	_, err := e.db.Exec(ctx, `INSERT INTO bots(telegram_id,owner_user_id,username) SELECT 100+i,3,'listing_'||i||'_bot' FROM generate_series(3,5) i;
+ INSERT INTO listing_applications(owner_user_id,bot_id,draft,status,verification_status,
+ verification_requested_at,verification_decided_at,verification_reason)
+ SELECT 3,i,'{}','pending','verified',now(),now(),'manual review' FROM generate_series(3,5) i`)
+	check(t, err)
+	page := e.call(t, "list_listings", object{"filter": "moderation"})
+	if len(page["items"].([]any)) != 3 {
+		t.Fatal("queue")
+	}
+	for ix, tool := range []string{"approve_listing", "reject_listing", "return_listing"} {
+		id := strconv.Itoa(ix + 3)
+		input := object{"id": id, "requestId": fmt.Sprintf("10000000-0000-0000-0000-%012d", ix+3), "expectedRevision": "1", "reason": "manual review complete"}
+		if ix == 0 {
+			input["ticker"] = "APL"
+			input["issuedQuantity"] = "50"
+			input["basePriceMinor"] = "10000"
+		}
+		e.confirm(t, tool, input)
+		decision := e.http(t, "GET", "/me/agent-intents?requestId=decide-"+input["requestId"].(string), nil, 200)
+		if decision["userId"] != "1" || decision["terms"].(object)["reason"] != input["reason"] || decision["result"].(object)["id"] != id || decision["result"].(object)["application"] != nil {
+			t.Fatal("invalid moderation receipt", tool)
+		}
+		got := e.call(t, "get_listing", object{"id": id})
+		if got["status"] != []string{"approved", "rejected", "revision"}[ix] {
+			t.Fatal("wrong listing transition", got["status"])
+		}
+		if ix == 0 && got["market"].(object)["status"] != "awaiting_open" {
+			t.Fatal("approval enabled trading")
+		}
+	}
+	for ix, tool := range []string{"open_market", "suspend_market", "resume_market"} {
+		r := e.confirm(t, tool, object{"marketId": "3", "expectedRevision": strconv.Itoa(ix + 1), "requestId": tool, "reason": "operator"})
+		if r["market"].(object)["status"] != []string{"listed", "suspended", "listed"}[ix] {
+			t.Fatal("transition", tool)
+		}
+		if ix == 1 {
+			invoice, err := e.money.CreatePaymentRequest(ctx, e.owner, 3, payments.CreatePaymentCommand{RequestID: "while_suspended", Payer: economy.WalletRef{Kind: "user", ID: e.player.ID}, Purpose: "service", Amount: 10000, ExpiresAt: e.now().Add(time.Hour)})
+			check(t, err)
+			view, err := e.money.Payment(ctx, e.player, invoice.Payment.ID)
+			check(t, err)
+			r, err := e.money.Pay(ctx, e.player, view.ID, payments.PayCommand{RequestID: "pay", ExpectedRevision: view.Revision, Confirmation: view.Quote.Confirmation, Confirmed: true})
+			check(t, err)
+			if r.Status != "confirmed" {
+				t.Fatal("pause disabled payment")
+			}
+		}
+	}
+	if got := e.call(t, "list_market_events", object{"marketId": "3"}); len(got["items"].([]any)) != 3 {
+		t.Fatal("market audit")
+	}
+}
+
+func TestAdminMCPDelisting(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	q, err := e.trade.Quote(t.Context(), e.player, trading.Order{MarketID: 1, Side: "buy", Quantity: 2})
+	check(t, err)
+	purchase, err := e.trade.Execute(t.Context(), e.player, trading.TradeCommand{QuoteID: q.QuoteID, RequestID: "buy"})
+	check(t, err)
+	if purchase.Status != "confirmed" {
+		t.Fatal("trade")
+	}
+	r := e.confirm(t, "delist_market", object{"marketId": "1", "phase": "start", "requestId": "delist", "expectedRevision": "2", "reason": "closing"})
+	market := r["market"].(object)
+	if market["status"] != "sell_only" {
+		t.Fatal("missing sell-only period")
+	}
+	until, err := time.Parse(time.RFC3339Nano, market["deadline"].(string))
+	check(t, err)
+	if until.Sub(e.now()) != 14*24*time.Hour {
+		t.Fatal("shortened deadline")
+	}
+	early := e.pending(t, "delist_market", object{"marketId": "1", "phase": "finish", "requestId": "early", "expectedRevision": market["revision"], "reason": "closing"})
+	decision := e.decide(t, early, "confirm", 422)
+	if decision["result"].(object)["code"] != "outstanding_shares" {
+		t.Fatal("skipped settlement")
+	}
+	if e.call(t, "get_delisting", object{"marketId": "1"})["market"].(object)["status"] != "sell_only" {
+		t.Fatal("lost delisting state")
+	}
+}
+
+func TestAdminMCPAccess(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	list, err := e.mcp.ListTools(t.Context(), nil)
+	check(t, err)
+	var names []string
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+	}
+	for _, name := range []string{"approve_ownership", "verify_bot", "set_role", "set_balance", "set_weights", "confirm", "set_vote", "buy_shares"} {
+		if slices.Contains(names, name) {
+			t.Fatal("unsafe admin tool", name)
+		}
+	}
+	for _, name := range []string{"list_votes", "list_transfer_permissions", "list_publications", "list_bot_profiles", "list_audit_events"} {
+		if e.call(t, name, object{})["items"] == nil {
+			t.Fatal("missing list", name)
+		}
+	}
+	e.call(t, "get_market_metrics", object{"marketId": "1"})
+	e.call(t, "get_quote_source", object{})
+	e.call(t, "list_market_trades", object{"marketId": "1"})
+	e.call(t, "list_audit_events", object{"scope": "permissions"})
+	e.rejected(t, "list_audit_events", object{"scope": "permissions", "operationId": "1"})
+	e.rejected(t, "get_operation", object{"requestId": "open-QST"})
+	e.rejected(t, "get_connection", object{"id": "1"})
+	e.rejected(t, "set_platform_settings", object{"requestId": "try", "expectedRevision": "2", "reason": "test", "confirmed": true, "values": object{"issueUser": "true"}})
+	e.rejected(t, "suspend_market", object{"marketId": "1", "requestId": "pause", "expectedRevision": "2", "reason": " "})
+	e.rejected(t, "delist_market", object{"marketId": "1", "requestId": "del", "expectedRevision": "2", "phase": "skip", "reason": "test"})
+	pending := e.pending(t, "suspend_market", object{"marketId": "1", "requestId": "pause", "expectedRevision": "2", "reason": "test"})
+	// Restart the handlers with the same grants but a policy without this administrator.
+	mux := http.NewServeMux()
+	sessions := identity.NewService(e.db, identity.Options{Policy: identity.NewPolicy(nil), Now: e.now})
+	votes := httpapi.RegisterRating(mux, sessions, e.ratings, e.now)
+	httpapi.RegisterMCP(mux, sessions, e.svc, e.cfg, identity.NewPolicy(nil), votes)
+	restarted := httptest.NewTLSServer(mux)
+	defer restarted.Close()
+	req, err := http.NewRequestWithContext(t.Context(), "POST", restarted.URL+"/mcp/admin", nil)
+	check(t, err)
+	req.Header.Set("Authorization", "Bearer "+e.accessToken)
+	response, err := restarted.Client().Do(req)
+	check(t, err)
+	response.Body.Close()
+	if response.StatusCode != 401 {
+		t.Fatal("old admin token accepted", response.StatusCode)
+	}
+	e.server = restarted
+	e.decide(t, pending, "confirm", 403)
+}
+
+func TestAdminMCPDeclinedAndExpired(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	in := object{"marketId": "1", "requestId": "pause", "expectedRevision": "2", "reason": "test"}
+	before := e.call(t, "list_market_events", object{"marketId": "1"})
+	i := e.pending(t, "suspend_market", in)
+	e.decide(t, i, "decline", 200)
+	if e.call(t, "suspend_market", in)["status"] != "declined" {
+		t.Fatal("repeat reset a decline")
+	}
+	in["requestId"] = "expire"
+	expiring := e.pending(t, "suspend_market", in)
+	expires, err := time.Parse(time.RFC3339Nano, expiring["expiresAt"].(string))
+	check(t, err)
+	e.clock.Store(expires.UnixMicro())
+	if e.decide(t, expiring, "confirm", 422)["status"] != "expired" {
+		t.Fatal("expired proposal was accepted")
+	}
+	if !reflect.DeepEqual(before, e.call(t, "list_market_events", object{"marketId": "1"})) {
+		t.Fatal("changed the market")
+	}
+}

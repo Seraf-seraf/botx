@@ -20,9 +20,19 @@ var (
 	requestKey  = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 )
 
-type Service struct{ db *pgxpool.Pool }
+type Service struct {
+	db           *pgxpool.Pool
+	beginCommand func(context.Context) (pgx.Tx, error)
+}
 
-func NewService(db *pgxpool.Pool) *Service { return &Service{db: db} }
+func NewService(db *pgxpool.Pool) *Service { return &Service{db: db, beginCommand: db.Begin} }
+
+// WithCommandTx runs ledger commands in a savepoint. The caller commits the
+// financial result, audit and its own receipt together.
+func (s Service) WithCommandTx(tx pgx.Tx) *Service {
+	s.beginCommand = tx.Begin
+	return &s
+}
 
 type Result struct {
 	RequestID   string          `json:"requestId"`
@@ -61,7 +71,7 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key, kind s
 		return r, err
 	}
 	hash := sha256.Sum256(append([]byte(kind+"\x00"), params...))
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginCommand(ctx)
 	if err != nil {
 		return r, err
 	}

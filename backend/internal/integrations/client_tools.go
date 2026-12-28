@@ -98,15 +98,12 @@ func (c *ClientTools) Operation(ctx context.Context, a AgentAccess, q OperationQ
 	if q.RequestID == "" {
 		return c.Money.Receipt(ctx, a.Principal, q.BotID, q.ID)
 	}
-	if q.ID != 0 || q.BotID != 0 || !economy.ValidRequestID(q.RequestID) {
+	if q.ID != 0 || q.BotID != 0 {
 		return nil, economy.ErrInvalid
 	}
-	i, err := scanIntent(c.db.QueryRow(ctx, intentSelect+" AND i.request_id=$2 AND i.connection_id=$3", a.Principal.ID, q.RequestID, a.ConnectionID), c.now())
-	if err == nil {
-		return action(i)
-	}
+	result, err := c.IntentStatus(ctx, a, q.RequestID)
 	if !errors.Is(err, economy.ErrMissing) {
-		return nil, err
+		return result, err
 	}
 	r, err := c.Money.Lookup(ctx, a.Principal, q.RequestID)
 	if errors.Is(err, payments.ErrOtherRequest) {

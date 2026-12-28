@@ -58,11 +58,22 @@ func (s *Service) GetSettings(ctx context.Context, p identity.Principal) (Settin
 	return v, err
 }
 
-func (c Change) patch(values map[string]string) error {
+// ValidateValues checks the proposed settings independently of the current
+// revision. Clearing and cross-field constraints require the live settings.
+func (c Change) ValidateValues() error {
 	for k, v := range c.Values {
 		if !validSetting(k, v) {
 			return ErrInvalid
 		}
+	}
+	return nil
+}
+
+func (c Change) patch(values map[string]string) error {
+	if err := c.ValidateValues(); err != nil {
+		return err
+	}
+	for k, v := range c.Values {
 		values[k] = v
 	}
 	for _, k := range c.Clear {

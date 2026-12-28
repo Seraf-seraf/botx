@@ -19,13 +19,23 @@ import (
 )
 
 type Service struct {
-	db     *pgxpool.Pool
-	prices *pricing.Service
-	now    func() time.Time
+	db          *pgxpool.Pool
+	prices      *pricing.Service
+	now         func() time.Time
+	beginMarket func(context.Context) (pgx.Tx, error)
 }
 
 func NewService(db *pgxpool.Pool, now func() time.Time) *Service {
-	return &Service{db: db, prices: pricing.NewService(db, now), now: now}
+	return &Service{db: db, prices: pricing.NewService(db, now), now: now,
+		beginMarket: func(ctx context.Context) (pgx.Tx, error) {
+			return db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+		}}
+}
+
+// WithMarketTx binds market transitions to savepoints in the caller's transaction.
+func (s Service) WithMarketTx(tx pgx.Tx) *Service {
+	s.beginMarket = tx.Begin
+	return &s
 }
 
 type Market struct {
@@ -106,7 +116,7 @@ func (s *Service) changeMarket(ctx context.Context, p identity.Principal, kind s
 		change.Reason == "" || !utf8.ValidString(change.Reason) || strings.ContainsRune(change.Reason, 0) {
 		return MarketResult{}, economy.ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	tx, err := s.beginMarket(ctx)
 	if err != nil {
 		return MarketResult{}, err
 	}

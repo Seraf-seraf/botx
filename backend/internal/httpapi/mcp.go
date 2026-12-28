@@ -37,8 +37,13 @@ func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integratio
 		mux.Handle(metadata, agentOrigin(cfg, resource))
 		srv := mcp.NewServer(&mcp.Implementation{Name: "botx-" + audience, Version: "1"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})
 		srv.AddReceivingMiddleware(toolInputErrors)
-		if audience == "client" && len(cfg.Secret) > 0 {
-			registerClientTools(srv, svc.ClientTools(), votes, oauth)
+		if len(cfg.Secret) > 0 {
+			switch audience {
+			case "client":
+				registerClientTools(srv, svc.ClientTools(), votes, oauth)
+			case "admin":
+				registerAdminTools(srv, svc.AdminTools(), votes)
+			}
 		}
 		transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 		verify := func(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
@@ -76,8 +81,12 @@ func toolInputErrors(next mcp.MethodHandler) mcp.MethodHandler {
 // this override the inferred schema expects JSON numbers for Go int64 fields.
 func addTool[In any](srv *mcp.Server, name, description string, call func(context.Context, integrations.AgentAccess, In) (any, error)) {
 	decimal := &jsonschema.Schema{Type: "string", Pattern: "^(0|[1-9][0-9]*)$"}
+	amount := decimal
+	if name == "adjust_bc" {
+		amount = &jsonschema.Schema{Type: "string", Pattern: "^-?[1-9][0-9]*$"}
+	}
 	schema, err := jsonschema.For[In](&jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
-		reflect.TypeFor[int64](): decimal, reflect.TypeFor[economy.Amount](): decimal,
+		reflect.TypeFor[int64](): decimal, reflect.TypeFor[economy.Amount](): amount,
 	}})
 	if err != nil {
 		panic(err)
@@ -368,5 +377,171 @@ func registerClientNews(srv *mcp.Server, c *integrations.ClientTools) {
 	})
 	addTool(srv, "get_my_listing", "Условия своей заявки.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
 		return c.Listings.OwnerDetail(ctx, a.Principal, in.ID)
+	})
+}
+
+func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *ratingAPI) {
+	addTool(srv, "get_operation", "Результат поручения текущего административного подключения.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		RequestID string `json:"requestId"`
+	}) (any, error) {
+		return c.IntentStatus(ctx, a, in.RequestID)
+	})
+	addTool(srv, "list_listings", "Очередь заявок. Фильтры verification, moderation и all.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		Filter string `json:"filter,omitempty"`
+		Cursor int64  `json:"cursor,string,omitempty"`
+	}) (any, error) {
+		return c.Listings.AdminListings(ctx, a.Principal, in.Filter, in.Cursor)
+	})
+	addTool(srv, "get_listing", "Заявка на листинг и история её рассмотрения.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
+		return c.Listings.AdminDetail(ctx, a.Principal, in.ID)
+	})
+	addTool(srv, "approve_listing", "Запросить одобрение проверенной заявки в Mini App. Право владения проверяет человек в ЛС. Для requestId нужен UUID.", func(ctx context.Context, a integrations.AgentAccess, in integrations.ListingApproval) (any, error) {
+		return c.RequestListing(ctx, a, "approve_listing", in)
+	})
+	for name, description := range map[string]string{
+		"reject_listing": "Отклонить заявку",
+		"return_listing": "Вернуть заявку на доработку",
+	} {
+		addTool(srv, name, description+" после подтверждения в Mini App. Для requestId нужен UUID.", func(ctx context.Context, a integrations.AgentAccess, in integrations.ListingDecision) (any, error) {
+			return c.RequestListing(ctx, a, name, integrations.ListingApproval{ListingDecision: in})
+		})
+	}
+	registerAdminMarkets(srv, c, votes)
+	registerAdminEconomy(srv, c)
+	addTool(srv, "list_votes", "Голоса игроков и ограничения.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		MarketID int64  `json:"marketId,string,omitempty"`
+		UserID   int64  `json:"userId,string,omitempty"`
+		VoteID   int64  `json:"voteId,string,omitempty"`
+		Cursor   int64  `json:"cursor,string,omitempty"`
+		Status   string `json:"status,omitempty"`
+	}) (any, error) {
+		if !identity.Can(a.Principal, identity.ModerateVotes) {
+			return nil, identity.ErrForbidden
+		}
+		return votes.svc.AdminVotes(ctx, a.Principal, rating.VoteFilter{MarketID: in.MarketID, UserID: in.UserID, VoteID: in.VoteID, Before: in.Cursor, Status: in.Status})
+	})
+	addTool(srv, "list_transfer_permissions", "Разрешения на переводы через ботов.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
+		if !identity.Can(a.Principal, identity.ModerateTransferPermissions) {
+			return nil, identity.ErrForbidden
+		}
+		return c.Money.AdminPermissions(ctx, a.Principal, in.Cursor)
+	})
+	addTool(srv, "list_publications", "Публикации на модерации.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
+		return c.News.PublicationQueue(ctx, a.Principal, in.Cursor)
+	})
+	addTool(srv, "get_publication", "Публикация и история редакций для модератора.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		ID     int64  `json:"id,string"`
+		Cursor string `json:"cursor,omitempty"`
+	}) (any, error) {
+		return c.News.AdminPublication(ctx, a.Principal, in.ID, in.Cursor)
+	})
+	addTool(srv, "list_bot_profiles", "Профили ботов на модерации.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
+		return c.News.ProfileQueue(ctx, a.Principal, in.Cursor)
+	})
+	addTool(srv, "get_connection", "Статус и разрешения подключения бота.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
+		return c.AdminConnection(ctx, a.Principal, in.ID)
+	})
+}
+
+func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, votes *ratingAPI) {
+	api := pricingAPI{markets: c.Markets, source: c.Source, ratings: votes.svc, now: votes.now}
+	addTool(srv, "get_market_metrics", "Текущая ревизия и показатели рынка.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		MarketID int64 `json:"marketId,string"`
+	}) (any, error) {
+		if !identity.Can(a.Principal, identity.ReadMarketMetrics) {
+			return nil, identity.ErrForbidden
+		}
+		return api.readQuery(ctx, marketMetrics, a.Principal, marketQuery{id: in.MarketID})
+	})
+	addTool(srv, "get_quote_source", "Состояние источника котировок.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+		if !identity.Can(a.Principal, identity.ReadQuoteSource) {
+			return nil, identity.ErrForbidden
+		}
+		return api.readQuery(ctx, quoteSource, a.Principal, marketQuery{})
+	})
+	type marketPageInput struct {
+		MarketID int64 `json:"marketId,string"`
+		Cursor   int64 `json:"cursor,string,omitempty"`
+	}
+	addTool(srv, "list_market_events", "История административных решений по рынку.", func(ctx context.Context, a integrations.AgentAccess, in marketPageInput) (any, error) {
+		if !identity.Can(a.Principal, identity.ReadMarketTrades) {
+			return nil, identity.ErrForbidden
+		}
+		return c.Trades.MarketEvents(ctx, a.Principal, in.MarketID, in.Cursor)
+	})
+	addTool(srv, "list_market_trades", "Все сделки по выбранному рынку.", func(ctx context.Context, a integrations.AgentAccess, in marketPageInput) (any, error) {
+		if !identity.Can(a.Principal, identity.ReadMarketTrades) {
+			return nil, identity.ErrForbidden
+		}
+		return c.Trades.AdminTrades(ctx, a.Principal, in.MarketID, in.Cursor)
+	})
+	addTool(srv, "get_delisting", "Условия исключения, расчёт и выплаты.", func(ctx context.Context, a integrations.AgentAccess, in marketPageInput) (any, error) {
+		if !identity.Can(a.Principal, identity.ReadMarketTrades) {
+			return nil, identity.ErrForbidden
+		}
+		return c.Trades.Delisting(ctx, a.Principal, in.MarketID, in.Cursor)
+	})
+	for name, description := range map[string]string{
+		"open_market":    "Открыть торги",
+		"suspend_market": "Приостановить торги",
+		"resume_market":  "Возобновить торги",
+	} {
+		addTool(srv, name, description+" после подтверждения в Mini App.", func(ctx context.Context, a integrations.AgentAccess, in integrations.MarketAction) (any, error) {
+			return c.RequestMarket(ctx, a, name, integrations.MarketTransition{MarketAction: in})
+		})
+	}
+	addTool(srv, "delist_market", "Запросить подтверждение исключения в Mini App. start запускает 14 дней продаж, finish завершает исключение после расчёта.", func(ctx context.Context, a integrations.AgentAccess, in integrations.MarketTransition) (any, error) {
+		return c.RequestMarket(ctx, a, "delist_market", in)
+	})
+}
+
+func registerAdminEconomy(srv *mcp.Server, c *integrations.AdminTools) {
+	addTool(srv, "get_economy", "Резерв, объём BC в обращении и ревизия настроек.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+		return c.Wallet.GetEconomy(ctx, a.Principal)
+	})
+	addTool(srv, "get_fee_rules", "Действующие ставки комиссий в процентах и ревизия.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+		return c.FeeRules(ctx, a.Principal)
+	})
+	addTool(srv, "get_platform_settings", "Настройки экономики и их ревизия.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+		return c.Wallet.GetSettings(ctx, a.Principal)
+	})
+	for name, description := range map[string]string{
+		"set_fee_rules":         "Изменить ставки комиссий",
+		"set_platform_settings": "Изменить настройки экономики",
+	} {
+		addTool(srv, name, description+" после подтверждения в Mini App. values задаёт значения, clear снимает настройки.", func(ctx context.Context, a integrations.AgentAccess, in integrations.SettingsAction) (any, error) {
+			return c.RequestSettings(ctx, a, name, in)
+		})
+	}
+	for name, description := range map[string]string{
+		"issue_bc":  "Выпустить BC",
+		"adjust_bc": "Скорректировать сумму через резерв",
+	} {
+		addTool(srv, name, description+" после подтверждения расчёта в Mini App. Укажите сумму в сотых BC и ревизию из get_economy.", func(ctx context.Context, a integrations.AgentAccess, in integrations.TreasuryAction) (any, error) {
+			return c.RequestTreasury(ctx, a, name, in)
+		})
+	}
+	addTool(srv, "list_audit_events", "Аудит экономики или разрешений на переводы при scope=permissions.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		Scope        string `json:"scope,omitempty"`
+		ID           int64  `json:"id,string,omitempty"`
+		OperationID  int64  `json:"operationId,string,omitempty"`
+		PermissionID int64  `json:"permissionId,string,omitempty"`
+		Cursor       int64  `json:"cursor,string,omitempty"`
+	}) (any, error) {
+		if in.Scope == "permissions" && in.OperationID == 0 {
+			return c.Money.PermissionAudit(ctx, a.Principal, in.Cursor, in.ID, in.PermissionID)
+		}
+		if in.Scope != "" || in.PermissionID != 0 {
+			return nil, economy.ErrInvalid
+		}
+		items, err := c.Wallet.Audit(ctx, a.Principal, in.Cursor, in.ID, in.OperationID)
+		if err != nil {
+			return nil, err
+		}
+		page := map[string]any{"items": items}
+		if len(items) == 20 {
+			page["nextCursor"] = strconv.FormatInt(items[len(items)-1].ID, 10)
+		}
+		return page, nil
 	})
 }

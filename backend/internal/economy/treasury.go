@@ -174,10 +174,19 @@ func (s *Service) GetEconomy(ctx context.Context, p identity.Principal) (Summary
 }
 
 func (s *Service) Preview(ctx context.Context, p identity.Principal, o Order) (Preview, error) {
+	return preview(ctx, s.db, p, o)
+}
+
+// PreviewTx takes the same snapshot inside an existing confirmation request.
+func PreviewTx(ctx context.Context, tx pgx.Tx, p identity.Principal, o Order) (Preview, error) {
+	return preview(ctx, tx, p, o)
+}
+
+func preview(ctx context.Context, q queryer, p identity.Principal, o Order) (Preview, error) {
 	if err := o.validate(p); err != nil {
 		return Preview{}, err
 	}
-	return snapshot(ctx, s.db, o)
+	return snapshot(ctx, q, o)
 }
 
 func (s *Service) Submit(ctx context.Context, p identity.Principal, c TreasuryCommand) (Result, error) {

@@ -41,6 +41,8 @@ import (
 type object = map[string]any
 
 type clientEnv struct {
+	cfg                  config.Integrations
+	accessToken          string
 	db                   *pgxpool.Pool
 	clock                atomic.Int64
 	svc                  *integrations.Service
@@ -74,6 +76,11 @@ func (e *clientEnv) settings(t *testing.T, values map[string]string) {
 }
 
 func newClientEnv(t *testing.T) *clientEnv {
+	t.Helper()
+	return newAgentEnv(t, "client")
+}
+
+func newAgentEnv(t *testing.T, audience string) *clientEnv {
 	t.Helper()
 	ctx := t.Context()
 	dsn := os.Getenv("BOTX_TEST_DATABASE_URL")
@@ -147,13 +154,19 @@ func newClientEnv(t *testing.T) *clientEnv {
 	t.Cleanup(e.server.Close)
 	iss := e.server.URL
 	const callback = "https://app.example/callback"
-	settings := config.Integrations{Issuer: iss, Secret: make([]byte, 32), Origins: []string{iss}, Clients: []config.OAuthClient{{ID: "agent", Audience: "client", RedirectURI: callback}}}
+	settings := config.Integrations{Issuer: iss, Secret: make([]byte, 32), Origins: []string{iss}, Clients: []config.OAuthClient{{ID: "agent", Audience: audience, RedirectURI: callback}}}
+	e.cfg = settings
+	actor := e.player
+	if audience == "admin" {
+		actor = e.admin
+	}
+	resource := iss + "/mcp/" + audience
 	sessions := identity.NewService(db, identity.Options{Policy: policy, Now: e.now})
 	var secret [32]byte
 	rand.Read(secret[:])
 	e.session = base64.RawURLEncoding.EncodeToString(secret[:])
 	digest := sha256.Sum256([]byte(e.session))
-	_, err = db.Exec(ctx, `INSERT INTO auth_sessions(token_hash,init_hash,user_id,created_at,expires_at,replay_until) VALUES($1,$1,$2,$3,$4,$3)`, digest[:], e.player.ID, e.now(), e.now().Add(time.Hour))
+	_, err = db.Exec(ctx, `INSERT INTO auth_sessions(token_hash,init_hash,user_id,created_at,expires_at,replay_until) VALUES($1,$1,$2,$3,$4,$3)`, digest[:], actor.ID, e.now(), e.now().Add(time.Hour))
 	check(t, err)
 	httpapi.RegisterPayments(mux, sessions, e.money)
 	httpapi.RegisterPricing(mux, sessions, pricing.NewService(db, e.now), pricing.NewSource(db, e.now), e.ratings, e.now)
@@ -161,18 +174,19 @@ func newClientEnv(t *testing.T) *clientEnv {
 	httpapi.RegisterMCP(mux, sessions, e.svc, settings, policy, votes)
 	oauth := integrations.NewOAuth(e.svc, settings, policy)
 	verifier := oauth2.GenerateVerifier()
-	handle, err := oauth.Begin(ctx, url.Values{"client_id": {"agent"}, "redirect_uri": {callback}, "response_type": {"code"}, "resource": {iss + "/mcp/client"}, "state": {"player_state"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"}})
+	handle, err := oauth.Begin(ctx, url.Values{"client_id": {"agent"}, "redirect_uri": {callback}, "response_type": {"code"}, "resource": {resource}, "state": {"player_state"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"}})
 	check(t, err)
-	allowed, err := oauth.Consent(ctx, e.player, "consent", handle)
+	allowed, err := oauth.Consent(ctx, actor, "consent", handle)
 	check(t, err)
 	callbackURL, err := url.Parse(allowed.RedirectURI)
 	check(t, err)
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, e.server.Client())
 	oauthClient := oauth2.Config{ClientID: "agent", RedirectURL: callback, Endpoint: oauth2.Endpoint{TokenURL: iss + "/oauth/token", AuthStyle: oauth2.AuthStyleInParams}}
-	token, err := oauthClient.Exchange(ctx, callbackURL.Query().Get("code"), oauth2.VerifierOption(verifier), oauth2.SetAuthURLParam("resource", iss+"/mcp/client"))
+	token, err := oauthClient.Exchange(ctx, callbackURL.Query().Get("code"), oauth2.VerifierOption(verifier), oauth2.SetAuthURLParam("resource", resource))
 	check(t, err)
+	e.accessToken = token.AccessToken
 	client := mcp.NewClient(&mcp.Implementation{Name: "botx-player", Version: "1"}, nil)
-	e.mcp, err = client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: iss + "/mcp/client", HTTPClient: oauthClient.Client(ctx, token)}, nil)
+	e.mcp, err = client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: resource, HTTPClient: oauthClient.Client(ctx, token)}, nil)
 	check(t, err)
 	t.Cleanup(func() { e.mcp.Close() })
 	return e
