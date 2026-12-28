@@ -323,6 +323,12 @@ it('retains only the unresolved reference and offers a status check when a looku
   });
   await pay();
   expect(await screen.findByText('Результат пока неизвестен')).toBeVisible();
+  expect(screen.getByRole('heading', {name: 'Проверяем платёж'})).toBeVisible();
+  expect(screen.getByText('Занятие')).toBeVisible();
+  expect(screen.getByText('№3')).toBeVisible();
+  expect(screen.getByText('@service_bot · Бот №31')).toBeVisible();
+  expect(screen.getByText('50,25 BC')).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Оплатить'})).toBeNull();
   expect(screen.getByRole('button', {name: 'История операций'})).toBeVisible();
   expect(JSON.parse(sessionStorage.getItem('botx.pending.payments')!)).toEqual({
     userId: '1', requestId: calls.find((c: Call): boolean => c.method === 'POST')?.body.requestId, kind: 'payment',

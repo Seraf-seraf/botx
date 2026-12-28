@@ -3,7 +3,7 @@ import {ApiError} from './economy-client';
 import type {EconomyClient, Session} from './economy-client';
 import {count, instant, record, validMarketId as id} from './pricing-client';
 import type {
-  BotBalance, BotPermission, BotPermissions, PermissionEvent, PermissionReceipt,
+  BotBalance, BotPermission, BotPermissions, Invoice, PermissionEvent, PermissionReceipt,
   TransferAction, TransferOutcome, WalletEntry, WalletQuote, WalletReceipt, WalletTerms,
 } from './wallet-contracts';
 
@@ -120,7 +120,10 @@ function isRevocation(kind: string): boolean {
   return kind === 'permission_revoke' || kind === 'permission_admin_revoke';
 }
 
-export type PendingDebit = Pick<WalletTerms, 'sender' | 'recipient' | 'amountMinor'> & {totalMinor?: string};
+export type PendingDebit = Pick<WalletTerms, 'sender' | 'recipient' | 'amountMinor'> & {
+  totalMinor?: string;
+  invoice?: Pick<Invoice, 'id' | 'providerUsername' | 'purpose'>;
+};
 
 interface Pending<R> {
   storageKey: string;

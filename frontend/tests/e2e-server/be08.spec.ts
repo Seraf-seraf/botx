@@ -376,7 +376,12 @@ async function payAndRestore(player: Account, paymentId: string): Promise<SavedP
   await capture(page, 'payment-consent');
   expect(attempts).toHaveLength(0);
   await click(page, 'Подтвердить оплату');
+  await heading(page, 'Проверяем платёж');
   await heading(page, 'Результат пока неизвестен');
+  await expect(page.getByText(purpose, {exact: true})).toBeVisible();
+  await expect(page.getByText('№' + paymentId, {exact: true})).toBeVisible();
+  await expect(page.getByText('@' + username + ' · Бот №' + original!.quote.recipient.id, {exact: true})).toBeVisible();
+  await expect(page.getByText('100,50 BC', {exact: true})).toBeVisible();
   expect(attempts).toHaveLength(1);
   const command = attempts[0]!;
   expect(lookups).toEqual([command.requestId]);

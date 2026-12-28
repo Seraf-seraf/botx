@@ -48,7 +48,8 @@ export function PaymentRecovery({source}: {source: ServerSource}): ReactElement 
       result.kind === 'reward' ? <ConnectedRewardResult receipt={result} leave={leave} /> :
         <ConnectedPaymentResult result={result} leave={leave} />
     ) : <>
-      {reward ? <PendingDebitDetails debit={reward} kind="reward" /> : <>
+      {pending?.debit && (pending.kind === 'reward' || pending.kind === 'payment') ?
+        <PendingDebitDetails debit={pending.debit} kind={pending.kind} /> : <>
         <h1>Результат пока неизвестен</h1>
         <p>Проверьте статус перед новой командой.</p>
       </>}

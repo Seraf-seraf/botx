@@ -98,11 +98,13 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
       return this.execute(kind, 'POST', path + '/cancel', {expectedRevision},
         (r: PaymentOutcome): boolean => 'payment' in r && r.payment.id === value.id);
     }
-    const confirmation = value.quote?.confirmation;
-    if (!confirmation || value.quote?.code) invalidWalletData();
+    const {quote, id, providerUsername, purpose} = value;
+    if (!quote?.confirmation || quote.code) invalidWalletData();
+    const confirmation = quote.confirmation;
     return this.execute(kind, 'POST', path + '/pay', {expectedRevision, confirmed: true, confirmation},
       (r: PaymentOutcome): boolean => 'quote' in r && paymentTerms(value, r.quote) &&
         (r.status === 'rejected' || r.quote.confirmation === confirmation),
-      {sender: value.payer, recipient: {kind: 'bot', id: value.providerBotId}, amountMinor: value.amountMinor});
+      {sender: value.payer, recipient: quote.recipient, amountMinor: value.amountMinor, totalMinor: quote.totalMinor,
+        invoice: {id, providerUsername, purpose}});
   }
 }
