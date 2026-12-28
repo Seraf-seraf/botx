@@ -175,3 +175,18 @@ func TestConnectionPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentPermissions(t *testing.T) {
+	u := User{ID: 1, TelegramID: 10}
+	player, admin := NewPolicy(nil).player(u), NewPolicy([]int64{10}).player(u)
+	for _, permission := range []Permission{"agent-connections.manage.self", "agent-intents.decide.self", "mcp.client", "mcp.admin"} {
+		if !Can(admin, permission) || Can(player, permission) != (permission != "mcp.admin") {
+			t.Error(permission)
+		}
+		other := admin
+		other.Kind = "bot"
+		if Can(other, permission) {
+			t.Error("bot inherited", permission)
+		}
+	}
+}

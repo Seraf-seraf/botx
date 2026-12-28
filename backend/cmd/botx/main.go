@@ -116,15 +116,17 @@ func integrationService(pool *pgxpool.Pool, now func() time.Time) *integrations.
 }
 
 func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() time.Time, keys *integrations.Service) http.Handler {
+	policy := identity.NewPolicy(cfg.Auth.AdminTelegramIDs)
 	svc := identity.NewService(pool, identity.Options{
 		BotToken: token, MaxAge: cfg.Auth.InitDataMaxAge, TTL: cfg.Auth.SessionTTL,
-		Policy: identity.NewPolicy(cfg.Auth.AdminTelegramIDs), Now: now,
+		Policy: policy, Now: now,
 	})
 	mux := http.NewServeMux()
 	trades := trading.NewService(pool, now)
 	money := payments.NewService(pool, now)
 	markets := pricing.NewService(pool, now)
 	httpapi.RegisterConnections(mux, svc, keys)
+	httpapi.RegisterMCP(mux, svc, keys, cfg.Integrations, policy)
 	httpapi.RegisterBotAPI(mux, keys, money, markets, now)
 	httpapi.RegisterEconomy(mux, svc, economy.NewService(pool), trades, money)
 	httpapi.RegisterPayments(mux, svc, money)

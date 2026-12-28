@@ -24,6 +24,362 @@ servers:
 security:
 - session: []
 paths:
+  /.well-known/oauth-authorization-server:
+    get:
+      servers: [{url: /}]
+      security: []
+      summary: Метаданные сервера авторизации OAuth
+      responses:
+        '200':
+          description: RFC 8414. Клиенты регистрируются заранее.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issuer, authorization_endpoint, token_endpoint, response_types_supported, code_challenge_methods_supported]
+                properties:
+                  issuer: {type: string, format: uri}
+                  authorization_endpoint: {type: string, format: uri}
+                  token_endpoint: {type: string, format: uri}
+                  response_types_supported: {type: array, items: {type: string, enum: [code]}}
+                  code_challenge_methods_supported: {type: array, items: {type: string, enum: [S256]}}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /.well-known/oauth-protected-resource/mcp/{audience}:
+    get:
+      servers: [{url: /}]
+      security: []
+      summary: Ресурс MCP и его сервер авторизации
+      parameters:
+      - {in: path, name: audience, required: true, schema: {type: string, enum: [client, admin, bot]}}
+      responses:
+        '200':
+          description: RFC 9728. У каждого ресурса собственная аудитория.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resource, authorization_servers, scopes_supported]
+                properties:
+                  resource: {type: string, format: uri}
+                  authorization_servers: {type: array, items: {type: string, format: uri}}
+                  scopes_supported: {type: array, items: {type: string, enum: [client, admin, bot]}}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /oauth/authorize:
+    get:
+      servers: [{url: /}]
+      security: []
+      summary: Запросить согласие игрока или администратора через Mini App
+      description: Публичный клиент передаёт точный зарегистрированный redirect_uri и полный URL ресурса. На согласие даётся пять минут.
+      parameters:
+      - {in: query, name: client_id, required: true, schema: {type: string}}
+      - {in: query, name: redirect_uri, required: true, schema: {type: string, format: uri}}
+      - {in: query, name: response_type, required: true, schema: {type: string, enum: [code]}}
+      - {in: query, name: resource, required: true, schema: {type: string, format: uri}}
+      - {in: query, name: scope, schema: {type: string, enum: [client, admin]}}
+      - {in: query, name: state, required: true, schema: {type: string, minLength: 8}}
+      - {in: query, name: code_challenge_method, required: true, schema: {type: string, enum: [S256]}}
+      - {in: query, name: code_challenge, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
+      responses:
+        '302':
+          description: Открыть страницу согласия Mini App по одноразовому идентификатору.
+          headers:
+            Location: {schema: {type: string, format: uri}}
+        '400': {description: Недопустимый запрос OAuth.}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /oauth/token:
+    post:
+      servers: [{url: /}]
+      security: [{}, {botClient: []}]
+      summary: Обменять код с PKCE или получить токен подключённого бота
+      description: Код действует минуту. Для client_credentials обязателен HTTP Basic с отдельным секретом конфиденциального клиента.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, resource]
+              properties:
+                grant_type: {type: string, enum: [authorization_code, client_credentials]}
+                resource: {type: string, format: uri}
+                client_id: {type: string}
+                code: {type: string, writeOnly: true}
+                code_verifier: {type: string, writeOnly: true}
+                redirect_uri: {type: string, format: uri}
+                scope: {type: string, enum: [client, admin, bot]}
+      responses:
+        '200':
+          description: Токен только для запрошенного ресурса. Срок в секундах.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in]
+                properties:
+                  access_token: {type: string}
+                  token_type: {type: string}
+                  expires_in: {type: integer}
+                  scope: {type: string}
+        '400': {description: Ошибка OAuth.}
+        '401': {description: Неизвестный клиент или неверный секрет.}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /mcp/client:
+    post:
+      servers: [{url: /}]
+      security: [{mcpToken: []}]
+      summary: Streamable HTTP для игрока
+      description: Токен со scope client для полного URL /mcp/client. Заголовок Accept включает application/json и text/event-stream.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, description: JSON-RPC 2.0 по спецификации MCP.}
+      responses:
+        '200': {description: Ответ MCP., content: {application/json: {schema: {type: object}}}}
+        '202': {description: Уведомление принято.}
+        '400': {description: Некорректный запрос MCP.}
+        '401':
+          description: Требуется действующий токен ресурса.
+          headers:
+            WWW-Authenticate: {schema: {type: string}}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /mcp/admin:
+    post:
+      servers: [{url: /}]
+      security: [{mcpToken: []}]
+      summary: Streamable HTTP для администратора
+      description: Токен со scope admin для полного URL /mcp/admin. Заголовок Accept включает application/json и text/event-stream.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, description: JSON-RPC 2.0 по спецификации MCP.}
+      responses:
+        '200': {description: Ответ MCP., content: {application/json: {schema: {type: object}}}}
+        '202': {description: Уведомление принято.}
+        '400': {description: Некорректный запрос MCP.}
+        '401':
+          description: Требуется действующий токен ресурса.
+          headers:
+            WWW-Authenticate: {schema: {type: string}}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /mcp/bot:
+    post:
+      servers: [{url: /}]
+      security: [{mcpToken: []}]
+      summary: Streamable HTTP для бота
+      description: Токен со scope bot для полного URL /mcp/bot. Заголовок Accept включает application/json и text/event-stream.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, description: JSON-RPC 2.0 по спецификации MCP.}
+      responses:
+        '200': {description: Ответ MCP., content: {application/json: {schema: {type: object}}}}
+        '202': {description: Уведомление принято.}
+        '400': {description: Некорректный запрос MCP.}
+        '401':
+          description: Требуется действующий токен ресурса.
+          headers:
+            WWW-Authenticate: {schema: {type: string}}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /me/agent-connections:
+    get:
+      summary: Свои подключения, запрос согласия или сохранённый результат
+      description: Право agent-connections.manage.self. Укажите один параметр. По requestId возвращается квитанция без кода авторизации.
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      - {in: query, name: authorization, schema: {type: string}}
+      - {in: query, name: requestId, schema: {$ref: '#/components/schemas/TradeKey'}}
+      responses:
+        '200':
+          description: Сначала новые подключения.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/AgentConnectionResult'
+                - type: object
+                  required: [items]
+                  properties:
+                    items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/AgentConnection'}}
+                    nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+                    authorization:
+                      type: object
+                      required: [clientId, audience, redirectUri, expiresAt]
+                      properties:
+                        clientId: {type: string}
+                        audience: {type: string, enum: [admin, client]}
+                        redirectUri: {type: string, format: uri}
+                        expiresAt: {type: string, format: date-time}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+    post:
+      summary: Разрешить доступ указанному сервером клиенту
+      description: Право agent-connections.manage.self. После согласия перейти по redirectUri из первого ответа.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [requestId, authorization]
+              properties:
+                requestId: {$ref: '#/components/schemas/TradeKey'}
+                authorization: {type: string, writeOnly: true}
+      responses:
+        '200':
+          description: Квитанция и однократный переход обратно к клиенту.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentConnectionResult'}
+        '409': {description: Конфликт ключа.}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /me/agent-intents:
+    get:
+      summary: Свои запросы на подтверждение или результат решения
+      description: Право agent-intents.decide.self. Передайте cursor для продолжения списка или requestId решения для восстановления квитанции.
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      - {in: query, name: requestId, schema: {$ref: '#/components/schemas/TradeKey'}}
+      responses:
+        '200':
+          description: Сначала новые запросы.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/AgentIntent'
+                - type: object
+                  required: [items]
+                  properties:
+                    items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/AgentIntent'}}
+                    nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /me/agent-intents/{id}:
+    get:
+      summary: Условия и результат собственного запроса
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      responses:
+        '200':
+          description: Требуется право agent-intents.decide.self.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentIntent'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /me/agent-connections/{id}/revoke:
+    post:
+      summary: Отозвать собственное подключение агента
+      description: Право agent-connections.manage.self. Команда не принимает новые условия действия.
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectionRevoke'}
+      responses:
+        '200':
+          description: Сохранённый результат решения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentConnectionResult'}
+        '409': {description: Конфликт ключа или ревизии.}
+        '422':
+          description: Действие невозможно или срок истёк.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentConnectionResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /me/agent-intents/{id}/confirm:
+    post:
+      summary: Подтвердить точные условия запроса
+      description: Право agent-intents.decide.self. Команда не принимает новые условия действия.
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectionRevoke'}
+      responses:
+        '200':
+          description: Сохранённый результат решения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentIntent'}
+        '409': {description: Конфликт ключа или ревизии.}
+        '422':
+          description: Действие невозможно или срок истёк.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentIntent'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /me/agent-intents/{id}/decline:
+    post:
+      summary: Отклонить запрос
+      description: Право agent-intents.decide.self. Команда не принимает новые условия действия.
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectionRevoke'}
+      responses:
+        '200':
+          description: Сохранённый результат решения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentIntent'}
+        '409': {description: Конфликт ключа или ревизии.}
+        '422':
+          description: Действие невозможно или срок истёк.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentIntent'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/MarketMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
   /owner/bots/{botId}/connections:
     get:
       summary: Подключения бота или результат команды
@@ -2939,6 +3295,14 @@ components:
                 code: "invalid_expiry"
                 payment: {"id":"0","providerBotId":"7","providerUsername":"service_bot","payer":{"kind":"user","id":"1"},"purpose":"Урок","amountMinor":"10000","createdAt":"2026-12-27T13:04:00Z","expiresAt":"2026-12-27T13:00:00Z","revision":"0","status":"","feeMinor":"0","totalMinor":"0"}
   securitySchemes:
+    botClient:
+      type: http
+      scheme: basic
+      description: Зарегистрированный client_id бота и его отдельный секрет.
+    mcpToken:
+      type: http
+      scheme: bearer
+      description: Токен OAuth с аудиторией полного URL ресурса MCP.
     botKey:
       type: http
       scheme: bearer
@@ -2947,6 +3311,50 @@ components:
       type: http
       scheme: bearer
   schemas:
+    AgentConnection:
+      type: object
+      required: [id, ownerId, audience, clientId, scopes, revision, createdAt, updatedAt]
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        ownerId: {$ref: '#/components/schemas/ListingPositive'}
+        audience: {type: string, enum: [client, admin]}
+        clientId: {type: string}
+        scopes: {type: array, items: {type: string, enum: [client, admin]}}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        revokedAt: {type: string, format: date-time}
+    AgentConnectionResult:
+      type: object
+      required: [requestId, kind, status, createdAt, connection]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        kind: {type: string, enum: [agent_consent, agent_revoke]}
+        status: {type: string, enum: [confirmed, rejected]}
+        code: {type: string}
+        createdAt: {type: string, format: date-time}
+        connection: {$ref: '#/components/schemas/AgentConnection'}
+        redirectUri: {type: string, format: uri, readOnly: true, description: Только в первом ответе на согласие.}
+    AgentIntent:
+      type: object
+      required: [id, connectionId, clientId, audience, userId, requestId, kind, target, terms, createdAt, expiresAt, revision, status]
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        connectionId: {$ref: '#/components/schemas/ListingPositive'}
+        clientId: {type: string}
+        audience: {type: string, enum: [client, admin]}
+        userId: {$ref: '#/components/schemas/ListingPositive'}
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        kind: {type: string}
+        target: {type: string}
+        quoteId: {type: string, format: uuid}
+        terms: {type: object, description: Неизменные условия исходной команды.}
+        createdAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        status: {type: string, enum: [pending, declined, expired, confirmed, rejected]}
+        decidedAt: {type: string, format: date-time}
+        result: {type: object, description: Квитанция операции или код отказа.}
     BotScopes:
       type: array
       items: {type: string, enum: [quotes, history, rewards, payments, transfers]}

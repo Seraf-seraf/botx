@@ -12,3 +12,13 @@ auth:
   init_data_max_age: 5m
   session_ttl: 24h
   admin_telegram_ids: []
+
+# Optional. BOTX_OAUTH_SECRET is 32 random bytes encoded as unpadded base64url.
+# Each confidential client uses a separate random secret from its secret_env.
+# integrations:
+#   issuer: https://botx.example
+#   origins: [https://botx.example]
+#   clients:
+#     - {id: assistant, audience: client, redirect_uri: https://app.example/callback}
+#     - {id: operator, audience: admin, redirect_uri: https://admin.example/callback}
+#     - {id: partner, audience: bot, bot_id: 1, secret_env: BOTX_CLIENT_PARTNER}
