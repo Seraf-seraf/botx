@@ -9,12 +9,14 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/httpapi"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/listing"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
 	"github.com/Seraf-seraf/botx/backend/internal/trading"
 )
@@ -166,14 +168,58 @@ func TestAdminMCPStaleAndRollback(t *testing.T) {
 	e.count(t, "issuance", 2)
 }
 
-func TestAdminMCPListingAndMarkets(t *testing.T) {
-	e := newAgentEnv(t, "admin")
+func (e *clientEnv) pendingListings(t *testing.T) {
+	t.Helper()
 	ctx := t.Context()
 	_, err := e.db.Exec(ctx, `INSERT INTO bots(telegram_id,owner_user_id,username) SELECT 100+i,3,'listing_'||i||'_bot' FROM generate_series(3,5) i;
  INSERT INTO listing_applications(owner_user_id,bot_id,draft,status,verification_status,
  verification_requested_at,verification_decided_at,verification_reason)
  SELECT 3,i,'{}','pending','verified',now(),now(),'manual review' FROM generate_series(3,5) i`)
 	check(t, err)
+}
+
+func TestAdminMCPListingRequestCase(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	e.pendingListings(t)
+	const key = "ABCDEF12-3456-4789-8ABC-DEF123456789"
+	input := object{"id": "3", "requestId": key, "expectedRevision": "1", "reason": "return for revision"}
+	i := e.pending(t, "return_listing", input)
+	checkStatus := func(t *testing.T, want string) {
+		t.Helper()
+		for _, k := range []string{key, strings.ToLower(key)} {
+			r := e.call(t, "get_operation", object{"requestId": k})
+			if r["intentId"] != i["intentId"] || r["status"] != want {
+				t.Fatal("wrong listing status", r["status"])
+			}
+		}
+	}
+	t.Run("pending", func(t *testing.T) { checkStatus(t, "pending_confirmation") })
+	e.decide(t, i, "confirm", 200)
+	t.Run("confirmed", func(t *testing.T) { checkStatus(t, "confirmed") })
+	receipt, err := listing.NewService(e.db).Lookup(t.Context(), e.admin, key)
+	check(t, err)
+	if receipt.Status != "confirmed" {
+		t.Fatal(receipt.Code)
+	}
+	input["requestId"] = strings.ToLower(key)
+	if replay := e.call(t, "return_listing", input); replay["intentId"] != i["intentId"] {
+		t.Fatal("different UUID casing created a new intent")
+	}
+
+	// UUID-shaped keys for other operations remain case-sensitive.
+	const feeKey = "abcdef12-3456-4789-8abc-def123456780"
+	rev := e.call(t, "get_fee_rules", object{})["revision"]
+	fee := e.pending(t, "set_fee_rules", object{"requestId": feeKey, "expectedRevision": rev, "values": object{"buyRate": "3"}, "reason": "new fees"})
+	e.rejected(t, "get_operation", object{"requestId": strings.ToUpper(feeKey)})
+	if got := e.call(t, "get_operation", object{"requestId": feeKey}); got["intentId"] != fee["intentId"] {
+		t.Fatal("fee intent not found")
+	}
+}
+
+func TestAdminMCPListingAndMarkets(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	ctx := t.Context()
+	e.pendingListings(t)
 	page := e.call(t, "list_listings", object{"filter": "moderation"})
 	if len(page["items"].([]any)) != 3 {
 		t.Fatal("queue")

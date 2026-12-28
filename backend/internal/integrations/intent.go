@@ -183,7 +183,11 @@ func (s *Service) IntentStatus(ctx context.Context, a AgentAccess, key string) (
 	if !economy.ValidRequestID(key) {
 		return AgentAction{}, economy.ErrInvalid
 	}
-	i, err := scanIntent(s.db.QueryRow(ctx, intentSelect+" AND i.request_id=$2 AND i.connection_id=$3", a.Principal.ID, key, a.ConnectionID), s.now())
+	// Listing commands share BE04's canonical UUIDs. Prefer an exact key,
+	// since all other commands may use arbitrary case-sensitive strings.
+	i, err := scanIntent(s.db.QueryRow(ctx, intentSelect+` AND i.connection_id=$3
+ AND (i.request_id=$2 OR (i.request_id=lower($2) AND i.kind IN ('approve_listing','reject_listing','return_listing')))
+ ORDER BY (i.request_id=$2) DESC LIMIT 1`, a.Principal.ID, key, a.ConnectionID), s.now())
 	if err != nil {
 		return AgentAction{}, err
 	}
