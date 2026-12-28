@@ -94,7 +94,9 @@ export function ServerIntegrationsRoutes({source, user}: {source: ServerSource; 
   const [error, setError] = useState<string | UnresolvedIntegration>();
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
-  useBlocker(busy);
+  // The saving screen has no actions. Guard browser history while it is
+  // visible, and always allow the result screen to open its recovery route.
+  useBlocker(({historyAction}): boolean => busy && historyAction === 'POP');
   useEffect(() => {
     mounted.current = true;
     return (): void => {mounted.current = false;};
