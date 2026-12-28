@@ -123,6 +123,8 @@ export interface BotPermission {
 export interface BotPermissions extends WalletPageData<BotPermission> {
   total: string;
   active: string;
+  transferRate: string;
+  transferEnabled: boolean;
 }
 export interface PermissionReceipt extends WalletResultHeader {
   kind: 'permission_grant' | 'permission_update' | 'permission_revoke' | 'permission_admin_revoke';

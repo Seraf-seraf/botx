@@ -332,14 +332,20 @@ func (c commandTx) quote(kind string, terms Terms) (Quote, error) {
 	return q, nil
 }
 
+func (s *Service) paymentSettings(ctx context.Context) (economy.Settings, error) {
+	var settings economy.Settings
+	err := s.db.QueryRow(ctx, "SELECT values_json FROM economy_settings WHERE singleton").Scan(&settings.Values)
+	return settings, err
+}
+
 // BotRates shows only enabled operations in the current connection's scopes.
 // The command rechecks access and the accepted rate when it posts the debit.
 func (s *Service) BotRates(ctx context.Context, p BotPrincipal) (map[string]string, error) {
 	if p.ID <= 0 {
 		return nil, identity.ErrForbidden
 	}
-	var settings economy.Settings
-	if err := s.db.QueryRow(ctx, "SELECT values_json FROM economy_settings WHERE singleton").Scan(&settings.Values); err != nil {
+	settings, err := s.paymentSettings(ctx)
+	if err != nil {
 		return nil, err
 	}
 	rates := make(map[string]string)

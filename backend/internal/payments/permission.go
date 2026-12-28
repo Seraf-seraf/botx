@@ -27,10 +27,12 @@ type Permission struct {
 }
 
 type PermissionPage struct {
-	Items      []Permission `json:"items"`
-	NextCursor int64        `json:"nextCursor,string,omitempty"`
-	Total      int64        `json:"total,string"`
-	Active     int64        `json:"active,string"`
+	TransferRate    string       `json:"transferRate"`
+	TransferEnabled bool         `json:"transferEnabled"`
+	Items           []Permission `json:"items"`
+	NextCursor      int64        `json:"nextCursor,string,omitempty"`
+	Total           int64        `json:"total,string"`
+	Active          int64        `json:"active,string"`
 }
 
 type PermissionCommand struct {
@@ -93,6 +95,10 @@ func (s *Service) permissions(ctx context.Context, userID, cursor int64) (Permis
 	if cursor < 0 {
 		return PermissionPage{}, economy.ErrInvalid
 	}
+	settings, err := s.paymentSettings(ctx)
+	if err != nil {
+		return PermissionPage{}, err
+	}
 	rows, err := s.db.Query(ctx, `SELECT * FROM (
  SELECT `+permissionColumns+`,count(*) OVER (),count(*) FILTER(WHERE p.revoked_at IS NULL) OVER ()
  FROM transfer_permissions p JOIN bots b ON b.id=p.bot_id WHERE ($1::bigint=0 OR p.user_id=$1)
@@ -101,7 +107,11 @@ func (s *Service) permissions(ctx context.Context, userID, cursor int64) (Permis
 		return PermissionPage{}, err
 	}
 	defer rows.Close()
-	page := PermissionPage{Items: []Permission{}}
+	page := PermissionPage{
+		Items:           []Permission{},
+		TransferRate:    settings.EffectiveValue("transferRate"),
+		TransferEnabled: settings.EffectiveValue("transferEnabled") == "true",
+	}
 	for rows.Next() {
 		if len(page.Items) == pageSize {
 			page.NextCursor = page.Items[pageSize-1].ID

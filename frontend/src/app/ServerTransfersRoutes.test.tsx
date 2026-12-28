@@ -176,12 +176,30 @@ it('restores a permission from the nonfinancial area and never reads the key as 
   expect(sessionStorage.getItem(storageKey)).toBeNull();
 });
 
+it.each([['0', '0,00', '300,00'], ['1.25', '3,75', '303,75']])(
+  'shows the current rate %s and spend for an edited grant without blocking smaller budgets',
+  async (transferRate: string, fee: string, cost: string): Promise<void> => {
+    start('/wallet/permissions', (): Response => Response.json({
+      items: [permission], active: '1', total: '1', transferRate, transferEnabled: true,
+    }));
+    await click(/@service_bot/);
+    expect(screen.getByText('Версия разрешения')).toBeVisible();
+    expect(screen.getByText('2')).toBeVisible();
+    expect(screen.getByText(transferRate.replace('.', ',') + '%')).toBeVisible();
+    await click('Изменить лимиты');
+    await enter(/Общий бюджет/, '302');
+    expect(screen.getByText(fee + ' BC')).toBeVisible();
+    expect(screen.getByText('Из бюджета уйдёт').parentElement).toHaveTextContent(cost + ' BC');
+    expect(screen.getByRole('button', {name: 'Продолжить'})).toBeEnabled();
+  });
+
 it('grants one bot, preserves spend on edit, handles stale state and confirms revocation', async (): Promise<void> => {
   const route = '/me/transfer-permissions';
   let actual = {...permission, revision: '0'};
   const calls = start('/balance', ({method, path, body}: Call): Response => {
     if (path === route) return Response.json({
       items: actual.revision === '0' ? [] : [actual], active: actual.status === 'active' ? '1' : '0', total: '1',
+      transferRate: '0.5', transferEnabled: true,
     });
     if (path !== route + '/' + bot.id) return missing();
     const kind = method === 'DELETE' ? 'permission_revoke' : 'permission_' + String(body.action);
@@ -199,7 +217,10 @@ it('grants one bot, preserves spend on edit, handles stale state and confirms re
   expect(screen.queryByText(/сброс.*каждый день/i)).toBeNull();
   await enter(/За один перевод/, '300');
   await enter(/Общий бюджет/, '1000');
+  expect(screen.getByText('1,50 BC')).toBeVisible();
+  expect(screen.getByText('301,50 BC')).toBeVisible();
   await click('Продолжить');
+  expect(screen.getByText(/Оплату услуг вы подтверждаете отдельно/)).toBeVisible();
   expect(calls.some((c: Call): boolean => c.method === 'PUT')).toBe(false);
   await click('Подтвердить выдачу');
   expect(await screen.findByText('Разрешение выдано')).toBeInTheDocument();
@@ -237,7 +258,7 @@ it('grants one bot, preserves spend on edit, handles stale state and confirms re
 
 it('limits the admin to actual totals, the audit and revocation with a reason', async (): Promise<void> => {
   const calls = start('/admin', ({path, body}: Call): Response => {
-    if (path === '/admin/transfer-permissions') return Response.json({items: [permission], active: '3', total: '9'});
+    if (path === '/admin/transfer-permissions') return Response.json({items: [permission], active: '3', total: '9', transferRate: '0.5', transferEnabled: true});
     if (path === '/admin/economy/audit?scope=permissions&permissionId=7') return Response.json({items: []});
     if (path === '/admin/transfer-permissions/7/revoke') return Response.json({
       kind: 'permission_admin_revoke', requestId: body.requestId, status: 'confirmed', createdAt,
@@ -441,7 +462,7 @@ it.each([false, true])('keeps revocation available with a lost transfer, admin=%
   const permissions = (admin ? '/admin' : '/me') + '/transfer-permissions';
   const revoke = permissions + (admin ? '/7/revoke' : '/' + bot.id);
   const calls = start('/balance', ({path, body}: Call): Response => {
-    if (path === permissions) return Response.json({items: [permission], active: '1', total: '1'});
+    if (path === permissions) return Response.json({items: [permission], active: '1', total: '1', transferRate: '0.5', transferEnabled: true});
     if (path === '/admin/economy/audit?scope=permissions&permissionId=7') return Response.json({items: []});
     if (path === revoke) return Response.json({
       kind: admin ? 'permission_admin_revoke' : 'permission_revoke', requestId: body.requestId, status: 'confirmed', createdAt,
@@ -474,7 +495,7 @@ it('restores a lost revocation independently without replaying the unresolved de
   sessionStorage.setItem(storageKey, marker);
   let revokeId = '';
   const calls = start('/balance', ({path, method, body}: Call): Response => {
-    if (path === '/me/transfer-permissions') return Response.json({items: [permission], active: '1', total: '1'});
+    if (path === '/me/transfer-permissions') return Response.json({items: [permission], active: '1', total: '1', transferRate: '0.5', transferEnabled: true});
     if (method === 'DELETE') {
       revokeId = String(body.requestId);
       throw Error('lost');
@@ -505,7 +526,7 @@ it('keeps a direct permission link readable on reload with an unresolved transfe
   const marker = JSON.stringify({userId: '1', requestId: restoredId, kind: 'transfer'});
   sessionStorage.setItem(storageKey, marker);
   const calls = start('/wallet/permissions', ({path}: Call): Response => path === '/me/transfer-permissions'
-    ? Response.json({items: [permission], active: '1', total: '1'}) : missing());
+    ? Response.json({items: [permission], active: '1', total: '1', transferRate: '0.5', transferEnabled: true}) : missing());
   await click(/@service_bot/);
   expect(screen.getByRole('button', {name: 'Отозвать'})).toBeEnabled();
   expect(screen.queryByRole('button', {name: 'Изменить лимиты'})).toBeNull();

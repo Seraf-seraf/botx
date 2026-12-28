@@ -3,6 +3,7 @@
 package payments
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -24,6 +25,38 @@ func grant(t *testing.T, s *Service, budget economy.Amount) Permission {
 
 func delegated(key string, amount economy.Amount) DelegatedCommand {
 	return DelegatedCommand{RequestID: key, UserID: 2, ExpectedRevision: 1, ExpectedRate: "0.5", Recipient: user(3), Amount: amount, Message: "service"}
+}
+
+func TestPermissionRatesBeforeAndAfterGrant(t *testing.T) {
+	s, ctx := fixture(t), t.Context()
+	check := func(want string, enabled bool) {
+		t.Helper()
+		page, err := s.Permissions(ctx, player(2), 0)
+		must(t, err)
+		data, err := json.Marshal(page)
+		must(t, err)
+		var view struct {
+			Rate    string `json:"transferRate"`
+			Enabled bool   `json:"transferEnabled"`
+		}
+		must(t, json.Unmarshal(data, &view))
+		if view.Rate != want || view.Enabled != enabled {
+			t.Fatalf("got %+v, want rate %s and enabled %v", view, want, enabled)
+		}
+	}
+	check("0.5", true)
+	grant(t, s, 100000)
+	settings(t, s, map[string]string{"transferRate": "0"})
+	check("0", true)
+	settings(t, s, map[string]string{"transferRate": "1.25", "transferEnabled": "false"})
+	check("1.25", false)
+	svc := economy.NewService(s.db)
+	current, err := svc.GetSettings(ctx, admin())
+	must(t, err)
+	_, err = svc.ChangeSettings(ctx, admin(), economy.Change{RequestID: "defaults", Revision: current.Revision,
+		Clear: []string{"transferRate", "transferEnabled"}, Confirmed: true, Reason: "reset"})
+	must(t, err)
+	check("0.5", true)
 }
 
 func TestDelegatedTransfer(t *testing.T) {

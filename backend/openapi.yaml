@@ -3882,8 +3882,10 @@ components:
     PermissionPage:
       type: object
       additionalProperties: false
-      required: [items, total, active]
+      required: [items, total, active, transferRate, transferEnabled]
       properties:
+        transferRate: {$ref: '#/components/schemas/MarketDecimal', description: Текущая комиссия в процентах. Для каждого перевода проверяется заново.}
+        transferEnabled: {type: boolean}
         items: {type: array, items: {$ref: '#/components/schemas/Permission'}}
         nextCursor: {$ref: '#/components/schemas/ListingPositive'}
         total: {$ref: '#/components/schemas/MarketCount'}

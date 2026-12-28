@@ -4,7 +4,7 @@ import {useNavigate} from 'react-router-dom';
 import type {WalletRecipient} from '../../shared/data/contracts';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
-import {minorUnits} from '../../shared/data/transfers-client';
+import {minorUnits, walletFee} from '../../shared/data/transfers-client';
 import type {BotPermission, BotPermissions, PermissionReceipt, TransferAction} from '../../shared/data/wallet-contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
@@ -28,18 +28,38 @@ const failures: Record<string, string> = {
   budget_below_spent: 'Новый бюджет меньше уже потраченной суммы.',
 };
 
-function PermissionDetails({permission: p}: {permission: BotPermission}): ReactElement {
+function PermissionDetails({permission: p, policy}: {permission: BotPermission; policy?: BotPermissions | undefined}): ReactElement {
   return <Card className={styles.card ?? ''}>
     <strong>@{p.username} · Бот №{p.botId}</strong>
     <WalletPair label="Владелец средств" value={'Игрок №' + p.userId} />
     {p.status && <>
       <WalletPair label="Статус" value={p.status === 'active' ? 'Действует' : 'Отозвано'} />
+      <WalletPair label="Версия разрешения" value={p.revision} />
+      {policy && <WalletPair label="Комиссия за перевод"
+        value={policy.transferEnabled ? policy.transferRate.replace('.', ',') + '%' : 'Переводы отключены'} />}
       <WalletPair label="За один перевод" value={bc(p.perTransferMinor)} />
       <WalletPair label="Общий бюджет" value={bc(p.budgetMinor)} />
       <WalletPair label="Потрачено с комиссией" value={bc(p.spentMinor)} />
       <WalletPair label="Остаток бюджета" value={bc(p.remainingMinor)} />
       <WalletPair label="Обновлено" value={new Date(p.updatedAt).toLocaleString('ru-RU')} />
     </>}
+  </Card>;
+}
+
+function TransferExample({amount, policy, remaining}: {
+  amount: string;
+  policy: BotPermissions;
+  remaining: bigint | undefined;
+}): ReactElement {
+  const fee = walletFee(amount, policy.transferRate);
+  const total = BigInt(amount) + BigInt(fee);
+  return <Card className={styles.card ?? ''}>
+    <strong>Пример перевода</strong>
+    <WalletPair label="Получателю" value={bc(amount)} />
+    <WalletPair label={'Комиссия · ' + policy.transferRate.replace('.', ',') + '%'} value={bc(fee)} />
+    <WalletPair label="Из бюджета уйдёт" value={bc(String(total))} />
+    {remaining !== undefined && remaining >= 0n && total > remaining &&
+      <p className={styles.caption}>На такой перевод бюджета не хватит. Бот сможет отправить меньшую сумму.</p>}
   </Card>;
 }
 
@@ -85,6 +105,7 @@ export function TransferPermissionsPage({source, audit}: {
   const perTransferMinor = minorUnits(limit);
   const budgetMinor = minorUnits(budget);
   const belowSpent = !granting && !!budgetMinor && BigInt(budgetMinor) < BigInt(current.spentMinor);
+  const remaining = budgetMinor ? BigInt(budgetMinor) - (granting ? 0n : BigInt(current.spentMinor)) : undefined;
   const list = (): void => {
     setStep('list');
     setResult(undefined);
@@ -141,7 +162,7 @@ export function TransferPermissionsPage({source, audit}: {
   </>;
   else if (step === 'details' && current) content = <>
     <h1>Разрешение на переводы</h1>
-    <PermissionDetails permission={current} />
+    <PermissionDetails permission={current} policy={data} />
     {!admin && !pending && <Button onClick={(): void => edit(current)}>
       {granting ? 'Выдать заново' : 'Изменить лимиты'}
     </Button>}
@@ -166,6 +187,8 @@ export function TransferPermissionsPage({source, audit}: {
     <AmountField label="За один перевод" value={limit} change={setLimit} />
     <AmountField label="Общий бюджет" value={budget} change={setBudget} />
     <p className={styles.caption}>Лимит разового перевода относится к сумме получателю. Комиссия входит в общий бюджет. Он не пополняется автоматически.</p>
+    {data && !data.transferEnabled && <p role="status">Переводы на платформе временно отключены.</p>}
+    {data && perTransferMinor && <TransferExample amount={perTransferMinor} policy={data} remaining={remaining} />}
     {!granting && <WalletPair label="Уже потрачено" value={bc(current.spentMinor)} />}
     {belowSpent && <p role="alert">{failures.budget_below_spent}</p>}
     {(budget && !budgetMinor || limit && !perTransferMinor) && <p role="alert">Укажите положительные суммы до сотых BC.</p>}
@@ -177,9 +200,11 @@ export function TransferPermissionsPage({source, audit}: {
       <strong>@{bot.username} · Бот №{bot.id}</strong>
       <WalletPair label="За один перевод" value={bc(perTransferMinor)} />
       <WalletPair label="Общий бюджет с комиссией" value={bc(budgetMinor)} />
-      {!granting && <WalletPair label="Останется в бюджете" value={bc(String(BigInt(budgetMinor) - BigInt(current.spentMinor)))} />}
+      {!granting && remaining !== undefined && <WalletPair label="Останется в бюджете" value={bc(String(remaining))} />}
     </Card>
-    <p className={styles.notice}>Бот получает доступ к переводам с вашего кошелька до исчерпания бюджета или отзыва разрешения.</p>
+    <p className={styles.notice}>В пределах лимитов бот сможет переводить BC с вашего кошелька без подтверждения.
+      Комиссия рассчитывается по ставке на момент перевода.</p>
+    <p className={styles.caption}>Оплату услуг вы подтверждаете отдельно.</p>
     <Button busy={busy} onClick={(): void => {
       void submit({kind: granting ? 'permission_grant' : 'permission_update', botId: bot.id,
         expectedRevision: current?.revision ?? '0', budgetMinor, perTransferMinor});

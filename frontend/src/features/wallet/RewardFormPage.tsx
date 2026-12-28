@@ -13,8 +13,7 @@ import {RewardPair} from './BotRewardsPage';
 import {RewardConfirmation} from './RewardConfirmation';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
-import {rewardFee} from '../../shared/data/payments-client';
-import {minorUnits, trimWalletText} from '../../shared/data/transfers-client';
+import {minorUnits, trimWalletText, walletFee} from '../../shared/data/transfers-client';
 import {validMarketId} from '../../shared/data/pricing-client';
 import {AmountField, useWalletData, WalletChooser, walletError, walletName, WalletScreen} from './WalletPage';
 import {ConnectedRewardResult} from './RewardResultPage';
@@ -123,7 +122,7 @@ export function ConnectedRewardForm({source, botId}: {source: ServerSource; botI
   </WalletScreen>;
 
   const amountMinor = minorUnits(amount);
-  const fee = rewardFee(amountMinor ?? '0', data.rewardRate);
+  const fee = walletFee(amountMinor ?? '0', data.rewardRate);
   const total = BigInt(amountMinor ?? '0') + BigInt(fee);
   const after = BigInt(data.availableMinor) - total;
   const normalizedReason = trimWalletText(reason);

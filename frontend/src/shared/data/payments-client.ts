@@ -2,7 +2,7 @@ import type {EconomyClient} from './economy-client';
 import {count, instant, record, validMarketId as id} from './pricing-client';
 import {
   botBalance, invalidWalletData, sameWallet, trimWalletText, WalletCommands, walletEntry, walletHeader, walletPage,
-  walletQuote, walletRate, walletReceipt, walletRef,
+  walletFee, walletQuote, walletRate, walletReceipt, walletRef,
 } from './transfers-client';
 import type {Invoice, PaymentAction, PaymentOutcome, RewardPage, WalletEntry, WalletQuote} from './wallet-contracts';
 
@@ -33,14 +33,6 @@ function outcome(v: unknown): v is PaymentOutcome {
   return record(v) && walletHeader(v) && invoice(v.payment) &&
     (v.kind === 'payment_create' && (v.status === 'confirmed' ? v.payment.status === 'open' : !v.payment.status) ||
      v.kind === 'payment_cancel' && (v.status === 'rejected' || v.payment.status === 'canceled'));
-}
-
-// The reward form previews the debit using the ledger's half-up rule.
-// The server checks the rate again before posting.
-export function rewardFee(amountMinor: string, rate: string): string {
-  const [whole, fraction = ''] = rate.split('.');
-  const divisor = 100n * 10n ** BigInt(fraction.length);
-  return String((BigInt(amountMinor) * BigInt(whole! + fraction) + divisor / 2n) / divisor);
 }
 
 export class PaymentsClient extends WalletCommands<PaymentOutcome> {
@@ -88,7 +80,7 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
         {recipientId, amountMinor, reason, expectedRate, confirmed: true},
         (r: PaymentOutcome): boolean => 'quote' in r && r.quote.sender.id === botId && r.quote.recipient.id === recipientId &&
           r.quote.amountMinor === amountMinor && r.quote.message === reason &&
-          (r.status === 'rejected' || r.quote.rate === expectedRate && r.quote.feeMinor === rewardFee(amountMinor, expectedRate)));
+          (r.status === 'rejected' || r.quote.rate === expectedRate && r.quote.feeMinor === walletFee(amountMinor, expectedRate)));
     }
     const {invoice: value} = action;
     const expectedRevision = value.revision;

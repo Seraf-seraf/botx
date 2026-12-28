@@ -56,6 +56,13 @@ export function walletRate(value: unknown): value is string {
   return typeof value === 'string' && /^(?:\d+(?:\.\d+)?|-0+(?:\.0+)?)$/.test(value);
 }
 
+// Show the ledger's half-up fee in minor units. The server rechecks the rate on debit.
+export function walletFee(amountMinor: string, rate: string): string {
+  const [whole, fraction = ''] = rate.split('.');
+  const divisor = 100n * 10n ** BigInt(fraction.length);
+  return String((BigInt(amountMinor) * BigInt(whole! + fraction) + divisor / 2n) / divisor);
+}
+
 function terms(v: unknown): v is WalletTerms {
   return record(v) && walletRef(v.sender) && walletRef(v.recipient) && id(v.amountMinor) && typeof v.message === 'string' &&
     count(v.feeMinor) && count(v.totalMinor) && typeof v.rate === 'string' && (v.rate === '' || walletRate(v.rate)) &&
@@ -327,8 +334,9 @@ export class TransfersClient extends WalletCommands<TransferOutcome> {
     const path = admin ? adminPath : permissionsPath;
     const page = await this.read(path + (cursor ? '?cursor=' + cursor : ''), signal);
     if (!record(page) || !walletPage(page, permission, cursor) || !count(page.total) || !count(page.active) ||
+        !walletRate(page.transferRate) || typeof page.transferEnabled !== 'boolean' ||
         page.items.some((p: BotPermission): boolean => !p.status || !admin && p.userId !== this.userId)) invalidWalletData();
-    return {...page, total: page.total, active: page.active};
+    return {...page, total: page.total, active: page.active, transferRate: page.transferRate, transferEnabled: page.transferEnabled};
   }
 
   async audit(permissionId: string, cursor: string, signal: AbortSignal): Promise<WalletPageData<PermissionEvent>> {
