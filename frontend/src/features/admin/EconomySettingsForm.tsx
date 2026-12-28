@@ -1,8 +1,9 @@
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useCallback, useState, useSyncExternalStore} from 'react';
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
+import {useWalletData} from '../wallet/WalletPage';
 import type {ServerSource} from '../../shared/data/server-source';
 import type {Policy} from '../../shared/data/economy-client';
 import styles from './AdminInitialBalancePage.module.css';
@@ -69,28 +70,21 @@ export function EconomySettingsForm({
   group: keyof typeof groups;
 }): ReactElement {
   const {title, fields} = groups[group];
-  const [policy, setPolicy] = useState<Policy>();
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState('');
   const [review, setReview] = useState(false);
   const {busy, pending} = useSyncExternalStore(source.subscribe, source.snapshot);
   const path = '/admin/economy/settings';
-  useEffect(() => {
-    let alive = true;
-    void source.api
-      .request<Policy>(path)
-      .then((value) => {
-        if (alive) setPolicy(value);
-      })
-      .catch(() => {
-        if (alive) setMessage('Не удалось получить настройки.');
-      });
-    return () => {
-      alive = false;
-    };
-  }, [source]);
-  if (!policy) return <p>{message || 'Получаем настройки…'}</p>;
+  const read = useCallback((signal: AbortSignal): Promise<Policy> =>
+    source.api.request<Policy>(path, 'GET', undefined, {signal}), [source]);
+  const {data: policy, notice, refresh} = useWalletData(read);
+  const pageStyle = group === 'fees' ? admin.page : styles.page;
+  const heading = <>
+    <h1>{title}</h1>
+    {message && <p role="status">{message}</p>}
+  </>;
+  if (!policy) return <div className={pageStyle}>{heading}{notice}</div>;
   const values: Record<string, string> = {};
   const clear: string[] = [];
   const changes: ReactElement[] = [];
@@ -124,14 +118,12 @@ export function EconomySettingsForm({
         'PATCH',
       );
       setReview(false);
-      setPolicy(undefined);
-      const current = await source.api.request<Policy>(path);
-      setPolicy(current);
       if (result.status === 'confirmed') {
         setDraft({});
         setReason('');
         setMessage('Настройки сохранены.');
       } else setMessage('Данные изменились. Сверьте значения и подтвердите заново.');
+      refresh();
     } catch {
       setReview(false);
       setMessage(
@@ -182,8 +174,8 @@ export function EconomySettingsForm({
     );
   });
   return (
-    <div className={group === 'fees' ? admin.page : styles.page}>
-      <h1>{title}</h1>
+    <div className={pageStyle}>
+      {heading}
       <p className={styles.caption}>Версия {policy.revision} · Вся платформа</p>
       {group === 'start' && (
         <p className={styles.notice}>
@@ -206,7 +198,6 @@ export function EconomySettingsForm({
           Бюджет переводов и период задаются вместе. Награды выплачиваются из доступного остатка бота.
         </p>
       )}
-      {message && <p role="status">{message}</p>}
       {review ? (
         <>
           <Card className={styles.card ?? ''}>

@@ -44,6 +44,28 @@ describe('Настройки экономики', () => {
     fireEvent.click(screen.getByText('Проверить изменения'));
     expect(screen.getByText('Запрещено → Разрешено по умолчанию')).toBeInTheDocument();
   });
+  it.each(['confirmed', 'rejected'] as const)('keeps the %s result when reading settings fails', async (status) => {
+    const source = new ServerSource('signed');
+    const read = vi.spyOn(source.api, 'request')
+      .mockResolvedValueOnce({revision: '1', values: {startMinor: '5000000'}})
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({revision: '2', values: {startMinor: status === 'confirmed' ? '4200000' : '4500000'}});
+    const send = vi.spyOn(source, 'command').mockResolvedValue({
+      status, kind: 'settings', requestId: 's', amountMinor: '0', revision: '2',
+    });
+    render(<EconomySettingsForm source={source} group="start" />);
+    fireEvent.change(await screen.findByLabelText('Стартовый баланс, BC'), {target: {value: '42000'}});
+    fireEvent.change(screen.getByLabelText('Причина'), {target: {value: 'новый старт'}});
+    fireEvent.click(screen.getByText('Проверить изменения'));
+    fireEvent.click(screen.getByText('Подтвердить'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось получить');
+    expect(screen.getByRole('status')).toHaveTextContent(status === 'confirmed' ? 'Настройки сохранены' : 'Данные изменились');
+    fireEvent.click(screen.getByRole('button', {name: 'Повторить'}));
+    expect(await screen.findByLabelText('Стартовый баланс, BC')).toHaveValue(status === 'confirmed' ? '42000,00' : '42000');
+    expect(screen.getByLabelText('Причина')).toHaveValue(status === 'confirmed' ? '' : 'новый старт');
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
   it('requires review and reloads a changed revision', async () => {
     const source = new ServerSource('signed');
     vi.spyOn(source.api, 'request')
