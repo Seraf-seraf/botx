@@ -25,6 +25,12 @@ type Market struct {
 	BaseCapitalizationMinor economy.Amount `json:"baseCapitalizationMinor,string"`
 }
 
+// PreviewMarket validates the proposed issue before asking for approval.
+// Ownership, application state and uniqueness are checked by Decide.
+func (d ModerationDecision) PreviewMarket() (Market, string) {
+	return d.normalized().market()
+}
+
 func (d ModerationDecision) market() (Market, string) {
 	if len(d.Ticker) > maxTickerBytes || !tickerPattern.MatchString(d.Ticker) {
 		return Market{}, "invalid_ticker"

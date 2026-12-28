@@ -42,6 +42,10 @@ type ListingApproval struct {
 	IssuedQuantity int64          `json:"issuedQuantity,string"`
 }
 
+func (in ListingApproval) approval() listing.ModerationDecision {
+	return listing.ModerationDecision{Decision: "approve", Ticker: in.Ticker, BasePriceMinor: in.BasePriceMinor, IssuedQuantity: in.IssuedQuantity}
+}
+
 type MarketAction struct {
 	AdminCommand
 	MarketID int64 `json:"marketId,string"`
@@ -115,7 +119,11 @@ func (c *AdminTools) RequestListing(ctx context.Context, a AgentAccess, kind str
 	in.Reason = strings.TrimSpace(in.Reason)
 	var terms any = in.ListingDecision
 	if kind == "approve_listing" {
-		in.Ticker = strings.TrimSpace(in.Ticker)
+		market, code := in.approval().PreviewMarket()
+		if code != "" {
+			return AgentAction{}, economy.ErrInvalid
+		}
+		in.Ticker = market.Ticker
 		terms = in
 	}
 	return c.propose(ctx, a, in.AdminCommand, IntentInput{Kind: kind, Target: strconv.FormatInt(in.ID, 10), Terms: terms})
@@ -224,7 +232,7 @@ func (s *Service) applyAdminTx(ctx context.Context, tx pgx.Tx, p identity.Princi
 		if i.Kind == "approve_listing" {
 			// Approval accepts only issuance parameters. Its reason stays in the
 			// signed-in administrator's decision, separate from a moderation refusal.
-			decision = listing.ModerationDecision{Decision: "approve", Ticker: in.Ticker, BasePriceMinor: in.BasePriceMinor, IssuedQuantity: in.IssuedQuantity}
+			decision = in.approval()
 		}
 		r, err := listing.NewService(s.db).WithCommandTx(tx).Decide(ctx, p, in.ID, listing.Command(in.Command), decision)
 		if err != nil {

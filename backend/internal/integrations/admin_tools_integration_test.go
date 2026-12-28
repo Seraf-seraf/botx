@@ -407,3 +407,23 @@ func TestAdminMCPSettingResets(t *testing.T) {
 		t.Fatal("raw settings should stay cleared")
 	}
 }
+
+func TestAdminMCPInvalidListingDoesNotHidePending(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	e.pendingListings(t)
+	valid := object{"id": "3", "requestId": "10000000-0000-0000-0000-000000000003", "expectedRevision": "1", "reason": "manual approval", "ticker": "APL", "issuedQuantity": "50", "basePriceMinor": "10000"}
+	pending := e.pending(t, "approve_listing", valid)
+	t.Run("blank ticker", func(t *testing.T) {
+		e.rejected(t, "approve_listing", object{"id": "4", "requestId": "10000000-0000-0000-0000-000000000004", "expectedRevision": "1", "reason": "manual approval", "ticker": "   ", "issuedQuantity": "50", "basePriceMinor": "10000"})
+	})
+	inbox := e.http(t, "GET", "/me/agent-intents", nil, 200)["items"].([]any)
+	if len(inbox) != 1 || inbox[0].(object)["id"] != pending["intentId"] || inbox[0].(object)["terms"].(object)["ticker"] != "APL" {
+		t.Fatal("invalid listing was stored in the administrator's inbox", len(inbox))
+	}
+	if receipt := e.decide(t, pending, "confirm", 200); receipt["status"] != "confirmed" {
+		t.Fatal("valid pending approval blocked")
+	}
+	if remaining := e.call(t, "get_listing", object{"id": "4"}); remaining["status"] != "pending" {
+		t.Fatal("changed invalid listing")
+	}
+}
