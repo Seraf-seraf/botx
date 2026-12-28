@@ -92,10 +92,7 @@ func (s *Service) Rewards(ctx context.Context, p identity.Principal, botID, curs
 	if err != nil {
 		return RewardPage{}, err
 	}
-	page := RewardPage{BotWallet: wallet, HistoryPage: history, Rate: c.settings.Values["rewardRate"], Enabled: c.settings.Values["rewardEnabled"] != "false"}
-	if page.Rate == "" {
-		page.Rate = "0"
-	}
+	page := RewardPage{BotWallet: wallet, HistoryPage: history, Rate: c.settings.EffectiveValue("rewardRate"), Enabled: c.settings.EffectiveValue("rewardEnabled") != "false"}
 	start := time.Date(c.at.Year(), c.at.Month(), c.at.Day(), 0, 0, 0, 0, time.UTC)
 	err = c.tx.QueryRow(ctx, `SELECT COALESCE(sum(o.amount_minor),0)::text
  FROM wallets w JOIN transfer_receipts r ON r.sender_wallet_id=w.id JOIN operations o ON o.id=r.operation_id

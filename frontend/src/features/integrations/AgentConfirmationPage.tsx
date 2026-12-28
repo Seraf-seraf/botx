@@ -39,11 +39,13 @@ export function useExpired(expiresAt: string): boolean {
 
 const fields: ReadonlyArray<readonly string[]> = Object.values(groups).flatMap(({fields}) => [...fields]);
 
-function Setting({name, value}: {name: string; value?: string}): ReactElement {
+function Setting({name, value}: {name: string; value: string | undefined}): ReactElement {
   const field = fields.find(([key]): boolean => name === key);
   const label = field?.[1] ?? name;
-  const display = !value ? 'Снять ограничение' : field?.[2] === 'bc' ? bc(value) :
-    field?.[2] === 'flag' ? value === 'true' ? 'Разрешено' : 'Запрещено' : value;
+  const kind = field?.[2];
+  const display = !value ? 'Снять ограничение' : kind === 'bc' ? bc(value) :
+    kind === 'flag' ? value === 'true' ? 'Разрешено' : 'Запрещено' :
+      kind === 'rate' ? value.replace('.', ',') + '%' : value;
   return <div className={styles.row}><span>{label}</span><strong>{display}</strong></div>;
 }
 
@@ -58,7 +60,7 @@ function AdminTerms({item}: {item: Extract<AgentIntent, {audience: 'admin'}>}): 
     {t.basePriceMinor && <p>Базовая цена · {bc(t.basePriceMinor)}</p>}
     {t.phase && <p>{t.phase === 'start' ? 'Начать исключение' : 'Завершить расчёты'}</p>}
     {Object.entries(t.values ?? {}).map(([name, value]): ReactElement => <Setting key={name} name={name} value={value} />)}
-    {t.clear?.map((name: string): ReactElement => <Setting key={name} name={name} />)}
+    {t.clear?.map((name: string): ReactElement => <Setting key={name} name={name} value={t.resetValues?.[name]} />)}
     {t.amountMinor && <strong>Сумма · {bc(t.amountMinor)}</strong>}
     {p?.code ? <p role="alert">{p.code === 'insufficient_funds' ? 'Недостаточно средств.' :
       'Операция недоступна.'} Код отказа · {p.code}</p> : p && t.amountMinor && <>

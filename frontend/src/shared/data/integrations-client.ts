@@ -49,6 +49,7 @@ interface AdminTerms {
   phase?: string;
   values?: Record<string, string>;
   clear?: string[];
+  resetValues?: Record<string, string>;
   amountMinor?: string;
   preview?: Preview;
 }
@@ -150,6 +151,7 @@ function adminTerms(kind: string, target: string, v: Record<string, unknown>): b
       return v.marketId === target;
     case 'set_platform_settings': case 'set_fee_rules':
       return (v.values === undefined || record(v.values) && Object.values(v.values).every(text)) &&
+        (v.resetValues === undefined || record(v.resetValues) && Object.values(v.resetValues).every(text)) &&
         (v.clear === undefined || Array.isArray(v.clear) && v.clear.every(text)) && !!(v.values || v.clear);
     case 'issue_bc': case 'adjust_bc': {
       const p = v.preview;

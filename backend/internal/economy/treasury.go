@@ -111,7 +111,7 @@ func (v *Preview) check(values map[string]string, exists bool) string {
 		return "not_configured"
 	}
 	permission := map[string]string{"user": "issueUser", "system": "issueSystem", "bot": "issueBot"}
-	if v.Kind == "issuance" && values[permission[v.Target]] != "true" {
+	if v.Kind == "issuance" && (Settings{Values: values}).EffectiveValue(permission[v.Target]) != "true" {
 		return "issuance_disabled"
 	}
 	var err error

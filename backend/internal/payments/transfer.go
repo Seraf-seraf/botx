@@ -271,7 +271,6 @@ func (s *Service) Transfer(ctx context.Context, p identity.Principal, cmd Transf
 }
 
 func (c commandTx) quote(kind string, terms Terms) (Quote, error) {
-	values := c.settings.Values
 	q := Quote{Terms: terms}
 	q.Initiator, q.InitiatorID = "user", c.actor.UserID
 	if c.actor.BotID != 0 {
@@ -286,7 +285,7 @@ func (c commandTx) quote(kind string, terms Terms) (Quote, error) {
 		q.Code = "self_transfer"
 	case q.Amount <= 0:
 		q.Code = "invalid_amount"
-	case values[kind+"Enabled"] == "false":
+	case c.settings.EffectiveValue(kind+"Enabled") == "false":
 		q.Code = kind + "_disabled"
 	}
 	if q.Code != "" {
@@ -304,7 +303,7 @@ func (c commandTx) quote(kind string, terms Terms) (Quote, error) {
 		q.Code = "invalid_recipient"
 		return q, nil
 	}
-	q.Rate = rate(values, kind)
+	q.Rate = c.settings.EffectiveValue(kind + "Rate")
 	cost, err := economy.TransferCost(q.Amount, q.Rate)
 	if err != nil {
 		q.Code = "overflow"
@@ -333,30 +332,20 @@ func (c commandTx) quote(kind string, terms Terms) (Quote, error) {
 	return q, nil
 }
 
-func rate(values map[string]string, kind string) string {
-	if v := values[kind+"Rate"]; v != "" {
-		return v
-	}
-	if kind == "reward" {
-		return "0"
-	}
-	return "0.5"
-}
-
 // BotRates shows only enabled operations in the current connection's scopes.
 // The command rechecks access and the accepted rate when it posts the debit.
 func (s *Service) BotRates(ctx context.Context, p BotPrincipal) (map[string]string, error) {
 	if p.ID <= 0 || len(p.Scopes) == 0 {
 		return nil, identity.ErrForbidden
 	}
-	var values map[string]string
-	if err := s.db.QueryRow(ctx, "SELECT values_json FROM economy_settings WHERE singleton").Scan(&values); err != nil {
+	var settings economy.Settings
+	if err := s.db.QueryRow(ctx, "SELECT values_json FROM economy_settings WHERE singleton").Scan(&settings.Values); err != nil {
 		return nil, err
 	}
 	rates := make(map[string]string)
 	for _, kind := range []string{"transfer", "payment", "reward"} {
-		if slices.Contains(p.Scopes, kind+"s") && values[kind+"Enabled"] != "false" {
-			rates[kind] = rate(values, kind)
+		if slices.Contains(p.Scopes, kind+"s") && settings.EffectiveValue(kind+"Enabled") != "false" {
+			rates[kind] = settings.EffectiveValue(kind + "Rate")
 		}
 	}
 	return rates, nil

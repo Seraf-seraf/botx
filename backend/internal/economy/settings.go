@@ -15,6 +15,25 @@ type Settings struct {
 	Values   map[string]string `json:"values"`
 }
 
+// EffectiveValue applies the same defaults after a reset as on first use.
+// The stored map keeps an unset limit distinct from an explicit zero.
+func (s Settings) EffectiveValue(key string) string {
+	if v := s.Values[key]; v != "" {
+		return v
+	}
+	switch key {
+	case "transferRate", "paymentRate":
+		return "0.5"
+	case "rewardRate", "adminRate":
+		return "0"
+	case "tradeEnabled", "issueUser", "issueBot", "issueSystem":
+		return "false"
+	case "transferEnabled", "paymentEnabled", "rewardEnabled":
+		return "true"
+	}
+	return ""
+}
+
 type Change struct {
 	RequestID string            `json:"requestId"`
 	Revision  int64             `json:"expectedRevision,string"`
@@ -130,7 +149,7 @@ func LockTradePolicyTx(ctx context.Context, tx pgx.Tx) (TradePolicy, error) {
 	if err != nil {
 		return TradePolicy{}, err
 	}
-	p.Enabled = values["tradeEnabled"] == "true"
+	p.Enabled = Settings{Values: values}.EffectiveValue("tradeEnabled") == "true"
 	p.BuyRate, p.SellRate = values["buyRate"], values["sellRate"]
 	if raw, set := values["tradeLimitMinor"]; set {
 		limit, err := minor(raw)

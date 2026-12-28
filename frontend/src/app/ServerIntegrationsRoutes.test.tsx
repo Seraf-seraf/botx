@@ -494,3 +494,19 @@ it.each(['lost', 'reload', 'refused'])('checks a later revocation independently 
   expect(JSON.stringify(sessionStorage)).toContain(issue);
   expect(JSON.stringify(sessionStorage)).not.toContain(revoke);
 });
+
+it('shows effective fee and access changes before confirming a settings reset', async (): Promise<void> => {
+  const item = {...financialProposal(), kind: 'set_platform_settings', target: 'economy_settings', terms: {
+    requestId: 'mint', reason: 'Вернуть исходные правила', expectedRevision: '3',
+    clear: ['tradeEnabled', 'transferRate', 'paymentEnabled', 'tradeLimitMinor'],
+    resetValues: {tradeEnabled: 'false', transferRate: '0.5', paymentEnabled: 'true'},
+  }};
+  start(card, (path): Response => path === agents
+    ? Response.json({items: [{...agent, audience: 'admin'}]}) : Response.json(item), '7', true);
+  expect(await screen.findByText('Торговля')).toBeInTheDocument();
+  expect(screen.getByText('Торговля').parentElement).toHaveTextContent('Запрещено');
+  expect(screen.getByText('Оплата услуг').parentElement).toHaveTextContent('Разрешено');
+  expect(screen.getByText('Перевод, %').parentElement).toHaveTextContent('0,5%');
+  expect(screen.getByText('Максимум одной сделки, BC').parentElement).toHaveTextContent('Снять ограничение');
+  expect(screen.getByRole('button', {name: 'Подтвердить действие'})).toBeEnabled();
+});

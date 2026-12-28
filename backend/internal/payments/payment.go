@@ -117,7 +117,7 @@ func (s *Service) createPayment(ctx context.Context, a economy.Actor, botID int6
 			r.Code = "invalid_amount"
 		case !cmd.ExpiresAt.After(c.at):
 			r.Code = "invalid_expiry"
-		case c.settings.Values["paymentEnabled"] == "false":
+		case c.settings.EffectiveValue("paymentEnabled") == "false":
 			r.Code = "payment_disabled"
 		}
 		if r.Code != "" {

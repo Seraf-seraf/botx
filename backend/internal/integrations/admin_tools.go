@@ -58,6 +58,11 @@ type SettingsAction struct {
 	Clear  []string          `json:"clear,omitempty"`
 }
 
+type settingsTerms struct {
+	SettingsAction
+	ResetValues map[string]string `json:"resetValues,omitempty"`
+}
+
 type TreasuryAction struct {
 	AdminCommand
 	Target  string         `json:"target" jsonschema:"user, bot or system"`
@@ -136,12 +141,11 @@ func (c *AdminTools) FeeRules(ctx context.Context, p identity.Principal) (econom
 	if err != nil {
 		return economy.Settings{}, err
 	}
-	for key := range v.Values {
-		if !strings.HasSuffix(key, "Rate") {
-			delete(v.Values, key)
-		}
+	fees := economy.Settings{Revision: v.Revision, Values: make(map[string]string)}
+	for _, key := range []string{"buyRate", "sellRate", "transferRate", "paymentRate", "rewardRate", "adminRate"} {
+		fees.Values[key] = v.EffectiveValue(key)
 	}
-	return v, nil
+	return fees, nil
 }
 
 func (c *AdminTools) RequestSettings(ctx context.Context, a AgentAccess, kind string, in SettingsAction) (AgentAction, error) {
@@ -164,7 +168,13 @@ func (c *AdminTools) RequestSettings(ctx context.Context, a AgentAccess, kind st
 		}
 	}
 	in.Reason = strings.TrimSpace(in.Reason)
-	return c.propose(ctx, a, in.AdminCommand, IntentInput{Kind: kind, Target: "economy_settings", Terms: in})
+	terms := settingsTerms{SettingsAction: in, ResetValues: make(map[string]string)}
+	for _, key := range in.Clear {
+		if v := (economy.Settings{}).EffectiveValue(key); v != "" {
+			terms.ResetValues[key] = v
+		}
+	}
+	return c.propose(ctx, a, in.AdminCommand, IntentInput{Kind: kind, Target: "economy_settings", Terms: terms})
 }
 
 func (c *AdminTools) RequestTreasury(ctx context.Context, a AgentAccess, kind string, in TreasuryAction) (AgentAction, error) {

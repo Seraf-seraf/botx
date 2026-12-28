@@ -320,3 +320,44 @@ func TestAdminMCPDeclinedAndExpired(t *testing.T) {
 		t.Fatal("changed the market")
 	}
 }
+
+func TestAdminMCPSettingResets(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	e.settings(t, map[string]string{"transferRate": "0", "paymentRate": "1", "rewardRate": "2", "tradeLimitMinor": "500000", "paymentEnabled": "false"})
+	fees := e.call(t, "get_fee_rules", object{})
+	if fees["values"].(object)["transferRate"] != "0" {
+		t.Fatal("explicit zero was replaced")
+	}
+	in := object{"requestId": "reset", "reason": "reset rules", "expectedRevision": fees["revision"],
+		"clear": []string{"tradeEnabled", "tradeLimitMinor", "paymentEnabled", "transferRate", "paymentRate", "rewardRate"}}
+	proposal := e.pending(t, "set_platform_settings", in)
+	terms := e.http(t, "GET", "/me/agent-intents/"+proposal["intentId"].(string), nil, 200)["terms"].(object)
+	defaults := object{"tradeEnabled": "false", "paymentEnabled": "true", "transferRate": "0.5", "paymentRate": "0.5", "rewardRate": "0"}
+	if !reflect.DeepEqual(terms["resetValues"], defaults) {
+		t.Errorf("wrong reset preview: %v", terms["resetValues"])
+	}
+	if !reflect.DeepEqual(fees, e.call(t, "get_fee_rules", object{})) {
+		t.Fatal("applied before confirmation")
+	}
+	e.decide(t, proposal, "confirm", 200)
+	active := e.call(t, "get_fee_rules", object{})["values"].(object)
+	for _, key := range []string{"transferRate", "paymentRate", "rewardRate"} {
+		if active[key] != defaults[key] {
+			t.Errorf("missing effective %s rate after reset: %v", key, active[key])
+		}
+	}
+	q, err := e.money.QuoteTransfer(t.Context(), e.player, payments.TransferInput{Amount: 10000, Recipient: economy.WalletRef{Kind: "user", ID: e.owner.ID}})
+	check(t, err)
+	if q.Rate != active["transferRate"] || q.Fee != 50 {
+		t.Errorf("transfer quote differs from fee rules: %s (%d)", q.Rate, q.Fee)
+	}
+	trade, err := e.trade.Quote(t.Context(), e.player, trading.Order{MarketID: 1, Side: "buy", Quantity: 1})
+	check(t, err)
+	if trade.Code != "trading_disabled" || trade.TradeLimitMinor != nil {
+		t.Fatal("wrong trading defaults", trade.Code)
+	}
+	settings := e.call(t, "get_platform_settings", object{})["values"].(object)
+	if settings["tradeEnabled"] != nil || settings["transferRate"] != nil {
+		t.Fatal("raw settings should stay cleared")
+	}
+}

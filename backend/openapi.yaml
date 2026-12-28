@@ -3348,7 +3348,7 @@ components:
         kind: {type: string}
         target: {type: string}
         quoteId: {type: string, format: uuid}
-        terms: {type: object, description: Неизменные условия исходной команды.}
+        terms: {type: object, description: Неизменные условия команды. При сбросе настроек resetValues содержит действующие после сброса флаги и ставки. Снятые лимиты в это поле не входят.}
         createdAt: {type: string, format: date-time}
         expiresAt: {type: string, format: date-time}
         revision: {$ref: '#/components/schemas/ListingPositive'}
