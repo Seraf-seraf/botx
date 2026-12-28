@@ -103,6 +103,14 @@ export function ChannelActions({channel, action}: {
     {marketId && <Link className={styles.row} to={'/asset/' + marketId} state={{fromPricing: true}}>
       Страница {name} <Icon name="chevron-right" />
     </Link>}
+    {following && <>
+      {!channel.subscribed && <div role="status" className={styles.notice}>
+        <strong>Ты подписан</strong><p>Новые публикации {name} появятся в твоей ленте.</p>
+      </div>}
+      <Button disabled={action.busy} onClick={(): void => {
+        void navigate('/news?feed=subscriptions', {state: {newsBack: true}});
+      }}>К подпискам</Button>
+    </>}
     <Button variant={following ? 'secondary' : 'primary'} busy={action.busy} onClick={toggle}>
       {following ? 'Отписаться от ' : 'Подписаться на '}{name}
     </Button>

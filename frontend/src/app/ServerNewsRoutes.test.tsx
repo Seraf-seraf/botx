@@ -199,6 +199,33 @@ it('finds and follows a bot before its first post, independently of the empty su
   await waitFor((): void => {expect(window.location.hash).toBe('#' + feed);});
 });
 
+it.each(['/news/posts/11', '/news?category=update&botId=' + id])(
+  'opens all subscriptions after following from %s and keeps the original screen in history', async (origin: string): Promise<void> => {
+    const another = {...article, publicationId: '12', botId: '9', botName: 'QuestBot', username: 'quest_bot',
+      content: {...content, category: 'announcement', title: 'Новый сезон'}};
+    let subscribed = false;
+    start(origin, (path: string, method: string, body: Record<string, unknown>): Response => {
+      if (path === '/news/11') return Response.json(article);
+      if (path === '/news/bots/' + id) return Response.json({...bot, subscribed});
+      if (path === '/me/subscriptions/' + id) {
+        subscribed = method === 'PUT';
+        return Response.json({...body, kind: 'subscription_set', status: 'confirmed', code: 'ok', botId: id, subscribed, createdAt: date});
+      }
+      if (path === '/news?feed=subscriptions') return Response.json({items: subscribed ? [article, another] : [another]});
+      return Response.json({items: [article]});
+    });
+    await click('Подписаться на StudyBot');
+    await click('К подпискам');
+    expect(await screen.findByText('Новый сезон')).toBeVisible();
+    expect(screen.getByText('Уроки')).toBeVisible();
+    expect(window.location.hash).toBe('#/news?feed=subscriptions');
+    await click('Назад');
+    await screen.findByRole('heading', {name: 'Новости'});
+    await click('Назад');
+    await screen.findByRole('button', {name: 'Отписаться от StudyBot'});
+    expect(window.location.hash).toBe('#' + origin);
+  });
+
 it('links the published market from its feed and article and retains the original chart range', async (): Promise<void> => {
   const feed = '/news?botId=' + id + '&origin=%2Fasset%2F9%3Frange%3D7d';
   start(feed, (path: string): Response => {

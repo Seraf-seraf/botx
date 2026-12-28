@@ -331,6 +331,11 @@ async function subscribe(player: Page, id: string): Promise<void> {
   await expect(player.locator('a[href*="/asset/"]')).toHaveCount(0);
   await click(player, 'Подписаться на StudyBot');
   await expect(player.getByText('Отписаться от StudyBot')).toBeVisible();
+  await expect(player.getByText('Ты подписан')).toBeVisible();
+  await capture(player, 'N28');
+  await click(player, 'К подпискам');
+  await heading(player, 'Подписки');
+  await expect(player.locator('article[data-publication-id="' + id + '"]')).toBeVisible();
 }
 
 async function feeds(page: Page, state: State): Promise<void> {
