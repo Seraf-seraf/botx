@@ -112,6 +112,13 @@ export interface Preview extends TreasurySummary {
   confirmation: string;
   code?: string;
 }
+interface AuditBalance {
+  walletId: string;
+  availableMinor: string;
+}
+
+type AuditValues = Record<string, string> | AuditBalance[];
+
 export interface EconomyEvent {
   id: string;
   actorId: string;
@@ -125,5 +132,5 @@ export interface EconomyEvent {
     values?: Record<string, string>;
     clear?: string[];
   };
-  result: Receipt & {before?: Record<string, string>; after?: Record<string, string>};
+  result: Receipt & {before?: AuditValues; after?: AuditValues};
 }

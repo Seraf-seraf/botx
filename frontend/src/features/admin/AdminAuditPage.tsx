@@ -7,7 +7,7 @@ import {Button} from '../../shared/ui/Button';
 import panel from './AdminInitialBalancePage.module.css';
 import {groups} from './EconomySettingsForm';
 import type {ReactElement} from 'react';
-import {Link, useLocation, useParams} from 'react-router-dom';
+import {Link, useLocation, useNavigate, useParams, useSearchParams} from 'react-router-dom';
 import {selectAuditEvent, selectAuditEvents} from '../../shared/data/admin-audit';
 import type {AuditEvent} from '../../shared/data/admin-contracts';
 import type {AppSnapshot} from '../../shared/data/contracts';
@@ -66,6 +66,9 @@ export function operationAuditPath(kind: string, operationId: string): string {
 }
 function EventDetail({event}: {event: EconomyEvent}): ReactElement {
   const {result: r, parameters: p} = event;
+  const before = Array.isArray(r.before) ? undefined : r.before;
+  const after = Array.isArray(r.after) ? undefined : r.after;
+  const balances = Array.isArray(r.before) ? r.before : [];
   const changed = [...Object.keys(p.values ?? {}), ...(p.clear ?? [])];
   return (
     <Card className={panel.card ?? ''}>
@@ -101,17 +104,18 @@ function EventDetail({event}: {event: EconomyEvent}): ReactElement {
                   : v;
         return (
           <p key={key}>
-            {field?.[1] ?? key} · {show(r.before?.[key])} → {show(r.after?.[key] ?? p.values?.[key])}
+            {field?.[1] ?? key} · {show(before?.[key])} → {show(after?.[key] ?? p.values?.[key])}
           </p>
         );
       })}
       {Array.isArray(r.after) &&
-        r.after.map((v, i) => (
-          <p key={v.walletId}>
-            Кошелёк №{v.walletId} · {bc(Array.isArray(r.before) ? r.before[i].availableMinor : '0')} →{' '}
-            {bc(v.availableMinor)}
-          </p>
-        ))}
+        r.after.map((v) => {
+          const previous = balances.find((item) => item.walletId === v.walletId);
+          return <p key={v.walletId}>
+            Кошелёк №{v.walletId} · {previous && bc(previous.availableMinor) + ' → '}{bc(v.availableMinor)}
+          </p>;
+        })}
+      {r.operationId && r.feeMinor && <p>Комиссия · {bc(r.feeMinor)}</p>}
       {r.operationId && (
         <p>
           Операция №{r.operationId} · {bc(r.amountMinor)}
@@ -120,41 +124,100 @@ function EventDetail({event}: {event: EconomyEvent}): ReactElement {
     </Card>
   );
 }
+function RecordedReceipt({event}: {event: EconomyEvent}): ReactElement {
+  const {result, parameters} = event;
+  return <>
+    <h1>Операция №{result.operationId} выполнена</h1>
+    <Card className={panel.card ?? ''}>
+      <strong>Квитанция</strong>
+      <p>{names[event.kind]} · {bc(parameters.amountMinor ?? result.amountMinor)}</p>
+      {result.feeMinor && <p>Комиссия · {bc(result.feeMinor)}</p>}
+      {parameters.target && parameters.target !== 'system' &&
+        <p>{parameters.target === 'bot' ? 'Бот' : 'Игрок'} №{parameters.ownerId}</p>}
+      {Array.isArray(result.after) && result.after.map((balance) =>
+        <p key={balance.walletId}>Кошелёк №{balance.walletId} · {bc(balance.availableMinor)}</p>)}
+      <p>Администратор №{event.actorId}</p>
+      <p>Причина · {event.reason}</p>
+      <p>Время · {new Date(result.createdAt ?? event.createdAt).toLocaleString('ru-RU')}</p>
+    </Card>
+  </>;
+}
+
+export function AuditDetail({source, eventId, operationId, fromReceipt}: {
+  source: ServerSource;
+  eventId?: string;
+  operationId?: string;
+  fromReceipt?: {reserveAfterMinor: string; supplyAfterMinor: string};
+}): ReactElement {
+  const navigate = useNavigate();
+  const {state} = useLocation();
+  const [params, setParams] = useSearchParams();
+  const read = useCallback(async (signal: AbortSignal): Promise<EconomyEvent | null> => {
+    const path = '/admin/economy/audit';
+    if (eventId) return source.api.request<EconomyEvent>(path + '/' + encodeURIComponent(eventId), 'GET', undefined, {signal});
+    const page = await source.api.request<{items: EconomyEvent[]}>(path + '?operationId=' + encodeURIComponent(operationId ?? ''), 'GET', undefined, {signal});
+    return page.items.find((event) => event.result.operationId === operationId) ?? null;
+  }, [source, eventId, operationId]);
+  const {data: event, notice} = useWalletData(read);
+  const financial = event?.result.status === 'confirmed' && Boolean(event.result.operationId);
+  const showReceipt = !fromReceipt && financial && params.get('view') === 'receipt';
+  const openReceipt = (): void => {
+    if (fromReceipt) void navigate(-1);
+    else void setParams({view: 'receipt'}, {state: {...state, fromAuditEvent: true}});
+  };
+  return <section className={panel.page}>
+    {notice}
+    {event === null && <p>Нет записей</p>}
+    {event && (showReceipt ? <>
+      <RecordedReceipt event={event} />
+      <Button onClick={(): void => {
+        if (state?.fromAuditEvent) void navigate(-1);
+        else void setParams({}, {replace: true});
+      }}>
+        К событию аудита
+      </Button>
+    </> : <>
+      <h1>Событие аудита</h1>
+      <EventDetail event={event} />
+      {fromReceipt && <>
+        <p>Системный кошелёк · {bc(fromReceipt.reserveAfterMinor)}</p>
+        <p>BC в обращении · {bc(fromReceipt.supplyAfterMinor)}</p>
+      </>}
+      {financial && <Button onClick={openReceipt}>К квитанции</Button>}
+    </>)}
+  </section>;
+}
+
 export function ConnectedAudit({source}: {source: ServerSource}): ReactElement {
   const {eventId, operationId} = useParams();
+  const {state} = useLocation();
   const [previous, setPrevious] = useState<EconomyEvent[]>([]);
   const cursor = previous.at(-1)?.id;
   const read = useCallback(async (signal: AbortSignal): Promise<EconomyEvent[]> => {
-    const path = '/admin/economy/audit';
-    if (eventId) {
-      return [await source.api.request<EconomyEvent>(path + '/' + encodeURIComponent(eventId), 'GET', undefined, {signal})];
-    }
-    const query = operationId ? '?operationId=' + encodeURIComponent(operationId) : cursor ? '?cursor=' + cursor : '';
-    const page = await source.api.request<{items: EconomyEvent[]}>(path + query, 'GET', undefined, {signal});
+    const query = cursor ? '?cursor=' + cursor : '';
+    const page = await source.api.request<{items: EconomyEvent[]}>('/admin/economy/audit' + query, 'GET', undefined, {signal});
     return page.items;
-  }, [source, eventId, operationId, cursor]);
-  const {data, notice} = useWalletData(read);
+  }, [source, cursor]);
+  const {data, notice} = useWalletData(!operationId && (!eventId || state?.fromAuditList) ? read : undefined);
+  if (eventId) return <AuditDetail source={source} eventId={eventId} />;
+  if (operationId) return <AuditDetail source={source} operationId={operationId} />;
   const items = data ? [...previous, ...data] : previous;
   return (
     <div className={panel.page}>
       <h1>Журнал аудита</h1>
       {data && !items.length && <p>Нет записей</p>}
-      {items.map((e) =>
-        eventId || operationId ? (
-          <EventDetail event={e} key={e.id} />
-        ) : (
-          <Link className={panel.row} key={e.id} to={'/admin/audit/' + e.id}>
-            <strong>
-              {names[e.kind]} · №{e.id}
-            </strong>
-            {e.reason}
-            <small>
-              {new Date(e.createdAt).toLocaleString('ru-RU')} ·{' '}
-              {e.result.status === 'confirmed' ? 'Выполнено' : 'Отказ'}
-            </small>
-          </Link>
-        ),
-      )}
+      {items.map((e) => (
+        <Link className={panel.row} key={e.id} to={'/admin/audit/' + e.id} state={{fromAuditList: true}}>
+          <strong>
+            {names[e.kind]} · №{e.id}
+          </strong>
+          {e.reason}
+          <small>
+            {new Date(e.createdAt).toLocaleString('ru-RU')} ·{' '}
+            {e.result.status === 'confirmed' ? 'Выполнено' : 'Отказ'}
+          </small>
+        </Link>
+      ))}
       {notice}
       {data?.length === 20 && <Button onClick={() => setPrevious(items)}>Показать ещё</Button>}
     </div>

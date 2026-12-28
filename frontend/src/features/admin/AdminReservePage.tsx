@@ -2,14 +2,13 @@ import type {Preview, Receipt} from '../../shared/data/economy-client';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import {useAdminCommand} from './useAdminCommand';
-import {operationAuditPath} from './AdminAuditPage';
-import {useParams} from 'react-router-dom';
+import {AuditDetail, operationAuditPath} from './AdminAuditPage';
 import {MintTarget} from './AdminMintPage';
 import {AdjustmentDirection} from './AdminAdjustmentPage';
 import {parseSetting} from './EconomySettingsForm';
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
-import {Link, useNavigate} from 'react-router-dom';
+import {Link, Navigate, useNavigate, useParams, useSearchParams} from 'react-router-dom';
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import type {AdminMintReceipt} from '../../shared/data/admin-contracts';
 import {parseTransferAmount} from '../../shared/data/wallet-operations';
@@ -95,6 +94,7 @@ export function TreasuryForm({
   kind: keyof typeof financeTitles;
 }): ReactElement {
   const {userId} = useParams();
+  const [params] = useSearchParams();
   const [target, setTarget] = useState(kind === 'adjust' ? 'user' : 'system');
   const [owner, setOwner] = useState(userId ?? '');
   const [amount, setAmount] = useState('');
@@ -154,6 +154,16 @@ export function TreasuryForm({
       setLoading(false);
     }
   }
+  // An audit opened from this receipt keeps the original confirmed amounts in memory.
+  const audit = params.get('audit');
+  if (audit) {
+    if (audit === done?.operationId && preview) {
+      return <AuditDetail source={source} operationId={audit} fromReceipt={{
+        reserveAfterMinor: preview.reserveAfterMinor, supplyAfterMinor: preview.supplyAfterMinor,
+      }} />;
+    }
+    return <Navigate replace to={operationAuditPath(kind, audit)} />;
+  }
   if (done?.operationId && preview)
     return (
       <section className={styles.page}>
@@ -172,7 +182,7 @@ export function TreasuryForm({
           <p>Причина · {reason}</p>
           {done.createdAt && <p>Время · {new Date(done.createdAt).toLocaleString('ru-RU')}</p>}
         </Card>
-        <Link className={view.primaryLink} to={operationAuditPath(kind, done.operationId)}>Событие аудита</Link>
+        <Link className={view.primaryLink} to={'?audit=' + done.operationId} state={{fromReceipt: true}}>Событие аудита</Link>
         <Button onClick={() => void navigate('/admin/economy')}>К обзору экономики</Button>
         <Button variant="secondary" onClick={() => void navigate('/admin/audit')}>
           Журнал аудита

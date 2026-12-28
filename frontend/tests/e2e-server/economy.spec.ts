@@ -132,12 +132,25 @@ test('initial economy', async ({browser}) => {
   await submit(admin, '42001', 'Пополнение после отказа');
   expect(issued).toBe(1);
   await capture(admin, 'issuance-recovered');
+  const reserveReceipt = await admin.getByText(/^Системный кошелёк ·/).innerText();
+  await admin.getByRole('link', {name: 'Событие аудита'}).click();
+  await expect(admin.getByText(/Причина · Пополнение/)).toBeVisible();
+  await capture(admin, 'E71');
   await click(c, 'Проверить начисление');
   await expect(c.getByText(/42\s000,00 BC/)).toBeVisible();
+  await click(admin, 'К квитанции');
+  await expect(admin.getByRole('heading', {name: /Операция №.*выполнена/})).toBeVisible();
+  await expect(admin.getByText(/^Системный кошелёк ·/)).toHaveText(reserveReceipt);
+  expect(issued).toBe(1);
   await click(admin, 'К обзору экономики');
   await click(admin, 'Корректировка');
   await admin.getByLabel('ID в BOTX').fill(query('select id from users where telegram_id=400'));
   await submit(admin, '1', 'Корректировка игроку');
+  await admin.getByRole('link', {name: 'Событие аудита'}).click();
+  await expect(admin.getByText('Причина · Корректировка игроку')).toBeVisible();
+  await capture(admin, 'E72');
+  await back(admin);
+  await expect(admin.getByRole('heading', {name: /Операция №.*выполнена/})).toBeVisible();
   await click(admin, 'Журнал аудита');
   await admin
     .getByText(/Пополнение после отказа/)
@@ -145,6 +158,12 @@ test('initial economy', async ({browser}) => {
     .click();
   await expect(admin.getByText(/Причина · Пополнение/)).toBeVisible();
   await capture(admin, 'audit');
+  await click(admin, 'К квитанции');
+  await expect(admin.getByRole('heading', {name: /Операция №.*выполнена/})).toBeVisible();
+  await back(admin);
+  await expect(admin.getByText(/Причина · Пополнение/)).toBeVisible();
+  await back(admin);
+  await expect(admin.getByRole('link', {name: /Пополнение после отказа/})).toBeVisible();
   expect(query("select count(*) from operations where kind='issuance'")).toBe('1');
   expect(query('select sum(available_minor+locked_minor) from wallets')).toBe('13400100');
   expect(query("select available_minor from wallets where kind='system'")).toBe('0');

@@ -103,6 +103,12 @@ it.each([false, true])('links a confirmed issuance to its own audit event, recov
   fireEvent.click(screen.getByRole('link', {name: 'Событие аудита'}));
   expect(await screen.findByText('Операция №37 · 5,00 BC')).toBeVisible();
   expect(screen.getByText('Причина · Зачислить в резерв')).toBeVisible();
+  await click(lost ? 'Назад' : 'К квитанции');
+  expect(await screen.findByRole('heading', {name: 'Операция №37 выполнена'})).toBeVisible();
+  expect(screen.getByText('Системный кошелёк · 7,00 BC')).toBeVisible();
+  expect(screen.getByText('BC в обращении · 11,00 BC')).toBeVisible();
+  expect(screen.queryByLabelText('Сумма, BC')).toBeNull();
+  expect(calls.filter(({path}) => path === '/admin/economy/preview')).toHaveLength(1);
   expect(calls.filter(({path}) => path === '/admin/economy/issuance')).toHaveLength(1);
   expect(lookups).toBe(lost ? 2 : 0);
 });
@@ -133,6 +139,29 @@ it('reloads the effective settings after recovering an accepted change', async (
   expect(calls.filter(({method}) => method === 'PATCH')).toHaveLength(1);
 });
 
+it('returns from a financial audit item to its recorded receipt, then to the event list', async (): Promise<void> => {
+  const event = {
+    id: '18', kind: 'adjust', reason: 'Корректировка начисления', actorId: '1', createdAt,
+    parameters: {target: 'user', ownerId: '13', amountMinor: '500'},
+    result: {kind: 'adjust', status: 'confirmed', operationId: '37', amountMinor: '500', feeMinor: '0',
+      createdAt, revision: '2', after: [{walletId: '1', availableMinor: '600'}, {walletId: '5', availableMinor: '700'}]},
+  };
+  const calls = start('/admin/audit', ({path}: Call): Response => {
+    if (path === '/admin/economy/audit/18') return Response.json(event);
+    return Response.json({items: [event]});
+  }, true);
+  fireEvent.click(await screen.findByRole('link', {name: /Корректировка начисления/}));
+  await screen.findByText('Операция №37 · 5,00 BC');
+  await click('К квитанции');
+  await screen.findByRole('heading', {name: 'Операция №37 выполнена'});
+  expect(screen.getByText('Кошелёк №5 · 7,00 BC')).toBeVisible();
+  await click('Назад');
+  await screen.findByText('Операция №37 · 5,00 BC');
+  await click('Назад');
+  expect(await screen.findByRole('link', {name: /Корректировка начисления/})).toBeVisible();
+  expect(calls.every(({method}: Call): boolean => method === 'GET')).toBe(true);
+});
+
 it('allows retrying just the failed audit page while keeping earlier rows', async (): Promise<void> => {
   const event = (id: number): object => ({
     id: String(id), actorId: '1', createdAt, kind: 'settings', reason: 'Настройка ' + id,
@@ -141,6 +170,7 @@ it('allows retrying just the failed audit page while keeping earlier rows', asyn
   let page = 0;
   const calls = start('/admin/audit', ({path}: Call): Response => {
     if (path === '/admin/economy/audit') return Response.json({items: Array.from({length: 20}, (_, i) => event(21 - i))});
+    if (path === '/admin/economy/audit/1') return Response.json(event(1));
     expect(path).toBe('/admin/economy/audit?cursor=2');
     page++;
     return page === 1 ? Response.json({}, {status: 503}) : Response.json({items: [event(1)]});
@@ -150,6 +180,11 @@ it('allows retrying just the failed audit page while keeping earlier rows', asyn
   expect(screen.getAllByRole('link')).toHaveLength(20);
   expect(screen.queryByRole('button', {name: 'Показать ещё'})).toBeNull();
   await click('Повторить');
+  expect(await screen.findByText('Настройка 1')).toHaveAttribute('href', '#/admin/audit/1');
+  expect(screen.getAllByRole('link')).toHaveLength(21);
+  fireEvent.click(screen.getByText('Настройка 1'));
+  await screen.findByText('Причина · Настройка 1');
+  await click('Назад');
   expect(await screen.findByText('Настройка 1')).toHaveAttribute('href', '#/admin/audit/1');
   expect(screen.getAllByRole('link')).toHaveLength(21);
   expect(calls.filter(({path}) => path.includes('cursor=2'))).toHaveLength(2);

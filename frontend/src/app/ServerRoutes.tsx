@@ -40,6 +40,14 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   }, [pathname]);
   const returnToTab = (): void => {void navigate(homeTab.current, {replace: true});};
   const back = (): void => {
+    if (routeState?.fromReceipt || routeState?.fromAuditEvent || routeState?.fromAuditList) {
+      void navigate(-1);
+      return;
+    }
+    if (pathname.startsWith('/admin/audit/')) {
+      void navigate('/admin/audit', {replace: true});
+      return;
+    }
     if (pathname === '/profile' && routeState?.fromTab) {
       void navigate(-1);
       return;
@@ -117,7 +125,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   return (
     <AppShell title={'BOTX · ' + state.user.id} navigation={pathname === '/balance' || pathname === '/profile' ? 'server' : null}
       {...(pathname !== '/balance' ? {onBack: back} : {})}>
-      <div key={pathname} className={styles.page}>
+      <div key={pathname.startsWith('/admin/audit/') ? '/admin/audit' : pathname} className={styles.page}>
         {state.recovered && state.recovered.kind !== 'grant' && (
           <p role="status">
             Восстановлен результат{' '}
@@ -180,8 +188,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
                 element={<TreasuryForm kind="adjust" source={source} />}
               />
               {[
-                '/admin/audit',
-                '/admin/audit/:eventId',
+                '/admin/audit/:eventId?',
                 '/admin/economy/mint/:operationId',
                 '/admin/settings/reserve/:operationId',
                 '/admin/adjustments/:operationId',
