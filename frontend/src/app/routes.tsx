@@ -263,7 +263,7 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
       else void navigate('/profile', {replace: true});
     } else if (integrationApi || integrationMcp) {
       if (integrationBack.current) integrationBack.current();
-      else void navigate('/', {replace: true});
+      else void navigate(integrationMcp ? '/profile' : '/', {replace: true});
     } else if (adminAdjustment || adminAdjustmentResult) {
       if (adminAdjustmentBack.current) adminAdjustmentBack.current();
       else void navigate('/admin');

@@ -88,23 +88,16 @@ test('state and confirmation transitions honour motion settings', async ({page})
   expect(parseFloat(await duration())).toBeLessThanOrEqual(0.08);
 });
 
-test('MCP access validates limit, confirms, revokes and reconnects without affecting API', async ({page}) => {
+test('MCP access discloses actual permissions, confirms, revokes and reconnects without affecting API', async ({page}) => {
   const calls: string[] = [];
   page.on('request', (request) => { if (['fetch', 'xhr'].includes(request.resourceType())) calls.push(request.url()); });
   await page.goto('/?scenario=mcp-connected#/integrations/mcp');
-  const limit = page.getByRole('textbox', {name: 'Лимит расходов'});
-  await expect(limit).toHaveValue('500');
-  for (const value of ['', '0', '1,234', '-1']) {
-    await limit.fill(value);
-    await expect(page.getByRole('button', {name: 'Сохранить разрешения'})).toBeDisabled();
-    await expect(page.getByRole('alert')).toBeVisible();
-  }
-  await limit.fill('123,45');
-  await page.getByRole('checkbox', {name: /Покупка и продажа/}).uncheck();
+  await expect(page.getByRole('textbox')).toHaveCount(0);
+  await expect(page.getByText('Переводы и голосование')).toBeVisible();
   await page.getByRole('button', {name: 'Сохранить разрешения'}).click();
-  await expect(page.getByText('123,45 BC')).toBeVisible();
+  await expect(page.getByText('По запросу, с подтверждением каждой сделки')).toBeVisible();
   await page.getByRole('button', {name: 'Отмена'}).click();
-  await expect(limit).toHaveValue('123,45');
+  await expect(page.getByText('Покупка и продажа')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Сохранить разрешения'})).toBeFocused();
   await page.getByRole('button', {name: 'Сохранить разрешения'}).click();
   await page.getByRole('button', {name: 'Выдать доступ', exact: true}).click();
@@ -121,8 +114,8 @@ test('MCP access validates limit, confirms, revokes and reconnects without affec
   await expect(page.getByRole('button', {name: 'Выдать доступ заново'})).toBeFocused();
   await page.reload();
   await page.getByRole('button', {name: 'Выдать доступ заново'}).click();
-  await expect(limit).toHaveValue('123,45');
-  await expect(page.getByRole('checkbox', {name: /Покупка и продажа/})).not.toBeChecked();
+  await expect(page.getByText('Покупка и продажа')).toBeVisible();
+  await expect(page.getByRole('checkbox')).toHaveCount(0);
   await page.getByRole('button', {name: 'Отмена'}).click();
   await expect(page.getByRole('button', {name: 'Выдать доступ заново'})).toBeFocused();
   await page.goto(`${new URL(page.url()).search}#/integrations/api`);
@@ -136,7 +129,7 @@ test('MCP form and confirmations fit supported widths and respect motion', async
   for (const width of [320, 360, 390, 430, 1100]) {
     await page.setViewportSize({width, height: 844});
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await expect(page.getByRole('textbox', {name: 'Лимит расходов'})).toBeVisible();
+    await expect(page.getByText('Переводы и голосование')).toBeVisible();
   }
   await page.getByRole('button', {name: 'Сохранить разрешения'}).click();
   const screen = page.locator('main section');
@@ -148,20 +141,17 @@ test('MCP form and confirmations fit supported widths and respect motion', async
 });
 
 
-test('MCP limit preserves the largest safe value across confirmation and reload', async ({page}) => {
-  await page.goto('/?scenario=mcp-connected#/integrations/mcp');
-  const field = page.getByRole('textbox', {name: 'Лимит расходов'});
-  const value = '90071992547409,91';
-  await field.fill(value);
+test('profile opens personal MCP and returns after a fresh consent', async ({page}) => {
+  await page.setViewportSize({width: 320, height: 640});
+  await page.goto('/?scenario=mcp-disconnected#/profile');
+  await expect(page.getByRole('link', {name: /Доступ агента/})).toBeInViewport();
+  await page.getByRole('link', {name: /Доступ агента/}).click();
+  await page.getByRole('button', {name: 'Выдать доступ заново'}).click();
   await page.getByRole('button', {name: 'Сохранить разрешения'}).click();
-  await expect(page.getByText(`${value} BC`, {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Выдать доступ', exact: true}).click();
-  await expect(page.getByText(`${value} BC`, {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'К настройкам'}).click();
-  await expect(field).toHaveValue(value);
   await page.reload();
-  await expect(field).toHaveValue(value);
-  await page.getByRole('button', {name: 'Сохранить разрешения'}).click();
-  await page.getByRole('button', {name: 'Выдать доступ', exact: true}).click();
-  await expect(page.getByText(`${value} BC`, {exact: true})).toBeVisible();
+  await expect(page.getByText('Переводы и голосование')).toBeVisible();
+  await page.getByRole('button', {name: 'Назад'}).click();
+  await expect(page.getByRole('heading', {name: 'Профиль'})).toBeVisible();
 });

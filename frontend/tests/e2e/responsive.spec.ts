@@ -125,15 +125,15 @@ for (const width of [320, 390, 430, 1100]) {
 
 test('integration forms remain usable with keyboard at narrow width', async ({page}) => {
   await page.setViewportSize({width: 320, height: 640});
-  for (const [route, button, checkbox] of [
-    ['api', 'Настроить доступ', 'Котировки'],
-    ['mcp', undefined, 'Котировки и портфель'],
-  ] as const) {
-    await page.goto(`/?scenario=${route}-connected#/integrations/${route}`);
-    if (button) await page.getByRole('button', {name: button}).click();
-    const field = page.getByRole('checkbox', {name: new RegExp(checkbox)});
-    await field.focus(); await page.keyboard.press('Space');
-    await expect(field).not.toBeChecked();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-  }
+  await page.goto('/?scenario=api-connected#/integrations/api');
+  await page.getByRole('button', {name: 'Настроить доступ'}).click();
+  const field = page.getByRole('checkbox', {name: /Котировки/});
+  await field.focus(); await page.keyboard.press('Space');
+  await expect(field).not.toBeChecked();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.goto('/?scenario=mcp-connected#/integrations/mcp');
+  await page.getByRole('button', {name: 'Сохранить разрешения'}).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', {name: 'Выдать доступ?'})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

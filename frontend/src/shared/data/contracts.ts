@@ -6,12 +6,11 @@ import type {RewardCommand, RewardResult, RewardPreviewResult, RewardState, Reci
 import type {NewsLoadResult, NewsState, NewsSubscriptionResult, PublicationDraft, PublicationWriteResult} from './news-contracts';
 import type {BotMetadataInput, BotMetadataResult, ListingDraftInput, ListingDraftResult, ManagementVerification, OwnerLoadResult, OwnerState, BotVerification, VerificationResult} from './owner-contracts';
 
-export type McpScope = 'market' | 'trade' | 'history';
-export interface McpAccess { readonly connected: boolean; readonly scopes: readonly McpScope[]; readonly limitMinor: number }
+export interface McpAccess { readonly connected: boolean }
 export type McpAccessResult = {readonly ok: true; readonly access: McpAccess} |
   {readonly ok: false; readonly reason: 'invalid' | 'storage' | 'unknown'};
 
-export type ApiScope = 'quotes' | 'history' | 'rewards' | 'payments';
+export type ApiScope = 'quotes' | 'history' | 'rewards' | 'payments' | 'transfers';
 export interface ApiAccess { readonly connected: boolean; readonly scopes: readonly ApiScope[] }
 export type ApiAccessResult = {readonly ok: true; readonly access: ApiAccess} |
   {readonly ok: false; readonly reason: 'invalid' | 'storage' | 'unknown'};
@@ -258,7 +257,7 @@ export interface AppDataSource {
   submitPublication(publicationId: string, expectedRevision: number, requestId: string): Promise<PublicationWriteResult>;
   reloadNews(): Promise<NewsLoadResult>;
   setNewsSubscription(botId: string, subscribed: boolean, requestId: string): Promise<NewsSubscriptionResult>;
-  saveMcpAccess(scopes: readonly McpScope[], limitMinor: number, requestId: string): Promise<McpAccessResult>;
+  saveMcpAccess(requestId: string): Promise<McpAccessResult>;
   revokeMcpAccess(requestId: string): Promise<McpAccessResult>;
   checkMcpAccess(requestId: string): Promise<McpAccessResult>;
   saveApiAccess(scopes: readonly ApiScope[], requestId: string): Promise<ApiAccessResult>;

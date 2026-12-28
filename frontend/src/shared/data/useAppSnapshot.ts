@@ -1,10 +1,10 @@
 import {useCallback, useEffect, useSyncExternalStore} from 'react';
 import {useTelegram} from '../telegram/useTelegram';
-import type {McpAccessResult, McpScope, ApiAccessResult, ApiScope, AppDataSource, AppSnapshot, FeeSaveResult, FeeSettings, ListingApplication, ListingInput, ListingResult, OperationResult, PaymentResult, TradeOrder, TradeSide} from './contracts';
+import type {McpAccessResult, ApiAccessResult, ApiScope, AppDataSource, AppSnapshot, FeeSaveResult, FeeSettings, ListingApplication, ListingInput, ListingResult, OperationResult, PaymentResult, TradeOrder, TradeSide} from './contracts';
 
 export interface DemoData {
   readonly snapshot: AppSnapshot;
-  saveMcpAccess(scopes: readonly McpScope[], limitMinor: number, requestId: string): Promise<McpAccessResult>;
+  saveMcpAccess(requestId: string): Promise<McpAccessResult>;
   revokeMcpAccess(requestId: string): Promise<McpAccessResult>;
   checkMcpAccess(requestId: string): Promise<McpAccessResult>;
   saveApiAccess(scopes: readonly ApiScope[], requestId: string): Promise<ApiAccessResult>;

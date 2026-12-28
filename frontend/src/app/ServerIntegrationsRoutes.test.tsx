@@ -1,0 +1,405 @@
+import {act, fireEvent, render, screen} from '@testing-library/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import {App} from './App';
+import type {TelegramApp} from '../shared/telegram/bridge';
+
+const scroll = HTMLElement.prototype.scrollTo;
+const id = '9007199254740993';
+const cabinet = '/owner/bots/' + id;
+const profile = {description: 'Словарь', category: 'Образование', links: ''};
+const bot = {name: 'StudyBot', username: 'study_bot', botId: id, telegramBotId: '4', revision: '2', profile};
+const date = '2026-03-19T13:15:00Z';
+
+type RequestHandler = (path: string, method: string, body: Record<string, unknown>) => Response | Promise<Response>;
+function start(path: string, handler: RequestHandler, userId = '7', admin = false, back?: TelegramApp['BackButton']): ReturnType<typeof render> {
+  HTMLElement.prototype.scrollTo = vi.fn();
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed', BackButton: back}});
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit): Promise<Response> => {
+    const endpoint = url.slice('/api/v1'.length);
+    if (endpoint === '/auth/telegram') return Response.json({accessToken: 'token', user: {id: userId, roles: admin ? ['player', 'admin'] : ['player']}});
+    if (endpoint === '/wallet') return Response.json({availableMinor: '50', lockedMinor: '0', ready: true, granted: true});
+    return handler(endpoint, options.method ?? 'GET', JSON.parse(String(options.body ?? '{}')));
+  });
+  window.location.hash = '#' + path;
+  return render(<App />);
+}
+
+async function click(name: string | RegExp, role = 'button'): Promise<void> {
+  fireEvent.click(await screen.findByRole(role, {name}));
+}
+
+afterEach((): void => {
+  HTMLElement.prototype.scrollTo = scroll;
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  sessionStorage.clear();
+  window.location.hash = '';
+});
+
+const agents = '/me/agent-connections';
+const intents = '/me/agent-intents';
+const connections = cabinet + '/connections';
+const mcp = '/integrations/mcp';
+const card = mcp + '/intents/21';
+const agent = {id: '10', clientId: 'Portfolio', audience: 'client', scopes: ['client'], ownerId: '7',
+  revision: '1', createdAt: date, updatedAt: date};
+const terms = {marketId: '33', ticker: 'STUDY', side: 'buy', quantity: '3', priceMinor: '150', grossMinor: '450',
+  rate: '2', feeMinor: '9', netMinor: '459', quoteId: '00000000-0000-4000-8000-000000000033',
+  version: 'v1', marketRevision: '2', policyRevision: '4', beforePriceMinor: '150', afterPriceMinor: '151',
+  availableMinor: '500', positionQuantity: '1', reserveQuantity: '99'};
+function proposal() {
+  const now = Date.now();
+  const issuedAt = new Date(now).toISOString();
+  const expiresAt = new Date(now + 30000).toISOString();
+  return {id: '21', connectionId: '10', clientId: 'Portfolio', userId: '7', audience: 'client', kind: 'buy_shares',
+    target: '33', quoteId: terms.quoteId, requestId: 'agent-trade', terms: {...terms, issuedAt, expiresAt}, createdAt: issuedAt,
+    expiresAt, revision: '1', status: 'pending'};
+}
+const receipt = {...terms, id: '98', operationId: '99', balanceMinor: '41', positionQuantity: '4',
+  reserveQuantity: '96', executedAt: date, costMinor: '600', realizedMinor: '0'};
+
+it('opens MCP from the profile without a bot and confirms the immutable quote once', async (): Promise<void> => {
+  const current = proposal();
+  const sent: unknown[] = [];
+  start('/balance', (path, method, body): Response => {
+    if (path === agents) return Response.json({items: [agent]});
+    if (path === intents) return Response.json({items: [current]});
+    if (path === intents + '/21') return Response.json(current);
+    sent.push({path, method, body});
+    return Response.json({...current, revision: '2', status: 'confirmed', decidedAt: date,
+      result: {kind: 'trade', status: 'confirmed', requestId: current.requestId, receipt, createdAt: date}});
+  });
+  await click('Профиль');
+  await click(/Доступ агента/, 'link');
+  expect(await screen.findByText('Portfolio')).toBeInTheDocument();
+  expect(screen.getByText('Переводы и голосование')).toBeInTheDocument();
+  expect(screen.queryByText(/лимит|бюджет|администр/i)).toBeNull();
+  await click(/Покупка.*STUDY/, 'link');
+  expect(await screen.findByText('4,59 BC')).toBeInTheDocument();
+  expect(screen.getByText('0,09 BC')).toBeInTheDocument();
+  expect(screen.getByText('Комиссия (2%)')).toBeInTheDocument();
+  expect(screen.getByText(/Действует до/)).toBeInTheDocument();
+  await click('Подтвердить сделку');
+  expect(await screen.findByText('Покупка исполнена')).toBeInTheDocument();
+  expect(screen.getByText(/Чек №98 · Операция №99/)).toBeInTheDocument();
+  expect(sent).toEqual([{path: intents + '/21/confirm', method: 'POST',
+    body: {expectedRevision: '1', requestId: expect.any(String)}}]);
+});
+
+it('does not execute a changed quote and opens a different proposal only by a new choice', async (): Promise<void> => {
+  const current = proposal();
+  const next = {...current, id: '22', requestId: 'next', quoteId: '00000000-0000-4000-8000-000000000034'};
+  next.terms = {...current.terms, quoteId: next.quoteId, rate: '4', feeMinor: '18', netMinor: '468'};
+  const sent: string[] = [];
+  start(card, (path, method): Response => {
+    if (path === agents) return Response.json({items: [agent]});
+    if (path === intents) return Response.json({items: [next]});
+    if (method === 'GET') return Response.json(path.endsWith('/22') ? next : current);
+    sent.push(path);
+    if (path.endsWith('/decline')) return Response.json({...next, revision: '2', status: 'declined'});
+    return Response.json({...current, status: 'rejected', revision: '2',
+      result: {kind: 'trade', requestId: current.requestId, status: 'rejected', code: 'quote_changed',
+        createdAt: date, quote: next.terms}}, {status: 422});
+  });
+  await click('Подтвердить сделку');
+  expect(await screen.findByText(/Нужно новое поручение/)).toBeInTheDocument();
+  expect(screen.getByText('Новые условия')).toBeInTheDocument();
+  expect(screen.getByText('4,68 BC')).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: 'Подтвердить сделку'})).toBeNull();
+  await click('К поручениям');
+  await click(/Покупка.*STUDY/, 'link');
+  expect(await screen.findByText('4,68 BC')).toBeInTheDocument();
+  await click('Отклонить');
+  expect(await screen.findByText('Поручение отклонено')).toBeInTheDocument();
+  expect(sent).toEqual([intents + '/21/confirm', intents + '/22/decline']);
+});
+
+it('checks a lost result by decision request, without repeating a trade after reload', async (): Promise<void> => {
+  const current = proposal();
+  const sent: unknown[] = [];
+  let key = '';
+  const handler: RequestHandler = (path, method, body): Response => {
+    if (path === agents) return Response.json({items: [agent]});
+    if (path === intents + '/21') return Response.json(current);
+    if (path === intents + '?requestId=' + key) return Response.json({...current, status: 'confirmed',
+      revision: '2', result: {kind: 'trade', status: 'confirmed', requestId: current.requestId, receipt, createdAt: date}});
+    sent.push({path, method});
+    key = String(body.requestId);
+    throw new TypeError('offline');
+  };
+  const page = start(card, handler);
+  await click('Подтвердить сделку');
+  expect(await screen.findByRole('button', {name: /Проверить результат/})).toBeInTheDocument();
+  expect(JSON.stringify(sessionStorage)).toContain(key);
+  expect(JSON.stringify(sessionStorage)).not.toContain('Portfolio');
+  page.unmount();
+  start('/balance', handler);
+  await click(/Проверить результат.*подключен/);
+  expect(await screen.findByText('Покупка исполнена')).toBeInTheDocument();
+  expect(sent).toEqual([{path: intents + '/21/confirm', method: 'POST'}]);
+  expect(JSON.stringify(sessionStorage)).not.toContain(key);
+  await act(async (): Promise<void> => {fireEvent.focus(window);});
+  expect(screen.getByText('Покупка исполнена')).toBeInTheDocument();
+});
+
+it('never revives a pending decision for a new connection to the same agent', async (): Promise<void> => {
+  let revoked = false;
+  const current = proposal();
+  const old = {...agent, revokedAt: date, revision: '2'};
+  const sent: unknown[] = [];
+  start(mcp, (path, method, body): Response => {
+    if (path === agents) return Response.json({items: revoked ? [{...agent, id: '99'}, old] : [agent]});
+    if (path === intents) return Response.json({items: [current]});
+    if (path === intents + '/21') return Response.json(current);
+    sent.push({path, method, body});
+    revoked = true;
+    return Response.json({requestId: body.requestId, kind: 'agent_revoke', status: 'confirmed', connection: old});
+  });
+  await click('Отозвать доступ');
+  await click('Отозвать доступ');
+  expect(await screen.findByText('Доступ отозван')).toBeInTheDocument();
+  expect(sent).toEqual([{path: agents + '/10/revoke', method: 'POST',
+    body: {expectedRevision: '1', requestId: expect.any(String)}}]);
+  await click('К настройкам');
+  expect(await screen.findByText(/Нет ожидающих поручений/)).toBeInTheDocument();
+  window.location.hash = '#' + card;
+  expect(await screen.findByText('Подключение отозвано')).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: 'Подтвердить сделку'})).toBeNull();
+});
+
+const botConnection = {id: '22', ownerId: '7', botId: id, audience: 'http', mask: 'bxk.••••AAAAAA',
+  scopes: ['payments'], revision: '1', createdAt: date, updatedAt: date};
+
+it('manages the selected unlisted bot and only reveals the new key on first delivery', async (): Promise<void> => {
+  const key = 'bxk.' + 'A'.repeat(43);
+  const sent: unknown[] = [];
+  let active: typeof botConnection | undefined;
+  const handler: RequestHandler = (path, method, body): Response => {
+    if (path === cabinet) return Response.json(bot);
+    if (path === connections) return Response.json({items: active ? [active] : [], webhooksAvailable: true});
+    sent.push({path, method, body});
+    const revoke = path.endsWith('/revoke');
+    const rotate = body.connectionId !== undefined;
+    active = {...botConnection, revision: String(sent.length), ...(revoke && {revokedAt: date})};
+    return Response.json({requestId: body.requestId, kind: revoke ? 'key_revoke' : rotate ? 'key_rotate' : 'key_issue',
+      status: 'confirmed', connection: active, ...(!revoke && {key})});
+  };
+  const page = start(cabinet, handler);
+  await click('Подключения');
+  await click('Создать ключ');
+  expect(screen.getByText(/StudyBot/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', {name: /Запросы оплаты/}));
+  await click('Сохранить доступ');
+  await click('Подтвердить');
+  expect(await screen.findByText(key)).toBeInTheDocument();
+  expect(JSON.stringify(sessionStorage) + JSON.stringify(localStorage)).not.toContain(key);
+  await click('К интеграции');
+  expect(await screen.findByText(botConnection.mask)).toBeInTheDocument();
+  expect(screen.queryByText(key)).toBeNull();
+  await click('Заменить ключ');
+  await click('Подтвердить');
+  expect(await screen.findByText(key)).toBeInTheDocument();
+  page.unmount();
+  start(connections, handler);
+  expect(await screen.findByText(botConnection.mask)).toBeInTheDocument();
+  expect(screen.queryByText(key)).toBeNull();
+  await click('Отозвать ключ');
+  await click('Отозвать ключ');
+  expect(await screen.findByText('Ключ отозван')).toBeInTheDocument();
+  await click('Назад к подключению');
+  expect(await screen.findByText('Подключить заново')).toBeInTheDocument();
+  const issue = {method: 'POST', path: cabinet + '/keys'};
+  expect(sent).toEqual([
+    {...issue, body: {requestId: expect.any(String), expectedRevision: '0', scopes: ['payments']}},
+    {...issue, body: {requestId: expect.any(String), expectedRevision: '1', connectionId: '22', scopes: ['payments']}},
+    {method: 'POST', path: connections + '/22/revoke', body: {requestId: expect.any(String), expectedRevision: '2'}},
+  ]);
+});
+
+it('does not store a webhook secret or recover another account’s command', async (): Promise<void> => {
+  const secret = 'A'.repeat(43);
+  const url = 'https://example.test/events';
+  const sent: unknown[] = [];
+  const page = start(connections, (path, method, body): Response => {
+    if (path === cabinet) return Response.json(bot);
+    if (path === connections) return Response.json({items: [botConnection], webhooksAvailable: true});
+    sent.push({path, method, body});
+    throw new TypeError('offline');
+  });
+  await click('Настроить уведомления');
+  fireEvent.change(screen.getByLabelText('URL уведомлений'), {target: {value: url}});
+  fireEvent.change(screen.getByLabelText('Секрет подписи'), {target: {value: secret}});
+  await click('Сохранить уведомления');
+  expect(await screen.findByRole('button', {name: /Проверить результат/})).toBeInTheDocument();
+  expect(JSON.stringify(sessionStorage)).not.toContain(secret);
+  expect(JSON.stringify(sessionStorage)).not.toContain(url);
+  page.unmount();
+  start('/balance', (path): Response => {sent.push(path); return Response.json({});}, '8');
+  expect(await screen.findByRole('button', {name: 'Профиль'})).toBeInTheDocument();
+  expect(screen.queryByText(/Проверить результат/)).toBeNull();
+  expect(sessionStorage.length).toBe(0);
+  expect(sent).toEqual([{path: connections + '/22', method: 'PATCH',
+    body: {requestId: expect.any(String), expectedRevision: '1', webhook: {enabled: true, url, secret}}}]);
+});
+
+it('requires explicit consent and keeps an administrative grant out of ordinary player requests', async (): Promise<void> => {
+  const authorization = {clientId: 'Admin app', redirectUri: 'https://agent.example.test/callback', audience: 'admin',
+    expiresAt: new Date(Date.now() + 300000).toISOString()};
+  const path = mcp + '?authorization=fresh';
+  const sent: unknown[] = [];
+  const handler: RequestHandler = (endpoint, method, body): Response => {
+    if (endpoint === agents + '?authorization=fresh') return Response.json({items: [], authorization});
+    sent.push({endpoint, method, body});
+    return Response.json({requestId: body.requestId, kind: 'agent_consent', status: 'confirmed',
+      connection: {...agent, clientId: authorization.clientId, scopes: ['admin'], audience: 'admin'}});
+  };
+  const page = start(path, handler);
+  expect(await screen.findByRole('alert')).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: 'Выдать доступ'})).toBeNull();
+  page.unmount();
+  start(path, handler, '7', true);
+  expect(await screen.findByText('Admin app')).toBeInTheDocument();
+  expect(screen.getByText('Administrative MCP')).toBeInTheDocument();
+  expect(screen.getByText(/agent.example.test/)).toBeInTheDocument();
+  expect(sent).toEqual([]);
+  await click('Выдать доступ');
+  expect(await screen.findByText('Разрешения обновлены')).toBeInTheDocument();
+  expect(sent).toEqual([{endpoint: agents, method: 'POST', body: {requestId: expect.any(String), authorization: 'fresh'}}]);
+});
+
+it('shows only the server mask when recovering a lost key and never repeats issuance', async (): Promise<void> => {
+  const calls: string[] = [];
+  let requestId = '';
+  let ready = false;
+  start(connections, (path, method, body): Response => {
+    if (path === cabinet) return Response.json(bot);
+    if (path === connections) return Response.json({items: [], webhooksAvailable: false});
+    calls.push(method + ' ' + path);
+    if (method === 'POST') {
+      requestId = String(body.requestId);
+      throw new TypeError('offline');
+    }
+    if (!ready) return Response.json({code: 'not_found'}, {status: 404});
+    return Response.json({kind: 'key_issue', requestId, status: 'confirmed', connection: botConnection});
+  });
+  await click('Создать ключ');
+  await click('Сохранить доступ');
+  await click('Подтвердить');
+  await click('Проверить результат');
+  expect(await screen.findByText(/Результат ещё не найден/)).toBeInTheDocument();
+  ready = true;
+  await click('Повторить');
+  expect(await screen.findByText(botConnection.mask)).toBeInTheDocument();
+  expect(screen.getByText(/Ключ уже выдан/)).toBeInTheDocument();
+  const check = 'GET ' + connections + '?requestId=' + requestId;
+  expect(calls).toEqual(['POST ' + cabinet + '/keys', check, check]);
+});
+
+it('inspects another bot’s masked API connection separately from wallet permissions', async (): Promise<void> => {
+  const calls: string[] = [];
+  start('/admin', (path, method): Response => {
+    calls.push(method + ' ' + path);
+    return Response.json({...botConnection, ownerId: '51'});
+  }, '7', true);
+  await click('Подключения ботов');
+  fireEvent.change(await screen.findByLabelText('Номер подключения'), {target: {value: '22'}});
+  await click('Показать подключение');
+  expect(await screen.findByText(botConnection.mask)).toBeInTheDocument();
+  expect(screen.getByText(/Владелец №51/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: /Отозвать/})).toBeNull();
+  expect(calls).toEqual(['GET /admin/connections/22']);
+});
+
+it('shows the signed-in administrator the exact economic proposal and receipt', async (): Promise<void> => {
+  const admin = {...agent, audience: 'admin', scopes: ['admin']};
+  const item = financialProposal();
+  const calls: unknown[] = [];
+  start(card, (path, method, body): Response => {
+    if (path === agents) return Response.json({items: [admin]});
+    if (path === intents + '/21') return Response.json(item);
+    calls.push({path, method, body});
+    return Response.json({...item, revision: '2', decidedAt: date, status: 'confirmed',
+      result: {status: 'confirmed', operationId: '901'}});
+  }, '7', true);
+  expect(await screen.findByText('Сумма · 5,00 BC')).toBeInTheDocument();
+  expect(screen.getByText('Счёт · 2,00 BC → 7,00 BC')).toBeInTheDocument();
+  expect(screen.getByText('Итоги конкурса')).toBeInTheDocument();
+  expect(screen.queryByText(/preview-only/)).toBeNull();
+  await click('Подтвердить действие');
+  expect(await screen.findByText('Операция №901')).toBeInTheDocument();
+  expect(calls).toEqual([{path: intents + '/21/confirm', method: 'POST',
+    body: {expectedRevision: '1', requestId: expect.any(String)}}]);
+});
+
+function financialProposal() {
+  const terms = {requestId: 'mint', reason: 'Итоги конкурса', target: 'user', ownerId: '8',
+    expectedRevision: '3', amountMinor: '500'};
+  const preview = {target: terms.target, ownerId: terms.ownerId, targetBeforeMinor: '200', targetAfterMinor: '700',
+    reserveMinor: '400', supplyMinor: '900', reserveAfterMinor: '400', supplyAfterMinor: '1400',
+    amountMinor: terms.amountMinor, confirmation: 'preview-only'};
+  return {id: '21', connectionId: '10', clientId: 'Portfolio', userId: '7', audience: 'admin', kind: 'issue_bc',
+    target: 'user/8', requestId: terms.requestId, terms: {...terms, preview}, status: 'pending', revision: '1',
+    createdAt: date, expiresAt: new Date(Date.now() + 300000).toISOString()};
+}
+
+it('keeps decline available when the administrator cannot spend an insufficient reserve', async (): Promise<void> => {
+  const item = financialProposal();
+  const invalid = {...item, kind: 'adjust_bc', terms: {...item.terms, preview: {...item.terms.preview,
+    reserveAfterMinor: '-100', code: 'insufficient_funds'}}};
+  start(card, (path): Response => path === agents
+    ? Response.json({items: [{...agent, audience: 'admin'}]}) : Response.json(invalid), '7', true);
+  expect(await screen.findByText(/Недостаточно средств/)).toBeInTheDocument();
+  expect(screen.queryByText(/Подтвердить действие/)).toBeNull();
+  expect(screen.getByRole('button', {name: 'Отклонить'})).toBeEnabled();
+});
+
+it('shows the selected bot’s delivery and edits its scopes using the displayed revision', async (): Promise<void> => {
+  const current = {...botConnection, webhookUrl: 'https://example.test/events',
+    lastDelivery: {paymentId: '31', status: 'delivered', attempts: 2, updatedAt: date}};
+  const calls: unknown[] = [];
+  start(connections, (path, method, body): Response => {
+    if (path === cabinet) return Response.json(bot);
+    if (path === connections) return Response.json({items: [current], webhooksAvailable: true});
+    calls.push({path, method, body});
+    return Response.json({requestId: body.requestId, status: 'confirmed', kind: 'key_scopes',
+      connection: {...current, revision: '2', scopes: body.scopes}});
+  });
+  expect(await screen.findByText(/Платёж №31 · Доставлено · Попыток 2/)).toBeInTheDocument();
+  await click('Настроить доступ');
+  fireEvent.click(screen.getByRole('checkbox', {name: /Переводы/}));
+  await click('Сохранить доступ');
+  await click('Подтвердить');
+  expect(await screen.findByText('Доступ сохранён')).toBeInTheDocument();
+  expect(calls).toEqual([{path: connections + '/22', method: 'PATCH',
+    body: {expectedRevision: '1', requestId: expect.any(String), scopes: ['payments', 'transfers']}}]);
+});
+
+it('keeps revocation available while the list of proposals is down', async (): Promise<void> => {
+  const calls: string[] = [];
+  start(mcp, (path, method, body): Response => {
+    if (path === agents) return Response.json({items: [agent]});
+    if (path === intents) return Response.json({code: 'unavailable'}, {status: 503});
+    calls.push(method + ' ' + path);
+    return Response.json({requestId: body.requestId, kind: 'agent_revoke', status: 'confirmed',
+      connection: {...agent, revision: '2', revokedAt: date}});
+  });
+  expect(await screen.findByRole('alert')).toBeInTheDocument();
+  await click('Отозвать доступ');
+  await click('Отозвать доступ');
+  expect(await screen.findByText('Доступ отозван')).toBeInTheDocument();
+  expect(calls).toEqual(['POST ' + agents + '/10/revoke']);
+});
+
+it('refuses another account’s proposal even when opened by a direct link', async (): Promise<void> => {
+  const item = proposal();
+  const calls: string[] = [];
+  start(card, (path, method): Response => {
+    calls.push(method + ' ' + path);
+    return Response.json(item);
+  }, '8');
+  expect(await screen.findByRole('alert')).toBeInTheDocument();
+  expect(screen.queryByText(/STUDY/)).toBeNull();
+  expect(screen.queryByText('Подтвердить сделку')).toBeNull();
+  expect(calls).toEqual(['GET ' + intents + '/21']);
+});

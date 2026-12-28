@@ -85,7 +85,7 @@ export function createDemoFixtures(now: number): AppSnapshot {
       ],
     },
     integrations: {api: {connected: true, scopes: ['quotes', 'history', 'rewards', 'payments']},
-      mcp: {connected: true, scopes: ['market', 'trade', 'history'], limitMinor: 50_000}},
+      mcp: {connected: true}},
     listings: [
       {id: 'study-bot', name: 'Study Bot', username: '@study_bot', status: 'pending', ownerId: 'owner-1', ownerName: 'Алексей Морозов'},
       {id: 'quest-bot', name: 'Quest Bot', username: '@quest_bot', symbol: 'QST', status: 'listed'},

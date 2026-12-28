@@ -21,6 +21,35 @@ const menu = [
   {title: 'Настройки', icon: 'settings', text: 'Данные игры сохраняются на этом устройстве.'},
 ] as const;
 
+function ProfileLinks({admin}: {admin: boolean}): ReactElement {
+  return <ul className={styles.profileMenu}>
+    <li><Link className={newsStyles.profileLink} to="/news">
+      <Icon name="receipt" size={20} />Новости<Icon name="chevron-right" size={18} />
+    </Link></li>
+    <li><Link className={newsStyles.profileLink} to="/owner/bots" state={{ownerBack: true}}>
+      <Icon name="briefcase" size={20} />Мои боты<Icon name="chevron-right" size={18} />
+    </Link></li>
+    <li><Link className={newsStyles.profileLink} to="/integrations/mcp">
+      <Icon name="settings" size={20} />Доступ агента · MCP<Icon name="chevron-right" size={18} />
+    </Link></li>
+    {admin && <li><Link className={newsStyles.profileLink} to="/admin">
+      <Icon name="settings" size={20} />Администрирование<Icon name="chevron-right" size={18} />
+    </Link></li>}
+  </ul>;
+}
+
+export function ConnectedProfile({userId, admin}: {userId: string; admin: boolean}): ReactElement {
+  const {state: {profile}} = useTelegram();
+  return <div className={`${styles.page} ${styles.profile}`}>
+    <h1>Профиль</h1>
+    <div className={styles.profileName}>
+      <strong>{profile.name || 'Игрок'} · BOTX №{userId}</strong>
+      <span className={styles.caption}>{admin ? 'Игрок и администратор' : 'Игрок'}</span>
+    </div>
+    <ProfileLinks admin={admin} />
+  </div>;
+}
+
 export const ProfilePage = memo(function ProfilePage(): ReactElement {
   const {state: {profile}} = useTelegram();
   const location = useLocation();
@@ -43,6 +72,7 @@ export const ProfilePage = memo(function ProfilePage(): ReactElement {
           <span className={styles.caption}>Трейдер · Уровень 4</span>
         </div>
       </div>
+      <ProfileLinks admin />
       <Card className={styles.progressCard ?? ''}>
         <div className={styles.heading}>
           <span className={styles.caption}>До уровня 5</span>
@@ -69,9 +99,6 @@ export const ProfilePage = memo(function ProfilePage(): ReactElement {
         </ul>
       </section>
       <ul className={styles.profileMenu}>
-        <li><Link className={newsStyles.profileLink} to="/owner/bots" state={{ownerBack: true}}><Icon name="briefcase" size={20} />Мои боты<Icon name="chevron-right" size={18} /></Link></li>
-        <li><Link className={newsStyles.profileLink} to="/admin"><Icon name="settings" size={20} />Администрирование<Icon name="chevron-right" size={18} /></Link></li>
-        <li><Link className={newsStyles.profileLink} to="/news"><Icon name="receipt" size={20} />Новости<Icon name="chevron-right" size={18} /></Link></li>
         {menu.map(({title, icon, text}) => (
           <li key={icon}>
             <button type="button" onClick={() => setInfo({title, text})}>

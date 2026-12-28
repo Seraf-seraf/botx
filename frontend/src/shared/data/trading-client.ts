@@ -71,7 +71,7 @@ function terms(v: unknown): v is TradeTerms {
   );
 }
 
-function validQuote(v: unknown): v is ExecutionQuote {
+export function validQuote(v: unknown): v is ExecutionQuote {
   if (
     !record(v) ||
     !terms(v) ||
@@ -277,7 +277,7 @@ function sameOrder(a: TradeTerms, b: TradeTerms): boolean {
   return a.marketId === b.marketId && a.side === b.side && a.quantity === b.quantity && a.ticker === b.ticker;
 }
 
-function validResult(v: unknown, pending: Pending): v is TradingOutcome {
+export function validResult(v: unknown, pending: Pending): v is TradingOutcome {
   if (
     !record(v) ||
     v.requestId !== pending.requestId ||

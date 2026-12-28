@@ -4,6 +4,10 @@ import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom';
 import type {AppDataSource, AppSnapshot, WalletPageData} from '../../shared/data/contracts';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
+import type {BotConnection} from '../../shared/data/integrations-client';
+import {validMarketId as validId} from '../../shared/data/pricing-client';
+import {apiFields} from '../integrations/ScopeFields';
+import integration from '../integrations/Integrations.module.css';
 import type {BotPermission, PermissionEvent} from '../../shared/data/wallet-contracts';
 import {useWalletData} from '../wallet/WalletPage';
 import {permissionLabels, TransferPermissionsPage} from '../wallet/TransferPermissionsPage';
@@ -104,4 +108,28 @@ function PermissionAudit({source, id}: {source: ServerSource; id: string}): Reac
 export function ConnectedAdminPermissions({source}: {source: ServerSource}): ReactElement {
   return <TransferPermissionsPage source={source} audit={(permission: BotPermission): ReactElement =>
     <PermissionAudit source={source} id={permission.id} />} />;
+}
+
+export function AdminConnection({connection}: {connection?: BotConnection}): ReactElement {
+  const navigate = useNavigate();
+  const [id, setId] = useState(connection?.id ?? '');
+  return <section className={integration.page}>
+    <h1>Подключения ботов</h1>
+    <form className={integration.group} onSubmit={(event): void => {
+      event.preventDefault();
+      if (validId(id)) void navigate('/admin/connections/' + id);
+    }}>
+      <label className={integration.fieldLabel}>Номер подключения
+        <span className={integration.fieldInput}><input inputMode="numeric" value={id}
+          onChange={(event): void => setId(event.target.value)} /></span>
+      </label>
+      <Button type="submit" disabled={!validId(id)}>Показать подключение</Button>
+    </form>
+    {connection && <div className={integration.card}>
+      <strong>Бот №{connection.botId} · Владелец №{connection.ownerId}</strong>
+      <p>Подключение №{connection.id} · {connection.revokedAt ? 'Отозвано' : 'Активно'}</p>
+      <p>{connection.mask}</p>
+      <p>{connection.scopes.map((s): string => apiFields[s]).join(', ') || 'Нет разрешений'}</p>
+    </div>}
+  </section>;
 }

@@ -1,6 +1,8 @@
 import {isEditorialRoute, ServerEditorialRoutes} from './ServerEditorialRoutes';
 import {EditorialMenu} from '../features/admin/AdminHomePage';
 import {isNewsRoute, ServerNewsRoutes} from './ServerNewsRoutes';
+import {isIntegrationRoute, ServerIntegrationsRoutes} from './ServerIntegrationsRoutes';
+import {ConnectedProfile} from '../pages/ProfilePage';
 import {ConnectedEconomy} from '../features/admin/AdminEconomyPage';
 import {ConnectedAudit} from '../features/admin/AdminAuditPage';
 import {TreasuryForm} from '../features/admin/AdminReservePage';
@@ -34,13 +36,14 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const ownerRoute = pathname.startsWith('/owner/');
   const editorialRoute = isEditorialRoute(pathname);
   const newsRoute = isNewsRoute(pathname);
+  const integrationRoute = isIntegrationRoute(pathname);
   const adminListings = pathname === '/admin/listings' || pathname.startsWith('/admin/listings/');
   const paymentRoute = isPaymentRoute(pathname);
   const transferRoute = isTransferRoute(pathname);
   const pricingRoute = isPricingRoute(pathname);
   const ratingRoute = isRatingRoute(pathname);
   const tradingRoute = isTradingRoute(pathname);
-  useTelegramBack(editorialRoute || newsRoute || ownerRoute || adminListings || paymentRoute || state.paymentRecovery || transferRoute || state.transferRecovery ||
+  useTelegramBack(integrationRoute || editorialRoute || newsRoute || ownerRoute || adminListings || paymentRoute || state.paymentRecovery || transferRoute || state.transferRecovery ||
     pricingRoute || ratingRoute || tradingRoute || state.tradeRecovery ? undefined : back, {enabled: pathname !== '/balance'});
   useEffect(() => {
     void source.start();
@@ -63,6 +66,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (state.expired) return <p role="alert">Откройте приложение заново через Telegram.</p>;
   if (!state.user) return <p>Вход через Telegram…</p>;
   const admin = state.user.roles.includes('admin');
+  if (integrationRoute) return <ServerIntegrationsRoutes key={state.user.id + pathname + search + key} source={source} user={state.user} />;
   if (state.tradeRecovery) return <TradingRecovery key={state.user.id} source={source} />;
   // A restored reference should not hide an independent read or the ability to revoke access.
   // An explicit check and a lost payment on its own screen still take precedence.
@@ -112,6 +116,9 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
             <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить результат перевода или разрешения</Button>
           )}
           {source.news.unresolved && <Button onClick={(): void => {void navigate('/news/recovery');}}>Проверить результат по новостям</Button>}
+          {source.integrations.unresolved && <Button onClick={(): void => {void navigate('/integrations/recovery');}}>
+            Проверить результат подключения или поручения
+          </Button>}
           {source.rating.unresolved && <Button onClick={(): void => {void navigate('/rating/recovery');}}>
             Проверить результат по оценке
           </Button>}
@@ -122,6 +129,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
             <Button onClick={() => void source.recover()}>Проверить результат операции</Button>
           )}
           <Routes>
+            <Route path="/profile" element={<ConnectedProfile userId={state.user.id} admin={admin} />} />
             <Route
               path="/balance"
               element={
@@ -182,12 +190,14 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
               <Button variant="secondary" onClick={(): void => {void navigate('/markets');}}>Биржа</Button>
               <Button variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>Портфель</Button>
               <Button variant="secondary" onClick={(): void => {void navigate('/news');}}>Новости</Button>
+              <Button variant="secondary" onClick={(): void => {void navigate('/profile');}}>Профиль</Button>
             </>
           )}
           {admin && pathname === '/admin' && <EditorialMenu />}
           {admin && (pathname === '/admin' || pathname === '/admin/settings') && <>
             <Button variant="secondary" onClick={(): void => {void navigate('/admin/markets');}}>Рынки</Button>
             <Button variant="secondary" onClick={(): void => {void navigate('/admin/permissions');}}>Разрешения ботам</Button>
+            <Button variant="secondary" onClick={(): void => {void navigate('/admin/connections');}}>Подключения ботов</Button>
             <Button variant="secondary" onClick={(): void => {void navigate('/admin/votes');}}>Голоса</Button>
             <Button variant="secondary" onClick={(): void => {void navigate('/admin/settings/quotes');}}>Криптокотировки</Button>
           </>}

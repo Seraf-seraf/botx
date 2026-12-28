@@ -15,7 +15,7 @@ import type {BotMetadataInput, BotMetadataResult, ListingDraftInput, ListingDraf
 import type {NewsLoadResult, NewsSubscriptionResult, OwnerPublication, PublicationDraft, PublicationWriteResult} from './news-contracts';
 import type {Symbol} from './contracts';
 import {MAX_FEE_BPS, MAX_TRADE_QUANTITY} from './contracts';
-import type {McpAccess, McpAccessResult, McpScope, ApiAccess, ApiAccessResult, ApiScope, AppDataSource, AppSnapshot, FeeSave, FeeSaveResult, FeeSettings, ListingApplication, ListingInput, ListingResult, Operation, OperationResult, PaymentRequest, PaymentResult, PricePoint, Quote, TradeOrder, TradeSide} from './contracts';
+import type {McpAccess, McpAccessResult, ApiAccess, ApiAccessResult, ApiScope, AppDataSource, AppSnapshot, FeeSave, FeeSaveResult, FeeSettings, ListingApplication, ListingInput, ListingResult, Operation, OperationResult, PaymentRequest, PaymentResult, PricePoint, Quote, TradeOrder, TradeSide} from './contracts';
 import {readAccount, readAccountForActivity, writeAccount} from './storage';
 import {tradePreview} from './trade-preview';
 import type {Account, AccountStorage} from './storage';
@@ -312,7 +312,7 @@ function savedFeeSave(account: Account): FeeSave | undefined {
     ? save as FeeSave : undefined;
 }
 
-const API_SCOPES: readonly ApiScope[] = ['quotes', 'history', 'rewards', 'payments'];
+const API_SCOPES: readonly ApiScope[] = ['quotes', 'history', 'rewards', 'payments', 'transfers'];
 interface ApiRecord { readonly requestId: string; readonly action: 'save' | 'revoke'; readonly access: ApiAccess }
 function validApi(value: unknown): value is ApiAccess {
   if (!value || typeof value !== 'object') return false;
@@ -339,18 +339,14 @@ function apiRecords(account: Account): ApiRecord[] {
   });
 }
 
-const MCP_SCOPES: readonly McpScope[] = ['market', 'trade', 'history'];
 interface McpRecord { readonly requestId: string; readonly action: 'save' | 'revoke'; readonly access: McpAccess }
 function validMcp(value: unknown): value is McpAccess {
   if (!value || typeof value !== 'object') return false;
-  const mcp = value as Partial<McpAccess>;
-  return typeof mcp.connected === 'boolean' && Number.isSafeInteger(mcp.limitMinor) && (mcp.limitMinor ?? 0) > 0 &&
-    Array.isArray(mcp.scopes) && mcp.scopes.every((scope: unknown) => MCP_SCOPES.includes(scope as McpScope)) &&
-    new Set(mcp.scopes).size === mcp.scopes.length;
+  return 'connected' in value && typeof value.connected === 'boolean';
 }
 function savedMcp(account: Account): McpAccess | undefined {
   const mcp = integrationData(account).mcp;
-  return validMcp(mcp) ? mcp : undefined;
+  return validMcp(mcp) ? {connected: mcp.connected} : undefined;
 }
 function mcpRecords(account: Account): McpRecord[] {
   const value = integrationData(account).mcpRecords;
@@ -360,7 +356,7 @@ function mcpRecords(account: Account): McpRecord[] {
     const record = entry as Partial<McpRecord>;
     return typeof record.requestId === 'string' && !!record.requestId && record.requestId.length <= MAX_REQUEST_ID_LENGTH &&
       (record.action === 'save' || record.action === 'revoke') && validMcp(record.access);
-  });
+  }).map((entry: McpRecord): McpRecord => ({...entry, access: {connected: entry.access.connected}}));
 }
 
 export class DemoDataSource implements AppDataSource {
@@ -1077,27 +1073,23 @@ export class DemoDataSource implements AppDataSource {
     } catch { return {ok: false, reason: 'storage'}; }
   }
 
-  readonly saveMcpAccess = (scopes: readonly McpScope[], limitMinor: number, requestId: string): Promise<McpAccessResult> =>
-    this.updateMcp('save', scopes, limitMinor, requestId);
+  readonly saveMcpAccess = (requestId: string): Promise<McpAccessResult> => this.updateMcp('save', requestId);
 
   readonly revokeMcpAccess = (requestId: string): Promise<McpAccessResult> =>
-    this.updateMcp('revoke', undefined, undefined, requestId);
+    this.updateMcp('revoke', requestId);
 
   readonly checkMcpAccess = (requestId: string): Promise<McpAccessResult> => this.mcpTransaction(() => {
     const record = mcpRecords(this.account).find((item) => item.requestId === requestId);
     return record ? {ok: true, access: record.access} : {ok: false, reason: 'invalid'};
   });
 
-  private updateMcp(action: 'save' | 'revoke', scopes: readonly McpScope[] | undefined, limitMinor: number | undefined, requestId: string): Promise<McpAccessResult> {
+  private updateMcp(action: 'save' | 'revoke', requestId: string): Promise<McpAccessResult> {
     return this.mcpTransaction(() => {
-      if (!requestId.trim() || requestId.length > MAX_REQUEST_ID_LENGTH || action === 'save' &&
-        (!Array.isArray(scopes) || !validMcp({connected: true, scopes, limitMinor}))) return {ok: false, reason: 'invalid'};
+      if (!requestId.trim() || requestId.length > MAX_REQUEST_ID_LENGTH) return {ok: false, reason: 'invalid'};
       const records = mcpRecords(this.account);
       const prior = records.find((item) => item.requestId === requestId);
-      if (prior) return prior.action === action && (action === 'revoke' || prior.access.limitMinor === limitMinor &&
-        JSON.stringify(prior.access.scopes) === JSON.stringify(scopes))
-        ? {ok: true, access: prior.access} : {ok: false, reason: 'invalid'};
-      const access: McpAccess = action === 'save' ? {connected: true, scopes: [...scopes!], limitMinor: limitMinor!} : {...this.snapshot.integrations.mcp, connected: false};
+      if (prior) return prior.action === action ? {ok: true, access: prior.access} : {ok: false, reason: 'invalid'};
+      const access: McpAccess = {connected: action === 'save'};
       const record: McpRecord = {requestId, action, access};
       const integrations = {...integrationData(this.account), mcp: access, mcpRecords: [...records, record]};
       const next = {...this.account, revision: this.account.revision + 1, extras: {...this.account.extras, integrations}};

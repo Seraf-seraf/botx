@@ -162,13 +162,11 @@ describe('DemoDataSource', () => {
     const storage = memory();
     const source = makeSource(storage);
     const before = source.getSnapshot();
-    const scopes = ['market', 'history'] as const;
-    expect(await source.saveMcpAccess(scopes, 12_345, 'mcp-save')).toMatchObject({ok: true, access: {connected: true, scopes, limitMinor: 12_345}});
-    expect(await source.saveMcpAccess(scopes, 12_345, 'mcp-save')).toMatchObject({ok: true});
-    expect(await source.saveMcpAccess(scopes, 0, 'bad-limit')).toEqual({ok: false, reason: 'invalid'});
+    expect(await source.saveMcpAccess('mcp-save')).toEqual({ok: true, access: {connected: true}});
+    expect(await source.saveMcpAccess('mcp-save')).toMatchObject({ok: true});
     expect(await source.revokeMcpAccess('mcp-revoke')).toMatchObject({ok: true, access: {connected: false}});
     const restored = makeSource(storage).getSnapshot();
-    expect(restored.integrations.mcp).toMatchObject({connected: false, scopes, limitMinor: 12_345});
+    expect(restored.integrations.mcp).toEqual({connected: false});
     expect(restored.integrations.api).toEqual(before.integrations.api);
     expect(restored.balance).toBe(before.balance);
     expect(restored.operations).toEqual(before.operations);
@@ -177,13 +175,11 @@ describe('DemoDataSource', () => {
   it('validates MCP input and preserves it after failed writes and repeated requests', async () => {
     const storage = memory();
     const source = makeSource(storage);
-    expect(source.getSnapshot().integrations.mcp.limitMinor).toBe(50_000);
-    for (const value of [-1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-      expect(await source.saveMcpAccess(['market'], value, `invalid-${value}`)).toEqual({ok: false, reason: 'invalid'});
-    }
-    expect(await source.saveMcpAccess(['trade'], 1, 'first')).toMatchObject({ok: true});
-    expect(await source.saveMcpAccess(['trade'], 2, 'first')).toEqual({ok: false, reason: 'invalid'});
-    expect(await source.checkMcpAccess('first')).toMatchObject({ok: true, access: {limitMinor: 1}});
+    expect(source.getSnapshot().integrations.mcp).toEqual({connected: true});
+    expect(await source.saveMcpAccess(' ')).toEqual({ok: false, reason: 'invalid'});
+    expect(await source.saveMcpAccess('first')).toMatchObject({ok: true});
+    expect(await source.revokeMcpAccess('first')).toEqual({ok: false, reason: 'invalid'});
+    expect(await source.checkMcpAccess('first')).toEqual({ok: true, access: {connected: true}});
     const failing = makeSource({getItem: () => null, setItem: () => { throw new Error('unavailable'); }});
     expect(await failing.revokeMcpAccess('failure')).toEqual({ok: false, reason: 'storage'});
     expect(failing.getSnapshot().integrations.mcp.connected).toBe(true);

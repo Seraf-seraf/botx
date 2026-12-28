@@ -253,7 +253,7 @@ function quoteMessage(q: ExecutionQuote): string {
   return rejection[q.code ?? ''] ?? 'Сделка недоступна.';
 }
 
-function Calculation({quote: q}: {quote: ExecutionQuote}): ReactElement {
+export function Calculation({quote: q}: {quote: ExecutionQuote}): ReactElement {
   const buying = q.side === 'buy';
   return <dl className={styles.summary}>
     <div><dt>Цена акции</dt><dd>{bc(q.priceMinor)}</dd></div>

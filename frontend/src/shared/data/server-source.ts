@@ -1,4 +1,5 @@
 import {EditorialClient} from './editorial-client';
+import {IntegrationsClient} from './integrations-client';
 import {NewsClient} from './news-client';
 import type {PersonalReceipt} from './contracts';
 import {PaymentsClient} from './payments-client';
@@ -36,6 +37,7 @@ export class ServerSource {
   private pendingKey = '';
   private replay: (() => Promise<Receipt>) | undefined;
   readonly api = new EconomyClient(() => this.close());
+  readonly integrations = new IntegrationsClient(this.api);
   readonly listing = new ListingClient(this.api);
   readonly news = new NewsClient(this.api);
   readonly editorial = new EditorialClient(this.news);
@@ -57,6 +59,7 @@ export class ServerSource {
   }
   private close(): void {
     this.generation++;
+    this.integrations.close();
     this.listing.close();
     this.news.close();
     this.trading.close();
@@ -88,6 +91,7 @@ export class ServerSource {
     }
     try {
       const user = await this.api.login(this.initData);
+      this.integrations.open(user);
       this.listing.open(user);
       this.news.open(user);
       this.trading.open(user);
