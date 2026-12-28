@@ -126,7 +126,11 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
     marketId: id, ticker, dataStatus: 'stale', tradingEnabled: false,
     N: '1', Q: '2', U24h: '1', T24h: '1', L: '1.125', activityTrusted: true,
   });
-  expect(metrics).toMatchObject({...quote, K: '1.0005', reserveQuantity: '98', version: 'PriceStrategyV1'});
+  const {ownQuantity, ...publicQuote} = quote;
+  expect(ownQuantity).toBe('0');
+  expect(metrics).not.toHaveProperty('ownQuantity');
+  expect(metrics).not.toHaveProperty('buyoutReceiptId');
+  expect(metrics).toMatchObject({...publicQuote, K: '1.0005', reserveQuantity: '98', version: 'PriceStrategyV1'});
   if (metrics.status !== 'open' || !metrics.lastGrowthAt) throw Error('Missing fixture execution');
   expect(series.points.at(-1)).toEqual({revision: quote.revision, asOf: quote.asOf, priceMinor: quote.priceMinor});
   expect(series.points.length).toBeGreaterThanOrEqual(3);

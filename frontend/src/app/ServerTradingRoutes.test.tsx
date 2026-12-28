@@ -323,6 +323,14 @@ it('drops another account’s pending key and does not request admin data for a 
   expect(sessionStorage.length).toBe(0);
 });
 
+it('distinguishes an empty position from the available shares and links to this bot’s news', async (): Promise<void> => {
+  start('/asset/' + marketId, (): Response => Response.json({...published, ownQuantity: '0'}));
+  expect(await screen.findByText('Ваши акции')).toBeInTheDocument();
+  expect(screen.getByText('0 шт.')).toBeInTheDocument();
+  expect(screen.getByText('Доступно для покупки · 95 шт.')).toBeInTheDocument();
+  expect(screen.getByRole('link', {name: /Новости @real_bot/})).toHaveAttribute('href', '#/news?botId=4');
+});
+
 it('allows a sale but never a buy during sell-only and supports an aggregate operation with two players', async (): Promise<void> => {
   let closed = false;
   start(
@@ -334,6 +342,9 @@ it('allows a sale but never a buy during sell-only and supports an aggregate ope
         buyEnabled: false,
         availableToBuy: '0',
         tradingStatus: closed ? 'settled' : 'sell_only',
+        ownQuantity: closed ? '0' : '3',
+        sellRate: closed ? undefined : '7.5',
+        buyoutReceiptId: closed ? '37' : undefined,
         sellEnabled: !closed,
         tradingEnabled: !closed,
         T24h: '1',
@@ -344,11 +355,15 @@ it('allows a sale but never a buy during sell-only and supports an aggregate ope
   expect(await screen.findByRole('button', {name: 'Купить'})).toBeDisabled();
   expect(screen.getByRole('button', {name: 'Продать'})).toBeEnabled();
   expect(screen.getByText(/Доступно для покупки · 0/)).toBeInTheDocument();
+  expect(screen.getByText(/комиссия продажи 7,5%/)).toBeInTheDocument();
+  expect(screen.getByText('3 шт.')).toBeInTheDocument();
+  expect(screen.getByText('744,00 BC')).toBeInTheDocument();
   closed = true;
   fireEvent.focus(window);
   await waitFor((): void => {
     expect(screen.getByRole('button', {name: 'Продать'})).toBeDisabled();
   });
+  expect(screen.getByRole('link', {name: 'Чек выкупа'})).toHaveAttribute('href', '#/trades/37');
 });
 
 it('does not extend the sale deadline when the last refresh fails', async (): Promise<void> => {
@@ -697,6 +712,7 @@ it('keeps sale disabled on first display when the reply arrives after the deadli
 });
 
 it('keeps the holding linked to the market while a due buyout awaits funds', async (): Promise<void> => {
+  let paid = false;
   const valuation = {valueMinor: '74400', costMinor: '81840', unrealizedMinor: '-7440', realizedMinor: '0'};
   start('/portfolio', ({path}: Call): Response => {
     if (path === '/portfolio')
@@ -710,6 +726,7 @@ it('keeps the holding linked to the market while a due buyout awaits funds', asy
             ticker: 'REAL',
             username: 'real_bot',
             status: 'sell_only',
+            buyoutPending: true,
             quantity: '3',
             sharePercent: '100',
             issuePercent: '3',
@@ -722,7 +739,10 @@ it('keeps the holding linked to the market while a due buyout awaits funds', asy
       deadline,
       serverTime: deadline,
       availableToBuy: '0',
-      tradingStatus: 'sell_only',
+      tradingStatus: paid ? 'settled' : 'sell_only',
+      ownQuantity: paid ? '0' : '3',
+      buyoutPending: !paid,
+      buyoutReceiptId: paid ? '42' : undefined,
       tradingEnabled: false,
       buyEnabled: false,
       sellEnabled: false,
@@ -731,8 +751,16 @@ it('keeps the holding linked to the market while a due buyout awaits funds', asy
   const position = await screen.findByRole('link', {name: /REAL/});
   expect(position).not.toHaveTextContent('Только продажа');
   expect(position).toHaveTextContent('Идёт исключение');
+  expect(position).toHaveTextContent('Выкуп отложен');
   fireEvent.click(position);
   expect(await screen.findByRole('button', {name: 'Продать'})).toBeDisabled();
+  expect(screen.getByText(/В резерве BOTX не хватило средств/)).toBeInTheDocument();
+  expect(screen.getByText(/Выкуплено 0 REAL · Зачислено 0 BC/)).toBeInTheDocument();
+  expect(screen.getByText(/автоматически/)).toBeInTheDocument();
+  paid = true;
+  await click('Проверить статус');
+  expect(await screen.findByRole('link', {name: 'Чек выкупа'})).toHaveAttribute('href', '#/trades/42');
+  expect(screen.queryByText('Выкуп отложен')).toBeNull();
 });
 
 it.each([

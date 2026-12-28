@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
+	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -18,6 +19,10 @@ type Market struct {
 	TradingStatus    string
 	MarketRevision   int64
 	Deadline         *time.Time
+	OwnQuantity      *int64
+	BuyoutReceiptID  int64
+	BuyoutPending    bool
+	SellRate         string
 	TradingEnabled   bool
 	Quote            *Quote
 }
@@ -86,19 +91,25 @@ func saveQuote(ctx context.Context, tx pgx.Tx, id int64, kind, eventID string, b
 
 const readMarket = `SELECT m.id,m.bot_id,b.username,m.ticker,m.base_price_minor,m.issued_quantity,h.quote,
  COALESCE(t.status,''),COALESCE(t.revision,0),d.deadline,
+ CASE WHEN $1::bigint<>0 THEN COALESCE(own.quantity,0) END,COALESCE(payout.receipt_id,0),
+ COALESCE(d.status='pending_reserve',false),
+ CASE WHEN t.status='sell_only' THEN cfg.values_json->>'sellRate' ELSE '' END,
  COALESCE(cfg.values_json->>'tradeEnabled'='true',false) AND COALESCE(cfg.values_json->>'tradeLimitMinor','')<>'0'
  AND EXISTS(SELECT 1 FROM operations WHERE kind='reserve' AND status='confirmed')
  FROM markets m JOIN bots b ON b.id=m.bot_id
  CROSS JOIN economy_settings cfg
  LEFT JOIN trading_markets t ON t.market_id=m.id
  LEFT JOIN delisting_runs d ON d.id=t.run_id
+ LEFT JOIN positions own ON own.market_id=m.id AND own.player_id=$1
+ LEFT JOIN delisting_payouts payout ON payout.run_id=d.id AND payout.player_id=$1
  LEFT JOIN market_price_state s ON s.market_id=m.id
  LEFT JOIN quote_history h ON h.market_id=s.market_id AND h.revision=s.revision`
 
 func scanMarket(row pgx.Row) (Market, error) {
 	var m Market
 	err := row.Scan(&m.ID, &m.BotID, &m.Username, &m.Ticker, &m.BasePriceMinor, &m.IssuedQuantity, &m.Quote,
-		&m.TradingStatus, &m.MarketRevision, &m.Deadline, &m.TradingEnabled)
+		&m.TradingStatus, &m.MarketRevision, &m.Deadline, &m.OwnQuantity, &m.BuyoutReceiptID,
+		&m.BuyoutPending, &m.SellRate, &m.TradingEnabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Market{}, ErrClosed
 	}
@@ -165,7 +176,11 @@ func (s *Service) verifyActivity(ctx context.Context, markets []Market) error {
 // Inspect includes the immutable issuance details for an unpublished market.
 // Its caller must enforce administrative access.
 func (s *Service) Inspect(ctx context.Context, id int64) (Market, error) {
-	m, err := scanMarket(s.pool.QueryRow(ctx, readMarket+" WHERE m.id=$1", id))
+	return s.inspect(ctx, id, 0)
+}
+
+func (s *Service) inspect(ctx context.Context, id, playerID int64) (Market, error) {
+	m, err := scanMarket(s.pool.QueryRow(ctx, readMarket+" WHERE m.id=$2", playerID, id))
 	if err != nil {
 		return Market{}, err
 	}
@@ -173,7 +188,20 @@ func (s *Service) Inspect(ctx context.Context, id int64) (Market, error) {
 }
 
 func (s *Service) Current(ctx context.Context, id int64) (Market, error) {
-	m, err := s.Inspect(ctx, id)
+	return s.current(ctx, id, 0)
+}
+
+// CurrentForPlayer reads the caller's holding and any payout at the same
+// revision as the quote. The public bot API uses Current instead.
+func (s *Service) CurrentForPlayer(ctx context.Context, p identity.Principal, id int64) (Market, error) {
+	if !identity.Can(p, identity.ReadWallet) {
+		return Market{}, identity.ErrForbidden
+	}
+	return s.current(ctx, id, p.ID)
+}
+
+func (s *Service) current(ctx context.Context, id, playerID int64) (Market, error) {
+	m, err := s.inspect(ctx, id, playerID)
 	if err != nil {
 		return Market{}, err
 	}
@@ -187,9 +215,9 @@ func (s *Service) List(ctx context.Context, search string, after Cursor) (Page, 
 	search = strings.TrimPrefix(strings.TrimSpace(search), "@")
 	rows, err := s.pool.Query(ctx, readMarket+`
  WHERE h.market_id IS NOT NULL AND t.status IS DISTINCT FROM 'delisted' AND
- (strpos(lower(b.username),lower($1))>0 OR strpos(lower(m.ticker),lower($1))>0 OR m.bot_id::text=$1)
- AND ($2::bigint=0 OR h.price_minor<$3 OR (h.price_minor=$3 AND m.id>$2))
- ORDER BY h.price_minor DESC,m.id LIMIT $4`, search, after.MarketID, after.PriceMinor, marketPageSize+1)
+ (strpos(lower(b.username),lower($2))>0 OR strpos(lower(m.ticker),lower($2))>0 OR m.bot_id::text=$2)
+ AND ($3::bigint=0 OR h.price_minor<$4 OR (h.price_minor=$4 AND m.id>$3))
+ ORDER BY h.price_minor DESC,m.id LIMIT $5`, 0, search, after.MarketID, after.PriceMinor, marketPageSize+1)
 	if err != nil {
 		return Page{}, err
 	}

@@ -217,10 +217,49 @@ interface ConnectedAssetProps {
   admin: boolean;
   requestedAt: number;
   viewedAt: number;
+  refresh: () => void;
   changeRange: (range: MarketRange) => void;
 }
 
-export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, changeRange}: ConnectedAssetProps): ReactElement {
+function Holding({quote}: {quote: AssetData['quote']}): ReactElement | null {
+  if (quote.ownQuantity === undefined) return null;
+  const count = BigInt(quote.ownQuantity);
+  const value = count * BigInt(quote.priceMinor);
+  return <Card className={styles.holdings ?? ''}>
+    <p>Ваши акции</p>
+    <div><strong>{count.toLocaleString('ru-RU')} шт.</strong><strong>{bc(value.toString())}</strong></div>
+    {quote.buyoutPending && count > 0n && <p>Выкуплено 0 {quote.ticker} · Зачислено 0 BC</p>}
+  </Card>;
+}
+
+function Buyout({quote, canSell, refresh}: {
+  quote: AssetData['quote']; canSell: boolean; refresh: () => void;
+}): ReactElement {
+  const rate = quote.sellRate === undefined ? '' : ' ' + quote.sellRate.replace('.', ',') + '%';
+  if (quote.buyoutPending) return <>
+    <div className={styles.pausedNotice}>
+      <strong>Выкуп отложен</strong>
+      <p>Срок продажи закончился. В резерве BOTX не хватило средств для выкупа всех акций.
+        Акции остались у владельцев, выплаты ещё не было.</p>
+    </div>
+    <Holding quote={quote} />
+    <p className={styles.compactCaption}>Когда средств будет достаточно, BOTX автоматически выкупит остатки по единой цене.
+      Сейчас действует комиссия продажи{rate}.</p>
+    <Button onClick={refresh}>Проверить статус</Button>
+    <Link className={styles.compactLink} to="/balance">К балансу <span>›</span></Link>
+  </>;
+  return <>
+    <Holding quote={quote} />
+    <div className={styles.pausedNotice}>
+      <strong>{canSell && quote.deadline ? 'Только продажа до ' + new Date(quote.deadline).toLocaleString('ru-RU')
+        : 'Продажа недоступна. Покупки закрыты.'}</strong>
+      <p>После окончания срока BOTX выкупит остатки по единой цене. Сейчас действует комиссия продажи{rate}.
+        Если средств в резерве не хватит, акции останутся у владельцев до выплаты.</p>
+    </div>
+  </>;
+}
+
+export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, refresh, changeRange}: ConnectedAssetProps): ReactElement {
   const navigate = useNavigate();
   const {quote, series} = asset;
   const [ended, setEnded] = useState('');
@@ -278,15 +317,15 @@ export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, changeR
         </div>
       </div>
     </>}
+    {sellOnly ? <Buyout quote={quote} canSell={!!canSell} refresh={refresh} /> : <Holding quote={quote} />}
+    {quote.buyoutReceiptId && <Link className={styles.compactLink} to={'/trades/' + quote.buyoutReceiptId}
+      state={{fromTrading: true}}>Чек выкупа</Link>}
     <div className={styles.actions}>
       <Button disabled={!quote.buyEnabled} onClick={(): void => trade('buy')}>Купить</Button>
       <Button disabled={!canSell} variant="secondary" onClick={(): void => trade('sell')}>Продать</Button>
     </div>
     {quote.availableToBuy !== undefined && <p className={styles.compactCaption}>
       Доступно для покупки · {BigInt(quote.availableToBuy).toLocaleString('ru-RU')} шт.
-    </p>}
-    {sellOnly && quote.deadline && <p className={styles.disclaimer}>
-      {canSell ? 'Только продажа до ' + new Date(quote.deadline).toLocaleString('ru-RU') : 'Продажа недоступна. Покупки закрыты.'}
     </p>}
     {!sellOnly && !quote.tradingEnabled && <p className={styles.disclaimer}>
       {quote.tradingStatus === 'suspended' ? 'Торги приостановлены.' : quote.tradingStatus === 'delisted' ? 'Рынок исключён из торгов.' :
@@ -296,7 +335,11 @@ export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, changeR
     {admin && <Link className={styles.compactLink} state={{fromTrading: true}} to={'/admin/markets/' + quote.marketId}>Управление торгами <span>›</span></Link>}
     <Card><Link className={styles.compactLink} state={{fromPricing: true}} to={'/asset/' + quote.marketId + '/metrics'}>
       <Icon name="chart-line" size={20} /> Показатели рынка <span>›</span>
-    </Link><RatingLink quote={quote} /></Card>
+    </Link><RatingLink quote={quote} />
+      <Link className={styles.compactLink} state={{fromAsset: true}} to={'/news?botId=' + quote.botId}>
+        <Icon name="robot" size={20} /> Новости @{quote.username} <span>›</span>
+      </Link>
+    </Card>
     {admin && <Link className={styles.compactLink} state={{fromPricing: true}} to={'/admin/markets/' + quote.marketId + '/metrics'}>
       Диагностика рынка <span>›</span>
     </Link>}

@@ -325,9 +325,14 @@ test('be06 restart', async ({browser}): Promise<void> => {
   await click(player.page, 'Портфель');
   const holding = player.page.getByRole('link', {name: /NAVI/});
   await expect(holding).toContainText('Идёт исключение');
+  await expect(holding).toContainText('Выкуп отложен');
   await expect(holding).not.toContainText('Только продажа');
   await holding.click();
   await expect(player.page).toHaveURL(new RegExp('#/asset/' + saved.marketId + '$'));
+  await expect(player.page.getByText('Выкуп отложен', {exact: true})).toBeVisible();
+  await expect(player.page.getByText('5 шт.', {exact: true})).toBeVisible();
+  await expect(player.page.getByText(/Выкуплено 0 NAVI · Зачислено 0 BC/)).toBeVisible();
+  await capture(player.page, 'pending-buyout');
   for (const name of ['Купить', 'Продать']) await expect(player.page.getByRole('button', {name})).toBeDisabled();
   expect(financialState()).toBe(saved.finances);
   await admin.getByRole('link', {name: 'Открыть системный резерв'}).click();
@@ -351,6 +356,10 @@ test('be06 restart', async ({browser}): Promise<void> => {
     ]),
   );
   await expect(admin.getByText(/Выплачено ·/)).toHaveCount(2);
+  const payout = paid.items.find((item: Payout): boolean => item.playerId === player.session.user.id)!;
+  await expect(player.page.getByRole('link', {name: 'Чек выкупа'})).toHaveAttribute('href', '#/trades/' + payout.receiptId, {timeout: workerTimeoutMs});
+  await player.page.getByRole('link', {name: 'Чек выкупа'}).click();
+  await expect(player.page.getByText(amount(payout.netMinor), {exact: true})).toBeVisible();
   await capture(admin, 'payouts');
   await marketCommand(admin, 'Завершить исключение', 'Подтвердить завершение', path + '/finish');
   await expect(admin.getByText('Рынок исключён', {exact: true})).toBeVisible();

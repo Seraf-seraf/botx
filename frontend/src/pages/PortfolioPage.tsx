@@ -134,7 +134,8 @@ export function ConnectedPortfolio({portfolio: pf}: {portfolio: Portfolio}): Rea
         <small>Изменение · {bc(p.unrealizedMinor)}{p.returnPercent && ' · ' + p.returnPercent.replace('.', ',') + '%'}</small>
         <small>Результат продаж · {bc(p.realizedMinor)}</small>
         <small>В портфеле {p.sharePercent.replace('.', ',')}% · В выпуске {p.issuePercent.replace('.', ',')}%</small>
-        {p.status === 'sell_only' && <strong>Идёт исключение. Условия на странице рынка.</strong>}
+        {p.status === 'sell_only' && <strong>Идёт исключение. {p.buyoutPending
+          ? 'Выкуп отложен. Акции останутся у вас до пополнения резерва.' : 'Условия на странице рынка.'}</strong>}
         {p.status === 'suspended' && <strong>Торги приостановлены</strong>}
       </Link>)}
     </>}

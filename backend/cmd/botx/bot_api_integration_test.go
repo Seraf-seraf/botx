@@ -238,6 +238,9 @@ func TestBotHTTPMarketPause(t *testing.T) {
 	}
 	f.call(f.admin, "POST", "admin/markets/1/suspend", `{"requestId":"pause","expectedRevision":"2","reason":"test"}`, 200)
 	m := call(key, "GET", "markets/1", "", 200)
+	if m["ownQuantity"] != nil || m["buyoutReceiptId"] != nil {
+		t.Fatal("personal data on a bot market", m)
+	}
 	if m["tradingStatus"] != "suspended" || m["tradingEnabled"] != false || m["priceMinor"] == nil {
 		t.Fatal("wrong market status")
 	}

@@ -63,6 +63,12 @@ export function tradingStatus(v: unknown): v is TradingStatus {
 }
 
 function availability(v: Record<string, unknown>, issued: string, held: string): boolean {
+  if ((v.ownQuantity !== undefined && (!count(v.ownQuantity) || BigInt(v.ownQuantity) > BigInt(held))) ||
+      (v.buyoutPending !== undefined && typeof v.buyoutPending !== 'boolean') ||
+      (v.buyoutPending && (v.tradingStatus !== 'sell_only' || v.sellEnabled)) ||
+      (v.buyoutReceiptId !== undefined && (!validMarketId(v.buyoutReceiptId) ||
+        (v.tradingStatus !== 'settled' && v.tradingStatus !== 'delisted'))) ||
+      (v.sellRate !== undefined && (typeof v.sellRate !== 'string' || !/^\d+(\.\d+)?$/.test(v.sellRate)))) return false;
   // A published pre-trading snapshot may have no administrative revision.
   if (v.tradingStatus === undefined) return v.tradingEnabled === false && !v.buyEnabled && !v.sellEnabled;
   if (!tradingStatus(v.tradingStatus) || !validMarketId(v.marketRevision) || !instant(v.serverTime) ||

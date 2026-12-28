@@ -23,6 +23,7 @@ type Position struct {
 	ReturnPercent   *string        `json:"returnPercent,omitempty"`
 	SharePercent    string         `json:"sharePercent"`
 	IssuePercent    string         `json:"issuePercent"`
+	BuyoutPending   bool           `json:"buyoutPending,omitempty"`
 }
 
 type Portfolio struct {
@@ -95,8 +96,10 @@ func (s *Service) Portfolio(ctx context.Context, p identity.Principal, cursor in
  SELECT h.market_id,m.ticker,b.username,t.status,h.quantity,h.price_minor,h.value_minor,h.cost_minor,
  h.value_minor-h.cost_minor,COALESCE(r.net,0)::text,
  round(100.0*(h.value_minor-h.cost_minor)/NULLIF(h.cost_minor,0),2)::text,
- round(100.0*h.value_minor/$3::text::numeric,2)::text,round(100.0*h.quantity/m.issued_quantity,2)::text
+ round(100.0*h.value_minor/$3::text::numeric,2)::text,round(100.0*h.quantity/m.issued_quantity,2)::text,
+ COALESCE(d.status='pending_reserve',false)
  FROM holdings h JOIN trading_markets t USING(market_id)
+ LEFT JOIN delisting_runs d ON d.id=t.run_id
  JOIN markets m ON m.id=h.market_id JOIN bots b ON b.id=m.bot_id
  LEFT JOIN realized r ON r.market_id=h.market_id
  WHERE ($2::bigint=0 OR h.market_id<$2) ORDER BY h.market_id DESC LIMIT $4`, p.ID, cursor, pf.ValueMinor, pageSize+1)

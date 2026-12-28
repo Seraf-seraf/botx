@@ -147,6 +147,7 @@ function holding(v: unknown): v is PortfolioPosition {
     positive(v.priceMinor) &&
     decimal(v.sharePercent) &&
     decimal(v.issuePercent) &&
+    (v.buyoutPending === undefined || typeof v.buyoutPending === 'boolean') &&
     BigInt(v.quantity) * BigInt(v.priceMinor) === BigInt(v.valueMinor)
   );
 }

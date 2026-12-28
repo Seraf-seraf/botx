@@ -323,6 +323,10 @@ export interface PublishedMarket extends MarketIdentity, MarketPoint {
   readonly buyEnabled?: boolean;
   readonly sellEnabled?: boolean;
   readonly availableToBuy?: string;
+  readonly ownQuantity?: string;
+  readonly buyoutPending?: boolean;
+  readonly buyoutReceiptId?: string;
+  readonly sellRate?: string;
 }
 
 export interface PublishedRating {
@@ -442,6 +446,7 @@ export interface PortfolioPosition extends Valuation {
   priceMinor: string;
   sharePercent: string;
   issuePercent: string;
+  buyoutPending?: boolean;
 }
 
 export interface Portfolio extends TradingPage<PortfolioPosition>, Valuation {

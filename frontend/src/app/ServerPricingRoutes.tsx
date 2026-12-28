@@ -28,7 +28,7 @@ interface Result<T> {
 }
 
 export function useLiveData<T>(request: Request<T>): {
-  data: T | undefined; requestedAt: number; viewedAt: number; notice: ReactElement | null;
+  data: T | undefined; requestedAt: number; viewedAt: number; notice: ReactElement | null; refresh: () => void;
 } {
   const {state: {active}} = useTelegram();
   const [result, setResult] = useState<Result<T>>();
@@ -76,11 +76,12 @@ export function useLiveData<T>(request: Request<T>): {
     };
   }, [active, request, retry]);
   const current = result?.request === request ? result : undefined;
+  const refresh = (): void => setRetry((value: number): number => value + 1);
   const notice = !current ? <LoadingState /> : current.error ? <div className={styles.section}>
     <p role="alert">{current.error}{current.data ? ' Показаны последние полученные значения.' : ''}</p>
-    <Button variant="secondary" onClick={(): void => setRetry(retry + 1)}>Повторить</Button>
+    <Button variant="secondary" onClick={refresh}>Повторить</Button>
   </div> : null;
-  return {data: current?.data, requestedAt: current?.requestedAt ?? 0, viewedAt: current?.viewedAt ?? 0, notice};
+  return {data: current?.data, requestedAt: current?.requestedAt ?? 0, viewedAt: current?.viewedAt ?? 0, notice, refresh};
 }
 
 interface ScreenProps {
@@ -121,10 +122,10 @@ function Asset({client, admin, id}: ScreenProps & {id: string}): ReactElement {
   const selected = params.get('range');
   const range = selected === '1h' || selected === '7d' || selected === '30d' ? selected : '1d';
   const request = useCallback((signal: AbortSignal): Promise<AssetData> => client.asset(id, range, signal), [client, id, range]);
-  const {data, requestedAt, viewedAt, notice} = useLiveData(request);
+  const {data, requestedAt, viewedAt, notice, refresh} = useLiveData(request);
   return <section className={styles.section}>
     {notice}
-    {data && <ConnectedAssetPage asset={data} admin={admin} requestedAt={requestedAt} viewedAt={viewedAt}
+    {data && <ConnectedAssetPage asset={data} admin={admin} requestedAt={requestedAt} viewedAt={viewedAt} refresh={refresh}
       changeRange={(next: MarketRange): void => {void setParams({range: next}, {replace: true, state});}} />}
   </section>;
 }

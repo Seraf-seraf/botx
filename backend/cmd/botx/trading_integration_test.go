@@ -183,6 +183,12 @@ func TestTradingAPI(t *testing.T) {
 		t.Fatal(completed)
 	}
 	trade := "trades/" + r["id"].(string)
+	if mine, theirs := get(player, "markets/1", 200), get(other, "markets/1", 200); mine["ownQuantity"] != "3" || theirs["ownQuantity"] != "0" {
+		t.Fatal("the card must show the caller's position", mine, theirs)
+	}
+	if list := get(player, "markets", 200)["items"].([]any); list[0].(map[string]any)["ownQuantity"] != nil {
+		t.Fatal("personal position on a public row", list)
+	}
 	for _, token := range []string{other, admin} {
 		get(token, trade, 404)
 		get(token, "requests/buy", 404)
@@ -209,6 +215,9 @@ func TestTradingAPI(t *testing.T) {
 	start := post(admin, market+"delisting/start", `{"requestId":"start","reason":"close","expectedRevision":"6"}`, 200)
 	d := get(admin, market+"delisting", 200)
 	m := get(player, "markets/1", 200)
+	if m["sellRate"] != "10" || m["buyoutPending"] == true || m["ownQuantity"] != "3" {
+		t.Fatal("wrong buyout terms", m)
+	}
 	if d["status"] != "scheduled" || d["reason"] != "close" || m["availableToBuy"] != "0" || m["buyEnabled"] != false || m["sellEnabled"] != true || m["tradingStatus"] != "sell_only" ||
 		stamp(m["deadline"]).Sub(stamp(d["startedAt"])) != 14*24*time.Hour || stamp(m["serverTime"]).Before(stamp(start["createdAt"])) {
 		t.Fatal(d, m)
@@ -243,6 +252,10 @@ func TestTradingAPI(t *testing.T) {
 	}
 	for i, token := range []string{player, other} {
 		share := details[i].(map[string]any)
+		card := get(token, "markets/1", 200)
+		if card["ownQuantity"] != "0" || card["buyoutReceiptId"] != share["receiptId"] || card["buyoutPending"] == true {
+			t.Fatal("wrong buyout receipt", card, share)
+		}
 		path := "trades/" + share["receiptId"].(string)
 		get(admin, path, 404)
 		receipt := get(token, path, 200)

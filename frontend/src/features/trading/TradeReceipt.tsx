@@ -47,6 +47,7 @@ export function ConnectedTradeReceipt({receipt: r}: {receipt: PersonalReceipt}):
   return <section className={styles.receipt} style={{gridTemplateColumns: 'minmax(0, 1fr)'}}>
     <div className={styles.icon}><Icon name="check" size={24} /></div>
     <h1>{r.runId ? 'Выкуп акций' : buying ? 'Покупка исполнена' : 'Продажа исполнена'}</h1>
+    {r.runId && <p className={styles.caption}>Срок продажи закончился. BOTX выкупил оставшиеся акции всех игроков по единой цене.</p>}
     <p>{r.ticker} · {r.quantity} шт.</p>
     <p className={styles.caption}>Чек №{r.id} · Операция №{r.operationId}<br />{new Date(r.executedAt).toLocaleString('ru-RU')}</p>
     <Card className={styles.summary ?? ''}>

@@ -208,7 +208,7 @@ func (api pricingAPI) readQuery(ctx context.Context, path string, p identity.Pri
 		}
 		return result, nil
 	case marketPath:
-		m, err := api.markets.Current(ctx, q.id)
+		m, err := api.markets.CurrentForPlayer(ctx, p, q.id)
 		if err != nil {
 			return nil, err
 		}
@@ -217,6 +217,10 @@ func (api pricingAPI) readQuery(ctx context.Context, path string, p identity.Pri
 			return nil, err
 		}
 		view := marketView(m, api.now())
+		view.OwnQuantity = m.OwnQuantity
+		view.BuyoutReceiptID = m.BuyoutReceiptID
+		view.BuyoutPending = m.BuyoutPending
+		view.SellRate = m.SellRate
 		view.Votes = summaries[m.ID]
 		return view, nil
 	case marketHistory:
@@ -260,17 +264,21 @@ type marketPage struct {
 }
 
 type marketDTO struct {
-	Votes          *rating.VoteSummary `json:"voteSummary,omitempty"`
-	MarketID       int64               `json:"marketId,string"`
-	BotID          int64               `json:"botId,string"`
-	Username       string              `json:"username"`
-	Ticker         string              `json:"ticker"`
-	Status         string              `json:"status"`
-	IssuedQuantity int64               `json:"issuedQuantity,string"`
-	TradingStatus  string              `json:"tradingStatus,omitempty"`
-	MarketRevision int64               `json:"marketRevision,string,omitempty"`
-	Deadline       *time.Time          `json:"deadline,omitempty"`
-	ServerTime     time.Time           `json:"serverTime,omitzero"`
+	Votes           *rating.VoteSummary `json:"voteSummary,omitempty"`
+	MarketID        int64               `json:"marketId,string"`
+	BotID           int64               `json:"botId,string"`
+	Username        string              `json:"username"`
+	Ticker          string              `json:"ticker"`
+	Status          string              `json:"status"`
+	IssuedQuantity  int64               `json:"issuedQuantity,string"`
+	TradingStatus   string              `json:"tradingStatus,omitempty"`
+	MarketRevision  int64               `json:"marketRevision,string,omitempty"`
+	Deadline        *time.Time          `json:"deadline,omitempty"`
+	OwnQuantity     *int64              `json:"ownQuantity,string,omitempty"`
+	BuyoutReceiptID int64               `json:"buyoutReceiptId,string,omitempty"`
+	BuyoutPending   bool                `json:"buyoutPending,omitempty"`
+	SellRate        string              `json:"sellRate,omitempty"`
+	ServerTime      time.Time           `json:"serverTime,omitzero"`
 	*publishedQuote
 }
 

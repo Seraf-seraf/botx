@@ -4315,6 +4315,7 @@ components:
         returnPercent: {$ref: '#/components/schemas/MarketDecimal'}
         sharePercent: {$ref: '#/components/schemas/MarketDecimal'}
         issuePercent: {$ref: '#/components/schemas/MarketDecimal'}
+        buyoutPending: {type: boolean, description: После срока выкуп отложен до пополнения резерва.}
     Portfolio:
       type: object
       required: [availableMinor, valueMinor, costMinor, unrealizedMinor, realizedMinor, items]
@@ -4548,6 +4549,16 @@ components:
           buyEnabled: {type: boolean}
           sellEnabled: {type: boolean}
           availableToBuy: {$ref: '#/components/schemas/MarketCount'}
+          ownQuantity:
+            description: Остаток акций у текущего игрока. Только в личной карточке рынка Mini App.
+            type: string
+            pattern: '^(0|[1-9][0-9]*)$'
+          buyoutReceiptId:
+            description: Личный чек состоявшегося выкупа. Только для участника в Mini App.
+            type: string
+            pattern: '^[1-9][0-9]*$'
+          buyoutPending: {type: boolean, description: После срока выкуп отложен до пополнения резерва.}
+          sellRate: {type: string, description: Текущая комиссия продажи в процентах в режиме sell_only.}
       example:
         marketId: '7'
         botId: '4'

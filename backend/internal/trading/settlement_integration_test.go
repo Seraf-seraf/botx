@@ -93,8 +93,13 @@ func TestDelistReserveAndHistory(t *testing.T) {
 	for id, n := range map[int64]int64{2: 5, 3: 7} {
 		pf, err := s.Portfolio(ctx, player(id), 0)
 		must(t, err)
-		if len(pf.Items) != 1 || pf.Items[0].Quantity != n {
+		if len(pf.Items) != 1 || pf.Items[0].Quantity != n || !pf.Items[0].BuyoutPending {
 			t.Fatal(pf)
+		}
+		card, err := s.prices.CurrentForPlayer(ctx, player(id), 1)
+		must(t, err)
+		if !card.BuyoutPending || card.OwnQuantity == nil || *card.OwnQuantity != n || card.BuyoutReceiptID != 0 {
+			t.Fatal(card)
 		}
 	}
 	replenish(t, s, 9200)
