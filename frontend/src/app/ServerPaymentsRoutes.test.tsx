@@ -413,6 +413,18 @@ it('opens the source bot reward journal after losing both the reply and the stat
   await click('История наград');
   await screen.findByRole('heading', {name: 'История наград'});
   expect(window.location.hash).toBe('#' + ownerPath + '/rewards/history');
+  expect(await screen.findByText(/Результат уточняется/)).toBeVisible();
+  expect(screen.getByText('Игрок №' + customer.id + ' · 50,00 BC')).toBeVisible();
+  expect(screen.queryByText('Пока нет наград')).toBeNull();
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Награды'});
+  await screen.findByRole('button', {name: 'История наград'});
+  expect(screen.queryByRole('button', {name: 'Выдать награду'})).toBeNull();
+  await click('К проверке статуса');
+  await screen.findByText('Результат пока неизвестен');
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Награды'});
+  expect(window.location.hash).toBe('#' + ownerPath + '/rewards');
   expect(calls.some((call: Call): boolean => call.path === '/wallet/history')).toBe(false);
   expect(calls.filter((call: Call): boolean => call.method === 'POST')).toHaveLength(1);
   expect(sessionStorage.getItem('botx.pending.payments')).toBe(marker);

@@ -3,7 +3,7 @@ import {useCallback, useState} from 'react';
 import type {WalletEntry} from '../../shared/data/wallet-contracts';
 import type {ServerSource} from '../../shared/data/server-source';
 import {Card} from '../../shared/ui/Card';
-import {useWalletData, useWalletHome, WalletPair, WalletScreen, walletName} from './WalletPage';
+import {PendingDebitNotice, useWalletData, useWalletHome, WalletPair, WalletScreen, walletName} from './WalletPage';
 import {TransferTerms} from './TransferResultPage';
 import type {ReactElement} from 'react';
 import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
@@ -50,8 +50,11 @@ function WalletEntries({source, botId, kind, direction}: {
     source.transfers.history(botId, kind, direction, cursor, signal), [source, botId, kind, direction, cursor]);
   const {data, notice} = useWalletData(read);
   const items = data ? [...previous, ...data.items] : previous;
+  const pending = (!kind || kind === 'transfer') && (!direction || direction === 'outgoing')
+    ? source.transfers.pendingTransfer(botId) : undefined;
   return <>
-    {data && !items.length && <p>Операций пока нет</p>}
+    {pending && <PendingDebitNotice source={source} debit={pending} kind="transfer" />}
+    {data && !items.length && !pending && <p>Операций пока нет</p>}
     {items.map((item: WalletEntry): ReactElement => {
       const title = (historyLabels[item.kind] ?? 'Операция') + ' · №' + item.operationId;
       const incoming = !item.amountMinor.startsWith('-');

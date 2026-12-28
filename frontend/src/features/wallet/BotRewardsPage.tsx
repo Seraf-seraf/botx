@@ -9,7 +9,7 @@ import {formatBc} from '../../shared/ui/market';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import type {BotBalance, RewardPage} from '../../shared/data/wallet-contracts';
-import {useWalletData, WalletScreen} from './WalletPage';
+import {PendingDebitNotice, useWalletData, walletName, WalletScreen} from './WalletPage';
 import styles from './RewardEntry.module.css';
 
 export function RewardPair({label, value}: {label: string; value: string}): ReactElement {
@@ -40,6 +40,7 @@ interface BotScreenProps {
 
 export function ConnectedBotWallet({source, botId}: BotScreenProps): ReactElement {
   const navigate = useNavigate();
+  const pending = source.transfers.pendingTransfer(botId);
   const base = '/owner/bots/' + botId;
   const read = useCallback((signal: AbortSignal): Promise<BotBalance> => source.transfers.bot(botId, signal), [source, botId]);
   const {data, notice, refresh} = useWalletData(read);
@@ -49,11 +50,12 @@ export function ConnectedBotWallet({source, botId}: BotScreenProps): ReactElemen
     {data && <>
       <Card className={styles.card ?? ''}>
         <strong>@{data.username} · Бот №{botId}</strong>
-        <span className={styles.caption}>Доступно</span>
+        <span className={styles.caption}>{pending ? 'Последний подтверждённый баланс' : 'Доступно'}</span>
         <strong className={styles.amount}>{bc(data.availableMinor)}</strong>
         <RewardPair label="Заблокировано" value={bc(data.lockedMinor)} />
       </Card>
-      <Button onClick={(): void => {void navigate('/transfers/new?botId=' + botId);}}>Перевести BC</Button>
+      {pending ? <PendingDebitNotice source={source} debit={pending} kind="transfer" /> :
+        <Button onClick={(): void => {void navigate('/transfers/new?botId=' + botId);}}>Перевести BC</Button>}
       <Button variant="secondary" onClick={(): void => {void navigate(base + '/payment-requests/new');}}>Выставить счёт</Button>
       <Button variant="secondary" onClick={(): void => {void navigate(base + '/rewards');}}>Награды</Button>
       <Button variant="secondary" onClick={(): void => {void navigate('/wallet/history?botId=' + botId);}}>История операций</Button>
@@ -64,6 +66,7 @@ export function ConnectedBotWallet({source, botId}: BotScreenProps): ReactElemen
 
 export function ConnectedBotRewards({source, botId}: BotScreenProps): ReactElement {
   const navigate = useNavigate();
+  const pending = source.payments.pendingReward(botId);
   const base = '/owner/bots/' + botId;
   const read = useCallback((signal: AbortSignal): Promise<RewardPage> =>
     source.payments.rewards(botId, '', signal), [source, botId]);
@@ -78,7 +81,14 @@ export function ConnectedBotRewards({source, botId}: BotScreenProps): ReactEleme
         <RewardPair label="Выдано сегодня (UTC)" value={bc(data.todayMinor)} />
         <RewardPair label="Комиссия" value={data.rewardRate.replace('.', ',') + '%'} />
       </Card>
-      {data.enabled ? <Button onClick={(): void => {void navigate(base + '/rewards/new');}}>Выдать награду</Button> :
+      {pending ? <>
+        <div className={`${styles.notice} ${styles.warning}`} role="status">
+          <strong>Проверяем награду</strong>
+          <span>{walletName(pending.recipient)} · {bc(pending.amountMinor)}</span>
+          <span>Результат уточняется. Не отправляйте награду повторно.</span>
+        </div>
+        <Button onClick={(): void => source.showPaymentRecovery(true)}>К проверке статуса</Button>
+      </> : data.enabled ? <Button onClick={(): void => {void navigate(base + '/rewards/new');}}>Выдать награду</Button> :
         <p role="status">Выдача наград временно отключена.</p>}
       <Button variant="secondary" onClick={(): void => {void navigate(base + '/rewards/history');}}>История наград</Button>
       <Button variant="secondary" onClick={refresh}>Обновить</Button>

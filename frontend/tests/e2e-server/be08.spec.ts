@@ -203,9 +203,36 @@ async function fundBot({page}: Account, botId: string): Promise<void> {
   await page.keyboard.press('Enter');
   await expect(page.getByText('12 160,50 BC', {exact: true})).toBeVisible();
   await capture(page, 'transfer', page.getByText('Сообщение', {exact: true}));
-  const pending = response(page, '/transfers', 'POST');
+  // The transfer is committed but the browser receives neither the reply nor the first lookup.
+  let posted: WalletReceipt | undefined;
+  await page.route('**/api/v1/transfers', async (route: Route): Promise<void> => {
+    const reply = await route.fetch();
+    expect(reply.status()).toBe(200);
+    posted = await reply.json();
+    await route.abort('failed');
+  }, {times: 1});
+  await page.route('**/api/v1/requests/*', async (route: Route): Promise<void> => {
+    const reply = await route.fetch();
+    expect(await reply.json()).toEqual(posted);
+    await route.abort('failed');
+  }, {times: 1});
   await click(page, 'Подтвердить перевод');
+  await heading(page, 'Проверяем перевод');
+  await expect(page.getByText('12 160,50 BC', {exact: true})).toBeVisible();
+  await capture(page, 'R10');
+  await click(page, 'Назад');
+  await expect(page.getByText('Последний подтверждённый баланс')).toBeVisible();
+  await capture(page, 'R44');
+  await click(page, 'История операций');
+  await expect(page.getByText('Проверяем перевод', {exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: /Перевод · №/})).toHaveCount(1);
+  await capture(page, 'R45');
+  await click(page, 'К проверке статуса');
+  await heading(page, 'Проверяем перевод');
+  const pending = response(page, '/requests/' + posted!.requestId, 'GET');
+  await click(page, 'Проверить статус');
   const result: WalletReceipt = await (await pending).json();
+  expect(result).toEqual(posted);
   expect(result).toMatchObject({kind: 'transfer', status: 'confirmed', quote: {
     recipient: {kind: 'bot', id: botId}, amountMinor: '1210000', feeMinor: '6050', totalMinor: '1216050',
     message: 'Поддержка языковой школы',
@@ -398,7 +425,7 @@ async function issueRewards(owner: Account, player: Account, botId: string): Pro
     const path = botPath + botId + '/rewards';
     let original: WalletReceipt | undefined;
     if (index === 0) {
-      // The server posts the first reward, then the browser loses the reply.
+      // The server posts the reward, then the browser loses the reply and the first status response.
       await page.route('**/api/v1' + path, async (route: Route): Promise<void> => {
         expect(route.request().postDataJSON().reason).toBe(reason);
         const reply = await route.fetch();
@@ -406,11 +433,35 @@ async function issueRewards(owner: Account, player: Account, botId: string): Pro
         original = await reply.json();
         await route.abort('failed');
       }, {times: 1});
+      await page.route('**/api/v1/requests/*', async (route: Route): Promise<void> => {
+        expect(route.request().url()).toMatch('/api/v1/requests/' + original?.requestId);
+        const reply = await route.fetch();
+        expect(await reply.json()).toEqual(original);
+        await route.abort('failed');
+      }, {times: 1});
     }
     const pending = index === 0 ? page.waitForResponse((reply: Response): boolean =>
       !!original && reply.request().method() === 'GET' && reply.url().endsWith('/api/v1/requests/' + original.requestId)) :
       response(page, path, 'POST');
     await click(page, 'Подтвердить награду');
+    if (index === 0) {
+      await heading(page, 'Проверяем награду');
+      await expect(page.getByText('Игрок №' + player.session.user.id, {exact: true})).toBeVisible();
+      await capture(page, 'R29');
+      await click(page, 'История наград');
+      await heading(page, 'История наград');
+      await expect(page.getByText(/Результат уточняется/)).toBeVisible();
+      await expect(page.getByText(reason, {exact: true})).toBeVisible();
+      await capture(page, 'R47');
+      await click(page, 'Назад');
+      await heading(page, 'Награды');
+      await expect(page.getByRole('button', {name: 'К проверке статуса'})).toBeVisible();
+      await expect(page.getByRole('button', {name: 'Выдать награду'})).toHaveCount(0);
+      await capture(page, 'R46');
+      await click(page, 'К проверке статуса');
+      await heading(page, 'Проверяем награду');
+      await click(page, 'Проверить статус');
+    }
     const receipt: WalletReceipt = await (await pending).json();
     if (index === 0) expect(receipt).toEqual(original);
     expect(receipt).toMatchObject({kind: 'reward', status: 'confirmed', quote: {

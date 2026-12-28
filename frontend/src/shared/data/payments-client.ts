@@ -1,4 +1,5 @@
 import type {EconomyClient} from './economy-client';
+import type {PendingDebit} from './transfers-client';
 import {count, instant, record, validMarketId as id} from './pricing-client';
 import {
   botBalance, invalidWalletData, sameWallet, trimWalletText, WalletCommands, walletEntry, walletHeader, walletPage,
@@ -63,6 +64,12 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
     return {...value, todayMinor: value.todayMinor, rewardRate: value.rewardRate, enabled: value.enabled};
   }
 
+  pendingReward(botId: string): PendingDebit | undefined {
+    const pending = this.references[0];
+    if (pending?.kind !== 'reward' || pending.debit?.sender.id !== botId) return undefined;
+    return pending.debit;
+  }
+
   submit(action: PaymentAction): Promise<PaymentOutcome> {
     const {kind} = action;
     if (kind === 'payment_create') {
@@ -81,7 +88,7 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
         (r: PaymentOutcome): boolean => 'quote' in r && r.quote.sender.id === botId && r.quote.recipient.id === recipientId &&
           r.quote.amountMinor === amountMinor && r.quote.message === reason &&
           (r.status === 'rejected' || r.quote.rate === expectedRate && r.quote.feeMinor === walletFee(amountMinor, expectedRate)),
-        {kind: 'bot', id: botId});
+        {sender: {kind: 'bot', id: botId}, recipient: {kind: 'user', id: recipientId}, amountMinor});
     }
     const {invoice: value} = action;
     const expectedRevision = value.revision;
@@ -95,6 +102,7 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
     if (!confirmation || value.quote?.code) invalidWalletData();
     return this.execute(kind, 'POST', path + '/pay', {expectedRevision, confirmed: true, confirmation},
       (r: PaymentOutcome): boolean => 'quote' in r && paymentTerms(value, r.quote) &&
-        (r.status === 'rejected' || r.quote.confirmation === confirmation), value.payer);
+        (r.status === 'rejected' || r.quote.confirmation === confirmation),
+      {sender: value.payer, recipient: {kind: 'bot', id: value.providerBotId}, amountMinor: value.amountMinor});
   }
 }

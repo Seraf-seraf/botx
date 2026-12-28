@@ -120,12 +120,14 @@ function isRevocation(kind: string): boolean {
   return kind === 'permission_revoke' || kind === 'permission_admin_revoke';
 }
 
+export type PendingDebit = Pick<WalletTerms, 'sender' | 'recipient' | 'amountMinor'> & {totalMinor?: string};
+
 interface Pending<R> {
   storageKey: string;
   reference: string;
   requestId: string;
   kind: string;
-  wallet?: WalletRef;
+  debit?: PendingDebit;
   send?: () => Promise<unknown>;
   matches?: (result: R) => boolean;
 }
@@ -151,8 +153,8 @@ export class WalletCommands<R extends WalletResultHeader> {
     return this.unresolved && !this.pending[0]?.send;
   }
 
-  get references(): {kind: string; requestId: string; wallet: WalletRef | undefined}[] {
-    return this.pending.map(({kind, requestId, wallet}) => ({kind, requestId, wallet}));
+  get references(): {kind: string; requestId: string; debit: PendingDebit | undefined}[] {
+    return this.pending.map(({kind, requestId, debit}) => ({kind, requestId, debit}));
   }
 
   open(user: Session['user']): void {
@@ -206,7 +208,7 @@ export class WalletCommands<R extends WalletResultHeader> {
 
   protected async execute(
     kind: R['kind'], method: string, path: string, input: object, matches: (result: R) => boolean,
-    wallet?: WalletRef,
+    debit?: PendingDebit,
   ): Promise<R> {
     if (!this.userId || this.unresolved && !isRevocation(kind)) invalidWalletData();
     const requestId = crypto.randomUUID();
@@ -218,8 +220,8 @@ export class WalletCommands<R extends WalletResultHeader> {
     sessionStorage.setItem(storageKey, reference);
     const send = (): Promise<unknown> => this.api.request(path, method, body, {keepSessionOnForbidden: true});
     const command: Pending<R> = {storageKey, requestId, reference, kind, send, matches};
-    // The source wallet is a navigation hint for this session, never part of the stored marker.
-    if (wallet) command.wallet = {kind: wallet.kind, id: wallet.id};
+    // Display details belong to the live session, never to the stored marker.
+    if (debit) command.debit = structuredClone(debit);
     this.pending.unshift(command);
     try {
       return this.finish(await send(), command);
@@ -267,6 +269,12 @@ export class TransfersClient extends WalletCommands<TransferOutcome> {
     super(api, 'botx.pending.transfers',
       ['transfer', 'permission_grant', 'permission_update', 'permission_revoke', 'permission_admin_revoke'],
       (v: unknown): v is TransferOutcome => permissionReceipt(v) || walletReceipt(v) && v.kind === 'transfer');
+  }
+
+  pendingTransfer(botId = ''): PendingDebit | undefined {
+    const debit = this.references.find(({kind}) => kind === 'transfer')?.debit;
+    const wallet: WalletRef = botId ? {kind: 'bot', id: botId} : {kind: 'user', id: this.userId};
+    return debit && sameWallet(debit.sender, wallet) ? debit : undefined;
   }
 
   async recipients(query: string, cursor: string, signal: AbortSignal): Promise<WalletPageData<WalletRecipient>> {
@@ -317,7 +325,8 @@ export class TransfersClient extends WalletCommands<TransferOutcome> {
       return this.execute(kind, 'POST', '/transfers', body, (r: TransferOutcome): boolean =>
         'quote' in r && sameWallet(r.quote.recipient, recipient) && sameWallet(r.quote.sender, sender) &&
         r.quote.amountMinor === amountMinor && r.quote.message === message &&
-        (r.status === 'rejected' || r.quote.confirmation === confirmation), sender);
+        (r.status === 'rejected' || r.quote.confirmation === confirmation),
+      {sender, recipient, amountMinor, totalMinor: action.quote.totalMinor});
     }
     const {expectedRevision} = action;
     if (kind === 'permission_admin_revoke') {

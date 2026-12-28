@@ -435,6 +435,38 @@ it('does not expose a stale response for a different wallet', async (): Promise<
   expect(document.body).not.toHaveTextContent('private_message');
 });
 
+it('keeps an unresolved player transfer separate from posted entries and offers the original status check', async (): Promise<void> => {
+  const calls = start('/balance', ({path}: Call): Response => {
+    if (path === '/transfers/quote') return Response.json(quote);
+    if (path.startsWith('/wallet/history')) return Response.json({items: []});
+    return Response.json({code: 'unavailable'}, {status: 503});
+  });
+  await draft();
+  await click('Подтвердить перевод');
+  await screen.findByText('Результат пока неизвестен');
+  expect(screen.getByText('Бот №' + bot.id)).toBeVisible();
+  expect(screen.getByText('251,25 BC')).toBeVisible();
+  await click('Назад');
+  await screen.findByText('Последний подтверждённый баланс');
+  expect(window.location.hash).toBe('#/wallet');
+  expect(screen.queryByRole('button', {name: 'Перевести BC'})).toBeNull();
+  await click('История операций');
+  await screen.findByRole('heading', {name: 'История операций'});
+  expect(await screen.findByText('Бот №' + bot.id + ' · 250,00 BC')).toBeVisible();
+  expect(screen.queryByText('Операций пока нет')).toBeNull();
+  await click('Входящие');
+  expect(await screen.findByText('Операций пока нет')).toBeVisible();
+  expect(screen.queryByText('Проверяем перевод')).toBeNull();
+  await click('Исходящие');
+  await click('К проверке статуса');
+  await screen.findByText('Результат пока неизвестен');
+  await click('Проверить статус');
+  await waitFor((): void => expect(calls.filter((call: Call): boolean => call.path.startsWith('/requests/'))).toHaveLength(2));
+  const posts = calls.filter((call: Call): boolean => call.path === '/transfers');
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual({userId: '1', requestId: posts[0]!.body.requestId, kind: 'transfer'});
+});
+
 it('opens the source bot transfer journal when the receipt is unknown', async (): Promise<void> => {
   const sender = {kind: 'bot', id: '17'};
   const ownerQuote = {...quote, sender, initiator: 'owner', message: ''};
@@ -453,8 +485,15 @@ it('opens the source bot transfer journal when the receipt is unknown', async ()
   await screen.findByText('Результат пока неизвестен');
   await click('История операций');
   expect(await screen.findByText('Кошелёк бота №17')).toBeVisible();
-  await screen.findByText('Операций пока нет');
+  await screen.findByText('Проверяем перевод');
+  expect(screen.queryByText('Операций пока нет')).toBeNull();
   expect(window.location.hash).toBe('#/wallet/history?botId=17');
+  await click('К проверке статуса');
+  await screen.findByText('Результат пока неизвестен');
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Кошелёк бота'});
+  expect(await screen.findByText('Проверяем перевод')).toBeVisible();
+  expect(window.location.hash).toBe('#/owner/bots/17/wallet');
   expect(calls.some((call: Call): boolean => call.path === '/wallet/history')).toBe(false);
   expect(calls.filter((call: Call): boolean => call.path === '/transfers')).toHaveLength(1);
   expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual({userId: '1', requestId: expect.any(String), kind: 'transfer'});

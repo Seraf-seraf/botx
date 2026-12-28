@@ -10,7 +10,7 @@ import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import type {RewardPage, WalletEntry} from '../../shared/data/wallet-contracts';
 import {Button} from '../../shared/ui/Button';
-import {useWalletData, walletName, WalletScreen} from './WalletPage';
+import {PendingDebitNotice, useWalletData, walletName, WalletScreen} from './WalletPage';
 import styles from './RewardExecution.module.css';
 
 export function BotRewardHistoryPage({snapshot, botId, backRef}: {snapshot: AppSnapshot; botId: string; backRef: MutableRefObject<(() => void) | undefined>}): ReactElement {
@@ -28,6 +28,7 @@ export function BotRewardHistoryPage({snapshot, botId, backRef}: {snapshot: AppS
 
 export function ConnectedRewardHistory({source, botId}: {source: ServerSource; botId: string}): ReactElement {
   const navigate = useNavigate();
+  const pending = source.payments.pendingReward(botId);
   const [cursor, setCursor] = useState('');
   const read = useCallback((signal: AbortSignal): Promise<RewardPage> =>
     source.payments.rewards(botId, cursor, signal), [source, botId, cursor]);
@@ -41,7 +42,8 @@ export function ConnectedRewardHistory({source, botId}: {source: ServerSource; b
         <RewardPair label="Выдано сегодня (UTC)" value={bc(data.todayMinor)} />
         <RewardPair label="Доступно" value={bc(data.availableMinor)} />
       </Card>
-      {data.items.length === 0 && <p>Пока нет наград</p>}
+      {pending && !cursor && <PendingDebitNotice source={source} debit={pending} kind="reward" />}
+      {!pending && data.items.length === 0 && <p>Пока нет наград</p>}
       {data.items.map((row: WalletEntry): ReactElement =>
         <button type="button" className={styles.row} key={row.operationId} onClick={(): void => {
           void navigate('/operations/' + row.operationId + '?botId=' + botId);

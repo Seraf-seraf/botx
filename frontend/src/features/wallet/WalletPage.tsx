@@ -5,6 +5,7 @@ import type {AppDataSource, AppSnapshot, WalletPageData, WalletRecipient, Wallet
 import type {WalletHistoryItem} from '../../shared/data/wallet-contracts';
 import {ApiError, bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
+import type {PendingDebit} from '../../shared/data/transfers-client';
 import {AppShell} from '../../shared/ui/AppShell';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
@@ -45,12 +46,13 @@ export function useWalletHome(): '/wallet' | '/balance' {
 export function ConnectedWallet({source}: {source: ServerSource}): ReactElement {
   const navigate = useNavigate();
   const {wallet, error} = source.snapshot();
+  const pending = source.transfers.pendingTransfer();
   const open = (path: string): void => {void navigate(path, {state: {origin: 'wallet'}});};
   return <WalletScreen back={(): void => {void navigate('/profile', {replace: true});}}>
     <h1>Баланс</h1>
     {wallet && !error ? (
       <Card className={styles.card ?? ''}>
-        <span className={styles.caption}>Доступно</span>
+        <span className={styles.caption}>{pending ? 'Последний подтверждённый баланс' : 'Доступно'}</span>
         <strong className={styles.amount}>{bc(wallet.availableMinor)}</strong>
         <span className={styles.caption}>Заблокировано · {bc(wallet.lockedMinor)}</span>
       </Card>
@@ -58,6 +60,7 @@ export function ConnectedWallet({source}: {source: ServerSource}): ReactElement 
       {error && <p role="alert">{error}</p>}
       <Button variant="secondary" onClick={(): void => {void source.refresh();}}>Обновить баланс</Button>
     </>}
+    {pending && <PendingDebitNotice source={source} debit={pending} kind="transfer" />}
     <button className={styles.row} type="button" onClick={(): void => open('/wallet/history')}>
       <span>История операций <Icon name="chevron-right" /></span>
     </button>
@@ -69,8 +72,43 @@ export function ConnectedWallet({source}: {source: ServerSource}): ReactElement 
       <strong>Переводы внутри BOTX</strong>
       <span>Отправляй BC пользователям и подключённым ботам.</span>
     </div>
-    <Button onClick={(): void => open('/transfers/new')}>Перевести BC</Button>
+    {!pending && <Button onClick={(): void => open('/transfers/new')}>Перевести BC</Button>}
   </WalletScreen>;
+}
+
+export function PendingDebitNotice({source, debit, kind}: {
+  source: ServerSource;
+  debit: PendingDebit;
+  kind: 'transfer' | 'reward';
+}): ReactElement {
+  const check = (): void => {
+    if (kind === 'transfer') source.showTransferRecovery(true);
+    else source.showPaymentRecovery(true);
+  };
+  return <div className={historyStyles.pendingNotice}>
+    <strong>{kind === 'transfer' ? 'Проверяем перевод' : 'Результат уточняется'}</strong>
+    <span>{walletName(debit.recipient)} · {bc(debit.amountMinor)}</span>
+    <span>Ответ задерживается. Проверьте статус перед повторной отправкой.</span>
+    <Button variant="secondary" onClick={check}>К проверке статуса</Button>
+  </div>;
+}
+
+export function PendingDebitDetails({debit, kind}: {debit: PendingDebit; kind: 'transfer' | 'reward'}): ReactElement {
+  return <>
+    <h1>{kind === 'transfer' ? 'Проверяем перевод' : 'Проверяем награду'}</h1>
+    <div className={styles.center}>
+      <Icon name="help-circle" />
+      <h2>Результат пока неизвестен</h2>
+      <p className={styles.caption}>Проверьте статус перед повторной отправкой.</p>
+    </div>
+    <Card className={styles.card ?? ''}>
+      <strong>Операция</strong>
+      <WalletPair label="Получатель" value={walletName(debit.recipient)} />
+      <WalletPair label="Сумма" value={bc(debit.amountMinor)} />
+      {debit.totalMinor && <WalletPair label="Сумма с комиссией" value={bc(debit.totalMinor)} />}
+      {debit.sender.kind === 'bot' && <WalletPair label="Источник" value={walletName(debit.sender)} />}
+    </Card>
+  </>;
 }
 
 export function PendingWalletHistory({wallet, reward = false, leave}: {
