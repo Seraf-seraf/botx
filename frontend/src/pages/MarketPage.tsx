@@ -1,4 +1,5 @@
 import {marketNotice, quoteTime} from '../features/market/MarketMetricsPage';
+import {PriceChart} from '../features/market/PriceChart';
 import {bc} from '../shared/data/economy-client';
 import type {MarketOrder, MarketPageData, PublishedMarket, RankedMarket} from '../shared/data/contracts';
 import {Icon} from '../shared/ui/Icon';
@@ -16,7 +17,7 @@ import {LoadingState} from '../shared/ui/LoadingState';
 import {FilterChips} from '../shared/ui/FilterChips';
 import {QuoteRow} from '../shared/ui/QuoteRow';
 import {SearchField} from '../shared/ui/SearchField';
-import {formatBc, pluralCount} from '../shared/ui/market';
+import {formatBc, pluralCount, weekTrend} from '../shared/ui/market';
 import styles from './Pages.module.css';
 
 const filters = [{value: 'price', label: 'Цена'}, {value: 'trades', label: 'Сделки'}, {value: 'votes', label: 'Голоса'}] as const;
@@ -68,6 +69,7 @@ export function MarketPage({snapshot, onRetry}: {snapshot: AppSnapshot; onRetry:
 }
 
 interface ConnectedMarketProps {
+  balance: string | undefined;
   order: MarketOrder | undefined;
   onOrder: (order: MarketOrder | undefined) => void;
   admin: boolean;
@@ -95,16 +97,21 @@ function QuoteDetail({quote, top, viewedAt}: {
   if (top === 'trades') return <span className={rows.value}>
     <strong className={rows.amount}>{BigInt(quote.T24h).toLocaleString('ru-RU')}</strong><span>{price}</span>
   </span>;
-  return <span className={rows.value}>
-    <strong className={rows.amount}>{price}</strong>
-    {'asOf' in quote && <>
-      <time dateTime={quote.asOf}>{quoteTime(quote.asOf, viewedAt)}</time>
-      {quote.dataStatus !== 'fresh' && <span style={{color: '#ffc55b'}}>{marketNotice[quote.dataStatus]}</span>}
-    </>}
-  </span>;
+  const trend = weekTrend(quote);
+  return <>
+    {trend && <PriceChart variant="spark" tone={trend.tone} points={trend.points} />}
+    <span className={rows.value}>
+      <strong className={rows.amount}>{price}</strong>
+      {trend && <span className={rows[trend.tone]}>{trend.label} за 7 дней</span>}
+      {'asOf' in quote && <>
+        <time dateTime={quote.asOf}>{quoteTime(quote.asOf, viewedAt)}</time>
+        {quote.dataStatus !== 'fresh' && <span style={{color: '#ffc55b'}}>{marketNotice[quote.dataStatus]}</span>}
+      </>}
+    </span>
+  </>;
 }
 
-export function ConnectedMarketPage({admin, search, cursor, onSearch, order, onOrder, data, viewedAt, children}: ConnectedMarketProps): ReactElement {
+export function ConnectedMarketPage({admin, balance, search, cursor, onSearch, order, onOrder, data, viewedAt, children}: ConnectedMarketProps): ReactElement {
   const base = admin ? '/admin/markets' : '/markets';
   const top = order?.top ?? 'price';
   const ascending = order?.direction === 'asc';
@@ -119,7 +126,13 @@ export function ConnectedMarketPage({admin, search, cursor, onSearch, order, onO
     return base + (params.size ? '?' + params : '');
   };
   return <div className={styles.market} style={{overflowWrap: 'anywhere'}}>
-    <h1>{admin ? 'Рынки' : 'Биржа'}</h1>
+    <div className={styles.heading}>
+      <h1>{admin ? 'Рынки' : 'Биржа'}</h1>
+      {!admin && <Link to="/balance" className={`${styles.balanceLink} ${styles.marketBalance}`}
+        aria-label={balance === undefined ? 'Баланс' : 'Баланс · ' + bc(balance)}>
+        {balance === undefined ? 'Баланс' : bc(balance)}
+      </Link>}
+    </div>
     <SearchField value={search} onChange={onSearch} />
     <FilterChips label="Рейтинг биржи" options={filters} value={top}
       onChange={(value: MarketOrder['top']): void => onOrder({top: value, direction: 'desc'})} />
@@ -142,7 +155,7 @@ export function ConnectedMarketPage({admin, search, cursor, onSearch, order, onO
         {data.items.map((quote: PublishedMarket | RankedMarket): ReactElement => (
           <li key={quote.marketId} className={rows.row}>
             <Link to={admin ? '/admin/markets/' + quote.marketId + '/metrics' : '/asset/' + quote.marketId}
-              state={{fromPricing: true}} className={rows.link} style={{gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 46%)', paddingBlock: 8}}>
+              state={{fromPricing: true}} className={`${rows.link} ${rows.serverLink}`}>
               <span className={rows.asset}>
                 <span className={rows.assetIcon}><Icon name="robot" /></span>
                 <span className={rows.identity}>

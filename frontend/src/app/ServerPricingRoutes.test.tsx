@@ -48,6 +48,22 @@ afterEach((): void => {
   window.location.hash = '';
 });
 
+it('links the balance and compares only full weeks, including the selected leaderboard', async (): Promise<void> => {
+  const weekPricesMinor = ['90071992547409930', '9007199254740993', '10000', '12000', '12500', '12200', '12800'];
+  start('/markets', (uri: URL): Response => {
+    if (uri.searchParams.has('top')) {
+      const voteSummary = {score: '3.50', rank: '1', n: '6', publishedAt: asOf};
+      return Response.json({publishedAt: asOf, items: [{...quote, priceMinor: '11000', weekPricesMinor: Array(7).fill('10000'), voteSummary}]});
+    }
+    return Response.json({items: [{...quote, weekPricesMinor}, {...quote, marketId: '5', ticker: 'NEW', weekPricesMinor: ['8000']}]});
+  });
+  expect(await screen.findByRole('link', {name: /Баланс.*10,00 BC/})).toHaveAttribute('href', '#/balance');
+  expect(await screen.findByRole('link', {name: /REAL/})).toHaveTextContent('−90,00% за 7 дней');
+  expect(screen.getByRole('link', {name: /NEW/})).not.toHaveTextContent('%');
+  fireEvent.click(screen.getByRole('button', {name: 'По убыванию'}));
+  expect(await screen.findByText('+10,00% за 7 дней')).toBeInTheDocument();
+});
+
 it('navigates from balance to a real quote, scales adjacent large prices, and returns with the range and search intact', async (): Promise<void> => {
   const calls = start('/balance', (uri: URL): Response => {
     if (uri.pathname.endsWith('/markets')) return Response.json({items: [quote]});

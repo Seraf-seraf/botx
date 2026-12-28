@@ -4069,6 +4069,14 @@ components:
         n: {$ref: '#/components/schemas/MarketCount'}
         publishedAt: {type: string, format: date-time}
       example: {score: '3.38', rank: '1', n: '3', publishedAt: '2026-12-27T13:15:00Z'}
+    WeekPricesMinor:
+      type: array
+      maxItems: 7
+      description: >
+        Цены за предшествующие сутки в порядке времени, от 7 суток до 1 суток назад.
+        На каждой границе берётся последняя известная котировка. Отсчёт от asOf котировки,
+        в топе от publishedAt. У нового рынка менее 7 значений, недельное изменение недоступно.
+      items: {$ref: '#/components/schemas/ListingPositive'}
     LeaderboardCursor:
       type: string
       pattern: '^[A-Za-z0-9_-]+$'
@@ -4094,6 +4102,7 @@ components:
               username: {type: string}
               ticker: {type: string}
               priceMinor: {$ref: '#/components/schemas/ListingPositive'}
+              weekPricesMinor: {$ref: '#/components/schemas/WeekPricesMinor'}
               T24h: {$ref: '#/components/schemas/MarketCount'}
               U24h: {$ref: '#/components/schemas/MarketCount'}
               voteSummary: {$ref: '#/components/schemas/VoteSummary'}
@@ -4315,6 +4324,7 @@ components:
         returnPercent: {$ref: '#/components/schemas/MarketDecimal'}
         sharePercent: {$ref: '#/components/schemas/MarketDecimal'}
         issuePercent: {$ref: '#/components/schemas/MarketDecimal'}
+        weekPricesMinor: {$ref: '#/components/schemas/WeekPricesMinor'}
         buyoutPending: {type: boolean, description: После срока выкуп отложен до пополнения резерва.}
     Portfolio:
       type: object
@@ -4549,6 +4559,7 @@ components:
           buyEnabled: {type: boolean}
           sellEnabled: {type: boolean}
           availableToBuy: {$ref: '#/components/schemas/MarketCount'}
+          weekPricesMinor: {$ref: '#/components/schemas/WeekPricesMinor'}
           ownQuantity:
             description: Остаток акций у текущего игрока. Только в личной карточке рынка Mini App.
             type: string

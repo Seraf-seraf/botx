@@ -6,6 +6,7 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -24,6 +25,7 @@ type Position struct {
 	SharePercent    string         `json:"sharePercent"`
 	IssuePercent    string         `json:"issuePercent"`
 	BuyoutPending   bool           `json:"buyoutPending,omitempty"`
+	WeekPricesMinor []string       `json:"weekPricesMinor,omitempty"`
 }
 
 type Portfolio struct {
@@ -54,7 +56,7 @@ func positionCost(t Terms, held int64, prior economy.Amount) (economy.Amount, ec
 }
 
 const holdings = `WITH holdings AS (
- SELECT p.market_id,p.quantity,p.cost_minor,h.price_minor,p.quantity*h.price_minor AS value_minor
+ SELECT p.market_id,p.quantity,p.cost_minor,h.price_minor,h.as_of,p.quantity*h.price_minor AS value_minor
  FROM positions p JOIN market_price_state s USING(market_id)
  JOIN quote_history h USING(market_id,revision)
  WHERE p.player_id=$1 AND p.quantity>0
@@ -97,7 +99,7 @@ func (s *Service) Portfolio(ctx context.Context, p identity.Principal, cursor in
  h.value_minor-h.cost_minor,COALESCE(r.net,0)::text,
  round(100.0*(h.value_minor-h.cost_minor)/NULLIF(h.cost_minor,0),2)::text,
  round(100.0*h.value_minor/$3::text::numeric,2)::text,round(100.0*h.quantity/m.issued_quantity,2)::text,
- COALESCE(d.status='pending_reserve',false)
+ COALESCE(d.status='pending_reserve',false),`+pricing.WeekPricesSQL+`
  FROM holdings h JOIN trading_markets t USING(market_id)
  LEFT JOIN delisting_runs d ON d.id=t.run_id
  JOIN markets m ON m.id=h.market_id JOIN bots b ON b.id=m.bot_id

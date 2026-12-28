@@ -49,8 +49,13 @@ function summary(v: unknown): v is PublishedRating {
     (BigInt(v.n) < minimumRankedVotes ? v.rank === null : validMarketId(v.rank));
 }
 
+export function weeklyPrices(v: unknown): boolean {
+  return v === undefined || (Array.isArray(v) && v.length <= 7 && v.every(validMarketId));
+}
+
 function leaderboard(v: unknown): v is RankedMarket {
-  return record(v) && marketFields(v) && validMarketId(v.priceMinor) && count(v.T24h) && count(v.U24h) && summary(v.voteSummary);
+  return record(v) && marketFields(v) && validMarketId(v.priceMinor) && weeklyPrices(v.weekPricesMinor) &&
+    count(v.T24h) && count(v.U24h) && summary(v.voteSummary);
 }
 
 function point(v: unknown): v is MarketPoint {
@@ -88,7 +93,8 @@ function published(v: unknown): v is PublishedMarket {
     (v.activityTrusted ? sourceStatus(v.dataStatus) : v.dataStatus === 'untrusted') &&
     BigInt(v.priceMinor) * BigInt(v.issuedQuantity) === BigInt(v.capitalizationMinor) &&
     BigInt(v.N) <= BigInt(v.Q) && BigInt(v.Q) <= BigInt(v.issuedQuantity) && (v.T24h === '0') === (v.U24h === '0') &&
-    availability(v, v.issuedQuantity, v.Q) && (v.voteSummary === undefined || summary(v.voteSummary));
+    weeklyPrices(v.weekPricesMinor) && availability(v, v.issuedQuantity, v.Q) &&
+    (v.voteSummary === undefined || summary(v.voteSummary));
 }
 
 function diagnostics(v: unknown): v is MarketDiagnostics {

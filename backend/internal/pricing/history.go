@@ -23,6 +23,7 @@ type Market struct {
 	BuyoutReceiptID  int64
 	BuyoutPending    bool
 	SellRate         string
+	WeekPricesMinor  []string
 	TradingEnabled   bool
 	Quote            *Quote
 }
@@ -89,11 +90,26 @@ func saveQuote(ctx context.Context, tx pgx.Tx, id int64, kind, eventID string, b
 	return nil
 }
 
+// WeekPricesSQL projects up to seven daily prices before the row h
+// (market_id, as_of). Each lookup uses market_quote_series, including
+// the last revision when multiple trades share a timestamp. A short
+// series means that the market is less than a week old.
+const WeekPricesSQL = `ARRAY(
+ SELECT prior.price_minor::text
+ FROM generate_series(7,1,-1) AS day(n)
+ CROSS JOIN LATERAL (
+   SELECT price_minor FROM quote_history
+   WHERE market_id=h.market_id AND as_of<=h.as_of-day.n*interval '24 hours'
+   ORDER BY as_of DESC,revision DESC LIMIT 1
+ ) prior ORDER BY day.n DESC
+)`
+
 const readMarket = `SELECT m.id,m.bot_id,b.username,m.ticker,m.base_price_minor,m.issued_quantity,h.quote,
  COALESCE(t.status,''),COALESCE(t.revision,0),d.deadline,
  CASE WHEN $1::bigint<>0 THEN COALESCE(own.quantity,0) END,COALESCE(payout.receipt_id,0),
  COALESCE(d.status='pending_reserve',false),
  CASE WHEN t.status='sell_only' THEN cfg.values_json->>'sellRate' ELSE '' END,
+ ` + WeekPricesSQL + `,
  COALESCE(cfg.values_json->>'tradeEnabled'='true',false) AND COALESCE(cfg.values_json->>'tradeLimitMinor','')<>'0'
  AND EXISTS(SELECT 1 FROM operations WHERE kind='reserve' AND status='confirmed')
  FROM markets m JOIN bots b ON b.id=m.bot_id
@@ -109,7 +125,7 @@ func scanMarket(row pgx.Row) (Market, error) {
 	var m Market
 	err := row.Scan(&m.ID, &m.BotID, &m.Username, &m.Ticker, &m.BasePriceMinor, &m.IssuedQuantity, &m.Quote,
 		&m.TradingStatus, &m.MarketRevision, &m.Deadline, &m.OwnQuantity, &m.BuyoutReceiptID,
-		&m.BuyoutPending, &m.SellRate, &m.TradingEnabled)
+		&m.BuyoutPending, &m.SellRate, &m.WeekPricesMinor, &m.TradingEnabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Market{}, ErrClosed
 	}

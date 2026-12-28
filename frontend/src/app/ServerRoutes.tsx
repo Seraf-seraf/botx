@@ -100,7 +100,8 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (transferRoute) return <ServerTransfersRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (ratingRoute) return <ServerRatingRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (tradingRoute) return <ServerTradingRoutes key={state.user.id} source={source} admin={admin} />;
-  if (pricingRoute) return <ServerPricingRoutes key={state.user.id} client={source.pricing} admin={admin} />;
+  if (pricingRoute) return <ServerPricingRoutes key={state.user.id} client={source.pricing} admin={admin}
+    balance={state.error ? undefined : state.wallet?.availableMinor} />;
   if (adminListings && !admin) return <Navigate replace to="/balance" />;
   if (ownerRoute || adminListings) {
     return <ServerListingRoutes key={state.user.id} client={source.listing} admin={adminListings} />;

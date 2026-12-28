@@ -283,6 +283,7 @@ type marketDTO struct {
 }
 
 type publishedQuote struct {
+	WeekPricesMinor     []string       `json:"weekPricesMinor,omitempty"`
 	Revision            int64          `json:"revision,string"`
 	AsOf                time.Time      `json:"asOf"`
 	PriceMinor          economy.Amount `json:"priceMinor,string"`
@@ -345,6 +346,7 @@ func marketView(m pricing.Market, at time.Time) marketDTO {
 	}
 	result.Status = "open"
 	result.publishedQuote = &publishedQuote{Revision: q.Revision, AsOf: q.AsOf, PriceMinor: q.PriceMinor,
+		WeekPricesMinor:     m.WeekPricesMinor,
 		CapitalizationMinor: q.CapitalizationMinor, TurnoverMinor: q.TurnoverMinor,
 		N: q.N, Q: q.Q, T24h: q.T24h, U24h: q.U24h, L: component(q.L), DataStatus: status,
 		SourceStatus: q.SourceStatus, ActivityTrusted: q.ActivityTrusted}

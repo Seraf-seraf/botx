@@ -1,4 +1,4 @@
-import type {TradingStatus} from '../data/contracts';
+import type {PricePoint, PublishedMarket, TradingStatus} from '../data/contracts';
 
 export const tradingLabels: Record<TradingStatus, string> = {
   awaiting_open: 'Ожидает открытия', listed: 'Торги открыты', suspended: 'Торги приостановлены',
@@ -41,6 +41,32 @@ export function signedPercent(value: number): string {
 
 export function changePercent(price: number, priorPrice: number): number {
   return priorPrice > 0 ? (price / priorPrice - 1) * 100 : 0;
+}
+
+interface WeekTrend {
+  label: string;
+  tone: 'positive' | 'negative' | 'neutral';
+  points: PricePoint[];
+}
+
+// Keep minor units exact until the rounded percentage and chart coordinates
+// have been calculated. A partial week has no comparable opening price.
+export function weekTrend(quote: Pick<PublishedMarket, 'priceMinor' | 'weekPricesMinor'>): WeekTrend | undefined {
+  if (quote.weekPricesMinor?.length !== 7) return undefined;
+  const prices = [...quote.weekPricesMinor, quote.priceMinor].map(BigInt);
+  const start = prices[0]!;
+  const delta = prices[7]! - start;
+  const magnitude = delta < 0n ? -delta : delta;
+  const percent = (magnitude * 10_000n + start / 2n) / start;
+  const sign = percent === 0n ? '' : delta < 0n ? '−' : '+';
+  const low = prices.reduce((a: bigint, b: bigint): bigint => a < b ? a : b);
+  const high = prices.reduce((a: bigint, b: bigint): bigint => a > b ? a : b);
+  return {
+    label: sign + (percent / 100n).toLocaleString('ru-RU') + ',' + (percent % 100n).toString().padStart(2, '0') + '%',
+    tone: delta < 0n ? 'negative' : delta > 0n ? 'positive' : 'neutral',
+    points: prices.map((price: bigint, at: number): PricePoint =>
+      ({at, price: high === low ? 0 : Number((price - low) * 1_000_000n / (high - low))})),
+  };
 }
 
 export function pluralCount(count: number, forms: readonly [string, string, string]): string {

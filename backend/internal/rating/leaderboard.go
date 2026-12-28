@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -24,14 +25,15 @@ type VoteSummary struct {
 }
 
 type Entry struct {
-	MarketID   int64       `json:"marketId,string"`
-	BotID      int64       `json:"botId,string"`
-	Username   string      `json:"username"`
-	Ticker     string      `json:"ticker"`
-	PriceMinor int64       `json:"priceMinor,string"`
-	Trades     int64       `json:"T24h,string"`
-	Players    int64       `json:"U24h,string"`
-	Votes      VoteSummary `json:"voteSummary"`
+	MarketID        int64       `json:"marketId,string"`
+	BotID           int64       `json:"botId,string"`
+	Username        string      `json:"username"`
+	Ticker          string      `json:"ticker"`
+	PriceMinor      int64       `json:"priceMinor,string"`
+	WeekPricesMinor []string    `json:"weekPricesMinor,omitempty"`
+	Trades          int64       `json:"T24h,string"`
+	Players         int64       `json:"U24h,string"`
+	Votes           VoteSummary `json:"voteSummary"`
 }
 
 type Page struct {
@@ -175,16 +177,17 @@ func (s *Service) Leaderboard(ctx context.Context, p identity.Principal, q Query
 	// Resolve the key by ID inside the immutable generation. The anchor
 	// still works when that market has since left the exchange.
 	rows, err := s.db.Query(ctx, `WITH ordered AS (
- SELECT *,`+expr+` AS pos FROM rating_snapshot_markets WHERE slot=$1
+ SELECT *,`+expr+` AS pos,$5::timestamptz AS as_of FROM rating_snapshot_markets WHERE slot=$1
  )
- SELECT r.market_id,m.bot_id,b.username,m.ticker,r.price_minor,r.trades,r.players,r.vote_sum,r.n,r.rank
- FROM ordered r JOIN markets m ON m.id=r.market_id JOIN bots b ON b.id=m.bot_id
+ SELECT h.market_id,m.bot_id,b.username,m.ticker,h.price_minor,h.trades,h.players,h.vote_sum,h.n,h.rank,
+ `+pricing.WeekPricesSQL+`
+ FROM ordered h JOIN markets m ON m.id=h.market_id JOIN bots b ON b.id=m.bot_id
  LEFT JOIN trading_markets t ON t.market_id=m.id
  WHERE t.status IS DISTINCT FROM 'delisted' AND
  (strpos(lower(b.username),lower($2))>0 OR strpos(lower(m.ticker),lower($2))>0 OR m.bot_id::text=$2)
- AND ($3::bigint=0 OR (r.pos IS NULL,COALESCE(r.pos,0),r.market_id)>
+ AND ($3::bigint=0 OR (h.pos IS NULL,COALESCE(h.pos,0),h.market_id)>
  (SELECT pos IS NULL,COALESCE(pos,0),market_id FROM ordered WHERE market_id=$3))
- ORDER BY r.pos NULLS LAST,r.market_id LIMIT $4`, c.Slot, c.Search, c.After, boardSize+1)
+ ORDER BY h.pos NULLS LAST,h.market_id LIMIT $4`, c.Slot, c.Search, c.After, boardSize+1, at)
 	if err != nil {
 		return Page{}, err
 	}
@@ -201,7 +204,8 @@ func (s *Service) Leaderboard(ctx context.Context, p identity.Principal, q Query
 		var e Entry
 		var sum, n int64
 		var rank *int64
-		if err := rows.Scan(&e.MarketID, &e.BotID, &e.Username, &e.Ticker, &e.PriceMinor, &e.Trades, &e.Players, &sum, &n, &rank); err != nil {
+		if err := rows.Scan(&e.MarketID, &e.BotID, &e.Username, &e.Ticker, &e.PriceMinor, &e.Trades, &e.Players,
+			&sum, &n, &rank, &e.WeekPricesMinor); err != nil {
 			return Page{}, err
 		}
 		e.Votes = summary(sum, n, rank, at)

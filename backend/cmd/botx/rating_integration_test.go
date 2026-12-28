@@ -121,6 +121,41 @@ func newRatingFixture(t *testing.T, n int) *ratingFixture {
 	return f
 }
 
+func TestMarketWeek(t *testing.T) {
+	f := newRatingFixture(t, 1)
+	const order = `"kind":"reserve","amountMinor":"1000000","target":"system","ownerId":"0"`
+	preview := f.call(f.admin, "POST", "admin/economy/preview", "{"+order+"}", 200)
+	f.call(f.admin, "POST", "admin/economy/reserve", fmt.Sprintf(`{%s,"requestId":"reserve","confirmed":true,"reason":"fund","confirmation":"%s"}`, order, preview["confirmation"]), 200)
+	f.call(f.admin, "PATCH", "admin/economy/settings", `{"requestId":"enable","expectedRevision":"1","reason":"launch","confirmed":true,"values":{"tradeEnabled":"true","startMinor":"500000"}}`, 200)
+	f.call(f.player, "POST", "wallet/initial-grant", `{"requestId":"grant"}`, 200)
+	first := func(path string) map[string]any {
+		t.Helper()
+		return f.get(f.player, path, 200)["items"].([]any)[0].(map[string]any)
+	}
+	opening := first("markets")
+	if opening["weekPricesMinor"] != nil {
+		t.Fatal("no week on opening", opening)
+	}
+	f.now = f.now.Add(7 * 24 * time.Hour)
+	f.publish()
+	q := f.call(f.player, "POST", "trade/quotes", `{"marketId":"1","side":"buy","quantity":"3"}`, 200)
+	f.call(f.player, "POST", "trades", fmt.Sprintf(`{"requestId":"buy","quoteId":"%s"}`, q["quoteId"]), 200)
+	want := make([]any, 7)
+	for i := range want {
+		want[i] = opening["priceMinor"]
+	}
+	for _, row := range []map[string]any{first("markets"), first("portfolio"), f.get(f.player, "markets/1", 200)} {
+		if !reflect.DeepEqual(row["weekPricesMinor"], want) || row["priceMinor"] == opening["priceMinor"] {
+			t.Fatal("weekly history must precede the purchase", row, want)
+		}
+	}
+	f.now = f.now.Add(8 * 24 * time.Hour)
+	top := first("markets?top=price")
+	if !reflect.DeepEqual(top["weekPricesMinor"], want) || top["priceMinor"] != opening["priceMinor"] {
+		t.Fatal("the top must use the published cut", top)
+	}
+}
+
 func TestRatingAPI(t *testing.T) {
 	f := newRatingFixture(t, 2)
 	const path = "markets/1/vote"

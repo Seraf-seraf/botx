@@ -89,7 +89,11 @@ interface ScreenProps {
   admin: boolean;
 }
 
-function Markets({client, admin}: ScreenProps): ReactElement {
+interface MarketProps extends ScreenProps {
+  balance: string | undefined;
+}
+
+function Markets({client, admin, balance}: MarketProps): ReactElement {
   const [params, setParams] = useSearchParams();
   const search = params.get('q') ?? '';
   const cursor = params.get('cursor') ?? '';
@@ -104,7 +108,7 @@ function Markets({client, admin}: ScreenProps): ReactElement {
     void setParams({...(term ? {q: term} : {}), ...next}, {replace: true});
   };
   return <section className={styles.section}>
-    <ConnectedMarketPage admin={admin} search={search} cursor={cursor} data={data} viewedAt={viewedAt} order={order}
+    <ConnectedMarketPage admin={admin} balance={balance} search={search} cursor={cursor} data={data} viewedAt={viewedAt} order={order}
       onOrder={(next: MarketOrder | undefined): void => change(search, next)}
       onSearch={(term: string): void => change(term, order)}>
       {notice}
@@ -165,7 +169,7 @@ export function isPricingRoute(path: string): boolean {
     path.startsWith('/admin/markets/') || path === '/admin/settings/quotes';
 }
 
-export function ServerPricingRoutes({client, admin}: ScreenProps): ReactElement {
+export function ServerPricingRoutes({client, admin, balance}: MarketProps): ReactElement {
   const {pathname, state} = useLocation();
   const navigate = useNavigate();
   const asset = useMatch('/asset/:id');
@@ -185,7 +189,7 @@ export function ServerPricingRoutes({client, admin}: ScreenProps): ReactElement 
       playerMetrics ? <PlayerMetrics id={playerMetrics.params.id ?? ''} client={client} /> :
       adminMetrics ? <AdminMetrics id={adminMetrics.params.id ?? ''} client={client} /> :
       pathname === '/admin/settings/quotes' ? <Source client={client} /> :
-      pathname === '/markets' || pathname === '/admin/markets' ? <Markets client={client} admin={internal} /> :
+      pathname === '/markets' || pathname === '/admin/markets' ? <Markets client={client} admin={internal} balance={balance} /> :
       <Navigate replace to="/balance" />}
   </AppShell>;
 }

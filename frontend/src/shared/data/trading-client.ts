@@ -21,7 +21,7 @@ import type {
 } from './contracts';
 import {ApiError} from './economy-client';
 import type {EconomyClient, Session} from './economy-client';
-import {count, decimal, instant, record, tradingStatus, validMarketId as positive} from './pricing-client';
+import {count, decimal, instant, record, tradingStatus, validMarketId as positive, weeklyPrices} from './pricing-client';
 
 const storageKey = 'botx.pending.trading';
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -147,6 +147,7 @@ function holding(v: unknown): v is PortfolioPosition {
     positive(v.priceMinor) &&
     decimal(v.sharePercent) &&
     decimal(v.issuePercent) &&
+    weeklyPrices(v.weekPricesMinor) &&
     (v.buyoutPending === undefined || typeof v.buyoutPending === 'boolean') &&
     BigInt(v.quantity) * BigInt(v.priceMinor) === BigInt(v.valueMinor)
   );

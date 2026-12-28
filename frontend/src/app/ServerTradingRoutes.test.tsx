@@ -711,6 +711,18 @@ it('keeps sale disabled on first display when the reply arrives after the deadli
   expect(screen.queryByText(/Только продажа до/)).toBeNull();
 });
 
+it('distinguishes the weekly price change from the fee-inclusive return on a recent purchase', async (): Promise<void> => {
+  const valuation = {valueMinor: '11000', costMinor: '12100', unrealizedMinor: '-1100', realizedMinor: '0', returnPercent: '-9.09'};
+  start('/portfolio', (): Response => Response.json({
+    ...valuation, availableMinor: '10000',
+    items: [{...valuation, marketId, ticker: 'REAL', username: 'real_bot', status: 'listed', quantity: '1',
+      sharePercent: '100', issuePercent: '1', priceMinor: '11000', weekPricesMinor: Array(7).fill('10000')}],
+  }));
+  const position = await screen.findByRole('link', {name: /REAL/});
+  expect(position).toHaveTextContent('Цена акции за 7 дней · +10,00%');
+  expect(position).toHaveTextContent('К себестоимости · −11,00 BC · -9,09%');
+});
+
 it('keeps the holding linked to the market while a due buyout awaits funds', async (): Promise<void> => {
   let paid = false;
   const valuation = {valueMinor: '74400', costMinor: '81840', unrealizedMinor: '-7440', realizedMinor: '0'};

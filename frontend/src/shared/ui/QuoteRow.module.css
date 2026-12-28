@@ -16,6 +16,15 @@
   min-block-size: 78px;
 }
 
+.link.serverLink {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 46%);
+  padding-block: 8px;
+}
+
+.link.serverLink:has(> svg) {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 40%);
+}
+
 .asset {
   display: flex;
   align-items: center;

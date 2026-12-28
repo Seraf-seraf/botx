@@ -12,7 +12,7 @@ import {EmptyState} from '../shared/ui/EmptyState';
 import {FilterChips} from '../shared/ui/FilterChips';
 import {OperationList} from '../shared/ui/OperationList';
 import {QuoteRow} from '../shared/ui/QuoteRow';
-import {changePercent, formatBc, pluralCount, signedPercent} from '../shared/ui/market';
+import {changePercent, formatBc, pluralCount, signedPercent, weekTrend} from '../shared/ui/market';
 import styles from './Pages.module.css';
 
 const segments = [
@@ -106,6 +106,11 @@ export function PortfolioPage({snapshot, tradeQuote}: {snapshot: AppSnapshot; tr
   );
 }
 
+function WeeklyChange({position}: {position: PortfolioPosition}): ReactElement | null {
+  const trend = weekTrend(position);
+  return trend ? <small>Цена акции за 7 дней · {trend.label}</small> : null;
+}
+
 export function ConnectedPortfolio({portfolio: pf}: {portfolio: Portfolio}): ReactElement {
   return <section className={styles.page}>
     <div className={styles.heading}>
@@ -130,8 +135,9 @@ export function ConnectedPortfolio({portfolio: pf}: {portfolio: Portfolio}): Rea
         to={'/asset/' + p.marketId} state={{fromPricing: true}}>
         <span><strong>{p.ticker}</strong><strong>{bc(p.valueMinor)}</strong></span>
         <small>@{p.username} · {p.quantity} шт. × {bc(p.priceMinor)}</small>
+        <WeeklyChange position={p} />
         <small>Себестоимость · {bc(p.costMinor)}</small>
-        <small>Изменение · {bc(p.unrealizedMinor)}{p.returnPercent && ' · ' + p.returnPercent.replace('.', ',') + '%'}</small>
+        <small>К себестоимости · {bc(p.unrealizedMinor)}{p.returnPercent && ' · ' + p.returnPercent.replace('.', ',') + '%'}</small>
         <small>Результат продаж · {bc(p.realizedMinor)}</small>
         <small>В портфеле {p.sharePercent.replace('.', ',')}% · В выпуске {p.issuePercent.replace('.', ',')}%</small>
         {p.status === 'sell_only' && <strong>Идёт исключение. {p.buyoutPending
