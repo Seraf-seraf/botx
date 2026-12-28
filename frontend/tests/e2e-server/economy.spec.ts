@@ -2,6 +2,9 @@ import {createHmac, randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {test, expect} from '@playwright/test';
 import type {Browser, Page} from '@playwright/test';
+import {mobileScreens} from './mobile-layout';
+
+const capture = mobileScreens('be03-');
 
 function query(sql: string): string {
   return execFileSync('psql', ['-XAt', '-v', 'ON_ERROR_STOP=1', '-c', sql], {encoding: 'utf8'}).trim();
@@ -31,12 +34,15 @@ async function open(browser: Browser, id: number): Promise<Page> {
 async function click(page: Page, name: string): Promise<void> {
   await page.getByText(name, {exact: true}).first().click();
 }
+async function back(page: Page): Promise<void> {
+  await page.getByRole('button', {name: 'Назад', exact: true}).click();
+}
 async function configure(page: Page, reason: string): Promise<void> {
   await page.getByLabel('Причина').fill(reason);
   await click(page, 'Проверить изменения');
   await click(page, 'Подтвердить');
   await expect(page.getByText('Настройки сохранены.')).toBeVisible();
-  await click(page, 'Назад');
+  await back(page);
 }
 async function submit(page: Page, amount: string, reason: string): Promise<void> {
   await page.getByLabel('Сумма, BC').fill(amount);
@@ -48,11 +54,19 @@ async function submit(page: Page, amount: string, reason: string): Promise<void>
 test('initial economy', async ({browser}) => {
   const admin = await open(browser, 100);
   await expect(admin.getByText(/начисление пока недоступно/)).toBeVisible();
+  await capture(admin, 'balance');
   await click(admin, 'Администрирование');
   await click(admin, 'Экономика и резерв');
+  await expect(admin.getByText('За последние 24 часа')).toBeVisible();
+  await capture(admin, 'E20');
+  await click(admin, 'Оборот и комиссии');
+  await expect(admin.getByText('Оборот торгов за 24 часа')).toBeVisible();
+  await expect(admin.getByText('Комиссии торгов')).toBeVisible();
+  await capture(admin, 'E56');
+  await back(admin);
   await click(admin, 'Настроить резерв');
   await submit(admin, '92000', 'Подготовка');
-  await click(admin, 'Назад');
+  await back(admin);
   const a = await open(browser, 200);
   await expect(a.getByText(/50\s000,00 BC/)).toBeVisible();
   await a.goto('/#/admin/settings');
@@ -68,6 +82,7 @@ test('initial economy', async ({browser}) => {
   await admin.getByLabel('Оплата, %', {exact: true}).fill('2,5');
   await admin.getByLabel('Награды, %', {exact: true}).fill('2,5');
   await admin.getByLabel('Административные начисления, %', {exact: true}).fill('2,5');
+  await capture(admin, 'A08');
   await configure(admin, 'Проверка нуля');
   await click(admin, 'Лимиты и бюджеты');
   await admin.getByRole('combobox', {name: 'Торговля', exact: true}).selectOption('false');
@@ -83,7 +98,7 @@ test('initial economy', async ({browser}) => {
   await click(admin, 'Лимиты и бюджеты');
   await expect(admin.getByRole('combobox', {name: 'Награды', exact: true})).toHaveValue('false');
   await expect(admin.getByLabel('Период переводов, с')).toHaveValue('3600');
-  await click(admin, 'Назад');
+  await back(admin);
   await click(admin, 'Разрешения на выпуск BC');
   await admin.getByLabel('Выпуск в резерв').selectOption('true');
   await admin.getByRole('combobox', {name: 'Выпуск игроку', exact: true}).selectOption('false');
@@ -116,6 +131,7 @@ test('initial economy', async ({browser}) => {
   });
   await submit(admin, '42001', 'Пополнение после отказа');
   expect(issued).toBe(1);
+  await capture(admin, 'issuance-recovered');
   await click(c, 'Проверить начисление');
   await expect(c.getByText(/42\s000,00 BC/)).toBeVisible();
   await click(admin, 'К обзору экономики');
@@ -128,6 +144,7 @@ test('initial economy', async ({browser}) => {
     .first()
     .click();
   await expect(admin.getByText(/Причина · Пополнение/)).toBeVisible();
+  await capture(admin, 'audit');
   expect(query("select count(*) from operations where kind='issuance'")).toBe('1');
   expect(query('select sum(available_minor+locked_minor) from wallets')).toBe('13400100');
   expect(query("select available_minor from wallets where kind='system'")).toBe('0');

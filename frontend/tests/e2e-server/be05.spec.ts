@@ -1,7 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {createHmac, randomUUID} from 'node:crypto';
 import {readFileSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {mobileScreens} from './mobile-layout';
 import {expect, test} from '@playwright/test';
 import type {Browser, Page, Response} from '@playwright/test';
 import type {MarketDiagnostics, QuoteSourceInfo} from '../../src/shared/data/admin-contracts';
@@ -45,15 +45,7 @@ async function open(browser: Browser, id: number): Promise<Page> {
   return page;
 }
 
-async function capture(page: Page, name: string): Promise<void> {
-  const directory = process.env.BOTX_E2E_VISUAL_DIR;
-  for (const width of [320, 390]) {
-    await page.setViewportSize({width, height: 844});
-    const main = page.locator('main');
-    expect(await main.evaluate((element): number => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
-    if (directory) await page.screenshot({path: join(directory, name + '-' + width + '.png'), animations: 'disabled'});
-  }
-}
+const capture = mobileScreens();
 
 async function response<T>(page: Page, path: string): Promise<T> {
   const reply = await page.waitForResponse((result: Response): boolean => result.url().endsWith('/api/v1' + path), {timeout: 8_000});

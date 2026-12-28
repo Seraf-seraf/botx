@@ -8,6 +8,9 @@ import type {Session} from '../../src/shared/data/economy-client';
 import type {AgentIntent, BotConnection} from '../../src/shared/data/integrations-client';
 import type {RegisteredBot} from '../../src/shared/data/owner-contracts';
 import type {Invoice, InvoiceResult, WalletReceipt} from '../../src/shared/data/wallet-contracts';
+import {mobileScreens} from './mobile-layout';
+
+const capture = mobileScreens('be10-');
 
 const checkpoint = process.env.BOTX_E2E_INTEGRATIONS!;
 const issuer = 'http://127.0.0.1:4176';
@@ -148,6 +151,7 @@ async function connectBot(owner: Account, botId: string): Promise<string> {
   await click(page, 'Создать ключ');
   await page.getByRole('checkbox', {name: /Запросы оплаты/}).check();
   await page.getByRole('checkbox', {name: /Своя история/}).check();
+  await capture(page, 'I02');
   await click(page, 'Сохранить доступ');
   const issued = response(page, '/owner/bots/' + botId + '/keys');
   await click(page, 'Подтвердить');
@@ -206,6 +210,7 @@ async function tradeOnce(player: Account, agent: Agent, marketId: string): Promi
   const restored = response(page, intents + '?requestId=' + decisionId, 'GET');
   await click(page, 'Проверить результат подключения или поручения');
   await expect(page.getByRole('heading', {name: 'Покупка исполнена'})).toBeVisible();
+  await capture(page, 'trade-recovered');
   const result: AgentIntent = await (await restored).json();
   expect(result).toMatchObject({id: trade.intentId, requestId: trade.requestId, status: 'confirmed'});
   const receipt = tool<{result: {receipt: PersonalReceipt}}>(agent, 'get_operation', {requestId: trade.requestId}).result.receipt;
@@ -218,6 +223,7 @@ async function tradeOnce(player: Account, agent: Agent, marketId: string): Promi
   await click(page, 'Отозвать доступ');
   await click(page, 'Отозвать доступ');
   await expect(page.getByRole('heading', {name: 'Доступ отозван'})).toBeVisible();
+  await capture(page, 'I10');
   const refused = await page.request.post('/mcp/client', {headers: {authorization: 'Bearer ' + agent.token}});
   expect(refused.status()).toBe(401);
   await api(player, intents + '/' + pending.intentId + '/confirm', {requestId: randomUUID(), expectedRevision: '1'}, 409);
@@ -327,6 +333,7 @@ test('be10 restart', async ({browser}: {browser: Browser}): Promise<void> => {
   await click(owner.page, 'Отозвать ключ');
   await click(owner.page, 'Отозвать ключ');
   await expect(owner.page.getByRole('heading', {name: 'Ключ отозван'})).toBeVisible();
+  await capture(owner.page, 'I05');
   const denied = await owner.page.request.post('/mcp/bot', {headers: {authorization: 'Bearer ' + bot.token}});
   expect(denied.status()).toBe(401);
   expect(operations()).toBe(state.operations);

@@ -1,12 +1,11 @@
 import {execFileSync} from 'node:child_process';
 import {createHmac, randomUUID} from 'node:crypto';
 import {readdirSync} from 'node:fs';
-import {join} from 'node:path';
+import {mobileScreens} from './mobile-layout';
 import {expect, test} from '@playwright/test';
 import type {Browser, Page} from '@playwright/test';
 
 const primaryViewport = {width: 390, height: 844};
-const narrowViewport = {width: 320, height: 844};
 const ownerTelegramId = 200;
 const otherTelegramId = 300;
 const adminTelegramId = 100;
@@ -66,19 +65,7 @@ async function click(page: Page, name: string): Promise<void> {
   await page.getByRole('button', {name, exact: true}).click();
 }
 
-async function capture(page: Page, name: string): Promise<void> {
-  const directory = process.env.BOTX_E2E_VISUAL_DIR;
-  await page.evaluate(async () => { await document.fonts.ready; });
-  for (const viewport of [primaryViewport, narrowViewport]) {
-    await page.setViewportSize(viewport);
-    const main = page.locator('main');
-    await main.evaluate((element) => element.scrollTo(0, 0));
-    expect(await main.evaluate((element) => element.scrollWidth - element.clientWidth), name).toBeLessThanOrEqual(0);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
-    if (directory) await page.screenshot({path: join(directory, name + '-' + viewport.width + '.png'), animations: 'disabled'});
-  }
-  await page.setViewportSize(primaryViewport);
-}
+const capture = mobileScreens();
 
 function economySnapshot(grants: ReadonlySet<string> = new Set()): string {
   // The extra admin tab logs in twice. With the BE03 reserve exhausted,

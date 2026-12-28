@@ -19,9 +19,13 @@ interface AppShellProps {
   pausedAsset?: boolean;
   brand?: string;
   compactHeader?: boolean;
+  showTabs?: boolean;
 }
 
-export function AppShell({children, title = 'BOTX', onBack, backInDialog = false, backDisabled = false, backHidden = false, backIconSize = 20, pausedAsset = false, brand = 'BOTX', compactHeader = false}: AppShellProps): ReactElement {
+export function AppShell({
+  children, title = 'BOTX', onBack, backInDialog = false, backDisabled = false, backHidden = false,
+  backIconSize = 20, pausedAsset = false, brand = 'BOTX', compactHeader = false, showTabs = true,
+}: AppShellProps): ReactElement {
   const {pathname, state: routeState} = useLocation();
   const main = useRef<HTMLElement>(null);
   const previousPath = useRef(pathname);
@@ -80,7 +84,7 @@ export function AppShell({children, title = 'BOTX', onBack, backInDialog = false
       <main ref={main} className={styles.main} id="main-content">
         <ScreenBackContext.Provider value={setScreenBackDisabled}>{children}</ScreenBackContext.Provider>
       </main>
-      {!onBack && <BottomNav />}
+      {showTabs && !onBack && <BottomNav />}
     </div>
   );
 }

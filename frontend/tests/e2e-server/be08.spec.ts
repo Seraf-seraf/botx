@@ -1,9 +1,9 @@
 import {execFileSync} from 'node:child_process';
 import {createHmac, randomUUID} from 'node:crypto';
 import {readFileSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {mobileScreens} from './mobile-layout';
 import {expect, test} from '@playwright/test';
-import type {APIResponse, Browser, Locator, Page, Response, Route} from '@playwright/test';
+import type {APIResponse, Browser, Page, Response, Route} from '@playwright/test';
 import type {Policy, Session, Wallet} from '../../src/shared/data/economy-client';
 import type {ListingRecord} from '../../src/shared/data/listing-contracts';
 import type {BotBalance, BotPermissions, Invoice, InvoiceResult, RewardPage, WalletReceipt} from '../../src/shared/data/wallet-contracts';
@@ -108,30 +108,7 @@ async function api<T>({page, session}: Account, path: string, data?: object, met
   return reply.json();
 }
 
-async function expectSingleLine(labels: Locator, width: number): Promise<void> {
-  await expect(labels.first()).toBeVisible();
-  const wrapped = await labels.evaluateAll((elements: Element[]): string[] =>
-    elements.filter((element: Element): boolean => {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      return range.getClientRects().length !== 1;
-    }).map((element: Element): string => element.textContent ?? ''));
-  expect.soft(wrapped, 'Разорванные подписи при ширине ' + width).toEqual([]);
-}
-
-async function capture(page: Page, name: string, singleLine?: Locator): Promise<void> {
-  const directory = process.env.BOTX_E2E_VISUAL_DIR;
-  const main = page.locator('main');
-  await page.evaluate(async (): Promise<void> => {await document.fonts.ready;});
-  for (const width of [320, 390]) {
-    await page.setViewportSize({width, height: 844});
-    await main.evaluate((element: HTMLElement): void => element.scrollTo(0, 0));
-    expect(await main.evaluate((element: HTMLElement): number => element.scrollWidth - element.clientWidth), name).toBeLessThanOrEqual(0);
-    expect(await page.evaluate((): number => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(width);
-    if (singleLine) await expectSingleLine(singleLine, width);
-    if (directory) await page.screenshot({path: join(directory, 'be08-' + name + '-' + width + '.png'), animations: 'disabled'});
-  }
-}
+const capture = mobileScreens('be08-');
 
 async function configure(admin: Account): Promise<void> {
   const path = '/admin/economy/settings';

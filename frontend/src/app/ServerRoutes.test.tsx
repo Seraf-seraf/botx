@@ -1,9 +1,14 @@
 import {StrictMode} from 'react';
 import {render, screen, fireEvent} from '@testing-library/react';
-import {afterEach, it, expect, vi} from 'vitest';
+import {afterEach, beforeEach, it, expect, vi} from 'vitest';
 import {App} from './App';
 import {createAppDataSource} from '../shared/data/createAppDataSource';
+const scrollTo = HTMLElement.prototype.scrollTo;
+beforeEach((): void => {
+  HTMLElement.prototype.scrollTo = vi.fn();
+});
 afterEach((): void => {
+  HTMLElement.prototype.scrollTo = scrollTo;
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   localStorage.clear();
@@ -57,6 +62,32 @@ it('shows a restored admin receipt before allowing another command', async () =>
   window.location.hash = '#/balance';
   render(<App />);
   expect(await screen.findByText(/Восстановлен результат.*34/)).toBeInTheDocument();
+});
+
+it('uses the Telegram viewport and safe area on the balance and economy screens', async (): Promise<void> => {
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {
+    platform: 'web', initData: 'signed', viewportStableHeight: 610,
+    safeAreaInset: {top: 20, left: 18}, contentSafeAreaInset: {top: 12},
+  }});
+  vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
+    if (path === '/api/v1/auth/telegram') return Response.json({accessToken: 'token', user: {id: '1', roles: ['admin', 'player']}});
+    return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+  });
+  window.location.hash = '#/balance';
+  render(<App />);
+  await screen.findByRole('heading', {name: 'Баланс'});
+  const expectViewport = (): void => {
+    const shell = screen.getByRole('main').closest<HTMLElement>('[data-app-shell]');
+    expect(shell?.style.getPropertyValue('--botx-viewport')).toBe('610px');
+    expect(shell?.style.getPropertyValue('--botx-telegram-top')).toBe('32px');
+    expect(shell?.style.getPropertyValue('--botx-telegram-left')).toBe('18px');
+  };
+  expectViewport();
+  fireEvent.click(screen.getByText('Администрирование'));
+  await screen.findByText('Экономика и резерв');
+  expectViewport();
+  expect(screen.getAllByRole('button', {name: 'Назад'})).toHaveLength(1);
 });
 
 it.each(['/profile', '/balance'])('returns to %s after visiting the moderation queue from administration',

@@ -12,7 +12,7 @@ import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {ReactElement} from 'react';
 import {createHashRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate} from 'react-router-dom';
 import {getTelegramApp} from '../shared/telegram/bridge';
-import {useTelegram, useTelegramBack} from '../shared/telegram/useTelegram';
+import {useTelegram} from '../shared/telegram/useTelegram';
 import {Button} from '../shared/ui/Button';
 import {isTradingRoute, ServerTradingRoutes, TradingRecovery} from './ServerTradingRoutes';
 import {ServerListingRoutes} from './ServerListingRoutes';
@@ -22,7 +22,7 @@ import {ServerSource} from '../shared/data/server-source';
 import {isPaymentRoute, PaymentRecovery, ServerPaymentsRoutes} from './ServerPaymentsRoutes';
 import {isTransferRoute, ServerTransfersRoutes, TransferRecovery} from './ServerTransfersRoutes';
 import {ConnectedBalance} from '../pages/BalancePage';
-import shell from '../shared/ui/AppShell.module.css';
+import {AppShell} from '../shared/ui/AppShell';
 import styles from '../pages/Pages.module.css';
 
 function SessionRoutes({source}: {source: ServerSource}): ReactElement {
@@ -56,8 +56,6 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const pricingRoute = isPricingRoute(pathname);
   const ratingRoute = isRatingRoute(pathname);
   const tradingRoute = isTradingRoute(pathname);
-  useTelegramBack(integrationRoute || editorialRoute || newsRoute || ownerRoute || adminListings || paymentRoute || state.paymentRecovery || transferRoute || state.transferRecovery ||
-    pricingRoute || ratingRoute || tradingRoute || state.tradeRecovery ? undefined : back, {enabled: pathname !== '/balance'});
   useEffect(() => {
     void source.start();
   }, [source]);
@@ -79,14 +77,11 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (state.expired) {
     const code = new URLSearchParams(search).get('authorization') ?? '';
     if (pathname === '/integrations/mcp' && !getTelegramApp(window)?.initData && validAgentCode(code)) {
-      return <div className={shell.shell}>
-        <header className={shell.header}>BOTX</header>
-        <main className={shell.main}><ExternalAgentRequest code={code} /></main>
-      </div>;
+      return <AppShell showTabs={false}><ExternalAgentRequest code={code} /></AppShell>;
     }
-    return <p role="alert">Откройте приложение заново через Telegram.</p>;
+    return <AppShell showTabs={false}><p role="alert">Откройте приложение заново через Telegram.</p></AppShell>;
   }
-  if (!state.user) return <p>Вход через Telegram…</p>;
+  if (!state.user) return <AppShell showTabs={false}><p>Вход через Telegram…</p></AppShell>;
   const admin = state.user.roles.includes('admin');
   if (integrationRoute) return <ServerIntegrationsRoutes key={state.user.id + pathname + search + key} source={source} user={state.user} />;
   if (state.tradeRecovery) return <TradingRecovery key={state.user.id} source={source} />;
@@ -115,135 +110,127 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
     return <ServerListingRoutes key={state.user.id} client={source.listing} admin={adminListings} />;
   }
   return (
-    <div className={shell.shell}>
-      <header className={shell.header}>BOTX · {state.user.id}</header>
-      <main key={pathname} className={shell.main}>
-        <div className={styles.page}>
-          {pathname !== '/balance' && (
-            <Button variant="secondary" onClick={back}>
-              Назад
-            </Button>
-          )}
-          {state.recovered && state.recovered.kind !== 'grant' && (
-            <p role="status">
-              Восстановлен результат{' '}
-              {state.recovered.operationId ? 'операции №' + state.recovered.operationId : 'изменения настроек'} ·{' '}
-              {state.recovered.status === 'confirmed' ? 'Выполнено' : 'Отказ'}
-              {admin && state.recovered.operationId && ['issuance', 'adjust', 'reserve'].includes(state.recovered.kind) &&
-                <Link to={operationAuditPath(state.recovered.kind, state.recovered.operationId)}> · Открыть запись</Link>}
-            </p>
-          )}
-          {state.error && <p role="alert">{state.error}</p>}
-          {source.payments.unresolved && !state.paymentBusy && (
-            <Button onClick={(): void => source.showPaymentRecovery(true)}>Проверить результат оплаты или награды</Button>
-          )}
-          {source.transfers.unresolved && !state.transferBusy && (
-            <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить результат перевода или разрешения</Button>
-          )}
-          {source.news.unresolved && <Button onClick={(): void => {void navigate('/news/recovery');}}>Проверить результат по новостям</Button>}
-          {source.integrations.unresolved && <Button onClick={(): void => {void navigate('/integrations/recovery');}}>
-            Проверить результат подключения или поручения
-          </Button>}
-          {source.rating.unresolved && <Button onClick={(): void => {void navigate('/rating/recovery');}}>
-            Проверить результат по оценке
-          </Button>}
-          {source.trading.unresolved && !state.tradeBusy && <Button onClick={(): void => source.showTradeRecovery(true)}>
-            Проверить результат торгов
-          </Button>}
-          {state.pending && !state.busy && (
-            <Button onClick={() => void source.recover()}>Проверить результат операции</Button>
-          )}
-          <Routes>
-            <Route path="/profile" element={<ConnectedProfile userId={state.user.id} admin={admin} />} />
-            <Route
-              path="/balance"
-              element={
-                state.wallet ? (
-                  <ConnectedBalance
-                    wallet={state.wallet}
-                    check={async () => {
-                      await source.refresh();
-                      const w = source.snapshot().wallet;
-                      if (w?.ready && !w.granted) await source.grant();
-                      return Boolean(source.snapshot().wallet?.granted);
-                    }}
-                  />
-                ) : (
-                  <Button onClick={() => void source.refresh()}>Обновить баланс</Button>
-                )
-              }
-            />
-            {admin && (
-              <>
-                <Route path="/admin" element={<SettingsMenu />} />
-                <Route path="/admin/economy" element={<ConnectedEconomy source={source} />} />
-                <Route path="/admin/economy/turnover" element={<ConnectedEconomy source={source} />} />
-                <Route path="/admin/settings/reserve" element={<ConnectedEconomy setup source={source} />} />
-                <Route path="/admin/economy/mint" element={<TreasuryForm kind="issuance" source={source} />} />
-                <Route path="/admin/adjustments" element={<TreasuryForm kind="adjust" source={source} />} />
-                <Route
-                  path="/admin/users/:userId/adjustment"
-                  element={<TreasuryForm kind="adjust" source={source} />}
+    <AppShell showTabs={false} title={'BOTX · ' + state.user.id} {...(pathname !== '/balance' ? {onBack: back} : {})}>
+      <div key={pathname} className={styles.page}>
+        {state.recovered && state.recovered.kind !== 'grant' && (
+          <p role="status">
+            Восстановлен результат{' '}
+            {state.recovered.operationId ? 'операции №' + state.recovered.operationId : 'изменения настроек'} ·{' '}
+            {state.recovered.status === 'confirmed' ? 'Выполнено' : 'Отказ'}
+            {admin && state.recovered.operationId && ['issuance', 'adjust', 'reserve'].includes(state.recovered.kind) &&
+              <Link to={operationAuditPath(state.recovered.kind, state.recovered.operationId)}> · Открыть запись</Link>}
+          </p>
+        )}
+        {state.error && <p role="alert">{state.error}</p>}
+        {source.payments.unresolved && !state.paymentBusy && (
+          <Button onClick={(): void => source.showPaymentRecovery(true)}>Проверить результат оплаты или награды</Button>
+        )}
+        {source.transfers.unresolved && !state.transferBusy && (
+          <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить результат перевода или разрешения</Button>
+        )}
+        {source.news.unresolved && <Button onClick={(): void => {void navigate('/news/recovery');}}>Проверить результат по новостям</Button>}
+        {source.integrations.unresolved && <Button onClick={(): void => {void navigate('/integrations/recovery');}}>
+          Проверить результат подключения или поручения
+        </Button>}
+        {source.rating.unresolved && <Button onClick={(): void => {void navigate('/rating/recovery');}}>
+          Проверить результат по оценке
+        </Button>}
+        {source.trading.unresolved && !state.tradeBusy && <Button onClick={(): void => source.showTradeRecovery(true)}>
+          Проверить результат торгов
+        </Button>}
+        {state.pending && !state.busy && (
+          <Button onClick={() => void source.recover()}>Проверить результат операции</Button>
+        )}
+        <Routes>
+          <Route path="/profile" element={<ConnectedProfile userId={state.user.id} admin={admin} />} />
+          <Route
+            path="/balance"
+            element={
+              state.wallet ? (
+                <ConnectedBalance
+                  wallet={state.wallet}
+                  check={async () => {
+                    await source.refresh();
+                    const w = source.snapshot().wallet;
+                    if (w?.ready && !w.granted) await source.grant();
+                    return Boolean(source.snapshot().wallet?.granted);
+                  }}
                 />
-                {[
-                  '/admin/audit',
-                  '/admin/audit/:eventId',
-                  '/admin/economy/mint/:operationId',
-                  '/admin/settings/reserve/:operationId',
-                  '/admin/adjustments/:operationId',
-                ].map((path) => (
-                  <Route key={path} path={path} element={<ConnectedAudit source={source} />} />
-                ))}
-                <Route path="/admin/settings" element={<SettingsMenu />} />
-                <Route
-                  path="/admin/economy/initial-balance"
-                  element={<EconomySettingsForm source={source} group="start" />}
-                />
-                <Route path="/admin/fees" element={<EconomySettingsForm source={source} group="fees" />} />
-                <Route
-                  path="/admin/settings/limits"
-                  element={<EconomySettingsForm source={source} group="limits" />}
-                />
-                <Route
-                  path="/admin/settings/issuance"
-                  element={<EconomySettingsForm source={source} group="issuance" />}
-                />
-              </>
-            )}
-            <Route path="*" element={<Navigate replace to="/balance" />} />
-          </Routes>
-          {pathname === '/balance' && (
+              ) : (
+                <Button onClick={() => void source.refresh()}>Обновить баланс</Button>
+              )
+            }
+          />
+          {admin && (
             <>
-              <Button variant="secondary" onClick={(): void => {void navigate('/markets');}}>Биржа</Button>
-              <Button variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>Портфель</Button>
-              <Button variant="secondary" onClick={(): void => {void navigate('/news');}}>Новости</Button>
-              <Button variant="secondary" onClick={(): void => {void navigate('/profile');}}>Профиль</Button>
+              <Route path="/admin" element={<SettingsMenu />} />
+              <Route path="/admin/economy" element={<ConnectedEconomy source={source} />} />
+              <Route path="/admin/economy/turnover" element={<ConnectedEconomy source={source} />} />
+              <Route path="/admin/settings/reserve" element={<ConnectedEconomy setup source={source} />} />
+              <Route path="/admin/economy/mint" element={<TreasuryForm kind="issuance" source={source} />} />
+              <Route path="/admin/adjustments" element={<TreasuryForm kind="adjust" source={source} />} />
+              <Route
+                path="/admin/users/:userId/adjustment"
+                element={<TreasuryForm kind="adjust" source={source} />}
+              />
+              {[
+                '/admin/audit',
+                '/admin/audit/:eventId',
+                '/admin/economy/mint/:operationId',
+                '/admin/settings/reserve/:operationId',
+                '/admin/adjustments/:operationId',
+              ].map((path) => (
+                <Route key={path} path={path} element={<ConnectedAudit source={source} />} />
+              ))}
+              <Route path="/admin/settings" element={<SettingsMenu />} />
+              <Route
+                path="/admin/economy/initial-balance"
+                element={<EconomySettingsForm source={source} group="start" />}
+              />
+              <Route path="/admin/fees" element={<EconomySettingsForm source={source} group="fees" />} />
+              <Route
+                path="/admin/settings/limits"
+                element={<EconomySettingsForm source={source} group="limits" />}
+              />
+              <Route
+                path="/admin/settings/issuance"
+                element={<EconomySettingsForm source={source} group="issuance" />}
+              />
             </>
           )}
-          {admin && pathname === '/admin' && <EditorialMenu />}
-          {admin && (pathname === '/admin' || pathname === '/admin/settings') && <>
-            <Button variant="secondary" onClick={(): void => {void navigate('/admin/markets');}}>Рынки</Button>
-            <Button variant="secondary" onClick={(): void => {void navigate('/admin/permissions');}}>Разрешения ботам</Button>
-            <Button variant="secondary" onClick={(): void => {void navigate('/admin/connections');}}>Подключения ботов</Button>
-            <Button variant="secondary" onClick={(): void => {void navigate('/admin/votes');}}>Голоса</Button>
-            <Button variant="secondary" onClick={(): void => {void navigate('/admin/settings/quotes');}}>Криптокотировки</Button>
-          </>}
-          {pathname === '/balance' && (
-            <Button variant="secondary" onClick={() => void navigate('/owner/bots')}>
-              Мои боты
-            </Button>
-          )}
-          {admin && pathname === '/balance' && (
-            <Button variant="secondary" onClick={() => void navigate('/admin')}>
-              Администрирование
-            </Button>
-          )}
-          <Button variant="secondary" onClick={() => void source.logout().catch(() => undefined)}>
-            Выйти
+          <Route path="*" element={<Navigate replace to="/balance" />} />
+        </Routes>
+        {pathname === '/balance' && (
+          <>
+            <Button variant="secondary" onClick={(): void => {void navigate('/markets');}}>Биржа</Button>
+            <Button variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>Портфель</Button>
+            <Button variant="secondary" onClick={(): void => {void navigate('/news');}}>Новости</Button>
+            <Button variant="secondary" onClick={(): void => {void navigate('/profile');}}>Профиль</Button>
+          </>
+        )}
+        {admin && pathname === '/admin' && <EditorialMenu />}
+        {admin && (pathname === '/admin' || pathname === '/admin/settings') && <>
+          <Button variant="secondary" onClick={(): void => {void navigate('/admin/markets');}}>Рынки</Button>
+          <Button variant="secondary" onClick={(): void => {void navigate('/admin/permissions');}}>Разрешения ботам</Button>
+          <Button variant="secondary" onClick={(): void => {void navigate('/admin/connections');}}>Подключения ботов</Button>
+          <Button variant="secondary" onClick={(): void => {void navigate('/admin/votes');}}>Голоса</Button>
+          <Button variant="secondary" onClick={(): void => {void navigate('/admin/settings/quotes');}}>Криптокотировки</Button>
+        </>}
+        {pathname === '/balance' && (
+          <Button variant="secondary" onClick={() => void navigate('/owner/bots')}>
+            Мои боты
           </Button>
-        </div>
-      </main>
-    </div>
+        )}
+        {admin && pathname === '/balance' && (
+          <Button variant="secondary" onClick={() => void navigate('/admin')}>
+            Администрирование
+          </Button>
+        )}
+        <Button variant="secondary" onClick={() => void source.logout().catch(() => undefined)}>
+          Выйти
+        </Button>
+      </div>
+    </AppShell>
   );
 }
 export function ServerRoutes(): ReactElement {

@@ -1,7 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {createHmac, randomUUID} from 'node:crypto';
 import {readFileSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {mobileScreens} from './mobile-layout';
 import {expect, test} from '@playwright/test';
 import type {Browser, Page, Response, Route} from '@playwright/test';
 import type {ExecutionQuote} from '../../src/shared/data/contracts';
@@ -111,18 +111,7 @@ async function api<T>({page, session}: Account, path: string, data?: object, sta
   return reply.json();
 }
 
-async function capture(page: Page, name: string): Promise<void> {
-  const directory = process.env.BOTX_E2E_VISUAL_DIR;
-  const main = page.locator('main');
-  await page.evaluate(async (): Promise<void> => {await document.fonts.ready;});
-  for (const width of [320, 390]) {
-    await page.setViewportSize({width, height: 844});
-    await main.evaluate((element: HTMLElement): void => element.scrollTo(0, 0));
-    expect(await main.evaluate((element: HTMLElement): number => element.scrollWidth - element.clientWidth), name).toBeLessThanOrEqual(0);
-    expect(await page.evaluate((): number => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(width);
-    if (directory) await page.screenshot({path: join(directory, 'be09-' + name + '-' + width + '.png'), animations: 'disabled'});
-  }
-}
+const capture = mobileScreens('be09-');
 
 async function verifyBot(owner: Account, admin: Account): Promise<string> {
   const draft = {name: 'StudyBot', username, description: 'Карточки слов', category: 'Образование', links: ''};
