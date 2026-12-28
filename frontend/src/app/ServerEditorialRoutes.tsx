@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import type {ReactElement} from 'react';
 import {Navigate, useLocation, useMatch, useNavigate} from 'react-router-dom';
-import {ConnectedPublicationQueue, ConnectedPublicationReview} from '../features/admin/AdminPublicationModerationPage';
+import {ApprovedPublication, ConnectedPublicationQueue, ConnectedPublicationReview} from '../features/admin/AdminPublicationModerationPage';
 import {BotProfileReview} from '../features/admin/BotProfileReview';
 import {SystemNewsEditor} from '../features/admin/SystemNewsEditor';
 import {ConnectedPublicationHistory} from '../features/news/PublicationHistoryPage';
@@ -34,7 +34,7 @@ export function ServerEditorialRoutes({source}: {source: ServerSource}): ReactEl
   const history = useMatch('/admin/publications/:id/history')?.params.id;
   const article = useMatch('/admin/publications/botx/:id')?.params.id;
   const {action, feedback, error} = useNewsAction(source.news);
-  const [confirmation, setConfirmation] = useState('');
+  const [confirmation, setConfirmation] = useState<{title: string; receipt: NewsReceipt; reason: string}>();
   const [refresh, setRefresh] = useState(0);
   const client = source.editorial;
   const back = (): void => {
@@ -44,7 +44,7 @@ export function ServerEditorialRoutes({source}: {source: ServerSource}): ReactEl
     else void navigate(queue);
   };
 
-  const decide = (request: () => Promise<NewsReceipt>, title: string): void => {
+  const decide = (request: () => Promise<NewsReceipt>, title: string, reason: string): void => {
     action.run(async (): Promise<NewsReceipt> => {
       try {
         return await request();
@@ -55,7 +55,7 @@ export function ServerEditorialRoutes({source}: {source: ServerSource}): ReactEl
         }
         throw error;
       }
-    }, (): void => setConfirmation(title));
+    }, (receipt: NewsReceipt): void => setConfirmation({title, receipt, reason}));
   };
 
   if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
@@ -65,17 +65,25 @@ export function ServerEditorialRoutes({source}: {source: ServerSource}): ReactEl
   const changed = error instanceof ApiError && error.status === 409;
 
   function screen(): ReactElement {
-    if (confirmation) return <>
-      <h1>{confirmation}</h1>
-      <Button onClick={(): void => {void navigate(pathname === profiles ? profiles : queue, {replace: true});}}>К очереди</Button>
-    </>;
+    if (confirmation) {
+      const {title, receipt, reason} = confirmation;
+      const user = source.snapshot().user;
+      const approved = receipt.kind === 'publication_approve' && receipt.publication;
+      return <>
+        <h1>{title}</h1>
+        {approved && <ApprovedPublication post={approved} moderator={user?.username || 'Игрок ' + user?.id}
+          at={receipt.createdAt} reason={reason} />}
+        <Button onClick={(): void => {void navigate(pathname === profiles ? profiles : queue, {replace: true});}}>К очереди</Button>
+        {approved && <Button variant="secondary" onClick={(): void => {void navigate('/admin');}}>К администрированию</Button>}
+      </>;
+    }
     if (pathname === profiles) return <NewsList load={(cursor, signal) => client.profiles(cursor, signal)}>
       {(items): ReactElement => <>
         <h1>Модерация профилей</h1>
         {!items.length && <p>Профилей на проверке нет.</p>}
         {items.map((bot: RegisteredBot): ReactElement =>
           <BotProfileReview key={bot.botId} bot={bot} busy={action.busy} onDecision={(input: EditorialDecision): void =>
-            decide(() => client.decideProfile(bot, input), profileResult[input.decision])} />)}
+            decide(() => client.decideProfile(bot, input), profileResult[input.decision], input.reason)} />)}
         <Button variant="secondary" onClick={(): void => {void navigate(profiles, {replace: true});}}>Обновить</Button>
       </>}
     </NewsList>;
@@ -96,7 +104,7 @@ export function ServerEditorialRoutes({source}: {source: ServerSource}): ReactEl
     if (!validId(postId)) return <Navigate replace to={queue} />;
     return <NewsResource load={(signal) => client.publication(postId, '', signal)}>
       {(post) => <ConnectedPublicationReview post={post} busy={action.busy} onDecision={(input: EditorialDecision): void =>
-        decide(() => client.decidePublication(post, input), postResult[input.decision])} />}
+        decide(() => client.decidePublication(post, input), postResult[input.decision], input.reason)} />}
     </NewsResource>;
   }
 

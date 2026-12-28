@@ -1,5 +1,5 @@
 import type {PublicationRecord} from '../../shared/data/news-contracts';
-import {ArticleByline, ArticleText} from '../news/PublicationPage';
+import {ArticleByline, ArticleText, OpenArticle} from '../news/PublicationPage';
 import {DecisionForm} from '../news/PublicationDecisionPage';
 import type {DecisionProps} from '../news/PublicationDecisionPage';
 import {publicationLabels} from '../news/OwnerPublicationsPage';
@@ -104,6 +104,24 @@ export function ConnectedPublicationQueue({items}: {items: PublicationRecord[]})
   </section>;
 }
 
+export function ApprovedPublication({post, moderator, at, reason}: {
+  post: PublicationRecord; moderator: string; at: string; reason: string;
+}): ReactElement {
+  return <>
+    <div className={styles.info}>
+      <strong>Опубликовано</strong>
+      <p>{post.botName} · {post.draft.title}</p>
+    </div>
+    <Card className={styles.card ?? ''}>
+      <strong>Решение</strong>
+      <Pair label="Модератор" value={moderator} />
+      <Pair label="Время" value={date.format(new Date(at))} />
+      <Pair label="Причина" value={reason} />
+    </Card>
+    <OpenArticle id={post.publicationId} label="Открыть публикацию" />
+  </>;
+}
+
 export function ConnectedPublicationReview({post, ...props}: DecisionProps & {post: PublicationRecord}): ReactElement {
   const navigate = useNavigate();
   return <section className={styles.page}>
@@ -118,6 +136,7 @@ export function ConnectedPublicationReview({post, ...props}: DecisionProps & {po
     <Row title="История модерации" onClick={(): void => {
       void navigate('/admin/publications/' + post.publicationId + '/history');
     }} />
+    {post.activeRevision && <OpenArticle id={post.publicationId} />}
     {post.status === 'in_review' && <DecisionForm {...props} labels={decisionHeading} />}
   </section>;
 }

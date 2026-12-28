@@ -25,7 +25,7 @@ export interface Receipt {
 }
 export interface Session {
   accessToken: string;
-  user: {id: string; roles: string[]};
+  user: {id: string; roles: string[]; username?: string | null};
 }
 export function bc(value: string): string {
   const amount = BigInt(value);

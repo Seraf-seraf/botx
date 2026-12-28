@@ -583,6 +583,23 @@ it('distinguishes a pending revision from a first submission and opens the appro
   await screen.findByRole('heading', {name: 'Мои публикации'});
 });
 
+it('opens the public post from the owner status and returns to the private decision', async (): Promise<void> => {
+  const reason = 'Проверили описание';
+  start(posts + '/11', (path: string): Response => {
+    if (path === '/owner/publications/11') return Response.json({...post, history: {items: [{reason, actorName: 'Редактор'}]}});
+    if (path === '/news/11') return Response.json(article);
+    if (path === '/news/bots/' + id) return Response.json({...bot, subscribed: false});
+    return Response.json({}, {status: 404});
+  });
+  expect(await screen.findByText(reason)).toBeVisible();
+  await click('Открыть в ленте');
+  await screen.findByText('Все новости бота');
+  expect(window.location.hash).toBe('#/news/posts/11');
+  expect(screen.queryByText(reason)).toBeNull();
+  await click('Назад');
+  expect(await screen.findByText(reason)).toBeVisible();
+});
+
 it('creates a new version of a published post and preserves the active reader edition', async (): Promise<void> => {
   const edited = {...content, body: 'Новый материал'};
   const draft = {...post, revision: '4', latestRevision: '4', status: 'draft', draft: edited};

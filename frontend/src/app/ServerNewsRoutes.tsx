@@ -334,7 +334,7 @@ export function ServerNewsRoutes({source}: {source: ServerSource}): ReactElement
   const id = owner?.params.botId;
   const {action, feedback} = useNewsAction(source.news);
   const user = source.snapshot().user;
-  const author = user && 'username' in user && typeof user.username === 'string' && user.username ? user.username : 'Игрок ' + user?.id;
+  const author = user?.username || 'Игрок ' + user?.id;
   const back = (): void => {
     const params = new URLSearchParams(search);
     const feed = params.get('feed');

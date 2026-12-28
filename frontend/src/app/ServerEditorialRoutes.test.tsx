@@ -89,6 +89,30 @@ it('returns the reviewed version with a private reason visible only to the owner
   expect(screen.queryByText('Редактор')).toBeNull();
 });
 
+it('opens only the approved article from the decision without exposing the moderation reason', async (): Promise<void> => {
+  const published = {...post, status: 'published', revision: '9', activeRevision: post.latestRevision};
+  start(queue + '/91', (path, method, body): Response => {
+    if (path === queue + '/91') return Response.json(post);
+    if (path === decision && method === 'POST') return Response.json({...confirmed, kind: 'publication_approve',
+      requestId: body.requestId, publication: published});
+    if (path === '/news/91') return Response.json({publicationId: '91', source: 'bot', botId: bot.botId, botName: bot.name,
+      authorName: post.authorName, revision: post.latestRevision, publishedAt: date, content: draft});
+    if (path === '/news/bots/37') return Response.json({...bot, subscribed: false});
+    return Response.json({}, {status: 404});
+  });
+  await click('Одобрить');
+  fill('Причина', 'Проверено редактором');
+  await click('Одобрить публикацию');
+  await screen.findByRole('heading', {name: 'Публикация одобрена'});
+  expect(screen.getByText('Проверено редактором')).toBeVisible();
+  expect(screen.getByText('Редактор')).toBeVisible();
+  await click(/Открыть публикацию/);
+  expect(await screen.findByText('Все новости бота')).toBeVisible();
+  expect(screen.getByText(draft.body)).toBeVisible();
+  expect(screen.queryByText('Проверено редактором')).toBeNull();
+  expect(screen.queryByText('Редактор')).toBeNull();
+});
+
 it('reloads a conflicting submission before a new decision and uses exactly the new revision', async (): Promise<void> => {
   let current = post;
   const calls: Record<string, unknown>[] = [];

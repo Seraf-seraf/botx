@@ -1,5 +1,5 @@
 import type {PublicationRecord} from '../../shared/data/news-contracts';
-import {ArticleByline, ArticleText} from './PublicationPage';
+import {ArticleByline, ArticleText, OpenArticle} from './PublicationPage';
 import type {ReactElement} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
 import type {AppSnapshot} from '../../shared/data/contracts';
@@ -32,9 +32,7 @@ function RevisionSubmitted({base, publicationId, title, children}: {
         <p>До проверки читатели видят прежний текст.</p>
       </div>
       <Button onClick={(): void => {void navigate(base);}}>К публикациям</Button>
-      <Button variant="secondary" onClick={(): void => {
-        void navigate('/news/posts/' + encodeURIComponent(publicationId), {state: {newsBack: true}});
-      }}>Открыть текущую версию</Button>
+      <OpenArticle id={publicationId} label="Открыть текущую версию" />
     </EmptyState>
     {children}
   </section>;
@@ -67,6 +65,7 @@ export function ConnectedPublicationStatus({post}: {post: PublicationRecord}): R
     {post.activeRevision && post.activeRevision !== post.latestRevision &&
       <p>Читатели видят редакцию {post.activeRevision}. Изменения ещё не опубликованы.</p>}
     <ArticleText content={post.draft} />
+    {post.activeRevision && <OpenArticle id={post.publicationId} />}
     {edit && <Button onClick={(): void => {void navigate(path + '/edit');}}>{edit}</Button>}
     {post.status === 'draft' && <Button variant="secondary"
       onClick={(): void => {void navigate(path + '/preview');}}>Предпросмотр</Button>}

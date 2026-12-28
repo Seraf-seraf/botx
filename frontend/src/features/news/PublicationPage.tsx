@@ -117,6 +117,13 @@ export function ChannelActions({channel, action}: {
   </>;
 }
 
+export function OpenArticle({id, label = 'Открыть в ленте'}: {id: string; label?: string}): ReactElement {
+  const navigate = useNavigate();
+  return <Button variant="secondary" onClick={(): void => {
+    void navigate('/news/posts/' + encodeURIComponent(id), {state: {newsBack: true}});
+  }}>{label}</Button>;
+}
+
 export function ConnectedArticle({post}: {post: NewsArticle}): ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
