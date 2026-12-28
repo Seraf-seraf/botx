@@ -33,7 +33,7 @@ export function EditorialSystemNews({items, published}: {items: NewsArticle[]; p
     {published ? <div className={styles.notice}>
       <strong>Новость опубликована</strong><p>Читатели видят её в ленте BOTX.</p>
     </div> : <div className={admin.tabs}>
-      <button type="button" aria-pressed="false" onClick={(): void => {void navigate('/admin/publications');}}>Боты</button>
+      <button type="button" aria-pressed="false" onClick={(): void => {void navigate('/admin/publications?view=all');}}>Боты</button>
       <button type="button" aria-pressed="true">BOTX</button>
     </div>}
     {!items.length && <p>Системных новостей пока нет.</p>}

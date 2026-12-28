@@ -348,7 +348,7 @@ func registerClientNews(srv *mcp.Server, c *integrations.ClientTools) {
 	addTool(srv, "get_news_bot", "Карточка бота в новостях, подписка игрока и доступный рынок.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
 		return c.News.Channel(ctx, a.Principal, in.BotID)
 	})
-	addTool(srv, "list_news", "Новости из ленты all, portfolio, subscriptions или system.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, "list_news", "Новости из ленты all, bots, portfolio, subscriptions или system.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		Feed     string `json:"feed,omitempty"`
 		BotID    int64  `json:"botId,string,omitempty"`
 		Category string `json:"category,omitempty" jsonschema:"Категория публикации или events для анонсов и инцидентов"`

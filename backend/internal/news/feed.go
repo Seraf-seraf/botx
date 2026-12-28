@@ -62,6 +62,8 @@ func (s *Service) Feed(ctx context.Context, p identity.Principal, f Filter) (Pag
 	args := []any{f.BotID, categories, at, after, pageSize + 1}
 	switch f.Feed {
 	case "", "all":
+	case "bots":
+		query += " AND p.source='bot'"
 	case "system":
 		query += " AND p.source='system'"
 	case "subscriptions":

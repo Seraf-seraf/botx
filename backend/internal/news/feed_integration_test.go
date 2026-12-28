@@ -198,6 +198,12 @@ func TestFeedOrderAndActiveContent(t *testing.T) {
 	draft := confirmed(t, r, err)
 	r, err = s.Submit(ctx, player(2), pub.PublicationID, Command{RequestID: "resubmit", ExpectedRevision: draft.Revision})
 	pending := confirmed(t, r, err)
+	byBot, err := s.Feed(ctx, p, Filter{Feed: "bots"})
+	must(t, err)
+	if len(byBot.Items) != 1 || byBot.Items[0].PublicationID != pub.PublicationID ||
+		byBot.Items[0].Content != patchnote() || byBot.NextCursor != "" {
+		t.Fatal(byBot)
+	}
 	page, err := s.Feed(ctx, p, Filter{Category: "announcement"})
 	must(t, err)
 	if len(page.Items) != 0 {

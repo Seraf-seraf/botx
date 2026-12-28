@@ -89,6 +89,44 @@ it('returns the reviewed version with a private reason visible only to the owner
   expect(screen.queryByText('Редактор')).toBeNull();
 });
 
+it('keeps new submissions separate from approved articles in the bot catalog and its public history', async (): Promise<void> => {
+  const article = {publicationId: '91', source: 'bot', botId: bot.botId, botName: bot.name, authorName: post.authorName,
+    revision: post.activeRevision, publishedAt: date, content: {...draft, title: 'Вводный урок', body: 'Введение'}};
+  start(queue, (path: string): Response => {
+    if (path === queue) return Response.json({items: [post]});
+    if (path === queue + '/91') return Response.json(post);
+    if (path === '/news?feed=bots' || path === '/news/91/history') return Response.json({items: [article]});
+    if (path === '/news?feed=system') return Response.json({items: []});
+    if (path === '/news/91') return Response.json(article);
+    if (path === '/news/bots/37') return Response.json({...bot, subscribed: false});
+    return Response.json({}, {status: 404});
+  });
+  await click('Все публикации ботов');
+  await click(/Уроки.*На проверке/);
+  expect(await screen.findByText('Каждую пятницу')).toBeVisible();
+  await click('Назад');
+  await click(/Вводный урок.*Опубликовано/);
+  expect(await screen.findByText('Введение')).toBeVisible();
+  expect(screen.queryByText('Каждую пятницу')).toBeNull();
+  expect(screen.queryByText('Одобрить')).toBeNull();
+  await click('История изменений');
+  expect(await screen.findByRole('heading', {name: 'История изменений'})).toBeVisible();
+  expect(screen.queryByText('Каждую пятницу')).toBeNull();
+  await click('Назад');
+  await click('Открыть в ленте');
+  expect(await screen.findByText('Все новости бота')).toBeVisible();
+  expect(screen.queryByText('Каждую пятницу')).toBeNull();
+  await click('Назад');
+  await screen.findByText('Открыть в ленте');
+  await click('Назад');
+  await click('BOTX');
+  expect(await screen.findByRole('heading', {name: 'Новости BOTX'})).toBeVisible();
+  await click('Боты');
+  expect(await screen.findByRole('heading', {name: 'Публикации'})).toBeVisible();
+  await click('Назад');
+  expect(await screen.findByRole('heading', {name: 'Модерация публикаций'})).toBeVisible();
+});
+
 it('opens only the approved article from the decision without exposing the moderation reason', async (): Promise<void> => {
   const published = {...post, status: 'published', revision: '9', activeRevision: post.latestRevision};
   start(queue + '/91', (path, method, body): Response => {

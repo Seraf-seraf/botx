@@ -2863,7 +2863,8 @@ components:
     NewsFeed:
       in: query
       name: feed
-      schema: {type: string, enum: [all, system, subscriptions, portfolio], default: all}
+      description: В режиме bots выдаются только публичные редакции ботов, в system только новости BOTX.
+      schema: {type: string, enum: [all, bots, system, subscriptions, portfolio], default: all}
     NewsBotFilter:
       in: query
       name: botId

@@ -1,7 +1,10 @@
 import {useState} from 'react';
 import type {ReactElement} from 'react';
 import {Navigate, useLocation, useMatch, useNavigate} from 'react-router-dom';
-import {ApprovedPublication, ConnectedPublicationQueue, ConnectedPublicationReview} from '../features/admin/AdminPublicationModerationPage';
+import {
+  ApprovedPublication, ConnectedPublicationQueue, ConnectedPublicationReview,
+  PublishedBotPost, PublishedBotRows, SubmittedPublications,
+} from '../features/admin/AdminPublicationModerationPage';
 import {BotProfileReview} from '../features/admin/BotProfileReview';
 import {SystemNewsEditor} from '../features/admin/SystemNewsEditor';
 import {ConnectedPublicationHistory} from '../features/news/PublicationHistoryPage';
@@ -28,8 +31,10 @@ export function isEditorialRoute(path: string): boolean {
 }
 
 export function ServerEditorialRoutes({source}: {source: ServerSource}): ReactElement {
-  const {pathname, state} = useLocation();
+  const {pathname, search, state} = useLocation();
   const navigate = useNavigate();
+  const all = pathname === queue && new URLSearchParams(search).get('view') === 'all';
+  const published = useMatch('/admin/publications/published/:id')?.params.id;
   const postId = useMatch('/admin/publications/:id')?.params.id;
   const history = useMatch('/admin/publications/:id/history')?.params.id;
   const article = useMatch('/admin/publications/botx/:id')?.params.id;
@@ -39,7 +44,9 @@ export function ServerEditorialRoutes({source}: {source: ServerSource}): ReactEl
   const client = source.editorial;
   const back = (): void => {
     if (article) void navigate(system);
-    else if (history) void navigate(queue + '/' + history);
+    else if (history) void navigate(queue + '/' + history, {state});
+    else if (published || state?.fromAll) void navigate(queue + '?view=all');
+    else if (all || state?.fromQueue) void navigate(queue);
     else if (pathname === queue || pathname === profiles || pathname === system) void navigate('/admin');
     else void navigate(queue);
   };
@@ -87,9 +94,17 @@ export function ServerEditorialRoutes({source}: {source: ServerSource}): ReactEl
         <Button variant="secondary" onClick={(): void => {void navigate(profiles, {replace: true});}}>Обновить</Button>
       </>}
     </NewsList>;
-    if (pathname === queue) return <NewsList load={(cursor, signal) => client.publications(cursor, signal)}>
-      {(items) => <ConnectedPublicationQueue items={items} />}
-    </NewsList>;
+    if (pathname === queue) return <ConnectedPublicationQueue all={all}>
+      <NewsList load={(cursor, signal) => client.publications(cursor, signal)}>
+        {(items) => <SubmittedPublications items={items} all={all} />}
+      </NewsList>
+      {all && <NewsList load={(cursor, signal) => source.news.articles('/news', 'feed=bots', cursor, signal)}>
+        {(items) => <PublishedBotRows items={items} />}
+      </NewsList>}
+    </ConnectedPublicationQueue>;
+    if (validId(published)) return <NewsResource load={(signal) => source.news.article(published, signal)}>
+      {(post) => <PublishedBotPost post={post} />}
+    </NewsResource>;
     if (pathname === system) return <NewsList load={(cursor, signal) =>
       source.news.articles('/news', 'feed=system', cursor, signal)}>
       {(items) => <EditorialSystemNews items={items} published={items.some((post) => post.publicationId === state?.published)} />}
