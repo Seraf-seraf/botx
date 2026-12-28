@@ -462,7 +462,7 @@ paths:
                     schema: {$ref: '#/components/schemas/WebhookReceipt'}
               responses:
                 '2XX': {description: Получатель подтвердил приём.}
-                default: {description: Ошибка приёма. Повторы возможны при 408, 429 или 5xx.}
+                default: {description: 'Ошибка приёма. Повторы возможны при 408, 429 или 5xx.'}
       responses:
         '200':
           description: Команда подтверждена.
