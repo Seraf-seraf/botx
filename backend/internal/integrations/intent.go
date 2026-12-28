@@ -10,6 +10,7 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/postgres"
 	"github.com/Seraf-seraf/botx/backend/internal/trading"
 	"github.com/jackc/pgx/v5"
 )
@@ -272,7 +273,7 @@ func (s *Service) decide(ctx context.Context, p identity.Principal, id int64, cm
 		return Intent{}, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", -p.ID); err != nil {
+	if err := postgres.IntegrationCommands.Serialize(ctx, tx, p.ID); err != nil {
 		return Intent{}, err
 	}
 	i, err := scanIntent(tx.QueryRow(ctx, intentSelect+" AND i.id=$2 FOR SHARE OF c FOR UPDATE OF i", p.ID, id), s.now())

@@ -92,6 +92,32 @@ func verified(t *testing.T, s *Service) listing.Application {
 	return application(t, r, err)
 }
 
+func TestSubscriptionDuringDraftCreation(t *testing.T) {
+	s, ctx, reader := fixture(t), t.Context(), player(3)
+	bot := verified(t, s).BotID
+	tx, err := s.db.Begin(ctx)
+	must(t, err)
+	defer tx.Rollback(ctx)
+	l := listing.NewService(s.db).WithCommandTx(tx)
+	key := listingCmd(4, 0).RequestID
+	r, err := l.CreateDraft(ctx, reader, key, listing.Draft{Name: "Новая заявка"})
+	application(t, r, err)
+
+	subscribe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	added, err := s.SetSubscription(subscribe, reader, bot, key, true)
+	must(t, err)
+	if added.Subscribed == nil || !*added.Subscribed {
+		t.Fatal(added)
+	}
+	must(t, tx.Commit(ctx))
+	again, err := s.SetSubscription(ctx, reader, bot, key, true)
+	must(t, err)
+	if !reflect.DeepEqual(again, added) {
+		t.Fatal("subscription receipt changed after draft commit")
+	}
+}
+
 func TestOwnerRegistry(t *testing.T) {
 	s, ctx, owner := fixture(t), t.Context(), player(2)
 	a := verified(t, s)

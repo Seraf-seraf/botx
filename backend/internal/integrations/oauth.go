@@ -17,6 +17,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/config"
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/ory/fosite"
 )
@@ -258,7 +259,7 @@ func (o *OAuth) change(ctx context.Context, p identity.Principal, cmd Command, i
 		return ConsentResult{}, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", -p.ID); err != nil {
+	if err := postgres.IntegrationCommands.Serialize(ctx, tx, p.ID); err != nil {
 		return ConsentResult{}, err
 	}
 	var replay ConsentResult

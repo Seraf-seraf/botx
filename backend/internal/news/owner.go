@@ -13,6 +13,7 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -255,10 +256,7 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key string,
 		return Result{}, err
 	}
 	defer tx.Rollback(ctx)
-
-	// Match BE04's lock order. The receipt may not exist yet, so serialize
-	// by actor before reading it and before locking individual resources.
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", -p.ID); err != nil {
+	if err := postgres.NewsCommands.Serialize(ctx, tx, p.ID); err != nil {
 		return Result{}, err
 	}
 	if a.OwnerBotID != 0 {

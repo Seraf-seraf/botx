@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -65,11 +66,7 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key string,
 		return Result{}, err
 	}
 	defer tx.Rollback(ctx)
-
-	// A receipt may not exist yet, especially for create. Serialize commands
-	// by actor, then acquire the application row lock for cross-actor writes.
-	// READ COMMITTED gives each waiter a fresh view of the committed result.
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", -p.ID); err != nil {
+	if err := postgres.ListingCommands.Serialize(ctx, tx, p.ID); err != nil {
 		return Result{}, err
 	}
 	previous, old, err := stored(ctx, tx, p, key)

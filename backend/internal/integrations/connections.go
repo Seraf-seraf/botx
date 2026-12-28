@@ -12,6 +12,7 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -227,9 +228,7 @@ func (s *Service) changeKey(ctx context.Context, p identity.Principal, ch keyCha
 		return ConnectionResult{}, "", err
 	}
 	defer tx.Rollback(ctx)
-	// Match the registry's per-actor command order even before the first
-	// connection exists. Ownership is checked before looking up a receipt.
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", -p.ID); err != nil {
+	if err := postgres.IntegrationCommands.Serialize(ctx, tx, p.ID); err != nil {
 		return ConnectionResult{}, "", err
 	}
 	if _, err := (economy.Actor{UserID: p.ID}).AuthorizeBotTx(ctx, tx, ch.BotID); err != nil {
