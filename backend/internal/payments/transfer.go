@@ -390,8 +390,20 @@ func (c commandTx) post(kind string, q Quote, confirmation string, permissionID 
 // BotPrincipal is supplied by the trusted bot adapter. A Mini App session
 // can never promote itself into a bot by providing these fields.
 type BotPrincipal struct {
-	ID     int64
-	Scopes []string
+	ID      int64
+	Scopes  []string
+	CheckTx BotAccessCheck
+}
+
+// BotAccessCheck lets the credential issuer recheck a revocable grant in
+// the same transaction as the wallet command, including on an exact replay.
+type BotAccessCheck func(context.Context, pgx.Tx, string) error
+
+func (check BotAccessCheck) authorize(c commandTx, scope string) error {
+	if check == nil {
+		return nil
+	}
+	return check(c.ctx, c.tx, scope)
 }
 
 type DelegatedCommand struct {
@@ -411,9 +423,42 @@ func (p BotPrincipal) actor(scope string) (economy.Actor, error) {
 	return economy.Actor{BotID: p.ID}, nil
 }
 
-func authorizeBot(c commandTx) error {
-	_, err := c.actor.AuthorizeBotTx(c.ctx, c.tx, c.actor.BotID)
-	return err
+func (p BotPrincipal) authorizeTransfer(c commandTx) error {
+	if _, err := c.actor.AuthorizeBotTx(c.ctx, c.tx, p.ID); err != nil {
+		return err
+	}
+	return p.CheckTx.authorize(c, "transfers")
+}
+
+type BotTransferCommand struct {
+	RequestID    string            `json:"requestId"`
+	ExpectedRate string            `json:"expectedRate"`
+	Recipient    economy.WalletRef `json:"recipient"`
+	Amount       economy.Amount    `json:"amountMinor,string"`
+	Message      string            `json:"message"`
+}
+
+// BotTransfer spends only the authenticated bot's funds. The bot accepts
+// the rate while the service computes the fee under the policy lock.
+func (s *Service) BotTransfer(ctx context.Context, p BotPrincipal, cmd BotTransferCommand) (TransferResult, error) {
+	actor, err := p.actor("transfers")
+	if err != nil {
+		return TransferResult{}, err
+	}
+	cmd.Message = strings.TrimSpace(cmd.Message)
+	if cmd.ExpectedRate == "" || !validText(cmd.ExpectedRate) || !cmd.Recipient.Valid() || !validText(cmd.Message) {
+		return TransferResult{}, economy.ErrInvalid
+	}
+	return execute(ctx, s, actor, cmd.RequestID, "transfer", cmd, p.authorizeTransfer, func(c commandTx) (TransferResult, error) {
+		q, err := c.quote("transfer", Terms{Sender: economy.WalletRef{Kind: "bot", ID: p.ID}, Recipient: cmd.Recipient, Amount: cmd.Amount, Message: cmd.Message})
+		if err != nil {
+			return TransferResult{}, err
+		}
+		if q.Rate != "" && cmd.ExpectedRate != q.Rate {
+			q.Code = "quote_changed"
+		}
+		return c.post("transfer", q, q.Confirmation, 0)
+	})
 }
 
 // DelegatedTransfer spends under a standing user grant. The bot agrees to
@@ -428,7 +473,7 @@ func (s *Service) DelegatedTransfer(ctx context.Context, p BotPrincipal, cmd Del
 		!cmd.Recipient.Valid() || !validText(cmd.Message) {
 		return TransferResult{}, economy.ErrInvalid
 	}
-	return execute(ctx, s, actor, cmd.RequestID, "transfer", cmd, authorizeBot, func(c commandTx) (TransferResult, error) {
+	return execute(ctx, s, actor, cmd.RequestID, "transfer", cmd, p.authorizeTransfer, func(c commandTx) (TransferResult, error) {
 		grant, err := c.lockPermission(cmd.UserID, p.ID, 0)
 		if err != nil && !errors.Is(err, economy.ErrMissing) {
 			return TransferResult{}, err
@@ -473,24 +518,61 @@ func (s *Service) DelegatedTransfer(ctx context.Context, p BotPrincipal, cmd Del
 // BotLookup is scoped to the authenticated bot and its present capabilities.
 // A revoked grant stops new debits but cannot erase a participant's receipt.
 func (s *Service) BotLookup(ctx context.Context, p BotPrincipal, key string) (TransferResult, error) {
-	if p.ID <= 0 || len(p.Scopes) == 0 {
-		return TransferResult{}, identity.ErrForbidden
-	}
-	raw, _, err := (economy.Actor{BotID: p.ID}).Request(ctx, s.db, key)
+	result, err := s.BotRequest(ctx, p, key)
 	if err != nil {
 		return TransferResult{}, err
 	}
-	var r TransferResult
-	if err = json.Unmarshal(raw, &r); err != nil {
-		return TransferResult{}, err
-	}
-	switch r.Kind {
-	case "transfer", "reward", "payment":
-		if _, err = p.actor(r.Kind + "s"); err != nil {
-			return TransferResult{}, err
-		}
-	default:
+	r, ok := result.(TransferResult)
+	if !ok {
 		return TransferResult{}, ErrOtherRequest
 	}
 	return r, nil
+}
+
+// BotRequest covers both the invoice itself and wallet operations. Recovery
+// requires the original command's scope, independently of wallet history.
+func (s *Service) BotRequest(ctx context.Context, p BotPrincipal, key string) (any, error) {
+	if p.ID <= 0 || len(p.Scopes) == 0 {
+		return nil, identity.ErrForbidden
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	raw, _, err := (economy.Actor{BotID: p.ID}).Request(ctx, tx, key)
+	if err != nil {
+		return nil, err
+	}
+	var header struct {
+		Kind string `json:"kind"`
+	}
+	if err = json.Unmarshal(raw, &header); err != nil {
+		return nil, err
+	}
+	var scope string
+	switch header.Kind {
+	case "transfer", "reward", "payment":
+		scope = header.Kind + "s"
+	case "payment_create":
+		scope = "payments"
+	default:
+		return nil, ErrOtherRequest
+	}
+	if _, err := p.actor(scope); err != nil {
+		return nil, err
+	}
+	if p.CheckTx != nil {
+		if err := p.CheckTx(ctx, tx, scope); err != nil {
+			return nil, err
+		}
+	}
+	if header.Kind == "payment_create" {
+		var r PaymentResult
+		err = json.Unmarshal(raw, &r)
+		return r, err
+	}
+	var r TransferResult
+	err = json.Unmarshal(raw, &r)
+	return r, err
 }

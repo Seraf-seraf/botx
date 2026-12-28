@@ -27,14 +27,31 @@ func (s *Service) BotWallet(ctx context.Context, p identity.Principal, botID int
 	if botID <= 0 {
 		return economy.BotWallet{}, economy.ErrInvalid
 	}
+	return s.botWallet(ctx, economy.Actor{UserID: p.ID}, botID, nil)
+}
+
+func (s *Service) OwnBotWallet(ctx context.Context, p BotPrincipal) (economy.BotWallet, error) {
+	a, err := p.actor("history")
+	if err != nil {
+		return economy.BotWallet{}, err
+	}
+	return s.botWallet(ctx, a, p.ID, p.CheckTx)
+}
+
+func (s *Service) botWallet(ctx context.Context, a economy.Actor, botID int64, check BotAccessCheck) (economy.BotWallet, error) {
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return economy.BotWallet{}, err
 	}
 	defer tx.Rollback(ctx)
-	w, err := economy.BotWalletTx(ctx, tx, economy.Actor{UserID: p.ID}, botID)
+	w, err := economy.BotWalletTx(ctx, tx, a, botID)
 	if err != nil {
 		return economy.BotWallet{}, err
+	}
+	if check != nil {
+		if err := check(ctx, tx, "history"); err != nil {
+			return economy.BotWallet{}, err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return economy.BotWallet{}, err

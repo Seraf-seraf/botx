@@ -16,6 +16,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/httpapi"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/integrations"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
 	"github.com/Seraf-seraf/botx/backend/internal/news"
@@ -106,6 +107,10 @@ func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, no
 	mux := http.NewServeMux()
 	trades := trading.NewService(pool, now)
 	money := payments.NewService(pool, now)
+	keys := integrations.NewService(pool, now)
+	markets := pricing.NewService(pool, now)
+	httpapi.RegisterConnections(mux, svc, keys)
+	httpapi.RegisterBotAPI(mux, keys, money, markets, now)
 	httpapi.RegisterEconomy(mux, svc, economy.NewService(pool), trades, money)
 	httpapi.RegisterPayments(mux, svc, money)
 	httpapi.RegisterTrading(mux, svc, trades)
@@ -113,7 +118,7 @@ func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, no
 	httpapi.RegisterNews(mux, svc, news.NewService(pool, now))
 	ratings := rating.NewService(pool, now)
 	httpapi.RegisterRating(mux, svc, ratings, now)
-	httpapi.RegisterPricing(mux, svc, pricing.NewService(pool, now), pricing.NewSource(pool, now), ratings, now)
+	httpapi.RegisterPricing(mux, svc, markets, pricing.NewSource(pool, now), ratings, now)
 	mux.Handle("/api/v1/", httpapi.NewAuthHandler(svc))
 	mux.Handle("/", healthHandler(cfg, pool))
 	return mux

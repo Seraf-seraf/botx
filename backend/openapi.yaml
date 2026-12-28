@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
-  title: BOTX BC, листинг, котировки, торги, рейтинг, платежи и новости
-  version: 1.6.0
+  title: BOTX BC, листинг, котировки, торги, рейтинг, платежи, новости и интеграции
+  version: 1.7.0
   description: >
     Денежные поля Minor в сотых BC. Ставки в процентах. Вход через
     POST /api/v1/auth/telegram. Для финансовых и торговых команд проверяйте GET /requests/{key}.
@@ -9,10 +9,13 @@ info:
     Для команд листинга используйте GET /listing/requests/{requestId}.
     Для голосования и модерации используйте GET /rating/requests/{requestId}.
     Для кабинета, подписок и публикаций используйте GET /news/requests/{requestId}.
+    Для внешнего HTTP API используйте /api/bot/v1 и отдельный Bearer-ключ проверенного бота.
+    Исход команды бота проверяется по GET /api/bot/v1/requests/{key}.
     Сессия определяет владельца и права доступа. Все ответы листинга, торгов, рейтинга, платежей и новостей имеют
     Cache-Control no-store. Команды принимают один объект JSON до 64 КиБ,
     без null, повторов и неизвестных полей. Имена полей чувствительны к регистру.
-    Для каждой новой команды создайте UUID. Ключ действует в пределах пользователя.
+    Для каждой новой команды создайте UUID. Ключ действует в пределах инициатора и семейства команд.
+    Пользователь и бот имеют независимые ключи даже при совпадении их числовых ID.
     Повторяйте только ту же операцию с теми же параметрами и ревизией.
     При неопределённом исходе проверьте квитанцию. Если её ещё нет и исходные
     параметры потеряны, сверьте состояние и историю вместо создания новой команды.
@@ -21,6 +24,352 @@ servers:
 security:
 - session: []
 paths:
+  /owner/bots/{botId}/connections:
+    get:
+      summary: Подключения бота или результат команды
+      description: Нужно право connections.manage.owner. Передайте requestId без cursor, чтобы восстановить результат без секрета. В обычной выдаче новые подключения идут первыми.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      - $ref: '#/components/parameters/ListingCursor'
+      - {in: query, name: requestId, schema: {$ref: '#/components/schemas/TradeKey'}}
+      responses:
+        '200':
+          description: Результат чтения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConnectionRead'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /owner/bots/{botId}/keys:
+    post:
+      summary: Выпустить или заменить ключ
+      description: Нужно право connections.manage.owner. Первая выдача и подключение после отзыва требуют expectedRevision 0. Для ротации укажите connectionId и текущую ревизию. Сохраните ключ из первого успешного ответа. При потере ключа нужна новая ротация.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/KeyCommand'}
+      responses:
+        '200':
+          description: Команда подтверждена.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConnectionResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/ConnectionConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/ConnectionRefusal'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /owner/bots/{botId}/connections/{connectionId}:
+    patch:
+      summary: Изменить права подключения
+      description: Нужно право connections.manage.owner. Передайте полный список scopes. Пустой список запрещает все операции.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      - $ref: '#/components/parameters/ConnectionID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectionChange'}
+      responses:
+        '200':
+          description: Команда подтверждена.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConnectionResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/ConnectionConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/ConnectionRefusal'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /owner/bots/{botId}/connections/{connectionId}/revoke:
+    post:
+      summary: Отозвать подключение
+      description: Нужно право connections.manage.owner. Ключ прекращает действовать. Выполненные операции и чеки сохраняются.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      - $ref: '#/components/parameters/ConnectionID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectionRevoke'}
+      responses:
+        '200':
+          description: Команда подтверждена.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConnectionResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/ConnectionConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/ConnectionRefusal'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /admin/connections/{id}:
+    get:
+      summary: Проверить полномочия подключения
+      description: Нужно право connections.read.admin. Доступны владелец, маска и полномочия ключа.
+      parameters:
+      - $ref: '#/components/parameters/ReceiptID'
+      responses:
+        '200':
+          description: Результат чтения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotConnection'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/markets:
+    get:
+      summary: Котировки рынков
+      description: Нужно право quotes. Поиск по имени, тикеру или botId.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      parameters:
+      - {in: query, name: search, schema: {type: string, minLength: 1, maxLength: 65}}
+      - {in: query, name: cursor, schema: {$ref: '#/components/schemas/MarketCursor'}}
+      responses:
+        '200':
+          description: Результат чтения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketPage'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/markets/{id}:
+    get:
+      summary: Котировка по ID рынка
+      description: Нужно право quotes. Пауза торгов сохраняет доступ к котировке.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      responses:
+        '200':
+          description: Результат чтения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketQuote'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/wallet:
+    get:
+      summary: Баланс подключённого бота
+      description: Нужно право history. Кошелёк определяет предъявленный ключ.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      responses:
+        '200':
+          description: Результат чтения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotWallet'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/operations:
+    get:
+      summary: История кошелька бота
+      description: Нужно право history. Сначала выдаются последние проводки.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      - {in: query, name: direction, schema: {type: string, enum: [incoming, outgoing]}}
+      - {in: query, name: kind, schema: {type: string, enum: [grant, issuance, adjust, buy, sell, transfer, payment, reward]}}
+      responses:
+        '200':
+          description: Результат чтения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/History'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/operations/{id}:
+    get:
+      summary: Чек участника операции
+      description: Нужно право history. Бот может прочитать только проводку своего кошелька.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      parameters:
+      - $ref: '#/components/parameters/ReceiptID'
+      responses:
+        '200':
+          description: Результат чтения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Entry'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/requests/{key}:
+    get:
+      summary: Сверить результат запроса бота
+      description: Нужно действующее право исходной команды. Возвращает первый исход, включая сохранённый отказ.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      parameters:
+      - {in: path, name: key, required: true, schema: {$ref: '#/components/schemas/TradeKey'}}
+      responses:
+        '200':
+          description: Результат чтения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotRequestResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/rewards:
+    post:
+      summary: Наградить игрока
+      description: Нужно право rewards. Бот подтверждает ставку и платит из собственного кошелька без дневной квоты.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RewardCommand'}
+      responses:
+        '200':
+          description: Команда подтверждена.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TransferResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/TransferConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/TransferRefusal'}
+        '429': {$ref: '#/components/responses/BotBusy'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/payment-requests:
+    post:
+      summary: Запросить оплату услуги
+      description: Нужно право payments. Только плательщик может подтвердить списание.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreatePaymentCommand'}
+      responses:
+        '200':
+          description: Команда подтверждена.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/PaymentConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/PaymentRefusal'}
+        '429': {$ref: '#/components/responses/BotBusy'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/payment-requests/{id}:
+    get:
+      summary: Статус счёта
+      description: Нужно право payments. Доступно поставщику и указанному плательщику.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      parameters:
+      - $ref: '#/components/parameters/ReceiptID'
+      responses:
+        '200':
+          description: Результат чтения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Payment'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/transfers:
+    post:
+      summary: Перевести BC
+      description: Нужно явно выданное право transfers. Без userId перевод выполняется из кошелька бота. Для личного кошелька нужны userId и expectedRevision действующего разрешения. В бюджет входит комиссия. Личный баланс в ответе скрыт.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BotTransferCommand'}
+      responses:
+        '200':
+          description: Команда подтверждена.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TransferResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/TransferConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/TransferRefusal'}
+        '429': {$ref: '#/components/responses/BotBusy'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
   /owner/bots:
     get:
       summary: Мои боты и заявки
@@ -2047,6 +2396,11 @@ paths:
         '503': {$ref: '#/components/responses/ListingUnavailable'}
 components:
   parameters:
+    ConnectionID:
+      in: path
+      name: connectionId
+      required: true
+      schema: {$ref: '#/components/schemas/ListingPositive'}
     NewsID:
       in: path
       name: id
@@ -2136,6 +2490,47 @@ components:
         enum: [verification, moderation, all]
         default: all
   responses:
+    BotUnauthorized:
+      description: Требуется действующий API-ключ бота.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: unauthorized}
+    BotForbidden:
+      description: У подключения отсутствует требуемое право.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: forbidden}
+    BotBusy:
+      description: Если шлюз ограничил частоту, сверьте исход по requestId и повторите исходную команду после указанной паузы.
+      headers:
+        Retry-After:
+          schema: {type: integer, example: 1}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: too_many_requests}
+    IntegrationUnavailable:
+      description: Временная ошибка. Перед повтором сверьте результат по requestId.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: unavailable}
+    ConnectionConflict:
+      description: При stale обновите карточку. Если изменили параметры команды, создайте новый requestId.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/Error'
+            - $ref: '#/components/schemas/ConnectionResult'
+          example: {code: idempotency_conflict}
+    ConnectionRefusal:
+      description: Подключение отозвано. Владелец может выпустить новый ключ.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ConnectionResult'}
     NewsConflict:
       description: Другие параметры под тем же ключом или устаревшая ревизия. При stale обновите карточку.
       content:
@@ -2520,10 +2915,99 @@ components:
                 code: "invalid_expiry"
                 payment: {"id":"0","providerBotId":"7","providerUsername":"service_bot","payer":{"kind":"user","id":"1"},"purpose":"Урок","amountMinor":"10000","createdAt":"2026-12-27T13:04:00Z","expiresAt":"2026-12-27T13:00:00Z","revision":"0","status":"","feeMinor":"0","totalMinor":"0"}
   securitySchemes:
+    botKey:
+      type: http
+      scheme: bearer
+      description: Ключ бота, однократно выданный владельцу. Храните отдельно от токена Telegram и сессии Mini App.
     session:
       type: http
       scheme: bearer
   schemas:
+    BotScopes:
+      type: array
+      items: {type: string, enum: [quotes, history, rewards, payments, transfers]}
+    BotConnection:
+      type: object
+      additionalProperties: false
+      required: [id, botId, ownerId, audience, mask, scopes, revision, createdAt, updatedAt]
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        ownerId: {$ref: '#/components/schemas/ListingPositive'}
+        audience: {type: string, enum: [http]}
+        mask: {type: string}
+        scopes: {$ref: '#/components/schemas/BotScopes'}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        revokedAt: {type: string, format: date-time}
+    KeyCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, scopes]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        connectionId: {$ref: '#/components/schemas/ListingPositive'}
+        expectedRevision: {$ref: '#/components/schemas/MarketCount'}
+        scopes: {$ref: '#/components/schemas/BotScopes'}
+    ConnectionChange:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision, scopes]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        scopes: {$ref: '#/components/schemas/BotScopes'}
+    ConnectionRevoke:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+    ConnectionResult:
+      type: object
+      additionalProperties: false
+      required: [requestId, kind, status, createdAt, connection]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        kind: {type: string, enum: [key_issue, key_rotate, key_scopes, key_revoke]}
+        status: {type: string, enum: [confirmed, rejected]}
+        code: {type: string}
+        createdAt: {type: string, format: date-time}
+        connection: {$ref: '#/components/schemas/BotConnection'}
+        key: {type: string, readOnly: true, description: Только в первом ответе на выдачу или замену ключа.}
+    ConnectionRead:
+      oneOf:
+      - $ref: '#/components/schemas/ConnectionResult'
+      - type: object
+        additionalProperties: false
+        required: [items]
+        properties:
+          items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/BotConnection'}}
+          nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+    BotRequestResult:
+      oneOf:
+      - $ref: '#/components/schemas/PaymentResult'
+      - $ref: '#/components/schemas/TransferResult'
+    BotTransferCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, recipient, amountMinor, expectedRate]
+      oneOf:
+      - required: [userId, expectedRevision]
+      - not:
+          anyOf:
+          - required: [userId]
+          - required: [expectedRevision]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        userId: {$ref: '#/components/schemas/ListingPositive'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        expectedRate: {$ref: '#/components/schemas/MarketDecimal'}
+        recipient: {$ref: '#/components/schemas/WalletRef'}
+        amountMinor: {$ref: '#/components/schemas/TradeInteger'}
+        message: {type: string}
     NewsKey:
       type: string
       pattern: '^[a-zA-Z0-9_-]{1,128}$'
@@ -3192,7 +3676,7 @@ components:
     TradeKey:
       type: string
       pattern: '^[a-zA-Z0-9_-]{1,128}$'
-      description: Ключ запроса в общей области финансовых и торговых команд текущего игрока.
+      description: Ключ команды инициатора. Финансовые и торговые команды игрока используют общую область. Команды бота выполняются в области его botId.
     TradeInteger:
       type: string
       pattern: '^-?(0|[1-9][0-9]*)$'

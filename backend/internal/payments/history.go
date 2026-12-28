@@ -35,6 +35,33 @@ func (s *Service) Receipt(ctx context.Context, p identity.Principal, botID, id i
 		return Entry{}, economy.ErrInvalid
 	}
 	page, err := s.entries(ctx, p, HistoryFilter{BotID: botID}, id)
+	return receipt(page, err)
+}
+
+func (s *Service) BotHistory(ctx context.Context, p BotPrincipal, f HistoryFilter) (HistoryPage, error) {
+	return s.botEntries(ctx, p, f, 0)
+}
+
+func (s *Service) BotReceipt(ctx context.Context, p BotPrincipal, id int64) (Entry, error) {
+	if id <= 0 {
+		return Entry{}, economy.ErrInvalid
+	}
+	return receipt(s.botEntries(ctx, p, HistoryFilter{}, id))
+}
+
+func (s *Service) botEntries(ctx context.Context, p BotPrincipal, f HistoryFilter, id int64) (HistoryPage, error) {
+	a, err := p.actor("history")
+	if err != nil {
+		return HistoryPage{}, err
+	}
+	if f.BotID != 0 && f.BotID != p.ID {
+		return HistoryPage{}, economy.ErrMissing
+	}
+	f.BotID = p.ID
+	return s.walletEntries(ctx, a, f, id, p.CheckTx)
+}
+
+func receipt(page HistoryPage, err error) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
@@ -67,6 +94,10 @@ func (s *Service) entries(ctx context.Context, p identity.Principal, f HistoryFi
 	if !identity.Can(p, identity.ReadWallet) {
 		return HistoryPage{}, identity.ErrForbidden
 	}
+	return s.walletEntries(ctx, economy.Actor{UserID: p.ID}, f, id, nil)
+}
+
+func (s *Service) walletEntries(ctx context.Context, a economy.Actor, f HistoryFilter, id int64, check BotAccessCheck) (HistoryPage, error) {
 	if f.BotID < 0 || f.Cursor < 0 || (f.Direction != "" && f.Direction != "incoming" && f.Direction != "outgoing") {
 		return HistoryPage{}, economy.ErrInvalid
 	}
@@ -80,9 +111,15 @@ func (s *Service) entries(ctx context.Context, p identity.Principal, f HistoryFi
 		return HistoryPage{}, err
 	}
 	defer tx.Rollback(ctx)
-	ref := senderRef(p, f.BotID)
+	ref := economy.WalletRef{Kind: "user", ID: a.UserID}
 	if f.BotID != 0 {
-		if _, err := (economy.Actor{UserID: p.ID}).AuthorizeBotTx(ctx, tx, f.BotID); err != nil {
+		if _, err := a.AuthorizeBotTx(ctx, tx, f.BotID); err != nil {
+			return HistoryPage{}, err
+		}
+		ref = economy.WalletRef{Kind: "bot", ID: f.BotID}
+	}
+	if check != nil {
+		if err := check(ctx, tx, "history"); err != nil {
 			return HistoryPage{}, err
 		}
 	}

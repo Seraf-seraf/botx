@@ -30,7 +30,7 @@ func (s *Service) Reward(ctx context.Context, p identity.Principal, botID int64,
 	if !identity.Can(p, identity.ReadWallet) {
 		return TransferResult{}, identity.ErrForbidden
 	}
-	return s.reward(ctx, economy.Actor{UserID: p.ID}, botID, cmd)
+	return s.reward(ctx, economy.Actor{UserID: p.ID}, botID, cmd, nil)
 }
 
 func (s *Service) BotReward(ctx context.Context, p BotPrincipal, cmd RewardCommand) (TransferResult, error) {
@@ -38,10 +38,10 @@ func (s *Service) BotReward(ctx context.Context, p BotPrincipal, cmd RewardComma
 	if err != nil {
 		return TransferResult{}, err
 	}
-	return s.reward(ctx, a, p.ID, cmd)
+	return s.reward(ctx, a, p.ID, cmd, p.CheckTx)
 }
 
-func (s *Service) reward(ctx context.Context, a economy.Actor, botID int64, cmd RewardCommand) (TransferResult, error) {
+func (s *Service) reward(ctx context.Context, a economy.Actor, botID int64, cmd RewardCommand, check BotAccessCheck) (TransferResult, error) {
 	cmd.Reason = strings.TrimSpace(cmd.Reason)
 	if botID <= 0 || cmd.RecipientID <= 0 || cmd.Reason == "" || !validText(cmd.Reason) || !cmd.Confirmed ||
 		cmd.ExpectedRate == "" || !validText(cmd.ExpectedRate) {
@@ -52,8 +52,10 @@ func (s *Service) reward(ctx context.Context, a economy.Actor, botID int64, cmd 
 		BotID int64 `json:"botId,string"`
 	}{cmd, botID}
 	return execute(ctx, s, a, cmd.RequestID, "reward", input, func(c commandTx) error {
-		_, err := a.AuthorizeBotTx(ctx, c.tx, botID)
-		return err
+		if _, err := a.AuthorizeBotTx(ctx, c.tx, botID); err != nil {
+			return err
+		}
+		return check.authorize(c, "rewards")
 	}, func(c commandTx) (TransferResult, error) {
 		q, err := c.quote("reward", Terms{Sender: economy.WalletRef{Kind: "bot", ID: botID},
 			Recipient: economy.WalletRef{Kind: "user", ID: cmd.RecipientID}, Amount: cmd.Amount, Message: cmd.Reason})

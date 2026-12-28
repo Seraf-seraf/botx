@@ -66,7 +66,7 @@ func (s *Service) CreatePaymentRequest(ctx context.Context, p identity.Principal
 	if !identity.Can(p, identity.ReadWallet) {
 		return PaymentResult{}, identity.ErrForbidden
 	}
-	return s.createPayment(ctx, economy.Actor{UserID: p.ID}, botID, cmd)
+	return s.createPayment(ctx, economy.Actor{UserID: p.ID}, botID, cmd, nil)
 }
 
 func (s *Service) BotCreatePaymentRequest(ctx context.Context, p BotPrincipal, cmd CreatePaymentCommand) (PaymentResult, error) {
@@ -74,10 +74,10 @@ func (s *Service) BotCreatePaymentRequest(ctx context.Context, p BotPrincipal, c
 	if err != nil {
 		return PaymentResult{}, err
 	}
-	return s.createPayment(ctx, a, p.ID, cmd)
+	return s.createPayment(ctx, a, p.ID, cmd, p.CheckTx)
 }
 
-func (s *Service) createPayment(ctx context.Context, a economy.Actor, botID int64, cmd CreatePaymentCommand) (PaymentResult, error) {
+func (s *Service) createPayment(ctx context.Context, a economy.Actor, botID int64, cmd CreatePaymentCommand, check BotAccessCheck) (PaymentResult, error) {
 	cmd.Purpose = strings.TrimSpace(cmd.Purpose)
 	cmd.ExpiresAt = cmd.ExpiresAt.UTC().Truncate(time.Microsecond)
 	if botID <= 0 || !cmd.Payer.Valid() || cmd.Purpose == "" || !validText(cmd.Purpose) || cmd.ExpiresAt.IsZero() {
@@ -91,7 +91,10 @@ func (s *Service) createPayment(ctx context.Context, a economy.Actor, botID int6
 	return execute(ctx, s, a, cmd.RequestID, "payment_create", input, func(c commandTx) error {
 		var err error
 		name, err = a.AuthorizeBotTx(ctx, c.tx, botID)
-		return err
+		if err != nil {
+			return err
+		}
+		return check.authorize(c, "payments")
 	}, func(c commandTx) (PaymentResult, error) {
 		p := Payment{ProviderBotID: botID, ProviderUsername: name, Payer: cmd.Payer, Purpose: cmd.Purpose,
 			Amount: cmd.Amount, CreatedAt: c.at, ExpiresAt: cmd.ExpiresAt}
@@ -205,7 +208,7 @@ func (s *Service) Payment(ctx context.Context, p identity.Principal, id int64) (
 	if !identity.Can(p, identity.ReadWallet) {
 		return Payment{}, identity.ErrForbidden
 	}
-	return s.payment(ctx, economy.Actor{UserID: p.ID}, id)
+	return s.payment(ctx, economy.Actor{UserID: p.ID}, id, nil)
 }
 
 func (s *Service) BotPayment(ctx context.Context, p BotPrincipal, id int64) (Payment, error) {
@@ -213,7 +216,7 @@ func (s *Service) BotPayment(ctx context.Context, p BotPrincipal, id int64) (Pay
 	if err != nil {
 		return Payment{}, err
 	}
-	return s.payment(ctx, a, id)
+	return s.payment(ctx, a, id, p.CheckTx)
 }
 
 // The snapshot returned on rejected cancellation is stored for replay.
@@ -232,7 +235,7 @@ func (c commandTx) paymentDetails(p *Payment, payer bool) error {
 		p.OperationID, payer).Scan(&p.Rate, &p.Fee, &p.Total, &p.BalanceAfter)
 }
 
-func (s *Service) payment(ctx context.Context, a economy.Actor, id int64) (Payment, error) {
+func (s *Service) payment(ctx context.Context, a economy.Actor, id int64, check BotAccessCheck) (Payment, error) {
 	if id <= 0 {
 		return Payment{}, economy.ErrInvalid
 	}
@@ -243,6 +246,9 @@ func (s *Service) payment(ctx context.Context, a economy.Actor, id int64) (Payme
 	defer c.tx.Rollback(ctx)
 	p, payer, err := c.lockPayment(id, false)
 	if err != nil {
+		return Payment{}, err
+	}
+	if err = check.authorize(c, "payments"); err != nil {
 		return Payment{}, err
 	}
 	if err = s.checkExpiry(&c, &p); err != nil {
@@ -268,7 +274,7 @@ func (s *Service) Pay(ctx context.Context, p identity.Principal, id int64, cmd P
 	if !identity.Can(p, identity.ReadWallet) {
 		return TransferResult{}, identity.ErrForbidden
 	}
-	return s.pay(ctx, economy.Actor{UserID: p.ID}, id, cmd)
+	return s.pay(ctx, economy.Actor{UserID: p.ID}, id, cmd, nil)
 }
 
 func (s *Service) BotPay(ctx context.Context, p BotPrincipal, id int64, cmd PayCommand) (TransferResult, error) {
@@ -276,10 +282,10 @@ func (s *Service) BotPay(ctx context.Context, p BotPrincipal, id int64, cmd PayC
 	if err != nil {
 		return TransferResult{}, err
 	}
-	return s.pay(ctx, a, id, cmd)
+	return s.pay(ctx, a, id, cmd, p.CheckTx)
 }
 
-func (s *Service) pay(ctx context.Context, a economy.Actor, id int64, cmd PayCommand) (TransferResult, error) {
+func (s *Service) pay(ctx context.Context, a economy.Actor, id int64, cmd PayCommand, check BotAccessCheck) (TransferResult, error) {
 	if id <= 0 || cmd.ExpectedRevision <= 0 || !cmd.Confirmed || cmd.Confirmation == "" {
 		return TransferResult{}, economy.ErrInvalid
 	}
@@ -291,7 +297,10 @@ func (s *Service) pay(ctx context.Context, a economy.Actor, id int64, cmd PayCom
 	return execute(ctx, s, a, cmd.RequestID, "payment", input, func(c commandTx) error {
 		var err error
 		p, _, err = c.lockPayment(id, true)
-		return err
+		if err != nil {
+			return err
+		}
+		return check.authorize(c, "payments")
 	}, func(c commandTx) (TransferResult, error) {
 		if err := s.checkExpiry(&c, &p); err != nil {
 			return TransferResult{}, err
