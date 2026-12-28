@@ -32,6 +32,10 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const {state: telegram} = useTelegram();
   const active = telegram.active;
   const back = (): void => {
+    if (pathname === '/admin/economy/turnover') {
+      void navigate('/admin/economy');
+      return;
+    }
     void navigate(pathname.startsWith('/admin/') ? '/admin' : '/balance');
   };
   const ownerRoute = pathname.startsWith('/owner/');
@@ -164,6 +168,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
               <>
                 <Route path="/admin" element={<SettingsMenu />} />
                 <Route path="/admin/economy" element={<ConnectedEconomy source={source} />} />
+                <Route path="/admin/economy/turnover" element={<ConnectedEconomy source={source} />} />
                 <Route path="/admin/settings/reserve" element={<ConnectedEconomy setup source={source} />} />
                 <Route path="/admin/economy/mint" element={<TreasuryForm kind="issuance" source={source} />} />
                 <Route path="/admin/adjustments" element={<TreasuryForm kind="adjust" source={source} />} />

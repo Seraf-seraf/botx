@@ -5011,10 +5011,27 @@ components:
           pattern: ^[a-zA-Z0-9_-]{1,128}$
       required:
       - requestId
+    DailyTurnover:
+      type: object
+      description: Подтверждённые операции за 24 часа до asOf включительно. Начало интервала исключено. Объёмы указаны до комиссии, комиссии всего включают также оплаты и награды.
+      additionalProperties: false
+      required: [asOf, tradeTotalMinor, buyMinor, sellMinor, tradeFeesMinor, transferVolumeMinor, transferFeesMinor, paymentFeesMinor, rewardFeesMinor, feesTotalMinor]
+      properties:
+        asOf: {type: string, format: date-time}
+        tradeTotalMinor: {$ref: '#/components/schemas/TradeInteger'}
+        buyMinor: {$ref: '#/components/schemas/TradeInteger'}
+        sellMinor: {$ref: '#/components/schemas/TradeInteger'}
+        tradeFeesMinor: {$ref: '#/components/schemas/TradeInteger'}
+        transferVolumeMinor: {$ref: '#/components/schemas/TradeInteger'}
+        transferFeesMinor: {$ref: '#/components/schemas/TradeInteger'}
+        paymentFeesMinor: {$ref: '#/components/schemas/TradeInteger'}
+        rewardFeesMinor: {$ref: '#/components/schemas/TradeInteger'}
+        feesTotalMinor: {$ref: '#/components/schemas/TradeInteger'}
     Summary:
       type: object
       additionalProperties: false
       properties:
+        last24h: {$ref: '#/components/schemas/DailyTurnover'}
         configured:
           type: boolean
         startCovered:
@@ -5061,6 +5078,7 @@ components:
       - turnoverMinor
       - revision
       - reserveRevision
+      - last24h
     Preview:
       type: object
       additionalProperties: false

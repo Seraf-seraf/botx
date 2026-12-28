@@ -1,4 +1,5 @@
-import {useEffect, useState} from 'react';
+import {useCallback} from 'react';
+import {useWalletData} from '../wallet/WalletPage';
 import type {ServerSource} from '../../shared/data/server-source';
 import type {TreasurySummary} from '../../shared/data/economy-client';
 import {bc} from '../../shared/data/economy-client';
@@ -57,30 +58,68 @@ interface PaymentSummary extends TreasurySummary {
   transfersMinor: string;
   paymentsMinor: string;
   rewardsMinor: string;
+  last24h: {
+    asOf: string;
+    tradeTotalMinor: string;
+    buyMinor: string;
+    sellMinor: string;
+    tradeFeesMinor: string;
+    transferVolumeMinor: string;
+    transferFeesMinor: string;
+    paymentFeesMinor: string;
+    rewardFeesMinor: string;
+    feesTotalMinor: string;
+  };
 }
 
 export function ConnectedEconomy({source, setup = false}: {source: ServerSource; setup?: boolean}): ReactElement {
-  const [data, setData] = useState<PaymentSummary>();
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    let current = true;
-    void source.api
-      .request<PaymentSummary>('/admin/economy')
-      .then((v) => {
-        if (current) setData(v);
-      })
-      .catch(() => {
-        if (current) setError(true);
-      });
-    return () => {
-      current = false;
-    };
-  }, [source]);
-  if (!data) return <p>{error ? 'Не удалось загрузить экономику' : 'Получаем данные…'}</p>;
+  const {pathname} = useLocation();
+  const turnover = pathname === '/admin/economy/turnover';
+  const read = useCallback((signal: AbortSignal): Promise<PaymentSummary> =>
+    source.api.request<PaymentSummary>('/admin/economy', 'GET', undefined, {signal}), [source]);
+  const {data, notice} = useWalletData(read);
+  if (!data) return <section className={styles.page}>
+    <h1>{turnover ? 'Оборот' : 'Экономика'}</h1>
+    {notice}
+  </section>;
+  const day = data.last24h;
+  const metric = (label: string, value: string): ReactElement => (
+    <Card className={styles.metric ?? ''}>
+      <span>{label}</span>
+      <strong>{bc(value)}</strong>
+      <small>{timestamp(Date.parse(day.asOf))}</small>
+    </Card>
+  );
+  if (turnover) return (
+    <section className={styles.page}>
+      <h1>Оборот</h1>
+      {metric('Оборот торгов за 24 часа', day.tradeTotalMinor)}
+      <Details title="Торги">
+        <Pair label="Покупки" value={bc(day.buyMinor)} />
+        <Pair label="Продажи" value={bc(day.sellMinor)} />
+        <Pair label="Комиссии торгов" value={bc(day.tradeFeesMinor)} />
+      </Details>
+      <Details title="Переводы">
+        <Pair label="Объём" value={bc(day.transferVolumeMinor)} />
+        <Pair label="Комиссии" value={bc(day.transferFeesMinor)} />
+      </Details>
+      <Details title="Комиссии всего">
+        <Pair label="Оплаты услуг" value={bc(day.paymentFeesMinor)} />
+        <Pair label="Награды" value={bc(day.rewardFeesMinor)} />
+        <Pair label="За 24 часа" value={bc(day.feesTotalMinor)} />
+      </Details>
+    </section>
+  );
   if (setup && !data.configured) return <TreasuryForm kind="reserve" source={source} />;
   return (
     <div className={panel.page}>
       <h1>Экономика</h1>
+      {metric('BC в обращении', data.supplyMinor)}
+      <Details title="За последние 24 часа">
+        <Pair label="Оборот торгов" value={bc(day.tradeTotalMinor)} />
+        <Pair label="Собрано комиссий" value={bc(day.feesTotalMinor)} />
+      </Details>
+      <Row title="Оборот и комиссии" to="/admin/economy/turnover" />
       <Card className={panel.card ?? ''}>
         <h2>Системный резерв</h2>
         <strong>{data.configured ? bc(data.reserveMinor) : 'Не настроен'}</strong>
@@ -97,7 +136,7 @@ export function ConnectedEconomy({source, setup = false}: {source: ServerSource;
         )}
       </Card>
       <Card className={panel.card ?? ''}>
-        <p>Выпущено · {bc(data.supplyMinor)}</p>
+        <strong>За всё время</strong>
         <p>Оборот · {bc(data.turnoverMinor)}</p>
         <p>Комиссии · {bc(data.feesMinor)}</p>
         <p>Переводы · {bc(data.transfersMinor)}</p>

@@ -499,7 +499,7 @@ func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, votes *ra
 }
 
 func registerAdminEconomy(srv *mcp.Server, c *integrations.AdminTools) {
-	addTool(srv, "get_economy", "Резерв, объём BC в обращении и ревизия настроек.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+	addTool(srv, "get_economy", "Резерв, объём BC в обращении, оборот и комиссии за 24 часа и за всё время, ревизия настроек.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.Wallet.GetEconomy(ctx, a.Principal)
 	})
 	addTool(srv, "get_fee_rules", "Ставки комиссий в процентах и ревизия. adminRate хранится, но не взимается.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {

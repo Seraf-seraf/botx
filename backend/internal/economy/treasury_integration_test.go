@@ -3,6 +3,7 @@
 package economy
 
 import (
+	"encoding/json"
 	"strconv"
 	"testing"
 
@@ -28,6 +29,51 @@ func fund(t *testing.T, s *Service, amount Amount) {
 	must(t, err)
 	if r.Status != "confirmed" {
 		t.Fatal(r)
+	}
+}
+
+func TestEconomyLast24Hours(t *testing.T) {
+	s, ctx := fixture(t), t.Context()
+	tx, err := s.db.Begin(ctx)
+	must(t, err)
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `INSERT INTO operations(actor_id,initiator,request_id,kind,amount_minor,fee_minor,
+ total_minor,revision,reason,status,code,created_at)
+ SELECT 1,'user',name,kind,amount,fee,amount+fee,1,'',status,'',now()-age FROM (VALUES
+ ('old','buy',1000,10,'confirmed',interval '24 hours'),
+ ('recent','buy',500,5,'confirmed',interval '23 hours 59 minutes'),
+ ('latest','sell',300,3,'confirmed',interval '0'),
+ ('rejected','sell',700,7,'rejected',interval '4 hours'),
+ ('payment','payment',600,6,'confirmed',interval '1 hour'),
+ ('reward','reward',400,4,'confirmed',interval '1 hour'),
+ ('transfer','transfer',200,2,'confirmed',interval '1 hour')
+ ) AS sample(name,kind,amount,fee,status,age)`)
+	must(t, err)
+	v, err := snapshot(ctx, tx, Order{})
+	must(t, err)
+	if v.Turnover != "2600" || v.Fees != "30" {
+		t.Fatal(v.Summary)
+	}
+	data, err := json.Marshal(v.Summary)
+	must(t, err)
+	var view struct {
+		Day map[string]string `json:"last24h"`
+	}
+	must(t, json.Unmarshal(data, &view))
+	if view.Day["asOf"] == "" || view.Day["buyMinor"] != "500" || view.Day["sellMinor"] != "300" ||
+		view.Day["tradeTotalMinor"] != "800" || view.Day["tradeFeesMinor"] != "8" ||
+		view.Day["transferVolumeMinor"] != "200" || view.Day["transferFeesMinor"] != "2" ||
+		view.Day["feesTotalMinor"] != "20" || view.Day["paymentFeesMinor"] != "6" || view.Day["rewardFeesMinor"] != "4" {
+		t.Fatal(view.Day)
+	}
+	preview, err := snapshot(ctx, tx, Order{Kind: "reserve", Target: "system", Amount: 100})
+	must(t, err)
+	data, err = json.Marshal(preview)
+	must(t, err)
+	var fields map[string]json.RawMessage
+	must(t, json.Unmarshal(data, &fields))
+	if fields["last24h"] != nil {
+		t.Fatal("a moving reporting window must not enter the confirmation")
 	}
 }
 

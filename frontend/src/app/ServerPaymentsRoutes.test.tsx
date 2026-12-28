@@ -43,6 +43,30 @@ async function enter(label: RegExp, value: string): Promise<void> {
   fireEvent.change(await screen.findByLabelText(label), {target: {value}});
 }
 
+it('retries the economy read and separates 24-hour trades from lifetime turnover', async (): Promise<void> => {
+  let attempts = 0;
+  start('/admin/economy', ({path}: Call): Response => {
+    expect(path).toBe('/admin/economy');
+    if (++attempts === 1) return Response.json({}, {status: 503});
+    return Response.json({
+      configured: false, supplyMinor: '34000', turnoverMinor: '2600', feesMinor: '30',
+      transfersMinor: '200', paymentsMinor: '600', rewardsMinor: '400',
+      last24h: {asOf: createdAt, tradeTotalMinor: '800', buyMinor: '500', sellMinor: '300', tradeFeesMinor: '8',
+        transferVolumeMinor: '200', transferFeesMinor: '2', paymentFeesMinor: '6', rewardFeesMinor: '4', feesTotalMinor: '20'},
+    });
+  }, true);
+  await click('Повторить');
+  expect(await screen.findByText('За последние 24 часа')).toBeVisible();
+  expect(screen.getByText('8,00 BC')).toBeVisible();
+  expect(screen.getByText('0,20 BC')).toBeVisible();
+  expect(screen.getByText('Оборот · 26,00 BC')).toBeVisible();
+  fireEvent.click(screen.getByRole('link', {name: /Оборот и комиссии/}));
+  expect(await screen.findByText('Оборот торгов за 24 часа')).toBeVisible();
+  for (const value of ['5,00', '3,00', '0,08', '2,00', '0,02', '0,06', '0,04', '0,20']) {
+    expect(screen.getByText(value + ' BC')).toBeVisible();
+  }
+});
+
 it.each([false, true])('links a confirmed issuance to its own audit event, recovery %s', async (lost: boolean) => {
   let requestId = '';
   let lookups = 0;
