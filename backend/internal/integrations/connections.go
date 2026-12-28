@@ -17,8 +17,9 @@ import (
 )
 
 type Service struct {
-	db  *pgxpool.Pool
-	now func() time.Time
+	webhooks *webhookSender
+	db       *pgxpool.Pool
+	now      func() time.Time
 }
 
 func NewService(db *pgxpool.Pool, now func() time.Time) *Service {
@@ -26,22 +27,25 @@ func NewService(db *pgxpool.Pool, now func() time.Time) *Service {
 }
 
 type Connection struct {
-	ID        int64      `json:"id,string"`
-	BotID     int64      `json:"botId,string,omitempty"`
-	OwnerID   int64      `json:"ownerId,string"`
-	Audience  string     `json:"audience"`
-	ClientID  string     `json:"clientId,omitempty"`
-	Mask      string     `json:"mask,omitempty"`
-	Scopes    []string   `json:"scopes"`
-	Revision  int64      `json:"revision,string"`
-	CreatedAt time.Time  `json:"createdAt"`
-	UpdatedAt time.Time  `json:"updatedAt"`
-	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+	WebhookURL   string     `json:"webhookUrl,omitempty"`
+	LastDelivery *Delivery  `json:"lastDelivery,omitempty"`
+	ID           int64      `json:"id,string"`
+	BotID        int64      `json:"botId,string,omitempty"`
+	OwnerID      int64      `json:"ownerId,string"`
+	Audience     string     `json:"audience"`
+	ClientID     string     `json:"clientId,omitempty"`
+	Mask         string     `json:"mask,omitempty"`
+	Scopes       []string   `json:"scopes"`
+	Revision     int64      `json:"revision,string"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
+	RevokedAt    *time.Time `json:"revokedAt,omitempty"`
 }
 
 type ConnectionPage struct {
-	Items      []Connection `json:"items"`
-	NextCursor int64        `json:"nextCursor,string,omitempty"`
+	Items             []Connection `json:"items"`
+	NextCursor        int64        `json:"nextCursor,string,omitempty"`
+	WebhooksAvailable bool         `json:"webhooksAvailable"`
 }
 
 type Command struct {
@@ -67,17 +71,21 @@ type ConnectionResult struct {
 const pageSize = 20
 
 const connectionSelect = `SELECT id,COALESCE(bot_id,0),owner_user_id,audience,client_id,mask,scopes,
- revision,created_at,updated_at,revoked_at FROM connections`
+ revision,created_at,updated_at,revoked_at,webhook_url,
+ (` + deliverySelect + ` WHERE d.connection_id=connections.id ORDER BY d.id DESC LIMIT 1) FROM connections`
 
 func scanConnection(row pgx.Row) (Connection, error) {
 	var c Connection
-	err := row.Scan(&c.ID, &c.BotID, &c.OwnerID, &c.Audience, &c.ClientID, &c.Mask, &c.Scopes, &c.Revision, &c.CreatedAt, &c.UpdatedAt, &c.RevokedAt)
+	err := row.Scan(&c.ID, &c.BotID, &c.OwnerID, &c.Audience, &c.ClientID, &c.Mask, &c.Scopes, &c.Revision, &c.CreatedAt, &c.UpdatedAt, &c.RevokedAt, &c.WebhookURL, &c.LastDelivery)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Connection{}, economy.ErrMissing
 	}
 	c.CreatedAt, c.UpdatedAt = c.CreatedAt.UTC(), c.UpdatedAt.UTC()
 	if c.RevokedAt != nil {
 		*c.RevokedAt = c.RevokedAt.UTC()
+	}
+	if c.LastDelivery != nil {
+		c.LastDelivery.UpdatedAt = c.LastDelivery.UpdatedAt.UTC()
 	}
 	return c, err
 }
@@ -106,7 +114,7 @@ func (s *Service) OwnerConnections(ctx context.Context, p identity.Principal, bo
 	if err != nil {
 		return ConnectionPage{}, err
 	}
-	page := ConnectionPage{Items: items}
+	page := ConnectionPage{Items: items, WebhooksAvailable: s.webhooks != nil}
 	if len(items) > pageSize {
 		page.Items = items[:pageSize]
 		page.NextCursor = items[pageSize-1].ID
@@ -121,7 +129,9 @@ func (s *Service) AdminConnection(ctx context.Context, p identity.Principal, id 
 	if id <= 0 {
 		return Connection{}, economy.ErrInvalid
 	}
-	return scanConnection(s.db.QueryRow(ctx, connectionSelect+" WHERE id=$1 AND audience='http'", id))
+	c, err := scanConnection(s.db.QueryRow(ctx, connectionSelect+" WHERE id=$1 AND audience='http'", id))
+	c.WebhookURL, c.LastDelivery = "", nil
+	return c, err
 }
 
 func (s *Service) ConnectionRequest(ctx context.Context, p identity.Principal, botID int64, key string) (ConnectionResult, error) {
@@ -142,8 +152,10 @@ func (s *Service) ConnectionRequest(ctx context.Context, p identity.Principal, b
 
 type keyChange struct {
 	KeyCommand
-	Kind  string `json:"kind"`
-	BotID int64  `json:"botId,string"`
+	Kind          string `json:"kind"`
+	BotID         int64  `json:"botId,string"`
+	WebhookURL    string `json:"webhookUrl,omitempty"`
+	webhookSecret []byte
 }
 
 // IssueKey returns the new key separately. Only the masked result can be
@@ -177,7 +189,7 @@ func (ch *keyChange) normalize() error {
 	} else if ch.ConnectionID <= 0 || ch.ExpectedRevision <= 0 {
 		return economy.ErrInvalid
 	}
-	if ch.Kind == "key_revoke" {
+	if ch.Kind == "key_revoke" || ch.Kind == "webhook_set" || ch.Kind == "webhook_disable" {
 		return nil
 	}
 	if ch.Scopes == nil {
@@ -207,7 +219,9 @@ func (s *Service) changeKey(ctx context.Context, p identity.Principal, ch keyCha
 	if err != nil {
 		return ConnectionResult{}, "", err
 	}
-	hash := sha256.Sum256(data)
+	// Bind a setting change to its secret without putting that secret in
+	// the audit parameters. A webhook key is exactly 32 random bytes.
+	hash := sha256.Sum256(append(data, ch.webhookSecret...))
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return ConnectionResult{}, "", err
@@ -248,8 +262,10 @@ func (s *Service) changeKey(ctx context.Context, p identity.Principal, ch keyCha
 		r.Code = "stale"
 	case before.RevokedAt != nil:
 		r.Code = "connection_revoked"
+	case ch.Kind == "webhook_set" && !slices.Contains(before.Scopes, "payments"):
+		r.Code = "payments_required"
 	default:
-		r.Connection, key, err = ch.apply(ctx, tx, p.ID, r.CreatedAt)
+		r.Connection, key, err = s.applyKey(ctx, tx, p.ID, ch, before, r.CreatedAt)
 		if err != nil {
 			return ConnectionResult{}, "", err
 		}
@@ -266,7 +282,7 @@ func (s *Service) changeKey(ctx context.Context, p identity.Principal, ch keyCha
 	return r, key, nil
 }
 
-func (ch keyChange) apply(ctx context.Context, tx pgx.Tx, ownerID int64, at time.Time) (Connection, string, error) {
+func (s *Service) applyKey(ctx context.Context, tx pgx.Tx, ownerID int64, ch keyChange, before Connection, at time.Time) (Connection, string, error) {
 	id := ch.ConnectionID
 	var key, mask string
 	var err error
@@ -282,6 +298,8 @@ func (ch keyChange) apply(ctx context.Context, tx pgx.Tx, ownerID int64, at time
 		_, err = tx.Exec(ctx, `UPDATE connections SET scopes=$2,updated_at=$3,revision=revision+1 WHERE id=$1`, id, ch.Scopes, at)
 	case "key_revoke":
 		_, err = tx.Exec(ctx, `UPDATE connections SET revoked_at=$2,updated_at=$2,revision=revision+1 WHERE id=$1`, id, at)
+	case "webhook_set", "webhook_disable":
+		_, err = tx.Exec(ctx, `UPDATE connections SET updated_at=$2,revision=revision+1 WHERE id=$1`, id, at)
 	}
 	if err != nil {
 		return Connection{}, "", err
@@ -289,6 +307,11 @@ func (ch keyChange) apply(ctx context.Context, tx pgx.Tx, ownerID int64, at time
 	if ch.Kind == "key_rotate" || ch.Kind == "key_revoke" {
 		_, err = tx.Exec(ctx, "UPDATE credential_digests SET revoked_at=$2 WHERE connection_id=$1 AND revoked_at IS NULL", id, at)
 		if err != nil {
+			return Connection{}, "", err
+		}
+	}
+	if ch.Kind == "webhook_set" || ch.Kind == "webhook_disable" || before.WebhookURL != "" && !slices.Contains(ch.Scopes, "payments") {
+		if err := s.replaceWebhook(ctx, tx, ch, at); err != nil {
 			return Connection{}, "", err
 		}
 	}

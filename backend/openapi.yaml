@@ -27,11 +27,12 @@ paths:
   /owner/bots/{botId}/connections:
     get:
       summary: Подключения бота или результат команды
-      description: Нужно право connections.manage.owner. Передайте requestId без cursor, чтобы восстановить результат без секрета. В обычной выдаче новые подключения идут первыми.
+      description: Нужно право connections.manage.owner. Передайте один параметр. requestId восстанавливает результат команды без секрета, paymentId показывает доставку по оплаченному счёту, cursor продолжает список от новых подключений к старым.
       parameters:
       - $ref: '#/components/parameters/PaymentBotID'
       - $ref: '#/components/parameters/ListingCursor'
       - {in: query, name: requestId, schema: {$ref: '#/components/schemas/TradeKey'}}
+      - {in: query, name: paymentId, schema: {$ref: '#/components/schemas/ListingPositive'}}
       responses:
         '200':
           description: Результат чтения.
@@ -74,7 +75,12 @@ paths:
   /owner/bots/{botId}/connections/{connectionId}:
     patch:
       summary: Изменить права подключения
-      description: Нужно право connections.manage.owner. Передайте полный список scopes. Пустой список запрещает все операции.
+      description: >
+        Нужно право connections.manage.owner. Передайте полный список scopes либо настройку webhook.
+        Пустой список запрещает все операции. При снятии payments уведомления отключаются.
+        Уведомления относятся к оплатам после подключения адреса. Получатель должен
+        проверить время и подпись, исключить повторы по eventId и ответить кодом 2xx.
+        При временном сбое предусмотрены ещё две попытки через 5 и 10 секунд.
       parameters:
       - $ref: '#/components/parameters/PaymentBotID'
       - $ref: '#/components/parameters/ConnectionID'
@@ -83,6 +89,24 @@ paths:
         content:
           application/json:
             schema: {$ref: '#/components/schemas/ConnectionChange'}
+      callbacks:
+        paymentCompleted:
+          '{$request.body#/webhook/url}':
+            post:
+              summary: Уведомить поставщика о завершённой оплате
+              security: []
+              parameters:
+              - {in: header, name: X-Botx-Timestamp, required: true, schema: {type: string}}
+              - {in: header, name: X-Botx-Event-ID, required: true, schema: {$ref: '#/components/schemas/ListingPositive'}}
+              - {in: header, name: X-Botx-Signature, required: true, schema: {type: string}}
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema: {$ref: '#/components/schemas/WebhookReceipt'}
+              responses:
+                '2XX': {description: Получатель подтвердил приём.}
+                default: {description: Ошибка приёма. Повторы возможны при 408, 429 или 5xx.}
       responses:
         '200':
           description: Команда подтверждена.
@@ -2527,7 +2551,7 @@ components:
             - $ref: '#/components/schemas/ConnectionResult'
           example: {code: idempotency_conflict}
     ConnectionRefusal:
-      description: Подключение отозвано. Владелец может выпустить новый ключ.
+      description: Подключение отозвано либо для включения уведомлений требуется право payments.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ConnectionResult'}
@@ -2941,6 +2965,8 @@ components:
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
         revokedAt: {type: string, format: date-time}
+        webhookUrl: {type: string, format: uri, description: Адрес включённых уведомлений доступен владельцу.}
+        lastDelivery: {$ref: '#/components/schemas/WebhookDelivery'}
     KeyCommand:
       type: object
       additionalProperties: false
@@ -2953,11 +2979,62 @@ components:
     ConnectionChange:
       type: object
       additionalProperties: false
-      required: [requestId, expectedRevision, scopes]
+      required: [requestId, expectedRevision]
+      oneOf:
+      - required: [scopes]
+      - required: [webhook]
       properties:
         requestId: {$ref: '#/components/schemas/TradeKey'}
         expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
         scopes: {$ref: '#/components/schemas/BotScopes'}
+        webhook: {$ref: '#/components/schemas/WebhookSettings'}
+    WebhookSettings:
+      description: >
+        Для включения требуются право payments, разрешённый адрес HTTPS на порту 443
+        без пользовательских данных, строки запроса и фрагмента, отдельный случайный секрет.
+        Повторное включение заменяет настройки и отменяет оставшиеся попытки по старому адресу.
+        Отключение требует только enabled со значением false.
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [enabled, url, secret]
+        properties:
+          enabled: {type: boolean, enum: [true]}
+          url: {type: string, format: uri, example: 'https://example.com/paid'}
+          secret: {type: string, writeOnly: true, pattern: '^[A-Za-z0-9_-]{43}$', description: 32 случайных байта в base64url без заполнения.}
+      - type: object
+        additionalProperties: false
+        required: [enabled]
+        properties:
+          enabled: {type: boolean, enum: [false]}
+    WebhookDelivery:
+      type: object
+      additionalProperties: false
+      required: [id, eventId, paymentId, status, attempts, updatedAt]
+      properties:
+        id: {$ref: '#/components/schemas/ListingPositive'}
+        eventId: {$ref: '#/components/schemas/ListingPositive'}
+        paymentId: {$ref: '#/components/schemas/ListingPositive'}
+        status: {type: string, enum: [pending, delivering, delivered, failed, canceled]}
+        attempts: {type: integer, minimum: 0, maximum: 3}
+        lastCode: {type: string}
+        httpStatus: {type: integer}
+        updatedAt: {type: string, format: date-time}
+    WebhookReceipt:
+      type: object
+      additionalProperties: false
+      description: >
+        Сервер отправляет POST на webhookUrl. X-Botx-Timestamp содержит секунды Unix,
+        X-Botx-Event-ID совпадает с eventId тела. X-Botx-Signature содержит sha256=
+        и строчный hex HMAC-SHA256. Ключ — декодированный secret. Вход для подписи —
+        timestamp, точка, eventId, точка и исходные байты JSON без повторной сериализации.
+      required: [eventId, paymentId, operationId, amountMinor, status]
+      properties:
+        eventId: {$ref: '#/components/schemas/ListingPositive'}
+        paymentId: {$ref: '#/components/schemas/ListingPositive'}
+        operationId: {$ref: '#/components/schemas/ListingPositive'}
+        amountMinor: {$ref: '#/components/schemas/ListingPositive'}
+        status: {type: string, enum: [paid]}
     ConnectionRevoke:
       type: object
       additionalProperties: false
@@ -2971,7 +3048,7 @@ components:
       required: [requestId, kind, status, createdAt, connection]
       properties:
         requestId: {$ref: '#/components/schemas/TradeKey'}
-        kind: {type: string, enum: [key_issue, key_rotate, key_scopes, key_revoke]}
+        kind: {type: string, enum: [key_issue, key_rotate, key_scopes, key_revoke, webhook_set, webhook_disable]}
         status: {type: string, enum: [confirmed, rejected]}
         code: {type: string}
         createdAt: {type: string, format: date-time}
@@ -2980,12 +3057,14 @@ components:
     ConnectionRead:
       oneOf:
       - $ref: '#/components/schemas/ConnectionResult'
+      - $ref: '#/components/schemas/WebhookDelivery'
       - type: object
         additionalProperties: false
-        required: [items]
+        required: [items, webhooksAvailable]
         properties:
           items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/BotConnection'}}
           nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+          webhooksAvailable: {type: boolean, description: Сервер настроен для подписанной доставки.}
     BotRequestResult:
       oneOf:
       - $ref: '#/components/schemas/PaymentResult'

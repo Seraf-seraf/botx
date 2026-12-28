@@ -133,12 +133,19 @@ func readConnection(r *http.Request, s *integrations.Service, p identity.Princip
 	if err != nil {
 		return nil, err
 	}
-	q, err := paymentQuery(r, "requestId", "cursor")
+	q, err := paymentQuery(r, "requestId", "cursor", "paymentId")
 	if err != nil || len(q) > 1 {
 		return nil, economy.ErrInvalid
 	}
 	if key := q.Get("requestId"); key != "" {
 		return s.ConnectionRequest(ctx, p, id, key)
+	}
+	if q.Has("paymentId") {
+		paymentID, err := optionalID(q.Get("paymentId"))
+		if err != nil {
+			return nil, err
+		}
+		return s.Delivery(ctx, p, id, paymentID)
 	}
 	cursor, err := optionalID(q.Get("cursor"))
 	if err != nil {
@@ -177,10 +184,19 @@ func writeConnection(r *http.Request, s *integrations.Service, p identity.Princi
 	case botConnection:
 		var cmd struct {
 			integrations.Command
-			Scopes []string `json:"scopes"`
+			Scopes  []string       `json:"scopes"`
+			Webhook jsontext.Value `json:"webhook"`
 		}
-		if decodeIntegration(raw, &cmd, "scopes") {
+		if !decodeIntegration(raw, &cmd) || (cmd.Scopes == nil) == (cmd.Webhook == nil) {
+			break
+		}
+		if cmd.Scopes != nil {
 			result, err := s.SetScopes(ctx, p, botID, id, cmd.Command, cmd.Scopes)
+			return result, "", err
+		}
+		var hook integrations.WebhookSettings
+		if decodeIntegration(cmd.Webhook, &hook, "enabled") {
+			result, err := s.SetWebhook(ctx, p, botID, id, cmd.Command, hook)
 			return result, "", err
 		}
 	case revokeBotConnection:

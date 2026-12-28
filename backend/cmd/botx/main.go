@@ -84,12 +84,14 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, token str
 	settlements := trading.NewService(pool, time.Now)
 	ratings := rating.NewService(pool, time.Now)
 	invoices := payments.NewService(pool, time.Now)
+	connections := integrationService(pool, time.Now)
 	running.Go(func() { source.Run(workers) })
 	running.Go(func() { markets.Run(workers) })
 	running.Go(func() { settlements.Run(workers) })
 	running.Go(func() { ratings.Run(workers) })
 	running.Go(func() { invoices.Run(workers) })
-	err = serveHTTP(ctx, ln, cfg, appHandler(cfg, pool, token))
+	running.Go(func() { connections.RunWebhooks(workers) })
+	err = serveHTTP(ctx, ln, cfg, appRoutes(cfg, pool, token, time.Now, connections))
 	cancelWorkers()
 	running.Wait()
 	return err
@@ -100,6 +102,20 @@ func appHandler(cfg config.Config, pool *pgxpool.Pool, token string) http.Handle
 }
 
 func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, now func() time.Time) http.Handler {
+	return appRoutes(cfg, pool, token, now, integrationService(pool, now))
+}
+
+func integrationService(pool *pgxpool.Pool, now func() time.Time) *integrations.Service {
+	s := integrations.NewService(pool, now)
+	if key := os.Getenv("BOTX_WEBHOOK_KEY"); key != "" {
+		if err := s.EnableWebhooks(key); err != nil {
+			slog.Warn("webhooks disabled: invalid wrapping key")
+		}
+	}
+	return s
+}
+
+func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() time.Time, keys *integrations.Service) http.Handler {
 	svc := identity.NewService(pool, identity.Options{
 		BotToken: token, MaxAge: cfg.Auth.InitDataMaxAge, TTL: cfg.Auth.SessionTTL,
 		Policy: identity.NewPolicy(cfg.Auth.AdminTelegramIDs), Now: now,
@@ -107,7 +123,6 @@ func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, no
 	mux := http.NewServeMux()
 	trades := trading.NewService(pool, now)
 	money := payments.NewService(pool, now)
-	keys := integrations.NewService(pool, now)
 	markets := pricing.NewService(pool, now)
 	httpapi.RegisterConnections(mux, svc, keys)
 	httpapi.RegisterBotAPI(mux, keys, money, markets, now)
