@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -167,6 +168,16 @@ func TestOwnerRegistry(t *testing.T) {
 	must(t, err)
 	if len(next.Items) != 1 || !reflect.DeepEqual(next.Items[0], d) || next.NextCursor != "" {
 		t.Fatal(next)
+	}
+}
+
+func TestChannelSearchLengthInRunes(t *testing.T) {
+	s, ctx, reader := fixture(t), t.Context(), player(3)
+	search := strings.Repeat("🤖", 128)
+	_, err := s.Channels(ctx, reader, search, "")
+	must(t, err)
+	if _, err := s.Channels(ctx, reader, search+"а", ""); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/jackc/pgx/v5"
@@ -21,6 +20,8 @@ type Channel struct {
 	Subscribed bool   `json:"subscribed"`
 }
 
+const maxChannelSearchRunes = 128
+
 const channelSelect = `SELECT b.id,b.name,b.username,COALESCE(m.ticker,''),COALESCE(q.market_id,0),s.bot_id IS NOT NULL
  FROM news_bots b
  LEFT JOIN bot_subscriptions s ON s.bot_id=b.id AND s.user_id=$1
@@ -33,7 +34,7 @@ func (s *Service) Channels(ctx context.Context, p identity.Principal, search, cu
 		return Page[Channel]{}, identity.ErrForbidden
 	}
 	after, err := parseCursor(cursor)
-	if err != nil || !utf8.ValidString(search) || utf8.RuneCountInString(search) > 128 || strings.ContainsRune(search, 0) {
+	if err != nil || !validText(search, maxChannelSearchRunes) {
 		return Page[Channel]{}, ErrInvalid
 	}
 	term := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(search), "@"))

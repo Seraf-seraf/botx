@@ -108,6 +108,25 @@ it('keeps the news tabs operable during loading and after a failed request', asy
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+it('counts Unicode characters as the news directory does and flags an overlong search locally', async (): Promise<void> => {
+  const search = '🤖'.repeat(128);
+  const queries: string[] = [];
+  start('/news/bots', (path: string): Response => {
+    queries.push(path);
+    return Response.json({items: []});
+  });
+  const field = await screen.findByLabelText('Поиск');
+  fireEvent.change(field, {target: {value: search}});
+  await waitFor((): void => {expect(queries).toContain('/news/bots?search=' + encodeURIComponent(search));});
+  const count = queries.length;
+  fireEvent.change(field, {target: {value: search + 'а'}});
+  expect(await screen.findByRole('alert')).toHaveTextContent('128 символов');
+  expect(queries).toHaveLength(count);
+  fireEvent.change(field, {target: {value: 'Робот'}});
+  await screen.findByText('Боты не найдены');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('finds and follows a bot before its first post, independently of the empty subscriptions feed', async (): Promise<void> => {
   const writes = vi.fn();
   const feed = '/news?feed=subscriptions';

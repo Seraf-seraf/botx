@@ -218,6 +218,8 @@ function OwnerScreen({id, section, action, author}: {
   </NewsResource>;
 }
 
+const maxChannelSearchCharacters = 128;
+
 function ChannelPicker({client}: {client: NewsClient}): ReactElement {
   const {search, state} = useLocation();
   const navigate = useNavigate();
@@ -227,6 +229,7 @@ function ChannelPicker({client}: {client: NewsClient}): ReactElement {
   const [query, setQuery] = useState('');
   const [selected, select] = useState(filters.get('botId') ?? '');
   const term = query.trim();
+  const tooLong = Array.from(term).length > maxChannelSearchCharacters;
   const apply = (id: string): void => {
     if (id) {
       if (params.get('find') === '1') filters.delete('feed');
@@ -239,19 +242,20 @@ function ChannelPicker({client}: {client: NewsClient}): ReactElement {
   };
   return <section className={feedStyles.filterSheet}>
     <h1>Выбрать ботов</h1>
-    <label>Поиск<input type="search" maxLength={128} value={query} placeholder="Имя, @username или тикер"
+    <label>Поиск<input type="search" aria-invalid={tooLong} value={query} placeholder="Имя, @username, тикер или ID"
       onChange={(event): void => setQuery(event.target.value)} /></label>
-    <NewsList key={term} load={(cursor, signal) => client.channels(term, cursor, signal)}>
-      {(items): ReactElement => <>
-        {!items.length && <p>Боты не найдены</p>}
-        {items.map((bot: NewsChannel): ReactElement =>
-          <button type="button" className={feedStyles.botRow} key={bot.botId} aria-pressed={selected === bot.botId}
-            onClick={(): void => select(bot.botId === selected ? '' : bot.botId)}>
-            <span>{bot.name} <Icon name="chevron-right" /></span>
-            <small>{selected === bot.botId && 'Выбран · '}@{bot.username}</small>
-          </button>)}
-      </>}
-    </NewsList>
+    {tooLong ? <p role="alert">Введите не больше {maxChannelSearchCharacters} символов.</p> :
+      <NewsList key={term} load={(cursor, signal) => client.channels(term, cursor, signal)}>
+        {(items): ReactElement => <>
+          {!items.length && <p>Боты не найдены</p>}
+          {items.map((bot: NewsChannel): ReactElement =>
+            <button type="button" className={feedStyles.botRow} key={bot.botId} aria-pressed={selected === bot.botId}
+              onClick={(): void => select(bot.botId === selected ? '' : bot.botId)}>
+              <span>{bot.name} <Icon name="chevron-right" /></span>
+              <small>{selected === bot.botId && 'Выбран · '}@{bot.username}</small>
+            </button>)}
+        </>}
+      </NewsList>}
     <p className={feedStyles.muted}>{selected ? 'Выбран 1 бот' : 'Бот не выбран'}</p>
     <Button disabled={!selected} onClick={(): void => apply(selected)}>Показать публикации</Button>
     <Button variant="secondary" onClick={(): void => apply('')}>Сбросить выбор</Button>
