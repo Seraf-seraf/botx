@@ -496,6 +496,12 @@ test('be09 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   await click(owner.page, 'Открыть в ленте');
   await expect(owner.page.getByText('Все новости бота')).toBeVisible();
   await expect(owner.page.getByText('Инструкция проверена')).toHaveCount(0);
+  await capture(owner.page, 'N52');
+  await click(owner.page, 'К новостям');
+  await heading(owner.page, 'Новости');
+  await expect(owner.page).toHaveURL(/#\/news$/);
+  await click(owner.page, 'Назад');
+  await heading(owner.page, title);
   await click(owner.page, 'Назад');
   await edit(owner.page, publicationId, true);
   expect(await api(reader, '/news/' + publicationId)).toEqual(article);

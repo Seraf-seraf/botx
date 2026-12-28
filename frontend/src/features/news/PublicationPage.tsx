@@ -134,6 +134,8 @@ export function ConnectedArticle({post}: {post: NewsArticle}): ReactElement {
     <h1>{post.content.title}</h1>
     <p className={styles.muted}>{dateTime.format(new Date(post.publishedAt))}</p>
     <ArticleText content={post.content} />
+    {post.source === 'bot' && !post.symbol && !new URLSearchParams(location.search).has('origin') &&
+      <Button onClick={(): void => {void navigate('/news', {state: {newsBack: true}});}}>К новостям</Button>}
     <button className={styles.row} type="button" onClick={(): void => {
       void navigate(location.pathname + '/history' + location.search, {state: {newsBack: true}});
     }}>История изменений</button>

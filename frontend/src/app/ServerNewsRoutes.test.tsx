@@ -626,6 +626,7 @@ it('opens the public post from the owner status and returns to the private decis
   start(posts + '/11', (path: string): Response => {
     if (path === '/owner/publications/11') return Response.json({...post, history: {items: [{reason, actorName: 'Редактор'}]}});
     if (path === '/news/11') return Response.json(article);
+    if (path === '/news?feed=all') return Response.json({items: [article]});
     if (path === '/news/bots/' + id) return Response.json({...bot, subscribed: false});
     return Response.json({}, {status: 404});
   });
@@ -634,6 +635,12 @@ it('opens the public post from the owner status and returns to the private decis
   await screen.findByText('Все новости бота');
   expect(window.location.hash).toBe('#/news/posts/11');
   expect(screen.queryByText(reason)).toBeNull();
+  await click('К новостям');
+  await screen.findByRole('heading', {name: 'Новости'});
+  expect(await screen.findByRole('link', {name: /StudyBot.*Уроки/})).toBeVisible();
+  expect(window.location.hash).toBe('#/news');
+  await click('Назад');
+  await screen.findByText('Все новости бота');
   await click('Назад');
   expect(await screen.findByText(reason)).toBeVisible();
 });
