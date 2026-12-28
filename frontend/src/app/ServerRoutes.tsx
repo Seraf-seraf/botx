@@ -117,7 +117,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (ratingRoute) return <ServerRatingRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (tradingRoute) return <ServerTradingRoutes key={state.user.id} source={source} admin={admin} />;
   if (pricingRoute) return <ServerPricingRoutes key={state.user.id} client={source.pricing} admin={admin}
-    balance={state.error ? undefined : state.wallet?.availableMinor} />;
+    balance={state.error || source.balancePending ? undefined : state.wallet?.availableMinor} />;
   if (adminListings && !admin) return <Navigate replace to="/balance" />;
   if (ownerRoute || adminListings) {
     return <ServerListingRoutes key={state.user.id} client={source.listing} admin={adminListings} />;
@@ -163,6 +163,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
               state.wallet ? (
                 <ConnectedBalance
                   wallet={state.wallet}
+                  pending={source.balancePending}
                   check={async () => {
                     await source.refresh();
                     const w = source.snapshot().wallet;

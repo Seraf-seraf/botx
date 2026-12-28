@@ -43,6 +43,10 @@ export function useWalletHome(): '/wallet' | '/balance' {
   return state?.origin === 'wallet' ? '/wallet' : '/balance';
 }
 
+export function balanceLabel(pending: boolean): string {
+  return pending ? 'Последний подтверждённый баланс' : 'Доступно';
+}
+
 export function ConnectedWallet({source}: {source: ServerSource}): ReactElement {
   const navigate = useNavigate();
   const {wallet, error} = source.snapshot();
@@ -52,7 +56,7 @@ export function ConnectedWallet({source}: {source: ServerSource}): ReactElement 
     <h1>Баланс</h1>
     {wallet && !error ? (
       <Card className={styles.card ?? ''}>
-        <span className={styles.caption}>{pending ? 'Последний подтверждённый баланс' : 'Доступно'}</span>
+        <span className={styles.caption}>{balanceLabel(source.balancePending)}</span>
         <strong className={styles.amount}>{bc(wallet.availableMinor)}</strong>
         <span className={styles.caption}>Заблокировано · {bc(wallet.lockedMinor)}</span>
       </Card>

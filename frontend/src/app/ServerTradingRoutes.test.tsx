@@ -295,6 +295,20 @@ it('only repeats the same parameters and key on 404 while the original command i
   expect(orders[1]).toEqual(orders[0]);
 });
 
+it('marks the old balance after returning from an order with no receipt', async (): Promise<void> => {
+  const calls = start('/asset/' + marketId + '/buy', ({path}: Call): Response => {
+    if (path === '/trade/quotes') return Response.json(quote('buy'));
+    return Response.json({code: 'unavailable'}, {status: 503});
+  });
+  await click('Подтвердить покупку');
+  await screen.findByRole('button', {name: 'Проверить результат'});
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Баланс'});
+  expect(screen.queryByText('Доступно')).toBeNull();
+  expect(screen.getByText('Последний подтверждённый баланс')).toBeVisible();
+  expect(calls.filter(({path}: Call): boolean => path === '/trades')).toHaveLength(1);
+});
+
 it('checks a persisted key on reopen without reconstructing a lost order', async (): Promise<void> => {
   const requestId = crypto.randomUUID();
   sessionStorage.setItem('botx.pending.trading', JSON.stringify({userId: '1', requestId}));

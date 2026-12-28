@@ -530,6 +530,18 @@ it.each([ownerPath + '/rewards/new', ownerPath + '/wallet', ownerPath + '/paymen
     expect(calls.every((c: Call): boolean => c.method === 'GET')).toBe(true);
   });
 
+it('marks a personal balance as last confirmed until the payment result is known', async (): Promise<void> => {
+  const calls = start('/payments/3', ({path}: Call): Response => path === '/payments/3'
+    ? Response.json({...invoice, quote}) : Response.json({code: 'unavailable'}, {status: 503}));
+  await pay();
+  await screen.findByText('Результат пока неизвестен');
+  await click('К балансу');
+  await screen.findByRole('heading', {name: 'Баланс'});
+  expect(screen.queryByText('Доступно')).toBeNull();
+  expect(screen.getByText('Последний подтверждённый баланс')).toBeVisible();
+  expect(calls.filter((c: Call): boolean => c.method === 'POST')).toHaveLength(1);
+});
+
 it('replays the exact payment only after an authoritative 404 for its key', async (): Promise<void> => {
   let writes = 0;
   const calls = start('/payments/3', ({path, body}: Call): Response => {

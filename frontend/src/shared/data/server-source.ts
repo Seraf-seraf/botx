@@ -122,6 +122,10 @@ export class ServerSource {
       if (generation === this.generation) this.update({error: 'Баланс не обновлён.'});
     }
   }
+  get balancePending(): boolean {
+    return Boolean(this.transfers.pendingTransfer()) || this.payments.references[0]?.debit?.sender.kind === 'user' ||
+      this.trading.pendingOrder;
+  }
   private refreshAfterTransaction(): void {
     // A receipt confirms the operation, but the cached wallet predates it.
     this.update({wallet: undefined, error: ''});

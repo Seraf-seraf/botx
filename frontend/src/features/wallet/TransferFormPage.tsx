@@ -9,7 +9,7 @@ import {parseTransferAmount} from '../../shared/data/wallet-operations';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import {minorUnits} from '../../shared/data/transfers-client';
-import {AmountField, WalletChooser, WalletScreen, useWalletData, useWalletHome, walletError, walletName} from './WalletPage';
+import {AmountField, WalletChooser, WalletScreen, balanceLabel, useWalletData, useWalletHome, walletError, walletName} from './WalletPage';
 import {ConnectedTransferResult, QuoteDetails, TransferRefusal} from './TransferResultPage';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
@@ -200,7 +200,7 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
         {funds ? <>
           {!balanceError && <Card className={styles.card ?? ''}>
             <span className={styles.caption}>{bot.data ? '@' + bot.data.username + ' · Бот №' + botId : 'Личный кошелёк'}</span>
-            <strong className={styles.amount}>Доступно {bc(funds.availableMinor)}</strong>
+            <strong className={styles.amount}>{balanceLabel(!botId && source.balancePending)} {bc(funds.availableMinor)}</strong>
             <span className={styles.caption}>Заблокировано · {bc(funds.lockedMinor)}</span>
           </Card>}
           {recipient ? <>

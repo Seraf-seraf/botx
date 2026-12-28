@@ -352,6 +352,11 @@ export class TradingClient {
     return Boolean(this.pending);
   }
 
+  get pendingOrder(): boolean {
+    const command = this.pending?.command;
+    return Boolean(command && 'quote' in command);
+  }
+
   private read(path: string, signal: AbortSignal): Promise<unknown> {
     return this.api.request(path, 'GET', undefined, {signal, keepSessionOnForbidden: true});
   }

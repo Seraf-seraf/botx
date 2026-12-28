@@ -6,6 +6,7 @@ import {Button} from '../shared/ui/Button';
 import type {ReactElement} from 'react';
 import type {AppDataSource, AppSnapshot, OperationResult} from '../shared/data/contracts';
 import {InitialGrantState} from '../features/wallet/InitialGrantState';
+import {balanceLabel} from '../features/wallet/WalletPage';
 import {Card} from '../shared/ui/Card';
 import {Feedback} from '../shared/ui/Feedback';
 import {Icon} from '../shared/ui/Icon';
@@ -75,13 +76,15 @@ export function BalancePage({snapshot, source, onBonus}: BalanceProps): ReactEle
   );
 }
 
-export function ConnectedBalance({wallet, check}: {wallet: Wallet; check: () => Promise<boolean>}): ReactElement {
+export function ConnectedBalance({wallet, pending, check}: {
+  wallet: Wallet; pending: boolean; check: () => Promise<boolean>;
+}): ReactElement {
   const navigate = useNavigate();
   return (
     <div className={styles.page}>
       <h1>Баланс</h1>
       <Card className={styles.balanceSummary ?? ''}>
-        <p className={styles.caption}>Доступно</p>
+        <p className={styles.caption}>{balanceLabel(pending)}</p>
         <strong className={styles.total}>{bc(wallet.availableMinor)}</strong>
         <p className={styles.caption}>Заблокировано · {bc(wallet.lockedMinor)}</p>
       </Card>

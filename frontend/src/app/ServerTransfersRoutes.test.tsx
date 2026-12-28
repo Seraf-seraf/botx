@@ -467,6 +467,32 @@ it('keeps an unresolved player transfer separate from posted entries and offers 
   expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual({userId: '1', requestId: posts[0]!.body.requestId, kind: 'transfer'});
 });
 
+it.each(['К балансу', 'История операций'])(
+  'labels the previous balance while a personal transfer is unresolved via %s', async (exit: string): Promise<void> => {
+    const calls = start('/balance', ({path}: Call): Response => {
+      if (path === '/transfers/quote') return Response.json(quote);
+      if (path.startsWith('/wallet/history')) return Response.json({items: []});
+      return Response.json({code: 'unavailable'}, {status: 503});
+    });
+    await draft();
+    await click('Подтвердить перевод');
+    await screen.findByText('Результат пока неизвестен');
+    await click(exit);
+    if (exit === 'История операций') {
+      await screen.findByRole('heading', {name: exit});
+      await click('Назад');
+    }
+    await screen.findByRole('heading', {name: 'Баланс'});
+    expect(screen.queryByText('Доступно')).toBeNull();
+    expect(screen.getByText('Последний подтверждённый баланс')).toBeVisible();
+    expect(screen.getByText('3 280,00 BC')).toBeVisible();
+    expect(screen.getByRole('button', {name: 'Разрешения ботам'})).toBeEnabled();
+    await click('Проверить результат перевода или разрешения');
+    await screen.findByText('Результат пока неизвестен');
+    expect(calls.filter(({path}: Call): boolean => path === '/transfers')).toHaveLength(1);
+  },
+);
+
 it('opens the source bot transfer journal when the receipt is unknown', async (): Promise<void> => {
   const sender = {kind: 'bot', id: '17'};
   const ownerQuote = {...quote, sender, initiator: 'owner', message: ''};

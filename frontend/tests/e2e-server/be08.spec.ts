@@ -220,6 +220,11 @@ async function fundBot({page}: Account, botId: string): Promise<void> {
   await heading(page, 'Проверяем перевод');
   await expect(page.getByText('12 160,50 BC', {exact: true})).toBeVisible();
   await capture(page, 'R10');
+  await click(page, 'К балансу');
+  await expect(page.getByText('Последний подтверждённый баланс')).toBeVisible();
+  await expect(page.getByText('Доступно', {exact: true})).toHaveCount(0);
+  await click(page, 'Проверить результат перевода или разрешения');
+  await heading(page, 'Проверяем перевод');
   await click(page, 'Назад');
   await expect(page.getByText('Последний подтверждённый баланс')).toBeVisible();
   await capture(page, 'R44');
@@ -379,6 +384,9 @@ async function payAndRestore(player: Account, paymentId: string): Promise<SavedP
     requestId: command.requestId, userId: player.session.user.id, kind: 'payment',
   });
   await capture(page, 'payment-unknown');
+  await click(page, 'К балансу');
+  await expect(page.getByText('Последний подтверждённый баланс')).toBeVisible();
+  await expect(page.getByText('Доступно', {exact: true})).toHaveCount(0);
   const recovered = response(page, '/requests/' + command.requestId, 'GET');
   const login = response(page, '/auth/telegram', 'POST');
   await page.reload();
