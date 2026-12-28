@@ -125,7 +125,7 @@ func TestTradeHistory(t *testing.T) {
 	if stats.Count != 3 || stats.Players != 2 || stats.GrossMinor != fmt.Sprint(a.GrossMinor+exit.GrossMinor+other.GrossMinor) ||
 		stats.FeeMinor != fmt.Sprint(a.FeeMinor+exit.FeeMinor+other.FeeMinor) || stats.BuyMinor != fmt.Sprint(a.NetMinor+other.NetMinor) ||
 		stats.SellMinor != fmt.Sprint(exit.NetMinor) || len(stats.Items) != 3 || stats.Items[0].PlayerID != 3 ||
-		stats.Items[0].OperationID != other.OperationID {
+		stats.Items[0].OperationID != other.OperationID || stats.Items[0].Initiator != "user" {
 		t.Error(stats)
 	}
 	if _, err = s.AdminTrades(ctx, admin(), 99, 0); !errors.Is(err, economy.ErrMissing) {

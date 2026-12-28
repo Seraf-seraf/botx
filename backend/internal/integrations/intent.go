@@ -62,7 +62,7 @@ func (s *Service) executeIntentTx(ctx context.Context, tx pgx.Tx, p identity.Pri
 		return s.executeAdminTx(ctx, tx, p, i)
 	}
 	if i.Audience == "client" && (i.Kind == "buy_shares" || i.Kind == "sell_shares") {
-		r, err := trading.NewService(s.db, s.now).ExecuteTx(ctx, tx, p, trading.TradeCommand{RequestID: i.RequestID, QuoteID: i.QuoteID})
+		r, err := trading.NewService(s.db, s.now).ExecuteAgentTx(ctx, tx, p, trading.TradeCommand{RequestID: i.RequestID, QuoteID: i.QuoteID})
 		if errors.Is(err, economy.ErrConflict) {
 			return "rejected", map[string]string{"code": "idempotency_conflict"}, nil
 		}

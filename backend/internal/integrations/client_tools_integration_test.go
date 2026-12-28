@@ -342,6 +342,12 @@ func TestClientBuyAndSell(t *testing.T) {
 			t.Fatal("domain receipt missing")
 		}
 		e.count(t, side, 1)
+		history, err := e.trade.AdminTrades(t.Context(), e.admin, direct.Receipt.MarketID, 0)
+		check(t, err)
+		if len(history.Items) == 0 || history.Items[0].OperationID != direct.Receipt.OperationID ||
+			history.Items[0].Initiator != "agent" || history.Items[0].PlayerID != e.player.ID {
+			t.Fatalf("agent trade attributed incorrectly after direct replay: %+v", history.Items)
+		}
 		got := e.call(t, "get_operation", object{"requestId": side})
 		if got["status"] != "confirmed" {
 			t.Fatal("operation did not recover")

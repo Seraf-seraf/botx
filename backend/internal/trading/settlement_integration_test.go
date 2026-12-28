@@ -166,7 +166,7 @@ func TestDelistReserveAndHistory(t *testing.T) {
 	history, err := s.AdminTrades(ctx, admin(), 1, 0)
 	must(t, err)
 	if history.Count != 3 || len(history.Items) != 3 || history.Items[0].Players != 2 || history.Items[0].NetMinor != 259200 ||
-		history.Items[0].RunID != start.Market.RunID || history.SellMinor != "259200" {
+		history.Items[0].RunID != start.Market.RunID || history.Items[0].Initiator != "admin" || history.SellMinor != "259200" {
 		t.Fatal(history)
 	}
 	own, err := s.Trades(ctx, player(2), 1, 0)

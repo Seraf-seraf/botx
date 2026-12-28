@@ -89,7 +89,7 @@ func (s *Service) Execute(ctx context.Context, p identity.Principal, c TradeComm
 	var r Result
 	err := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var err error
-		r, err = s.ExecuteTx(ctx, tx, p, c)
+		r, err = s.executeTx(ctx, tx, p, c, false)
 		return err
 	})
 	if err != nil {
@@ -98,9 +98,12 @@ func (s *Service) Execute(ctx context.Context, p identity.Principal, c TradeComm
 	return r, nil
 }
 
-// ExecuteTx lets a Mini App decision commit with its domain receipt. Both
-// entry points check the same actor, key, quote, market and fee policy.
-func (s *Service) ExecuteTx(ctx context.Context, tx pgx.Tx, p identity.Principal, c TradeCommand) (Result, error) {
+// ExecuteAgentTx commits a player-confirmed agent order with its Mini App decision.
+func (s *Service) ExecuteAgentTx(ctx context.Context, tx pgx.Tx, p identity.Principal, c TradeCommand) (Result, error) {
+	return s.executeTx(ctx, tx, p, c, true)
+}
+
+func (s *Service) executeTx(ctx context.Context, tx pgx.Tx, p identity.Principal, c TradeCommand, viaAgent bool) (Result, error) {
 	if !identity.Can(p, identity.ReadWallet) || !identity.Can(p, identity.ReadMarkets) {
 		return Result{}, identity.ErrForbidden
 	}
@@ -122,6 +125,10 @@ func (s *Service) ExecuteTx(ctx context.Context, tx pgx.Tx, p identity.Principal
 	}
 	r = Result{RequestID: c.RequestID, Kind: "trade", Status: "rejected", Code: "quote_used", CreatedAt: s.instant()}
 	if !used {
+		// Attribute the posting only after checking the player's permissions and replay key.
+		if viaAgent {
+			p.Kind = "agent"
+		}
 		if err = s.confirm(ctx, tx, p, policy, prior, &r); err != nil {
 			return Result{}, err
 		}
