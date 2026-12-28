@@ -394,6 +394,52 @@ it.each([false, true])('confirms a trimmed reward once and permits the next, los
   expect(writes[1]?.body.requestId).not.toBe(writes[0]?.body.requestId);
 });
 
+const issuedReward = {
+  sender: bot, recipient: {kind: 'user', id: customer.id}, amountMinor: '5000', message: 'За урок',
+  initiator: 'owner', initiatorId: '1', rate: '0', feeMinor: '0', totalMinor: '5000',
+};
+const rewardEntry = {operationId: '8', createdAt, amountMinor: '-5000', kind: 'reward', afterMinor: '1245000', transfer: issuedReward};
+const rewardPage = {...account, availableMinor: rewardEntry.afterMinor, rewardRate: '0', enabled: true, todayMinor: '5000', items: [rewardEntry]};
+
+it('returns from a restored reward receipt to the issuing bot after clearing its pending marker', async (): Promise<void> => {
+  const requestId = crypto.randomUUID();
+  sessionStorage.setItem('botx.pending.payments', JSON.stringify({userId: '1', requestId, kind: 'reward'}));
+  const calls = start('/balance', ({path}: Call): Response => {
+    if (path === '/requests/' + requestId) return Response.json({
+      requestId, kind: 'reward', status: 'confirmed', createdAt, operationId: rewardEntry.operationId,
+      quote: {...issuedReward, availableMinor: account.availableMinor, afterMinor: rewardEntry.afterMinor, confirmation: 'confirmed'},
+    });
+    if (path === ownerPath + '/rewards') return Response.json(rewardPage);
+    throw Error(path);
+  });
+  await screen.findByRole('heading', {name: 'Награда выдана'});
+  expect(sessionStorage.getItem('botx.pending.payments')).toBeNull();
+  await click('Назад');
+  await waitFor((): void => expect(window.location.hash).toBe('#' + ownerPath + '/rewards'));
+  expect(await screen.findByRole('heading', {name: 'Награды'})).toBeVisible();
+  expect(calls.every((call: Call): boolean => call.method === 'GET')).toBe(true);
+});
+
+it('returns from the reward journal entry to the same page of the bot’s rewards', async (): Promise<void> => {
+  start(ownerPath + '/rewards/history', ({path}: Call): Response => {
+    if (path === ownerPath + '/rewards') return Response.json({
+      ...rewardPage, nextCursor: '12',
+      items: [{...rewardEntry, operationId: '12', transfer: {...issuedReward, message: 'За практику'}}],
+    });
+    if (path === ownerPath + '/rewards?cursor=12') return Response.json(rewardPage);
+    if (path === '/operations/8?botId=31') return Response.json(rewardEntry);
+    return Response.json({items: []});
+  });
+  await click('Следующая страница');
+  await click(/За урок/);
+  await screen.findByRole('heading', {name: 'Чек №8'});
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'История наград'});
+  expect(await screen.findByText('За урок')).toBeVisible();
+  await click('Сначала');
+  expect(await screen.findByText('За практику')).toBeVisible();
+});
+
 it('opens the source bot reward journal after losing both the reply and the status check', async (): Promise<void> => {
   const calls = start(ownerPath + '/rewards/new', ({path, method}: Call): Response => {
     if (path === '/recipients?q=%40student') return Response.json({items: [customer]});

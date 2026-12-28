@@ -1,6 +1,6 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {useNavigate, useSearchParams} from 'react-router-dom';
 import type {AppSnapshot} from '../../shared/data/contracts';
 import {rewardDayKey} from '../../shared/data/wallet-operations';
 import {Card} from '../../shared/ui/Card';
@@ -29,7 +29,9 @@ export function BotRewardHistoryPage({snapshot, botId, backRef}: {snapshot: AppS
 export function ConnectedRewardHistory({source, botId}: {source: ServerSource; botId: string}): ReactElement {
   const navigate = useNavigate();
   const pending = source.payments.pendingReward(botId);
-  const [cursor, setCursor] = useState('');
+  const [params, setParams] = useSearchParams();
+  const cursor = params.get('cursor') ?? '';
+  const setCursor = (value: string): void => {void setParams(value ? {cursor: value} : {}, {replace: true});};
   const read = useCallback((signal: AbortSignal): Promise<RewardPage> =>
     source.payments.rewards(botId, cursor, signal), [source, botId, cursor]);
   const {data, notice, refresh} = useWalletData(read);
@@ -46,7 +48,7 @@ export function ConnectedRewardHistory({source, botId}: {source: ServerSource; b
       {!pending && data.items.length === 0 && <p>Пока нет наград</p>}
       {data.items.map((row: WalletEntry): ReactElement =>
         <button type="button" className={styles.row} key={row.operationId} onClick={(): void => {
-          void navigate('/operations/' + row.operationId + '?botId=' + botId);
+          void navigate('/operations/' + row.operationId + '?botId=' + botId, {state: {fromWallet: true}});
         }}>
           <strong>{walletName(row.transfer!.recipient)} · {bc(row.transfer!.amountMinor)}</strong>
           <span>{row.transfer!.message}</span>

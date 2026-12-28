@@ -125,8 +125,14 @@ export function ConnectedOperation({source, operationId, botId}: {
     source.transfers.receipt(operationId, botId, signal), [source, operationId, botId]);
   const {data, notice} = useWalletData(read);
   const terms = data?.transfer;
+  const rewards = botId && data?.kind === 'reward' ? '/owner/bots/' + botId + '/rewards' : undefined;
   const history = (): void => {void navigate('/wallet/history' + search, {replace: true});};
-  return <WalletScreen back={(): void => {if (state?.fromWallet) void navigate(-1); else history();}}>
+  const back = (): void => {
+    if (state?.fromWallet) void navigate(-1);
+    else if (rewards) void navigate(rewards, {replace: true});
+    else history();
+  };
+  return <WalletScreen back={back}>
     {notice}
     {data && <>
       <h1>Чек №{data.operationId}</h1>
@@ -142,6 +148,7 @@ export function ConnectedOperation({source, operationId, botId}: {
         <WalletPair label="Изменение баланса" value={bc(data.amountMinor)} />
         <WalletPair label="Остаток после операции" value={bc(data.afterMinor)} />
       </Card>
+      {rewards && <Button onClick={(): void => {void navigate(rewards, {replace: true});}}>К наградам</Button>}
       <Button onClick={history}>История операций</Button>
     </>}
     <Button variant="secondary" onClick={(): void => {void navigate('/balance');}}>К балансу</Button>

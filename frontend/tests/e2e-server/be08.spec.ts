@@ -476,12 +476,18 @@ async function issueRewards(owner: Account, player: Account, botId: string): Pro
       await capture(page, 'reward-result');
       expect(await api(owner, botPath + botId + '/rewards', (await pending).request().postDataJSON())).toEqual(receipt);
     }
-    await click(page, 'К наградам');
+    await click(page, index === 0 ? 'Назад' : 'К наградам');
+    await heading(page, 'Награды');
   }
   await expect(page.getByText('12 400,00 BC', {exact: true})).toBeVisible();
   await click(page, 'История наград');
   for (const id of [1, 2]) await expect(page.getByText('Практика №' + id, {exact: true})).toBeVisible();
   await capture(page, 'reward-history');
+  await page.getByRole('button', {name: /Практика №2/}).click();
+  await heading(page, 'Чек №' + last);
+  await click(page, 'Назад');
+  await heading(page, 'История наград');
+  await expect(page.getByText('Практика №2', {exact: true})).toBeVisible();
   await click(player.page, 'К балансу');
   await click(player.page, 'История операций');
   await click(player.page, 'Награды');

@@ -41,7 +41,8 @@ export function PaymentRecovery({source}: {source: ServerSource}): ReactElement 
   const home = (): void => leave('/balance');
   const pending = source.payments.references[0];
   const reward = pending?.kind === 'reward' ? pending.debit : undefined;
-  const back = (): void => leave(reward ? '/owner/bots/' + reward.sender.id + '/rewards' : '/balance');
+  const rewardBotId = result?.kind === 'reward' ? result.quote.sender.id : reward?.sender.id;
+  const back = (): void => leave(rewardBotId ? '/owner/bots/' + rewardBotId + '/rewards' : '/balance');
   return <WalletScreen back={back} busy={busy}>
     {busy ? <p role="status">Проверяем результат…</p> : result ? (
       result.kind === 'reward' ? <ConnectedRewardResult receipt={result} leave={leave} /> :
