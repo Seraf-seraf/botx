@@ -35,14 +35,15 @@ export function ConnectedOwnerPublications({bot, posts}: {bot: RegisteredBot; po
     <h1>Мои публикации</h1>
     <strong>{bot.name}</strong>
     <p className={styles.muted}>@{bot.username}</p>
-    <Button onClick={(): void => {void navigate(base + 'new');}}>Написать публикацию</Button>
     {!posts.length && <p>Публикаций пока нет.</p>}
     {posts.map((post: PublicationRecord): ReactElement =>
       <button key={post.publicationId} className={styles.row} type="button"
         onClick={(): void => {void navigate(base + post.publicationId);}}>
         <strong>{post.draft.title || 'Без заголовка'}</strong>
-        <span>{publicationLabels[post.status]} <Icon name="chevron-right" /></span>
+        <span>{post.status === 'in_review' && post.activeRevision
+          ? 'Опубликовано · Изменения на проверке' : publicationLabels[post.status]} <Icon name="chevron-right" /></span>
         <small>{post.authorName} · {publicationDate(Date.parse(post.updatedAt))}</small>
       </button>)}
+    <Button onClick={(): void => {void navigate(base + 'new');}}>Написать публикацию</Button>
   </section>;
 }

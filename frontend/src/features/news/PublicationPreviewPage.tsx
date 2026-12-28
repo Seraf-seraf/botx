@@ -73,10 +73,14 @@ export function ConnectedPreview({post, action}: {post: PublicationRecord; actio
     <ArticleByline post={post} />
     <h1>{post.draft.title}</h1>
     <ArticleText content={post.draft} />
-    {post.activeRevision && <p className={styles.notice}>До одобрения читатели видят предыдущую редакцию.</p>}
-    <Button busy={action.busy} disabled={!canSubmit(post.draft)} onClick={submit}>Отправить на проверку</Button>
+    {post.activeRevision && <div className={styles.notice}>
+      <strong>Новая редакция</strong><p>Текущий текст останется в ленте до завершения проверки.</p>
+    </div>}
+    <Button busy={action.busy} disabled={!canSubmit(post.draft)} onClick={submit}>
+      {post.activeRevision ? 'Отправить изменения' : 'Отправить на проверку'}
+    </Button>
     <Button disabled={action.busy} variant="secondary" onClick={(): void => {
       void navigate(path + '/edit', {replace: true});
-    }}>Вернуться к тексту</Button>
+    }}>{post.activeRevision ? 'Продолжить редактирование' : 'Вернуться к тексту'}</Button>
   </section>;
 }

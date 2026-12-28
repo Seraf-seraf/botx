@@ -216,11 +216,11 @@ async function createPost(page: Page, botId: string): Promise<string> {
   return result.publication!.publicationId;
 }
 
-async function submit(page: Page, id: string): Promise<void> {
+async function submit(page: Page, id: string, revision = false): Promise<void> {
   await heading(page, title);
   await expect(page.getByText(editor, {exact: true})).toBeVisible();
   const sent = response(page, publications + id + '/submit', 'POST');
-  await click(page, 'Отправить на проверку');
+  await click(page, revision ? 'Отправить изменения' : 'Отправить на проверку');
   const result: NewsReceipt = await (await sent).json();
   expect(result.publication).toMatchObject({publicationId: id, status: 'in_review'});
   await expect(page.getByText('На проверке', {exact: true})).toBeVisible();
@@ -236,7 +236,19 @@ async function edit(page: Page, id: string, revision: boolean): Promise<void> {
   expect(result.publication?.publicationId).toBe(id);
   await expect(page.getByText(revision ? latest : first)).toBeVisible();
   if (!revision) await capture(page, 'preview');
-  await submit(page, id);
+  await submit(page, id, revision);
+  if (revision) {
+    await heading(page, 'Изменения отправлены');
+    await capture(page, 'revision-review');
+    await click(page, 'Открыть текущую версию');
+    await expect(page.getByText(first)).toBeVisible();
+    await expect(page.getByText(latest)).toHaveCount(0);
+    await click(page, 'Назад');
+    await heading(page, 'Изменения отправлены');
+    await click(page, 'К публикациям');
+    await expect(page.getByText('Опубликовано · Изменения на проверке')).toBeVisible();
+    await capture(page, 'revision-list');
+  }
 }
 
 async function decide(page: Page, id: string, approve: boolean): Promise<void> {

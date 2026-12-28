@@ -245,7 +245,7 @@ it('saves a returned revision and submits the previewed text once even if the an
   fireEvent.change(await screen.findByLabelText('Заголовок'), {target: {value: 'Диалоги'}});
   await click('Предпросмотр');
   expect(await screen.findByRole('heading', {name: 'Диалоги'})).toBeInTheDocument();
-  await click('Отправить на проверку');
+  await click('Отправить изменения');
   expect(await screen.findByText('На проверке')).toBeInTheDocument();
   expect(writes).toEqual([
     {requestId: expect.any(String), expectedRevision: '6', content: saved.draft},
@@ -425,6 +425,30 @@ it('ignores a late response from the previous feed and refreshes the active vers
   await click('Обновить');
   expect(await screen.findByText('Новые уроки')).toBeInTheDocument();
   expect(screen.queryByText('Уроки')).toBeNull();
+});
+
+it('distinguishes a pending revision from a first submission and opens the approved text from its status', async (): Promise<void> => {
+  const pending = {...post, status: 'in_review', revision: '5', latestRevision: '4', draft: {...content, body: 'Скрытый текст'}};
+  const first = {...pending, publicationId: '12', activeRevision: undefined, draft: {...content, title: 'Первый урок'}};
+  start(posts, (path: string): Response => {
+    if (path === cabinet) return Response.json(bot);
+    if (path === posts) return Response.json({items: [pending, first]});
+    if (path === '/owner/publications/11') return Response.json(pending);
+    if (path === '/news/11') return Response.json(article);
+    if (path === '/news/bots/' + id) return Response.json({...bot, subscribed: false});
+    return Response.json({}, {status: 404});
+  });
+  expect(await screen.findByRole('button', {name: /Первый урок.*На проверке/})).not.toHaveTextContent('Опубликовано');
+  await click(/Уроки.*Опубликовано · Изменения на проверке/);
+  await screen.findByRole('heading', {name: 'Изменения отправлены'});
+  await click('Открыть текущую версию');
+  await screen.findByText(content.body);
+  expect(screen.queryByText(pending.draft.body)).toBeNull();
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Изменения отправлены'});
+  expect(window.location.hash).toBe('#' + posts + '/11');
+  await click('К публикациям');
+  await screen.findByRole('heading', {name: 'Мои публикации'});
 });
 
 it('creates a new version of a published post and preserves the active reader edition', async (): Promise<void> => {
