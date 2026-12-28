@@ -158,3 +158,20 @@ func TestNewsPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionPermissions(t *testing.T) {
+	u := User{ID: 1, TelegramID: 123}
+	player, admin := NewPolicy(nil).player(u), NewPolicy([]int64{123}).player(u)
+	for permission, own := range map[Permission]bool{"connections.manage.owner": true, "connections.read.admin": false} {
+		if Can(player, permission) != own || !Can(admin, permission) {
+			t.Errorf("unexpected access to %s", permission)
+		}
+		for _, kind := range []string{"bot", "mcp", "system", ""} {
+			p := admin
+			p.Kind = kind
+			if Can(p, permission) {
+				t.Errorf("%s may use %s", kind, permission)
+			}
+		}
+	}
+}

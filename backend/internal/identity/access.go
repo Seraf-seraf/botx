@@ -3,6 +3,9 @@ package identity
 type Permission string
 
 const (
+	ManageBotConnections Permission = "connections.manage.owner"
+	InspectConnections   Permission = "connections.read.admin"
+
 	ReadOwnerBots          Permission = "bots.read.owner"
 	WriteBotProfiles       Permission = "bot-profiles.write.owner"
 	ModerateBotProfiles    Permission = "bot-profiles.moderate"
@@ -75,10 +78,12 @@ func (p Policy) player(u User) Principal {
 
 var permissions = map[string]map[Permission]bool{
 	"player": {
-		ReadOwnerBots: true, WriteBotProfiles: true, ReadOwnerPublications: true, WriteOwnerPublications: true, ReadNews: true, ManageSubscriptions: true,
+		ManageBotConnections: true,
+		ReadOwnerBots:        true, WriteBotProfiles: true, ReadOwnerPublications: true, WriteOwnerPublications: true, ReadNews: true, ManageSubscriptions: true,
 		ReadRecipients: true, TransferFunds: true, ManageTransferPermissions: true, ReadPayments: true, WritePayments: true, RequestPayment: true, ReadBotWallet: true, IssueReward: true,
 		ReadVote: true, WriteVote: true, ReadTrades: true, Trade: true, ReadSelf: true, RevokeSelf: true, ReadWallet: true, RequestGrant: true, ReadListings: true, WriteListings: true, ReadMarkets: true},
 	"admin": {
+		InspectConnections:  true,
 		ModerateBotProfiles: true, ModeratePublications: true, PublishSystemNews: true,
 		ModerateTransferPermissions: true, ModerateVotes: true, ReadMarketTrades: true, ManageMarkets: true, AdminAccess: true, ReadEconomy: true, ReadAudit: true, WriteSettings: true, SetReserve: true, Issue: true, Adjust: true, ModerateListings: true, ReadMarketMetrics: true, ReadQuoteSource: true},
 }
