@@ -99,6 +99,115 @@ func TestExecuteAndRecover(t *testing.T) {
 	checkTrades(t, s, 2)
 }
 
+func TestExecuteDuringDemandDecay(t *testing.T) {
+	for _, o := range []Order{{1, "buy", 3}, {1, "sell", 1}, {1, "sell", 14}} {
+		t.Run(fmt.Sprintf("%s-%d", o.Side, o.Quantity), func(t *testing.T) {
+			ctx, p := t.Context(), player(2)
+			s, set := fixture(t)
+			id := approve(t, s, 1, "NEKO", 10000, 5000)
+			settings(t, s, map[string]string{"tradeEnabled": "true", "startMinor": "400000"})
+			fund(t, s, 1000000)
+			_, err := economy.NewService(s.db).EnsureInitialGrant(ctx, p, "start")
+			must(t, err)
+			open(t, s, id, "open")
+			first := trade(t, s, p, "initial", Order{id, "buy", 14})
+			set(first.ExecutedAt.Add(time.Minute + time.Second))
+			tooMany, err := s.Quote(ctx, p, Order{id, "sell", 15})
+			must(t, err)
+			if tooMany.Code != "insufficient_shares" || tooMany.PositionQuantity != 14 || tooMany.QuoteID != "" {
+				t.Fatal(tooMany)
+			}
+			q := quoted(t, s, p, o)
+			set(q.IssuedAt.Add(9 * time.Second))
+			current := quoted(t, s, p, o)
+			if current.BeforePriceMinor == q.BeforePriceMinor {
+				t.Fatal("expected demand to decay between preview and confirmation")
+			}
+			c := TradeCommand{"confirm", q.QuoteID}
+			r, err := s.Execute(ctx, p, c)
+			must(t, err)
+			if r.Status != "confirmed" || r.Receipt == nil || r.Receipt.Terms != q.Terms || r.Receipt.ExecutedAt != s.now() {
+				t.Fatalf("quoted %d, now %d, status %s, code %s, receipt %+v", q.PriceMinor, current.PriceMinor, r.Status, r.Code, r.Receipt)
+			}
+			held, balance := first.PositionQuantity-o.Quantity, first.BalanceMinor+q.NetMinor
+			if o.Side == "buy" {
+				held, balance = first.PositionQuantity+o.Quantity, first.BalanceMinor-q.NetMinor
+			}
+			if r.Receipt.PositionQuantity != held || r.Receipt.ReserveQuantity != 5000-held || r.Receipt.BalanceMinor != balance {
+				t.Fatal(r.Receipt)
+			}
+			replay, err := s.Execute(ctx, p, c)
+			must(t, err)
+			if !reflect.DeepEqual(replay, r) {
+				t.Fatal(replay)
+			}
+			checkTrades(t, s, 2)
+		})
+	}
+}
+
+func TestExecuteQuotedAmountAtLimit(t *testing.T) {
+	s, set := tradingFixture(t)
+	ctx, p := t.Context(), player(2)
+	order := Order{1, "buy", 3}
+	first := trade(t, s, p, "initial", order)
+	set(first.ExecutedAt.Add(50 * time.Second))
+	limit := quoted(t, s, p, order).GrossMinor
+	settings(t, s, map[string]string{"tradeLimitMinor": strconv.FormatInt(int64(limit), 10)})
+	q := quoted(t, s, p, order)
+	set(q.ExpiresAt.Add(-time.Microsecond))
+	fresh, err := s.Quote(ctx, p, order)
+	must(t, err)
+	if fresh.Code != "trade_limit" || fresh.GrossMinor <= limit {
+		t.Fatal(fresh)
+	}
+	r, err := s.Execute(ctx, p, TradeCommand{"at-limit", q.QuoteID})
+	must(t, err)
+	if r.Receipt == nil || r.Receipt.Terms != q.Terms || r.Receipt.GrossMinor != limit {
+		t.Fatal(r)
+	}
+	checkTrades(t, s, 2)
+}
+
+func TestExecuteRechecksReserveAtQuotedPrice(t *testing.T) {
+	s, set := tradingFixture(t)
+	ctx, p := t.Context(), player(2)
+	first := trade(t, s, p, "initial", Order{1, "buy", 3})
+	set(first.ExecutedAt.Add(time.Minute + time.Second))
+	q := quoted(t, s, p, Order{1, "sell", 1})
+	set(q.IssuedAt.Add(9 * time.Second))
+	fresh := quoted(t, s, p, q.Order)
+	if fresh.NetMinor >= q.NetMinor {
+		t.Fatal(fresh, q)
+	}
+	adjustReserve(t, s, fresh.NetMinor)
+	r, err := s.Execute(ctx, p, TradeCommand{"sell", q.QuoteID})
+	must(t, err)
+	if r.Code != "quote_changed" || r.Receipt != nil || r.Quote == nil || r.Quote.Terms != fresh.Terms {
+		t.Fatal(r)
+	}
+	checkTrades(t, s, 1)
+}
+
+func TestExecuteRechecksRoundTripDuringDecay(t *testing.T) {
+	s, set := tradingFixture(t)
+	ctx, p := t.Context(), player(2)
+	first := trade(t, s, player(3), "initial", Order{1, "buy", 3})
+	set(first.ExecutedAt.Add(time.Minute + time.Second))
+	q := quoted(t, s, p, Order{1, "buy", 1})
+	set(q.IssuedAt.Add(time.Second))
+	trade(t, s, player(3), "buy", Order{1, "buy", 1})
+	set(q.IssuedAt.Add(2 * time.Second))
+	trade(t, s, player(3), "sell", Order{1, "sell", 1})
+	r, err := s.Execute(ctx, p, TradeCommand{"confirm", q.QuoteID})
+	must(t, err)
+	if r.Code != "quote_changed" || r.Receipt != nil || r.Quote == nil || r.Quote.PriceMinor == q.PriceMinor ||
+		r.Quote.ReserveQuantity != q.ReserveQuantity || r.Quote.QuoteID == "" {
+		t.Fatal(r)
+	}
+	checkTrades(t, s, 3)
+}
+
 func TestExecuteReconfirmation(t *testing.T) {
 	for _, reason := range []string{"expiry", "rate", "price", "limit", "pause"} {
 		t.Run(reason, func(t *testing.T) {

@@ -143,13 +143,44 @@ func (s *Service) executeTx(ctx context.Context, tx pgx.Tx, p identity.Principal
 	return r, nil
 }
 
-// A new tick or an unrelated economy edit does not invalidate agreed terms.
-// Changes to the market's administrative revision or trade limit do.
-func sameTerms(a, b quoteRecord) bool {
-	return a.Terms == b.Terms && a.MarketRevision == b.MarketRevision &&
+func sameRules(a, b quoteRecord) bool {
+	return a.Order == b.Order && a.Ticker == b.Ticker && a.Rate == b.Rate && a.MarketRevision == b.MarketRevision &&
 		a.Version == b.Version && a.PrecisionVersion == b.PrecisionVersion &&
 		(a.TradeLimitMinor == nil && b.TradeLimitMinor == nil ||
 			a.TradeLimitMinor != nil && b.TradeLimitMinor != nil && *a.TradeLimitMinor == *b.TradeLimitMinor)
+}
+
+func (v *preview) confirmationCode(ctx context.Context, tx pgx.Tx, prior quoteRecord, m Market, policy economy.TradePolicy) (string, error) {
+	switch {
+	case prior.expired(v.IssuedAt):
+		return "quote_expired", nil
+	case v.PriceMinor == 0:
+		return v.Code, nil
+	case !sameRules(prior, v.quoteRecord):
+		return "quote_changed", nil
+	case prior.Terms == v.Terms:
+		return v.Code, nil
+	}
+
+	// Demand decays even between ticks. If only time passed, check the
+	// agreed amounts against the current limits and funds, not the new price.
+	if prior.Before.SnapshotID != v.Before.SnapshotID || prior.Before.U24h != v.Before.U24h ||
+		prior.After.U24h != v.After.U24h || prior.Before.N != v.Before.N || prior.Before.Q != v.Before.Q ||
+		prior.PositionQuantity != v.PositionQuantity || v.fundsCode(prior.NetMinor) != "" ||
+		m.tradeCode(policy, prior.Side, prior.GrossMinor, v.IssuedAt) != "" {
+		return "quote_changed", nil
+	}
+	// A round trip can restore the share counts but change demand.
+	var traded bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+ SELECT 1 FROM market_fills WHERE market_id=$1 AND executed_at>$2)`, v.MarketID, prior.IssuedAt).Scan(&traded)
+	if err != nil {
+		return "", err
+	}
+	if traded {
+		return "quote_changed", nil
+	}
+	return "", nil
 }
 
 func (s *Service) confirm(ctx context.Context, tx pgx.Tx, p identity.Principal, policy economy.TradePolicy, prior quoteRecord, r *Result) error {
@@ -162,14 +193,13 @@ func (s *Service) confirm(ctx context.Context, tx pgx.Tx, p identity.Principal, 
 		return err
 	}
 	r.CreatedAt = v.IssuedAt
-	switch {
-	case prior.expired(v.IssuedAt):
-		r.Code = "quote_expired"
-	case v.PriceMinor != 0 && !sameTerms(prior, v.quoteRecord):
-		r.Code = "quote_changed"
-	case v.Code != "":
-		r.Code = v.Code
-	default:
+	r.Code, err = v.confirmationCode(ctx, tx, prior, m, policy)
+	if err != nil {
+		return err
+	}
+	if r.Code == "" {
+		// Keep the live position, reserve, timestamp and publication projection.
+		v.Terms = prior.Terms
 		return s.fill(ctx, tx, p, prior.QuoteID, policy, v, r)
 	}
 	if v.Code == "" {

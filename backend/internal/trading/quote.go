@@ -78,8 +78,19 @@ func calculate(o Order, before, after pricing.Projection, rate string) (Terms, e
 
 type preview struct {
 	quoteRecord
-	order pricing.Order
-	pair  pricing.TradeProjection
+	order     pricing.Order
+	pair      pricing.TradeProjection
+	reserveBC economy.Amount
+}
+
+func (v preview) fundsCode(net economy.Amount) string {
+	switch {
+	case v.Side == "buy" && net > v.AvailableMinor:
+		return "insufficient_funds"
+	case v.Side == "sell" && net > v.reserveBC:
+		return "insufficient_reserve"
+	}
+	return ""
 }
 
 // Both preview and confirmation project the whole order at one instant.
@@ -94,11 +105,10 @@ func (s *Service) preview(ctx context.Context, tx pgx.Tx, playerID int64, o Orde
 	if v.Code = m.tradeCode(policy, o.Side, 0, v.IssuedAt); v.Code != "" {
 		return v, nil
 	}
-	var reserveBC economy.Amount
 	err := tx.QueryRow(ctx, `SELECT COALESCE(w.available_minor,0),COALESCE(p.quantity,0),r.available_minor
  FROM wallets r LEFT JOIN wallets w ON w.user_id=$1
  LEFT JOIN positions p ON p.player_id=$1 AND p.market_id=$2 WHERE r.kind='system'`, playerID, m.ID).Scan(
-		&v.AvailableMinor, &v.PositionQuantity, &reserveBC)
+		&v.AvailableMinor, &v.PositionQuantity, &v.reserveBC)
 	if err != nil {
 		return preview{}, err
 	}
@@ -138,12 +148,7 @@ func (s *Service) preview(ctx context.Context, tx pgx.Tx, playerID int64, o Orde
 	if v.Code = m.tradeCode(policy, o.Side, v.GrossMinor, v.IssuedAt); v.Code != "" {
 		return v, nil
 	}
-	switch {
-	case o.Side == "buy" && v.NetMinor > v.AvailableMinor:
-		v.Code = "insufficient_funds"
-	case o.Side == "sell" && v.NetMinor > reserveBC:
-		v.Code = "insufficient_reserve"
-	default:
+	if v.Code = v.fundsCode(v.NetMinor); v.Code == "" {
 		v.ExpiresAt = v.IssuedAt.Add(quoteLifetime)
 	}
 	return v, nil
