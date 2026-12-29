@@ -12,7 +12,7 @@ function source(scenario: MarketScenario): DemoDataSource {
 
 it('returns the last external quote, its next attempt and neutral modifier without network access', () => {
   const result = source('admin-quotes-fresh').getExternalQuoteSnapshot();
-  expect(result).toMatchObject({ok: true, snapshot: {status: 'fresh', lastSuccessAt: Date.UTC(2026, 11, 9, 14), nextAttemptAt: Date.UTC(2026, 11, 9, 14, 15), btcChangeBps: 350, gramChangeBps: -150, modifier: 1}});
+  expect(result).toMatchObject({ok: true, snapshot: {status: 'fresh', lastSuccessAt: now, nextAttemptAt: Date.UTC(2026, 11, 9, 14, 3, 30), btcChangeBps: 350, gramChangeBps: -150, modifier: 1}});
 });
 
 it('distinguishes stale external data from absence of a first snapshot', () => {
@@ -40,10 +40,10 @@ it('keeps the last successful snapshot unchanged across repeated failed refreshe
   let current = now;
   const data = new DemoDataSource({scenario: 'admin-quotes-stale', now: () => current, initial: createDemoFixtures, random: () => 0.5, schedule: () => () => {}});
   const first = data.getExternalQuoteSnapshot();
-  expect(first).toMatchObject({ok: true, snapshot: {status: 'stale', lastSuccessAt: Date.UTC(2026, 11, 9, 13, 45), lastAttemptAt: Date.UTC(2026, 11, 9, 14)}});
+  expect(first).toMatchObject({ok: true, snapshot: {status: 'stale', lastSuccessAt: Date.UTC(2026, 11, 9, 14, 2, 30), lastAttemptAt: now}});
   current = Date.UTC(2026, 11, 9, 14, 33);
   const second = data.getExternalQuoteSnapshot();
-  expect(second).toMatchObject({ok: true, snapshot: {status: 'stale', lastSuccessAt: Date.UTC(2026, 11, 9, 13, 45), lastAttemptAt: Date.UTC(2026, 11, 9, 14, 30), nextAttemptAt: Date.UTC(2026, 11, 9, 14, 45)}});
+  expect(second).toMatchObject({ok: true, snapshot: {status: 'stale', lastSuccessAt: Date.UTC(2026, 11, 9, 14, 2, 30), lastAttemptAt: current, nextAttemptAt: Date.UTC(2026, 11, 9, 14, 33, 30)}});
 });
 
 it('does not present a future fixture operation as the last completed purchase', () => {

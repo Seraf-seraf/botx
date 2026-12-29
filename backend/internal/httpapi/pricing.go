@@ -26,7 +26,6 @@ const (
 	maxSearchRunes  = 65 // Telegram username with the optional @ prefix
 	componentDigits = 24
 	quoteFreshFor   = 30 * time.Second
-	sourceSlot      = 15 * time.Minute
 )
 
 var (
@@ -341,7 +340,7 @@ func marketView(m pricing.Market, at time.Time) marketDTO {
 	status := q.SourceStatus
 	if !q.ActivityTrusted {
 		status = "untrusted"
-	} else if status == "fresh" && (at.Sub(q.AsOf) >= quoteFreshFor || q.AsOf.Before(at.Truncate(sourceSlot))) {
+	} else if status == "fresh" && (at.Sub(q.AsOf) >= quoteFreshFor || q.AsOf.Before(at.Truncate(pricing.SourceInterval))) {
 		status = "stale"
 	}
 	result.Status = "open"

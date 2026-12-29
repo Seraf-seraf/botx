@@ -72,6 +72,52 @@ func readSource(t *testing.T, s *Source, want string) Snapshot {
 	return got
 }
 
+func TestBybitHalfMinuteSnapshots(t *testing.T) {
+	markets, set := marketFixture(t)
+	start := sourceTime().Truncate(time.Minute)
+	set(start.Add(-time.Second))
+	publish(t, markets, 1)
+	set(start)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pair := (calls.Add(1) - 1) / 2
+		at := start.Add(time.Duration(pair) * 30 * time.Second)
+		symbol := r.URL.Query().Get("symbol")
+		if symbol == "GRAMUSDT" {
+			set(at.Add(400 * time.Millisecond))
+		}
+		fmt.Fprint(w, response(symbol, fmt.Sprintf("0.0%d", pair+1), at))
+	}))
+	defer server.Close()
+	s := NewSource(markets.pool, markets.now)
+	s.endpoint = server.URL
+	var lastID int64
+	for slot := 1; slot <= 3; slot++ {
+		now := markets.now()
+		next, err := s.refresh(t.Context())
+		must(t, err)
+		got := readSource(t, s, "fresh")
+		if got.ID <= lastID || got.Slot != now || next != now.Add(30*time.Second) {
+			t.Fatalf("slot %d: snapshot=%+v next=%v", slot, got, next)
+		}
+		lastID = got.ID
+		set(nextTick(now))
+		must(t, markets.tick(t.Context()))
+		q := current(t, markets)
+		if q.SourceStatus != "fresh" || q.SnapshotID != got.ID || q.K.Cmp(got.K) != 0 || int(q.PriceMinor) != 10000+50*slot {
+			t.Fatalf("slot %d: snapshot=%d K=%v price=%d status=%s", slot, q.SnapshotID, q.K, q.PriceMinor, q.SourceStatus)
+		}
+		set(next.Add(-time.Millisecond))
+		_, err = s.refresh(t.Context())
+		must(t, err)
+		if calls.Load() != int32(2*slot) {
+			t.Fatal("repeated a successful Bybit pair")
+		}
+		set(next)
+		readSource(t, s, "stale")
+	}
+}
+
 func TestSourcePublishesWholeSlots(t *testing.T) {
 	ctx := t.Context()
 	pool := testPool(t)
@@ -91,7 +137,7 @@ func TestSourcePublishesWholeSlots(t *testing.T) {
 		value := "-0.02"
 		if symbol == "BTCUSDT" {
 			value = "0.05"
-			if now().After(sourceTime().Add(sourceInterval)) {
+			if now().After(sourceTime().Add(SourceInterval)) {
 				value = "0.50"
 			}
 		}
@@ -117,7 +163,7 @@ func TestSourcePublishesWholeSlots(t *testing.T) {
 	next, err := source.refresh(ctx)
 	must(t, err)
 	first := readSource(t, source, "fresh")
-	if first.ID <= 0 || first.K.Cmp(big.NewRat(10005, 10000)) != 0 || first.LastSuccess != now() || first.BTCAt != now() || first.GRAMAt != now() || first.Slot != now().Truncate(sourceInterval) || next != first.Slot.Add(sourceInterval) {
+	if first.ID <= 0 || first.K.Cmp(big.NewRat(10005, 10000)) != 0 || first.LastSuccess != now() || first.BTCAt != now() || first.GRAMAt != now() || first.Slot != now().Truncate(SourceInterval) || next != first.Slot.Add(SourceInterval) {
 		t.Fatal(first, next)
 	}
 	priorCalls := calls.Load()
@@ -141,12 +187,16 @@ func TestSourcePublishesWholeSlots(t *testing.T) {
 		if p.ID != first.ID || p.BTC.Cmp(first.BTC) != 0 || p.GRAM.Cmp(first.GRAM) != 0 || p.K.Cmp(first.K) != 0 || p.LastSuccess != first.LastSuccess || p.LastError == "" || p.LastAttempt != now() || p.Attempts != attempt {
 			t.Fatal("mixed generations or lost success", p)
 		}
-		setTime(now().Add(retryDelay))
+		if attempt < maxSlotAttempts {
+			setTime(next)
+		} else {
+			setTime(next.Add(-time.Millisecond))
+		}
 	}
 	priorCalls = calls.Load()
 	_, err = source.refresh(ctx)
 	must(t, err)
-	if calls.Load() != priorCalls || next != now().Truncate(sourceInterval).Add(sourceInterval) {
+	if calls.Load() != priorCalls || next != now().Truncate(SourceInterval).Add(SourceInterval) {
 		t.Fatal("slot retry limit", next)
 	}
 	broken.Store(false)
@@ -198,7 +248,7 @@ func TestSourceConcurrentAndLatePublication(t *testing.T) {
 	if requests.Load() != 2 {
 		t.Fatal("another worker fetched same slot")
 	}
-	clock.Store(start.Add(sourceInterval).UnixMilli())
+	clock.Store(start.Add(SourceInterval).UnixMilli())
 	_, err = s.refresh(t.Context())
 	must(t, err)
 	newer := readSource(t, s, "fresh")

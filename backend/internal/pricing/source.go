@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	retryDelay      = 30 * time.Second
 	maxSlotAttempts = 3
+	retryDelay      = SourceInterval / maxSlotAttempts
 )
 
 type Source struct {
@@ -72,7 +72,7 @@ func readSnapshot(ctx context.Context, db rowReader, at time.Time) (Snapshot, er
 		return Snapshot{}, errTicker
 	}
 	v.Status = "fresh"
-	if v.Slot.Before(at.Truncate(sourceInterval)) {
+	if v.Slot.Before(at.Truncate(SourceInterval)) {
 		v.Status = "stale"
 	}
 	return v, nil
@@ -98,7 +98,7 @@ func failureCode(err error) string {
 }
 
 func nextAttempt(at time.Time, attempts int) time.Time {
-	end := at.Truncate(sourceInterval).Add(sourceInterval)
+	end := at.Truncate(SourceInterval).Add(SourceInterval)
 	if next := at.Add(retryDelay); attempts < maxSlotAttempts && next.Before(end) {
 		return next
 	}
@@ -109,8 +109,8 @@ func nextAttempt(at time.Time, attempts int) time.Time {
 // database owns both the retry budget and the successful slot.
 func (s *Source) refresh(ctx context.Context) (time.Time, error) {
 	start := s.now().UTC().Truncate(time.Microsecond)
-	slot := start.Truncate(sourceInterval)
-	end := slot.Add(sourceInterval)
+	slot := start.Truncate(SourceInterval)
+	end := slot.Add(SourceInterval)
 	var attempt int
 	err := s.pool.QueryRow(ctx, `UPDATE crypto_source_state SET
  attempts=CASE WHEN attempt_slot=$1 THEN attempts+1 ELSE 1 END,
@@ -123,7 +123,7 @@ func (s *Source) refresh(ctx context.Context) (time.Time, error) {
 		if err != nil {
 			return nextAttempt(start, 0), err
 		}
-		if v.LastError != "" && v.LastAttempt.Truncate(sourceInterval) == slot {
+		if v.LastError != "" && v.LastAttempt.Truncate(SourceInterval) == slot {
 			return nextAttempt(v.LastAttempt, v.Attempts), nil
 		}
 		return end, nil
@@ -161,7 +161,7 @@ func (s *Source) refresh(ctx context.Context) (time.Time, error) {
 	return end, nil
 }
 
-// Run catches up the current slot once and then follows UTC quarter-hours.
+// Run catches up the current slot and then follows UTC half-minute boundaries.
 func (s *Source) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		next, err := s.refresh(ctx)

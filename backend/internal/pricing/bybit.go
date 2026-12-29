@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	sourceInterval   = 15 * time.Minute
+	// SourceInterval is the UTC slot for a complete Bybit ticker pair.
+	SourceInterval   = 30 * time.Second
 	pairDeadline     = 5 * time.Second
 	maxResponseBytes = 64 << 10
 	maxPercentBytes  = 128
@@ -89,7 +90,7 @@ func fetchTicker(ctx context.Context, client *http.Client, endpoint, symbol stri
 		return ticker{}, errTicker
 	}
 	at := time.UnixMilli(payload.Time).UTC()
-	if payload.Time <= 0 || !at.Truncate(sourceInterval).Equal(start.Truncate(sourceInterval)) ||
+	if payload.Time <= 0 || !at.Truncate(SourceInterval).Equal(start.Truncate(SourceInterval)) ||
 		at.Before(start.Add(-pairDeadline)) || at.After(start.Add(pairDeadline)) {
 		return ticker{}, errTimestamp
 	}

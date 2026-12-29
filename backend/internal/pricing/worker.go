@@ -14,7 +14,13 @@ const (
 	tickBatchMarkets = 100
 )
 
-func nextTick(at time.Time) time.Time { return at.UTC().Truncate(tickInterval).Add(tickInterval) }
+// Give Bybit the full request deadline before the first tick of each slot.
+// All workers still use the same timestamp for a given publication.
+func currentTick(at time.Time) time.Time {
+	return at.UTC().Add(-pairDeadline).Truncate(tickInterval).Add(pairDeadline)
+}
+
+func nextTick(at time.Time) time.Time { return currentTick(at).Add(tickInterval) }
 
 func tickMarket(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
 	if _, err := lockMarket(ctx, tx, id); err != nil {
@@ -41,7 +47,7 @@ func tickMarket(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
 }
 
 func (s *Service) tick(ctx context.Context) error {
-	at := s.instant().Truncate(tickInterval)
+	at := currentTick(s.instant())
 	var cursor int64
 	var failures error
 	for {

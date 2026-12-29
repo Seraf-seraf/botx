@@ -7,8 +7,8 @@ import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import styles from './AdminMarketDetails.module.css';
 
-const dateTime = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
-const time = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit'});
+const dateTime = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit'});
+const time = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
 const change = (basisPoints: number | null): string => basisPoints === null ? '—' : `${basisPoints > 0 ? '+' : basisPoints < 0 ? '−' : ''}${(Math.abs(basisPoints) / 100).toFixed(2).replace('.', ',')}%`;
 
 function Pair({label, value}: {label: string; value: string}): ReactElement {
@@ -64,6 +64,6 @@ export function ConnectedQuoteSource({quote, viewedAt}: {quote: QuoteSourceInfo;
       <MarketValue label="GRAM / USDT" value={percentage(quote.gramChangePercent)} />
       <MarketValue label="Время Bybit" value={dateTime.format(new Date(quote.gramAt))} />
     </Card>}
-    <small>Коэффициент одинаков для всех рынков. Сервер запрашивает обе котировки каждые 15 минут.</small>
+    <small>Коэффициент одинаков для всех рынков. Сервер запрашивает обе котировки каждые 30 секунд.</small>
   </section>;
 }

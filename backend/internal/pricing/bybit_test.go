@@ -54,8 +54,8 @@ func TestBybitBadSecondResponseDiscardsFirst(t *testing.T) {
 		"nonfinite":      strings.Replace(good, "-0.02", "NaN", 1),
 		"not decimal":    strings.Replace(good, "-0.02", "1/2", 1),
 		"no value":       strings.Replace(good, "-0.02", "", 1),
-		"previous slot":  response("GRAMUSDT", "-0.02", now.Add(-sourceInterval)),
-		"future":         response("GRAMUSDT", "-0.02", now.Add(sourceInterval)),
+		"previous slot":  response("GRAMUSDT", "-0.02", now.Add(-SourceInterval)),
+		"future":         response("GRAMUSDT", "-0.02", now.Add(SourceInterval)),
 		"trailing JSON":  good + "{}",
 		"HTTP":           good,
 	} {

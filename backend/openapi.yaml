@@ -4728,7 +4728,7 @@ components:
     QuoteSourceStatus:
       type: string
       enum: [fresh, stale, unavailable]
-      description: Пара за текущую четверть часа UTC, предыдущая успешная пара или отсутствие первого успеха.
+      description: Пара за текущий 30-секундный интервал UTC, предыдущая успешная пара или отсутствие первого успеха.
     MarketIdentity:
       type: object
       required: [marketId, botId, username, ticker, issuedQuantity]
@@ -4772,7 +4772,7 @@ components:
           dataStatus:
             type: string
             enum: [fresh, stale, unavailable, untrusted]
-            description: Статус источника при публикации. С наступлением новой четверти часа UTC или после 30 секунд без обновления fresh меняется на stale. Недостоверная история даёт untrusted.
+            description: Статус источника при публикации. С началом нового 30-секундного интервала UTC или после 30 секунд без обновления fresh меняется на stale. Недостоверная история даёт untrusted.
           tradingEnabled: {type: boolean, description: Рынок допускает хотя бы одну сторону сделки. Итоговые условия и достаточность средств проверяются при расчёте и подтверждении.}
           buyEnabled: {type: boolean}
           sellEnabled: {type: boolean}

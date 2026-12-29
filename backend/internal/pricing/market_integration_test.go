@@ -28,7 +28,7 @@ func marketFixture(t *testing.T) (*Service, func(time.Time)) {
 	must(t, err)
 	var clock atomic.Int64
 	set := func(at time.Time) { clock.Store(at.UnixMicro()) }
-	set(sourceTime())
+	set(nextTick(sourceTime()))
 	return NewService(pool, func() time.Time { return time.UnixMicro(clock.Load()).UTC() }), set
 }
 
@@ -310,7 +310,7 @@ func TestMissingFillsAreNotTrustedEmptyActivity(t *testing.T) {
 func TestProjectionBoundToRevisionOrderAndTransaction(t *testing.T) {
 	s, set := marketFixture(t)
 	ctx := t.Context()
-	publish(t, s, 1)
+	start := publish(t, s, 1).AsOf
 	tx := begin(t, s)
 	buy := Fill{Order: Order{1, 1, 1}, EventID: "buy", GrossMinor: 12345}
 	p, err := s.Project(ctx, tx, buy.Order)
@@ -336,7 +336,7 @@ func TestProjectionBoundToRevisionOrderAndTransaction(t *testing.T) {
 	must(t, tx.Commit(ctx))
 	set(s.now().Add(time.Second))
 	sale := executeFill(t, s, Fill{Order: Order{1, 1, -1}, EventID: "sell", GrossMinor: 10000})
-	if sale.Q != 0 || sale.N != 0 || sale.S.Sign() != 0 || sale.LastGrowthAt == nil || *sale.LastGrowthAt != sourceTime() || sale.TurnoverMinor != 22345 || sale.T24h != 2 || sale.U24h != 1 {
+	if sale.Q != 0 || sale.N != 0 || sale.S.Sign() != 0 || sale.LastGrowthAt == nil || *sale.LastGrowthAt != start || sale.TurnoverMinor != 22345 || sale.T24h != 2 || sale.U24h != 1 {
 		t.Fatal(sale)
 	}
 }

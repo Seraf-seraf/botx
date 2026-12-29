@@ -99,7 +99,7 @@ func TestPricingAPI(t *testing.T) {
 	if waiting["status"] != "awaiting_open" || waiting["basePriceMinor"] != "9007199254740993" || waiting["baseCapitalizationMinor"] != "900719925474099300" || waiting["priceMinor"] != nil || waiting["H"] != nil || waiting["asOf"] != nil {
 		t.Fatal(waiting)
 	}
-	at := time.Now().UTC().Truncate(15 * time.Minute).Add(-15 * time.Minute)
+	at := time.Now().UTC().Truncate(pricing.SourceInterval).Add(-pricing.SourceInterval)
 	exec(`INSERT INTO crypto_snapshots(slot,published_at,btc_at,gram_at,btc_pct,gram_pct,k)
  VALUES ($1,$1,$1,$1,0.05,-0.02,1.0005)`, at)
 	exec("UPDATE crypto_source_state SET snapshot_id=1,attempt_slot=$1,attempted_at=$1,attempts=1", at)

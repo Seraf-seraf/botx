@@ -74,12 +74,12 @@ func TestPricingOpenAPI(t *testing.T) {
 }
 
 func TestPublishedDataFreshness(t *testing.T) {
-	at := time.Date(2026, 12, 27, 13, 14, 59, 0, time.UTC)
+	at := time.Date(2026, 12, 27, 13, 14, 29, 0, time.UTC)
 	q := &pricing.Quote{ActivityTrusted: true, SourceStatus: "fresh"}
 	q.AsOf, q.L = at, big.NewRat(1, 1)
 	m := pricing.Market{ID: 1, Quote: q}
 	if marketView(m, at).DataStatus != "fresh" || marketView(m, at.Add(time.Second)).DataStatus != "stale" {
-		t.Error("the previous quarter's snapshot remained fresh")
+		t.Error("the previous Bybit snapshot remained fresh past the half-minute boundary")
 	}
 	at = at.Add(time.Second)
 	q.AsOf = at

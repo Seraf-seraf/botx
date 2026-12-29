@@ -204,6 +204,7 @@ it('shows actual calculation and provider values and clears diagnostics when per
   expect(screen.getByText('1,125')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('link', {name: /Криптокотировки/}));
   expect(await screen.findByText('Bybit')).toBeInTheDocument();
+  expect(screen.getByText(/обе котировки каждые 30 секунд/)).toBeInTheDocument();
   expect(screen.getByText('−2%')).toBeInTheDocument();
   revoked = true;
   fireEvent.focus(window);
