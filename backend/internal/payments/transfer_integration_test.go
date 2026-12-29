@@ -4,6 +4,7 @@ package payments
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -236,6 +237,10 @@ func TestTransferRules(t *testing.T) {
 		t.Fatal(q)
 	}
 	c = command(t, s, p, "at-limit", c.TransferInput)
+	const confirmation = "ec2df7d8ff3005d0dd08d661cc5089052886e1fd38d31621f5ddaf62c72b14de"
+	if c.Confirmation != confirmation {
+		t.Fatalf("confirmation at limit = %q, want %q", c.Confirmation, confirmation)
+	}
 	paid, err := s.Transfer(ctx, p, c)
 	must(t, err)
 	if paid.Quote.Total != 101 || paid.Status != "confirmed" {
@@ -246,11 +251,136 @@ func TestTransferRules(t *testing.T) {
 	if q.Code != "transfer_budget" {
 		t.Fatal(q)
 	}
-	later := NewService(s.db, func() time.Time { return s.now().Add(10 * time.Minute) })
-	q, err = later.QuoteTransfer(ctx, p, c.TransferInput)
+	const period = 10 * time.Minute
+	for _, tc := range []struct {
+		age  time.Duration
+		code string
+	}{
+		{period - time.Microsecond, "transfer_budget"},
+		{period, ""},
+		{period + time.Microsecond, ""},
+	} {
+		later := NewService(s.db, func() time.Time { return paid.CreatedAt.Add(tc.age) })
+		q, err := later.QuoteTransfer(ctx, p, c.TransferInput)
+		must(t, err)
+		if q.Code != tc.code {
+			t.Errorf("age %v: got %+v, want code %q", tc.age, q, tc.code)
+		}
+	}
+	// Both the previous debit and the pending one include a fee of one.
+	settings(t, s, map[string]string{"transferBudgetMinor": "201"})
+	q, err = s.QuoteTransfer(ctx, p, c.TransferInput)
 	must(t, err)
-	if q.Code != "" {
+	if q.Code != "transfer_budget" {
 		t.Fatal(q)
+	}
+	settings(t, s, map[string]string{"transferBudgetMinor": "202"})
+	q, err = s.QuoteTransfer(ctx, p, c.TransferInput)
+	must(t, err)
+	if q.Code != "" || q.Confirmation == "" || q.Total != 101 {
+		t.Fatal(q)
+	}
+}
+
+func TestTransferBudgetPerSender(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	settings(t, s, map[string]string{"transferBudgetMinor": "101", "transferPeriodSeconds": "600"})
+	payment, pay := openPayment(t, s, "invoice")
+	paid, err := s.Pay(ctx, player(2), payment.ID, pay)
+	must(t, err)
+	if paid.Status != "confirmed" {
+		t.Fatal(paid)
+	}
+	// User 2 still has the full transfer budget after a payment, a debit
+	// from bot 2 and a transfer from another user.
+	for _, step := range []struct {
+		key   string
+		actor int64
+		in    TransferInput
+	}{
+		{"bot", 3, TransferInput{SourceBotID: 2, Recipient: user(3), Amount: 100}},
+		{"other", 3, TransferInput{Recipient: user(2), Amount: 99}},
+		{"own", 2, TransferInput{Recipient: user(4), Amount: 100}},
+	} {
+		p := player(step.actor)
+		r, err := s.Transfer(ctx, p, command(t, s, p, step.key, step.in))
+		must(t, err)
+		if r.Status != "confirmed" {
+			t.Fatal(r)
+		}
+	}
+}
+
+func TestTransferBudgetBeyondInt64(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	settings(t, s, map[string]string{"transferRate": "0"})
+	// Circulate the same funds twice so the outgoing sum exceeds int64.
+	const amountMinor economy.Amount = math.MaxInt64/2 + 1
+	_, err := s.db.Exec(ctx, "UPDATE wallets SET available_minor=$1 WHERE user_id=2", amountMinor)
+	must(t, err)
+	for i, sender := range []int64{2, 3, 2} {
+		recipient := user(3)
+		if sender == 3 {
+			recipient = user(2)
+		}
+		in := TransferInput{Recipient: recipient, Amount: amountMinor}
+		cmd := command(t, s, player(sender), fmt.Sprintf("large-%d", i), in)
+		r, err := s.Transfer(ctx, player(sender), cmd)
+		must(t, err)
+		if r.Status != "confirmed" {
+			t.Fatal(r)
+		}
+	}
+	settings(t, s, map[string]string{"transferBudgetMinor": fmt.Sprint(int64(math.MaxInt64)), "transferPeriodSeconds": "600"})
+	q, err := s.QuoteTransfer(ctx, player(2), TransferInput{Recipient: user(4), Amount: 1})
+	must(t, err)
+	if q.Code != "transfer_budget" || q.Available != 0 || q.Confirmation != "" {
+		t.Fatal(q)
+	}
+}
+
+func TestQuoteBudgetReads(t *testing.T) {
+	ctx := t.Context()
+	s := rewardFixture(t, 1000)
+	for _, tc := range []struct {
+		kind        string
+		sender      economy.WalletRef
+		recipient   economy.WalletRef
+		amount      economy.Amount
+		budget      string
+		code        string
+		readsBudget bool
+	}{
+		{"transfer", user(2), user(3), 100, "", "", false},
+		{"payment", user(2), bot(1), 100, "0", "", false},
+		{"reward", bot(1), user(3), 100, "0", "", false},
+		{"transfer", user(2), user(2), 100, "0", "self_transfer", false},
+		{"transfer", user(2), user(99), 100, "0", "invalid_recipient", false},
+		{"transfer", user(2), user(3), math.MaxInt64, "0", "overflow", false},
+		{"transfer", user(2), user(3), 101, "0", "transfer_limit", false},
+		{"transfer", user(2), user(3), 100, "0", "transfer_budget", true},
+	} {
+		t.Run(tc.kind+"/"+tc.code, func(t *testing.T) {
+			c, err := s.begin(ctx, economy.Actor{UserID: 2}, "")
+			must(t, err)
+			defer c.tx.Rollback(ctx)
+			c.settings.Values["transferLimitMinor"] = "100"
+			if tc.budget != "" {
+				c.settings.Values["transferBudgetMinor"] = tc.budget
+				c.settings.Values["transferPeriodSeconds"] = "600"
+			}
+			q, err := c.quote(tc.kind, Terms{Sender: tc.sender, Recipient: tc.recipient, Amount: tc.amount})
+			must(t, err)
+			// A SELECT keeps its relation lock until the transaction ends.
+			var read bool
+			must(t, c.tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+ WHERE pid=pg_backend_pid() AND relation='transfer_receipts'::regclass AND granted)`).Scan(&read))
+			if q.Code != tc.code || read != tc.readsBudget {
+				t.Fatalf("quote %+v, history read %t, want code %q and read %t", q, read, tc.code, tc.readsBudget)
+			}
+		})
 	}
 }
 

@@ -275,65 +275,27 @@ func (s *Service) Transfer(ctx context.Context, p identity.Principal, cmd Transf
 }
 
 func (c commandTx) quote(kind string, terms Terms) (Quote, error) {
-	q := Quote{Terms: terms}
-	q.Initiator, q.InitiatorID = "user", c.actor.UserID
-	if c.actor.BotID != 0 {
-		q.Initiator, q.InitiatorID = "bot", c.actor.BotID
-	} else if q.Sender.Kind == "bot" {
-		q.Initiator = "owner"
-	}
-	switch {
-	case !q.Recipient.Valid():
-		q.Code = "invalid_recipient"
-	case q.Sender == q.Recipient:
-		q.Code = "self_transfer"
-	case q.Amount <= 0:
-		q.Code = "invalid_amount"
-	case c.settings.EffectiveValue(kind+"Enabled") == "false":
-		q.Code = kind + "_disabled"
-	}
+	policy := policyForQuote(kind, c.settings)
+	q := policy.start(terms, c.actor)
 	if q.Code != "" {
 		return q, nil
 	}
-	var exists bool
-	err := c.tx.QueryRow(c.ctx, `SELECT CASE WHEN $1::text='user' THEN EXISTS (SELECT 1 FROM users WHERE id=$2)
- ELSE EXISTS (SELECT 1 FROM bots WHERE id=$2) END,
- COALESCE((SELECT available_minor FROM wallets WHERE kind=$3 AND owner_id=$4),0)`,
-		q.Recipient.Kind, q.Recipient.ID, q.Sender.Kind, q.Sender.ID).Scan(&exists, &q.Available)
+	facts, err := c.readQuoteFacts(q.Sender, q.Recipient)
 	if err != nil {
 		return Quote{}, err
 	}
-	if !exists {
-		q.Code = "invalid_recipient"
-		return q, nil
+	q, err = policy.price(q, facts)
+	if err != nil || q.Code != "" {
+		return q, err
 	}
-	q.Rate = c.settings.EffectiveValue(kind + "Rate")
-	cost, err := economy.TransferCost(q.Amount, q.Rate)
-	if err != nil {
-		q.Code = "overflow"
-		return q, nil
-	}
-	q.Fee, q.Total = cost.Fee, cost.Total
-	if kind == "transfer" {
-		q.Code, err = c.transferLimit(q)
-		if err != nil || q.Code != "" {
+	var spentMinor string
+	if policy.budgetMinor != "" {
+		spentMinor, err = c.transferSpent(q.Sender, policy.periodSeconds)
+		if err != nil {
 			return q, err
 		}
 	}
-	if q.Available < q.Total {
-		q.Code = "insufficient_funds"
-		q.Shortfall = q.Total - q.Available
-		return q, nil
-	}
-	q.After = q.Available - q.Total
-	// Bind confirmation to the exact parties, purpose and totals shown to
-	// the payer, independently of any mutable username or unrelated policy.
-	raw, err := json.Marshal(q)
-	if err != nil {
-		return Quote{}, err
-	}
-	q.Confirmation = fmt.Sprintf("%x", sha256.Sum256(append([]byte(kind+"\x00"), raw...)))
-	return q, nil
+	return policy.finish(q, spentMinor)
 }
 
 func (s *Service) paymentSettings(ctx context.Context) (economy.Settings, error) {
@@ -359,34 +321,6 @@ func (s *Service) BotRates(ctx context.Context, p BotPrincipal) (map[string]stri
 		}
 	}
 	return rates, nil
-}
-
-// Platform limits apply per sending wallet, independently of a user's grant.
-// The rolling budget counts actual debits including fees. Never reset a grant.
-func (c commandTx) transferLimit(q Quote) (string, error) {
-	values := c.settings.Values
-	if raw := values["transferLimitMinor"]; raw != "" {
-		limit, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
-			return "", err
-		}
-		if int64(q.Amount) > limit {
-			return "transfer_limit", nil
-		}
-	}
-	if values["transferBudgetMinor"] == "" {
-		return "", nil
-	}
-	var exceeded bool
-	err := c.tx.QueryRow(c.ctx, `SELECT COALESCE(sum(o.total_minor),0)+$1::bigint>$2::text::numeric
- FROM operations o JOIN transfer_receipts r ON r.operation_id=o.id
- JOIN wallets w ON w.id=r.sender_wallet_id WHERE o.kind='transfer' AND w.kind=$3 AND w.owner_id=$4
- AND extract(epoch FROM ($5::timestamptz-o.created_at))<$6::text::numeric`,
-		q.Total, values["transferBudgetMinor"], q.Sender.Kind, q.Sender.ID, c.at, values["transferPeriodSeconds"]).Scan(&exceeded)
-	if exceeded {
-		return "transfer_budget", nil
-	}
-	return "", err
 }
 
 func (c commandTx) post(kind string, q Quote, confirmation string, permissionID int64) (TransferResult, error) {
