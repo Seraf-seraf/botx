@@ -19,7 +19,7 @@ import (
 )
 
 const owner1 = "owner/bots/1/"
-const allScopes = `["quotes","history","payments","rewards","transfers"]`
+const allScopes = `["quotes","history","payments","refunds","rewards","transfers"]`
 
 func issueTestKey(f *ratingFixture, owner, base, scopes string) string {
 	f.t.Helper()
@@ -394,6 +394,30 @@ func TestBotTelegramInvoice(t *testing.T) {
 	if f.get(f.other, "me/transfer-permissions", 200)["total"] != "0" {
 		t.Fatal("one-time payment created an automatic debit grant")
 	}
+
+	body := fmt.Sprintf(`{"requestId":"refund","operationId":"%s"}`, paid["operationId"])
+	call(key, "POST", "refunds", body, 403)
+	f.call(f.player, "PATCH", owner1+"connections/1", `{"requestId":"enable","expectedRevision":"1","scopes":["payments","refunds"]}`, 200)
+	call(key, "POST", "refunds", strings.Replace(body, "{", `{"amountMinor":"100",`, 1), 400)
+	refund := call(key, "POST", "refunds", body, 200)
+	if refund["kind"] != "refund" || refund["status"] != "confirmed" || refund["operationId"] == nil ||
+		refund["originalOperationId"] != paid["operationId"] || refund["amountMinor"] != "10000" ||
+		refund["feeMinor"] != "50" || refund["totalMinor"] != "10050" ||
+		!reflect.DeepEqual(refund, call(key, "GET", "requests/refund", "", 200)) {
+		t.Fatal(refund)
+	}
+	refunded := call(key, "GET", "payment-requests/1", "", 200)
+	if refunded["status"] != "refunded" || refunded["refundOperationId"] != refund["operationId"] || refunded["balanceAfterMinor"] != nil {
+		t.Fatal(refunded)
+	}
+	call(key, "POST", "refunds", `{"requestId":"refund","operationId":"999"}`, 409)
+	repeat := call(key, "POST", "refunds", strings.Replace(body, "refund", "repeat", 1), 409)
+	if repeat["code"] != "already_refunded" || !reflect.DeepEqual(repeat, call(key, "GET", "requests/repeat", "", 200)) {
+		t.Fatal(repeat)
+	}
+	f.call(f.player, "PATCH", owner1+"connections/1", `{"requestId":"disable","expectedRevision":"2","scopes":["payments"]}`, 200)
+	call(key, "GET", "requests/refund", "", 403)
+	call(key, "POST", "refunds", body, 403)
 }
 
 func TestBotTelegramTransfer(t *testing.T) {

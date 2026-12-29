@@ -199,7 +199,7 @@ func (ch *keyChange) normalize() error {
 	}
 	for _, scope := range ch.Scopes {
 		switch scope {
-		case "history", "payments", "quotes", "rewards", "transfers":
+		case "history", "payments", "quotes", "refunds", "rewards", "transfers":
 		default:
 			return economy.ErrInvalid
 		}

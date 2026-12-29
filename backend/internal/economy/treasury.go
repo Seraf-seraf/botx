@@ -83,9 +83,10 @@ func snapshot(ctx context.Context, q queryer, o Order) (Preview, error) {
 	var exists bool
 	var values map[string]string
 	err := q.QueryRow(ctx, `WITH confirmed AS (
- SELECT kind,amount_minor,fee_minor,
-        created_at > now()-interval '24 hours' AND created_at <= now() AS recent
- FROM operations WHERE status='confirmed'
+ SELECT o.kind,o.amount_minor,CASE WHEN refund.id IS NULL THEN o.fee_minor ELSE 0 END AS fee_minor,
+        o.created_at > now()-interval '24 hours' AND o.created_at <= now() AS recent
+ FROM operations o LEFT JOIN operations refund ON refund.original_operation_id=o.id
+ WHERE o.status='confirmed' AND o.kind<>'refund'
  )
  SELECT cfg.revision,cfg.values_json,w.available_minor,w.locked_minor,w.revision,
  init.id IS NOT NULL,COALESCE(init.amount_minor,0),

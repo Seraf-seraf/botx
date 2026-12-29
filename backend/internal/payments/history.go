@@ -19,7 +19,9 @@ type HistoryFilter struct {
 
 type Entry struct {
 	economy.Entry
-	Transfer *Terms `json:"transfer,omitempty"`
+	Transfer            *Terms `json:"transfer,omitempty"`
+	OriginalOperationID int64  `json:"originalOperationId,string,omitempty"`
+	RefundOperationID   int64  `json:"refundOperationId,string,omitempty"`
 }
 
 type HistoryPage struct {
@@ -76,12 +78,14 @@ func receipt(page HistoryPage, err error) (Entry, error) {
 // transfer parties see its terms, never the counterparty's resulting balance.
 const entriesSQL = `SELECT o.id,o.kind,p.delta_minor,COALESCE(t.fee_minor,o.fee_minor),p.after_minor,o.created_at,
  r.operation_id IS NOT NULL,COALESCE(src.kind,''),COALESCE(src.owner_id,0),COALESCE(dst.kind,''),COALESCE(dst.owner_id,0),
- o.amount_minor,o.fee_minor,o.total_minor,COALESCE(o.rate::text,''),o.reason,o.initiator,COALESCE(o.actor_id,o.actor_bot_id),COALESCE(pay.id,0)
+ o.amount_minor,o.fee_minor,o.total_minor,COALESCE(o.rate::text,''),o.reason,o.initiator,COALESCE(o.actor_id,o.actor_bot_id),COALESCE(pay.id,0),
+ COALESCE(o.original_operation_id,0),COALESCE(refund.id,0)
  FROM wallets w JOIN postings p ON p.wallet_id=w.id JOIN operations o ON o.id=p.operation_id
  LEFT JOIN trade_receipts t ON t.operation_id=o.id AND t.player_id=w.user_id
  LEFT JOIN transfer_receipts r ON r.operation_id=o.id AND w.id IN (r.sender_wallet_id,r.recipient_wallet_id)
  LEFT JOIN wallets src ON src.id=r.sender_wallet_id LEFT JOIN wallets dst ON dst.id=r.recipient_wallet_id
- LEFT JOIN payment_requests pay ON pay.operation_id=r.operation_id
+ LEFT JOIN operations refund ON refund.original_operation_id=o.id
+ LEFT JOIN payment_requests pay ON pay.operation_id=COALESCE(o.original_operation_id,r.operation_id)
  WHERE w.kind=$1 AND w.owner_id=$2 AND ($3::text='' OR o.kind=$3)
  AND ($4::text='' OR ($4='incoming' AND p.delta_minor>0) OR ($4='outgoing' AND p.delta_minor<0))
  AND ($5::bigint=0 OR o.id=$5)
@@ -103,7 +107,7 @@ func (s *Service) walletEntries(ctx context.Context, a economy.Actor, f HistoryF
 		return HistoryPage{}, economy.ErrInvalid
 	}
 	switch f.Kind {
-	case "", "grant", "issuance", "adjust", "buy", "sell", "transfer", "payment", "reward":
+	case "", "grant", "issuance", "adjust", "buy", "sell", "transfer", "payment", "reward", "refund":
 	default:
 		return HistoryPage{}, economy.ErrInvalid
 	}
@@ -140,7 +144,8 @@ func readEntries(ctx context.Context, tx pgx.Tx, ref economy.WalletRef, f Histor
 		var linked bool
 		if err := rows.Scan(&e.OperationID, &e.Kind, &e.Amount, &e.Fee, &e.After, &e.Created,
 			&linked, &terms.Sender.Kind, &terms.Sender.ID, &terms.Recipient.Kind, &terms.Recipient.ID, &terms.Amount, &terms.Fee,
-			&terms.Total, &terms.Rate, &terms.Message, &terms.Initiator, &terms.InitiatorID, &terms.PaymentID); err != nil {
+			&terms.Total, &terms.Rate, &terms.Message, &terms.Initiator, &terms.InitiatorID, &terms.PaymentID,
+			&e.OriginalOperationID, &e.RefundOperationID); err != nil {
 			return HistoryPage{}, err
 		}
 		if len(page.Items) == pageSize {

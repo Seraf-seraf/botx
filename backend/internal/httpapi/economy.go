@@ -105,6 +105,8 @@ func commandStatus(v any) int {
 		code = res.Code
 	case payments.PermissionResult:
 		code = res.Code
+	case payments.RefundResult:
+		code = res.Code
 	case payments.PaymentResult:
 		code = res.Code
 	case trading.Quote:
@@ -117,7 +119,7 @@ func commandStatus(v any) int {
 	switch code {
 	case "":
 		return http.StatusOK
-	case "stale", "quote_changed", "quote_expired", "quote_used", "payment_paid", "payment_canceled", "payment_expired", "permission_exists":
+	case "already_refunded", "stale", "quote_changed", "quote_expired", "quote_used", "payment_paid", "payment_canceled", "payment_expired", "permission_exists":
 		return http.StatusConflict
 	default:
 		return http.StatusUnprocessableEntity

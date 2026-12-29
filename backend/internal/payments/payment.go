@@ -48,23 +48,24 @@ type CancelCommand struct {
 }
 
 type Payment struct {
-	ID               int64             `json:"id,string"`
-	ProviderBotID    int64             `json:"providerBotId,string"`
-	ProviderUsername string            `json:"providerUsername"`
-	Payer            economy.WalletRef `json:"payer"`
-	Purpose          string            `json:"purpose"`
-	Amount           economy.Amount    `json:"amountMinor,string"`
-	CreatedAt        time.Time         `json:"createdAt"`
-	ExpiresAt        time.Time         `json:"expiresAt"`
-	Revision         int64             `json:"revision,string"`
-	Status           string            `json:"status"`
-	EventID          int64             `json:"eventId,string,omitempty"`
-	OperationID      int64             `json:"operationId,string,omitempty"`
-	Quote            *Quote            `json:"quote,omitempty"`
-	Rate             string            `json:"rate,omitempty"`
-	Fee              economy.Amount    `json:"feeMinor,string"`
-	Total            economy.Amount    `json:"totalMinor,string"`
-	BalanceAfter     *economy.Amount   `json:"balanceAfterMinor,string,omitempty"`
+	ID                int64             `json:"id,string"`
+	ProviderBotID     int64             `json:"providerBotId,string"`
+	ProviderUsername  string            `json:"providerUsername"`
+	Payer             economy.WalletRef `json:"payer"`
+	Purpose           string            `json:"purpose"`
+	Amount            economy.Amount    `json:"amountMinor,string"`
+	CreatedAt         time.Time         `json:"createdAt"`
+	ExpiresAt         time.Time         `json:"expiresAt"`
+	Revision          int64             `json:"revision,string"`
+	Status            string            `json:"status"`
+	EventID           int64             `json:"eventId,string,omitempty"`
+	OperationID       int64             `json:"operationId,string,omitempty"`
+	RefundOperationID int64             `json:"refundOperationId,string,omitempty"`
+	Quote             *Quote            `json:"quote,omitempty"`
+	Rate              string            `json:"rate,omitempty"`
+	Fee               economy.Amount    `json:"feeMinor,string"`
+	Total             economy.Amount    `json:"totalMinor,string"`
+	BalanceAfter      *economy.Amount   `json:"balanceAfterMinor,string,omitempty"`
 }
 
 type PaymentResult struct {
@@ -267,10 +268,18 @@ func (c commandTx) paymentDetails(p *Payment, payer bool) error {
 	if p.Status != "paid" {
 		return nil
 	}
-	return c.tx.QueryRow(c.ctx, `SELECT o.rate::text,o.fee_minor,o.total_minor,CASE WHEN $2::boolean THEN leg.after_minor END
+	err := c.tx.QueryRow(c.ctx, `SELECT o.rate::text,o.fee_minor,o.total_minor,CASE WHEN $2::boolean THEN leg.after_minor END,COALESCE(refund.id,0)
  FROM operations o JOIN transfer_receipts r ON r.operation_id=o.id
- JOIN postings leg ON leg.operation_id=o.id AND leg.wallet_id=r.sender_wallet_id WHERE o.id=$1`,
-		p.OperationID, payer).Scan(&p.Rate, &p.Fee, &p.Total, &p.BalanceAfter)
+ JOIN postings leg ON leg.operation_id=o.id AND leg.wallet_id=r.sender_wallet_id
+ LEFT JOIN operations refund ON refund.original_operation_id=o.id WHERE o.id=$1`,
+		p.OperationID, payer).Scan(&p.Rate, &p.Fee, &p.Total, &p.BalanceAfter, &p.RefundOperationID)
+	if err != nil {
+		return err
+	}
+	if p.RefundOperationID != 0 {
+		p.Status = "refunded"
+	}
+	return nil
 }
 
 func (s *Service) payment(ctx context.Context, a economy.Actor, id int64, check BotAccessCheck) (Payment, error) {

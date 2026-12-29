@@ -530,7 +530,7 @@ func (s *Service) BotRequest(ctx context.Context, p BotPrincipal, key string) (a
 	}
 	var scope string
 	switch header.Kind {
-	case "transfer", "reward", "payment":
+	case "transfer", "reward", "payment", "refund":
 		scope = header.Kind + "s"
 	case "payment_create":
 		scope = "payments"
@@ -544,6 +544,11 @@ func (s *Service) BotRequest(ctx context.Context, p BotPrincipal, key string) (a
 		if err := p.CheckTx(ctx, tx, scope); err != nil {
 			return nil, err
 		}
+	}
+	if header.Kind == "refund" {
+		var r RefundResult
+		err = json.Unmarshal(raw, &r)
+		return r, err
 	}
 	if header.Kind == "payment_create" {
 		var r PaymentResult

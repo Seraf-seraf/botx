@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: BOTX BC, листинг, котировки, торги, рейтинг, платежи, новости и интеграции
-  version: 1.8.0
+  version: 1.9.0
   description: >
     Денежные поля Minor в сотых BC. Ставки в процентах. Вход через
     POST /api/v1/auth/telegram. Для финансовых и торговых команд проверяйте GET /requests/{key}.
@@ -762,7 +762,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/ListingCursor'
       - {in: query, name: direction, schema: {type: string, enum: [incoming, outgoing]}}
-      - {in: query, name: kind, schema: {type: string, enum: [grant, issuance, adjust, buy, sell, transfer, payment, reward]}}
+      - {in: query, name: kind, schema: {type: string, enum: [grant, issuance, adjust, buy, sell, transfer, payment, reward, refund]}}
       responses:
         '200':
           description: Результат чтения.
@@ -814,6 +814,53 @@ paths:
         '403': {$ref: '#/components/responses/BotForbidden'}
         '404': {$ref: '#/components/responses/ListingMissing'}
         '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/refunds:
+    post:
+      summary: Вернуть игроку платёж вместе с комиссией
+      description: >
+        Нужно право refunds. Передайте operationId из чека об оплате счёта или
+        автоматическом списании в пользу этого же бота. Бот возвращает цену,
+        резерв BOTX возвращает комиссию. Повторите тот же запрос с прежним
+        requestId, если не получили ответ.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BotRefundCommand'}
+      responses:
+        '200':
+          description: Игроку зачислена вся сумма totalMinor.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RefundReceipt'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404':
+          description: Чек не найден или по нему нельзя вернуть деньги этому игроку.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409':
+          description: Платёж уже вернули или requestId занят другой командой.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/RefundRefusal'
+                - $ref: '#/components/schemas/Error'
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422':
+          description: У бота не хватает BC на возврат цены или в резерве не хватает BC на возврат комиссии.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RefundRefusal'}
+        '429': {$ref: '#/components/responses/BotBusy'}
         '503': {$ref: '#/components/responses/IntegrationUnavailable'}
   /api/bot/v1/rewards:
     post:
@@ -2420,7 +2467,7 @@ paths:
       - $ref: '#/components/parameters/BotWalletFilter'
       - in: query
         name: kind
-        schema: {type: string, enum: [grant, issuance, adjust, buy, sell, transfer, payment, reward]}
+        schema: {type: string, enum: [grant, issuance, adjust, buy, sell, transfer, payment, reward, refund]}
       - in: query
         name: direction
         schema: {type: string, enum: [incoming, outgoing]}
@@ -3612,7 +3659,7 @@ components:
         result: {type: object, description: Квитанция операции или код отказа.}
     BotScopes:
       type: array
-      items: {type: string, enum: [quotes, history, rewards, payments, transfers]}
+      items: {type: string, enum: [quotes, history, rewards, payments, refunds, transfers]}
     BotConnection:
       type: object
       additionalProperties: false
@@ -3728,8 +3775,44 @@ components:
           items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/BotConnection'}}
           nextCursor: {$ref: '#/components/schemas/ListingPositive'}
           webhooksAvailable: {type: boolean, description: Сервер настроен для подписанной доставки.}
+    BotRefundCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, operationId]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        operationId: {$ref: '#/components/schemas/ListingPositive'}
+    RefundReceipt:
+      type: object
+      additionalProperties: false
+      description: В originalOperationId указан номер исходной оплаты, в operationId — номер возврата. Все суммы и ставка взяты из чека оплаты.
+      required: [requestId, kind, status, createdAt, originalOperationId, operationId, amountMinor, rate, feeMinor, totalMinor]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        kind: {type: string, enum: [refund]}
+        status: {type: string, enum: [confirmed]}
+        createdAt: {type: string, format: date-time}
+        originalOperationId: {$ref: '#/components/schemas/ListingPositive'}
+        operationId: {$ref: '#/components/schemas/ListingPositive'}
+        amountMinor: {$ref: '#/components/schemas/ListingPositive'}
+        rate: {type: string}
+        feeMinor: {$ref: '#/components/schemas/MarketCount'}
+        totalMinor: {$ref: '#/components/schemas/ListingPositive'}
+    RefundRefusal:
+      type: object
+      additionalProperties: false
+      required: [requestId, kind, status, code, createdAt, originalOperationId]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        kind: {type: string, enum: [refund]}
+        status: {type: string, enum: [rejected]}
+        code: {type: string, enum: [already_refunded, insufficient_funds, insufficient_reserve]}
+        createdAt: {type: string, format: date-time}
+        originalOperationId: {$ref: '#/components/schemas/ListingPositive'}
     BotRequestResult:
       oneOf:
+      - $ref: '#/components/schemas/RefundReceipt'
+      - $ref: '#/components/schemas/RefundRefusal'
       - $ref: '#/components/schemas/PaymentResult'
       - $ref: '#/components/schemas/TransferResult'
       - $ref: '#/components/schemas/BotTargetRefusal'
@@ -4101,7 +4184,7 @@ components:
     TransferTerms:
       type: object
       additionalProperties: false
-      description: Получателю зачисляется amountMinor. Отправитель платит totalMinor с учётом комиссии feeMinor по ставке rate в процентах.
+      description: Получателю зачисляется amountMinor. Отправитель платит totalMinor с учётом комиссии feeMinor по ставке rate в процентах. Для возврата бот отдаёт amountMinor, резерв возвращает feeMinor, игрок получает totalMinor.
       required: [sender, recipient, amountMinor, message, feeMinor, totalMinor, rate, initiator, initiatorId]
       properties:
         sender: {$ref: '#/components/schemas/WalletRef'}
@@ -4277,7 +4360,7 @@ components:
     Payment:
       type: object
       additionalProperties: false
-      description: Плательщику доступны расчёт для открытого счёта и остаток после оплаты. При отказе в создании id и ревизия равны 0, статус пуст.
+      description: У возвращённого счёта статус refunded, исходные operationId и eventId, а также номер возврата refundOperationId. Только плательщику доступны расчёт для открытого счёта и остаток на момент оплаты. При отказе в создании id и ревизия равны 0, статус пуст.
       required: [id, providerBotId, providerUsername, payer, purpose, amountMinor, expiresAt, createdAt, revision, status, feeMinor, totalMinor]
       properties:
         id: {$ref: '#/components/schemas/MarketCount'}
@@ -4289,9 +4372,10 @@ components:
         expiresAt: {type: string, format: date-time}
         createdAt: {type: string, format: date-time}
         revision: {$ref: '#/components/schemas/MarketCount'}
-        status: {type: string, enum: [open, paid, canceled, expired, '']}
+        status: {type: string, enum: [open, paid, refunded, canceled, expired, '']}
         eventId: {$ref: '#/components/schemas/ListingPositive'}
         operationId: {$ref: '#/components/schemas/ListingPositive'}
+        refundOperationId: {$ref: '#/components/schemas/ListingPositive'}
         quote: {$ref: '#/components/schemas/TransferQuote'}
         rate: {type: string}
         feeMinor: {$ref: '#/components/schemas/MarketCount'}
@@ -5655,6 +5739,8 @@ components:
       additionalProperties: false
       properties:
         transfer: {$ref: '#/components/schemas/TransferTerms'}
+        originalOperationId: {$ref: '#/components/schemas/ListingPositive'}
+        refundOperationId: {$ref: '#/components/schemas/ListingPositive'}
         operationId:
           type: string
           pattern: ^-?[0-9]+$

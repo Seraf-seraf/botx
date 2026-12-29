@@ -34,6 +34,7 @@ func TestBotHTTPCommandSchemas(t *testing.T) {
 		"/owner/bots/{botId}/payment-requests": "CreatePaymentCommand",
 		"/api/bot/v1/transfers":                "BotTransferCommand",
 		"/api/bot/v1/rewards":                  "BotRewardCommand",
+		"/api/bot/v1/refunds":                  "BotRefundCommand",
 		"/owner/bots/{botId}/rewards":          "RewardCommand",
 	} {
 		content := doc.Paths[path].Post.Body["content"].(map[string]any)
@@ -94,7 +95,7 @@ func TestBotHTTPOpenAPI(t *testing.T) {
 	for path, method := range map[string]string{
 		"rates":   "get",
 		"markets": "get", "markets/{id}": "get", "wallet": "get", "operations": "get", "operations/{id}": "get",
-		"requests/{key}": "get", "payment-requests/{id}": "get", "payment-requests": "post", "rewards": "post", "transfers": "post",
+		"requests/{key}": "get", "payment-requests/{id}": "get", "payment-requests": "post", "refunds": "post", "rewards": "post", "transfers": "post",
 	} {
 		route := doc.Paths["/api/bot/v1/"+path]
 		op := map[string]integrationOperation{"get": route.Get, "post": route.Post}[method]

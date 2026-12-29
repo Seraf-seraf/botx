@@ -22,6 +22,7 @@ const (
 	botOperations = botPrefix + "/operations"
 	botOperation  = botOperations + "/{id}"
 	botRequest    = botPrefix + "/requests/{key}"
+	botRefunds    = botPrefix + "/refunds"
 	botRewards    = botPrefix + "/rewards"
 	botPayments   = botPrefix + "/payment-requests"
 	botPayment    = botPayments + "/{id}"
@@ -33,7 +34,7 @@ func RegisterBotAPI(mux *http.ServeMux, keys *integrations.Service, money *payme
 		botRates:   {"GET", ""},
 		botMarkets: {"GET", "quotes"}, botMarket: {"GET", "quotes"}, botWallet: {"GET", "history"},
 		botOperations: {"GET", "history"}, botOperation: {"GET", "history"}, botRequest: {"GET", ""},
-		botRewards: {"POST", "rewards"}, botPayments: {"POST", "payments"}, botPayment: {"GET", "payments"}, botTransfers: {"POST", "transfers"},
+		botRefunds: {"POST", "refunds"}, botRewards: {"POST", "rewards"}, botPayments: {"POST", "payments"}, botPayment: {"GET", "payments"}, botTransfers: {"POST", "transfers"},
 	} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			if !integrationMethod(w, r, route.method) {
@@ -145,6 +146,11 @@ func readBot(r *http.Request, path string, s *payments.Service, p payments.BotPr
 func writeBot(r *http.Request, path string, s *payments.Service, p payments.BotPrincipal, raw []byte) (any, error) {
 	ctx := r.Context()
 	switch path {
+	case botRefunds:
+		var cmd payments.BotRefundCommand
+		if decodeIntegration(raw, &cmd) {
+			return s.BotRefund(ctx, p, cmd)
+		}
 	case botRewards:
 		var cmd payments.BotRewardCommand
 		if decodeIntegration(raw, &cmd, "amountMinor") {

@@ -50,12 +50,13 @@ type Result struct {
 }
 
 type ledger struct {
-	ctx               context.Context
-	tx                pgx.Tx
-	actor, actorBot   int64
-	key, kind, reason string
-	revision          int64
-	settings          json.RawMessage
+	ctx                 context.Context
+	tx                  pgx.Tx
+	actor, actorBot     int64
+	originalOperationID int64
+	key, kind, reason   string
+	revision            int64
+	settings            json.RawMessage
 }
 
 // All current writes depend on one policy and one common reserve. Lock the
@@ -149,7 +150,7 @@ func (l *ledger) recordAs(r *Result, initiator string, rate *string, at *time.Ti
 	if a.BotID != 0 {
 		column, id = "actor_bot_id", a.BotID
 	}
-	return l.tx.QueryRow(l.ctx, `INSERT INTO operations(`+column+`,initiator,request_id,kind,amount_minor,fee_minor,total_minor,revision,reason,status,code,rate,created_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text::numeric,COALESCE($13,clock_timestamp())) RETURNING id,created_at`,
-		id, initiator, l.key, l.kind, r.Amount, r.Fee, r.Total, l.revision, l.reason, r.Status, r.Code, rate, at).Scan(&r.OperationID, &r.Created)
+	return l.tx.QueryRow(l.ctx, `INSERT INTO operations(`+column+`,initiator,request_id,kind,amount_minor,fee_minor,total_minor,revision,reason,status,code,rate,created_at,original_operation_id)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text::numeric,COALESCE($13,clock_timestamp()),NULLIF($14::bigint,0)) RETURNING id,created_at`,
+		id, initiator, l.key, l.kind, r.Amount, r.Fee, r.Total, l.revision, l.reason, r.Status, r.Code, rate, at, l.originalOperationID).Scan(&r.OperationID, &r.Created)
 }
