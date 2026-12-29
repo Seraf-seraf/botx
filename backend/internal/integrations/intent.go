@@ -75,27 +75,12 @@ func (s *Service) executeIntentTx(ctx context.Context, tx pgx.Tx, p identity.Pri
 	return "", nil, identity.ErrForbidden
 }
 
-const intentSelect = `SELECT i.id,i.connection_id,c.client_id,c.audience,i.user_id,i.request_id,i.kind,i.target,coalesce(i.quote_id::text,''),i.terms,
- i.created_at,i.expires_at,i.revision,i.status,i.decided_at,i.result,i.fingerprint,c.revoked_at IS NOT NULL
- FROM agent_intents i JOIN connections c ON c.id=i.connection_id WHERE i.user_id=$1`
-
-func scanIntent(row pgx.Row, now time.Time) (Intent, error) {
-	var i Intent
-	err := row.Scan(&i.ID, &i.ConnectionID, &i.ClientID, &i.Audience, &i.UserID, &i.RequestID, &i.Kind, &i.Target, &i.QuoteID, &i.Terms, &i.CreatedAt, &i.ExpiresAt, &i.Revision, &i.Status, &i.DecidedAt, &i.Result, &i.fingerprint, &i.revoked)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Intent{}, economy.ErrMissing
-	}
+func readIntent(row pgx.Row, now time.Time) (Intent, error) {
+	i, err := scanIntent(row)
 	if err != nil {
 		return Intent{}, err
 	}
-	i.CreatedAt, i.ExpiresAt = i.CreatedAt.UTC(), i.ExpiresAt.UTC()
-	if i.DecidedAt != nil {
-		*i.DecidedAt = i.DecidedAt.UTC()
-	}
-	if i.Status == "pending" && !now.Before(i.ExpiresAt) {
-		i.Status = "expired"
-	}
-	return i, nil
+	return visibleIntent(i, now), nil
 }
 
 func (s *Service) CreateIntent(ctx context.Context, a AgentAccess, cmd IntentInput) (Intent, error) {
@@ -126,7 +111,7 @@ func (s *Service) CreateIntent(ctx context.Context, a AgentAccess, cmd IntentInp
 	}
 	now := s.now().UTC().Truncate(time.Microsecond)
 	load := func() (Intent, error) {
-		i, err := scanIntent(tx.QueryRow(ctx, intentSelect+" AND i.request_id=$2", a.Principal.ID, cmd.RequestID), now)
+		i, err := readIntent(tx.QueryRow(ctx, intentSelect+" AND i.request_id=$2", a.Principal.ID, cmd.RequestID), now)
 		if err == nil && !bytes.Equal(i.fingerprint, hash[:]) {
 			return Intent{}, economy.ErrConflict
 		}
@@ -186,7 +171,7 @@ func (s *Service) IntentStatus(ctx context.Context, a AgentAccess, key string) (
 	}
 	// Listing commands share BE04's canonical UUIDs. Prefer an exact key,
 	// since all other commands may use arbitrary case-sensitive strings.
-	i, err := scanIntent(s.db.QueryRow(ctx, intentSelect+` AND i.connection_id=$3
+	i, err := readIntent(s.db.QueryRow(ctx, intentSelect+` AND i.connection_id=$3
  AND (i.request_id=$2 OR (i.request_id=lower($2) AND i.kind IN ('approve_listing','reject_listing','return_listing')))
  ORDER BY (i.request_id=$2) DESC LIMIT 1`, a.Principal.ID, key, a.ConnectionID), s.now())
 	if err != nil {
@@ -202,7 +187,7 @@ func (s *Service) Intent(ctx context.Context, p identity.Principal, id int64) (I
 	if id <= 0 {
 		return Intent{}, economy.ErrInvalid
 	}
-	i, err := scanIntent(s.db.QueryRow(ctx, intentSelect+" AND i.id=$2", p.ID, id), s.now())
+	i, err := readIntent(s.db.QueryRow(ctx, intentSelect+" AND i.id=$2", p.ID, id), s.now())
 	if err == nil && !canUse(p, i.Audience) {
 		return Intent{}, identity.ErrForbidden
 	}
@@ -221,7 +206,7 @@ func (s *Service) AgentIntents(ctx context.Context, p identity.Principal, cursor
 		return IntentPage{}, err
 	}
 	now := s.now()
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Intent, error) { return scanIntent(row, now) })
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Intent, error) { return readIntent(row, now) })
 	if err != nil {
 		return IntentPage{}, err
 	}
@@ -276,7 +261,9 @@ func (s *Service) decide(ctx context.Context, p identity.Principal, id int64, cm
 	if err := postgres.IntegrationCommands.Serialize(ctx, tx, p.ID); err != nil {
 		return Intent{}, err
 	}
-	i, err := scanIntent(tx.QueryRow(ctx, intentSelect+" AND i.id=$2 FOR SHARE OF c FOR UPDATE OF i", p.ID, id), s.now())
+	row := tx.QueryRow(ctx, lockIntentQuery, p.ID, id)
+	readAt := s.now()
+	i, err := scanIntent(row)
 	if err != nil {
 		return Intent{}, err
 	}
@@ -287,19 +274,16 @@ func (s *Service) decide(ctx context.Context, p identity.Principal, id int64, cm
 	if found, err := event.replay(ctx, tx, &replay); found || err != nil {
 		return replay, err
 	}
-	if i.revoked || cmd.ExpectedRevision != i.Revision || i.DecidedAt != nil {
-		return Intent{}, economy.ErrConflict
-	}
-	before := i
+	// Expiry observed on read must survive a clock adjustment. Check again
+	// after the row locks and replay lookup in case the deadline passed.
+	before := visibleIntent(i, readAt)
 	now := s.now().UTC().Truncate(time.Microsecond)
-	switch {
-	case i.Status == "expired" || !now.Before(i.ExpiresAt):
+	switch decideIntent(before, cmd.ExpectedRevision, confirm, now) {
+	case decisionExpire:
 		i.Status = "expired"
-	case i.Status != "pending":
-		return Intent{}, economy.ErrConflict
-	case !confirm:
+	case decisionDecline:
 		i.Status = "declined"
-	default:
+	case decisionExecute:
 		status, receipt, err := execute(ctx, tx, p, i)
 		if err != nil {
 			return Intent{}, err
@@ -309,15 +293,12 @@ func (s *Service) decide(ctx context.Context, p identity.Principal, id int64, cm
 		if err != nil {
 			return Intent{}, err
 		}
+	default:
+		return Intent{}, economy.ErrConflict
 	}
 	i.DecidedAt = &now
 	i.Revision++
-	_, err = tx.Exec(ctx, `UPDATE agent_intents SET status=$2,decided_at=$3,decision_request_id=$4,result=$5,revision=$6 WHERE id=$1`, i.ID, i.Status, now, cmd.RequestID, i.Result, i.Revision)
-	if err != nil {
-		return Intent{}, err
-	}
-	err = event.save(ctx, tx, i.ConnectionID, before, i, now)
-	if err != nil {
+	if err := saveIntentDecision(ctx, tx, event, before, i, now); err != nil {
 		return Intent{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {

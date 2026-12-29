@@ -127,14 +127,33 @@ func TestAgentIntentDeclineExpiryRevocation(t *testing.T) {
 	if d.Status != "expired" {
 		t.Fatal("accepted expired intent")
 	}
+	replay := create("untouched")
+	visible, err := s.Intent(ctx, p, untouched.ID)
+	must(t, err)
+	status, err := s.IntentStatus(ctx, a, untouched.RequestID)
+	must(t, err)
+	if replay.ID != untouched.ID || replay.Status != "expired" || visible.Status != "expired" || status.Status != "expired" || status.Code != "expired" {
+		t.Fatal("expiry missing from replay or reads", replay.Status, visible.Status, status)
+	}
 	pending := create("new")
 	page, err := s.AgentIntents(ctx, p, 0)
 	must(t, err)
 	if len(page.Items) != 4 || page.Items[0].ID != pending.ID || page.Items[1].Status != "expired" {
 		t.Fatal("inbox order")
 	}
+	var unchanged bool
+	must(t, s.db.QueryRow(ctx, `SELECT status='pending' AND revision=$2 AND decided_at IS NULL
+ FROM agent_intents WHERE id=$1`, untouched.ID, untouched.Revision).Scan(&unchanged))
+	if !unchanged {
+		t.Fatal("reading an expired intent changed its stored state")
+	}
 	_, err = o.RevokeAgent(ctx, p, a.ConnectionID, Command{RequestID: "disconnect", ExpectedRevision: 1})
 	must(t, err)
+	d, err = s.Decide(ctx, p, first.ID, Command{RequestID: "no", ExpectedRevision: first.Revision}, false)
+	must(t, err)
+	if d.Status != "declined" || d.Revision != first.Revision+1 {
+		t.Fatal("revocation replaced the original decision", d)
+	}
 	d, err = s.Intent(ctx, p, pending.ID)
 	must(t, err)
 	if d.Status != "rejected" {
@@ -147,5 +166,123 @@ func TestAgentIntentDeclineExpiryRevocation(t *testing.T) {
 	}
 	if _, err = s.Decide(ctx, p, pending.ID, Command{RequestID: "old", ExpectedRevision: 1}, true); err == nil {
 		t.Fatal("revocation ignored")
+	}
+}
+
+func TestAgentIntentExpiresWhileLocked(t *testing.T) {
+	s := fixture(t)
+	a := testAgent(t, testOAuth(t, s))
+	const lifetime = 30 * time.Second
+	start := s.now()
+	expires := start.Add(lifetime)
+	var expired atomic.Bool
+	s.now = func() time.Time {
+		if expired.Load() {
+			return expires
+		}
+		return start
+	}
+	const timeout = 5 * time.Second
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	i, err := s.CreateIntent(ctx, a, IntentInput{
+		RequestID: "trade", Kind: "buy_shares", Target: "market-1",
+		Terms: map[string]string{"quantity": "10"}, ExpiresAt: expires,
+	})
+	must(t, err)
+	lock, err := s.db.Begin(ctx)
+	must(t, err)
+	defer lock.Rollback(t.Context())
+	_, err = lock.Exec(ctx, "SELECT id FROM agent_intents WHERE id=$1 FOR UPDATE", i.ID)
+	must(t, err)
+
+	decision := Command{RequestID: "confirm", ExpectedRevision: i.Revision}
+	execute := func(context.Context, pgx.Tx, identity.Principal, Intent) (string, any, error) {
+		return "", nil, errors.New("executed an expired intent")
+	}
+	type outcome struct {
+		intent Intent
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		got, err := s.decide(ctx, a.Principal, i.ID, decision, true, execute)
+		done <- outcome{got, err}
+	}()
+	// Advance the clock only after PostgreSQL reports the actual row lock wait.
+	for {
+		var waiting bool
+		err := s.db.QueryRow(ctx, `SELECT EXISTS (
+ SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))
+ )`, lock.Conn().PgConn().PID()).Scan(&waiting)
+		if err != nil {
+			t.Fatal("decision did not wait for the intent lock", err)
+		}
+		if waiting {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	expired.Store(true)
+	must(t, lock.Commit(ctx))
+	result := <-done
+	must(t, result.err)
+	got := result.intent
+	if got.Status != "expired" || got.DecidedAt == nil || !got.DecidedAt.Equal(expires) || got.Revision != i.Revision+1 || got.Result != nil {
+		t.Fatalf("unexpected decision after waiting: %+v", got)
+	}
+	var before, after Intent
+	var at time.Time
+	must(t, s.db.QueryRow(ctx, `SELECT previous,result,created_at FROM integration_events
+ WHERE actor_id=$1 AND request_id=$2 AND kind='intent_confirm'`, a.Principal.ID, decision.RequestID).Scan(&before, &after, &at))
+	if before.RequestID != i.RequestID || before.Status != "expired" || before.DecidedAt != nil || before.Revision != i.Revision ||
+		after.RequestID != i.RequestID || after.Status != "expired" || after.Revision != got.Revision ||
+		after.DecidedAt == nil || !after.DecidedAt.Equal(expires) || !at.Equal(expires) {
+		t.Fatalf("decision event previous=%+v result=%+v at=%v", before, after, at)
+	}
+}
+
+func TestAgentIntentDecisionTime(t *testing.T) {
+	s, ctx := fixture(t), t.Context()
+	a := testAgent(t, testOAuth(t, s))
+	start := s.now()
+	const lifetime = 30 * time.Second
+	deadline := start.Add(lifetime)
+	early := deadline.Add(-time.Microsecond)
+	for _, tc := range []struct {
+		name             string
+		readAt, decideAt time.Time
+		previous         string
+	}{
+		{"forward", early, deadline, "pending"},
+		{"backward", deadline, early, "expired"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.now = func() time.Time { return start }
+			i, err := s.CreateIntent(ctx, a, IntentInput{
+				RequestID: tc.name, Kind: "buy_shares", Target: "market-1", Terms: map[string]string{"quantity": "10"}, ExpiresAt: deadline,
+			})
+			must(t, err)
+			current := tc.readAt
+			s.now = func() time.Time {
+				at := current
+				current = tc.decideAt
+				return at
+			}
+			cmd := Command{RequestID: "confirm-" + tc.name, ExpectedRevision: i.Revision}
+			got, err := s.decide(ctx, a.Principal, i.ID, cmd, true, func(context.Context, pgx.Tx, identity.Principal, Intent) (string, any, error) {
+				return "", nil, errors.New("executed an expired intent")
+			})
+			must(t, err)
+			if got.Status != "expired" || got.DecidedAt == nil || !got.DecidedAt.Equal(tc.decideAt) {
+				t.Fatal("incorrect decision time or status", got)
+			}
+			var previous string
+			must(t, s.db.QueryRow(ctx, `SELECT previous->>'status' FROM integration_events WHERE actor_id=$1 AND request_id=$2`,
+				a.Principal.ID, cmd.RequestID).Scan(&previous))
+			if previous != tc.previous {
+				t.Fatalf("previous status = %s, want %s", previous, tc.previous)
+			}
+		})
 	}
 }
