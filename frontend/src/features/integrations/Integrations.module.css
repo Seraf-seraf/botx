@@ -24,6 +24,7 @@
 .row { display: grid; grid-template-columns: 60% 1fr; color: var(--botx-muted); }
 .warning { color: #ffc55b; }
 .result { display: grid; gap: 12px; padding: 24px 0 16px; }
+.result .row { grid-template-columns: minmax(0, 1fr) minmax(max-content, 42%); column-gap: 8px; }
 .result p { font: var(--botx-font-body); }
 .resultIcon { display: grid; place-items: center; justify-self: center; width: 64px; height: 64px; border-radius: var(--botx-radius-24); background: var(--botx-greenbg); color: var(--botx-text); }
 .revokedIcon { background: var(--botx-redbg); color: var(--botx-text); }
