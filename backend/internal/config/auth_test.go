@@ -22,8 +22,24 @@ func TestAuthConfig(t *testing.T) {
 		return Load(path, func(k string) (string, bool) { return "MARKER", k == "BOTX_DATABASE_URL" })
 	}
 	c, err := load(base)
-	if err != nil || c.Auth.InitDataMaxAge != 5*time.Minute || c.Auth.SessionTTL != 24*time.Hour || len(c.Auth.AdminTelegramIDs) != 0 {
+	if err != nil || c.Auth.InitDataMaxAge != 5*time.Minute || c.Auth.SessionTTL != 15*time.Minute || c.Auth.RefreshTTL != 30*24*time.Hour || len(c.Auth.AdminTelegramIDs) != 0 {
 		t.Fatal(err)
+	}
+	legacy, err := load(base + "auth: {session_ttl: 24h}")
+	if err != nil || legacy.Auth.SessionTTL != 24*time.Hour || legacy.Auth.RefreshTTL != 30*24*time.Hour {
+		t.Fatal("existing session duration changed", err)
+	}
+	for _, ttl := range []string{"720h", "960h"} {
+		cfg, err := load(base + "auth: {session_ttl: " + ttl + "}")
+		want, _ := time.ParseDuration(ttl)
+		if err != nil || cfg.Auth.SessionTTL != want || cfg.Auth.RefreshTTL != want {
+			t.Fatal("existing long session duration changed", ttl, err)
+		}
+	}
+	for _, ttl := range []string{"0s", "-1h", "10m", "15m", "invalid"} {
+		if _, err := load(base + "auth: {refresh_ttl: " + ttl + "}"); err == nil {
+			t.Error("accepted refresh_ttl", ttl)
+		}
 	}
 	ids := base + "auth:\n  admin_telegram_ids: "
 	c, err = load(ids + "[1, 4294967297, 1]")

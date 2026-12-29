@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: BOTX BC, листинг, котировки, торги, рейтинг, платежи, новости и интеграции
-  version: 1.7.0
+  version: 1.8.0
   description: >
     Денежные поля Minor в сотых BC. Ставки в процентах. Вход через
     POST /api/v1/auth/telegram. Для финансовых и торговых команд проверяйте GET /requests/{key}.
@@ -24,6 +24,58 @@ servers:
 security:
 - session: []
 paths:
+  /auth/telegram:
+    post:
+      security: []
+      summary: Войти в Mini App по одноразовым подписанным данным Telegram
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [initData]
+              properties:
+                initData: {type: string, minLength: 1, writeOnly: true}
+      responses:
+        '200': {$ref: '#/components/responses/MiniAppSession'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {description: Подпись недействительна или устарела.}
+        '409': {description: Данные запуска уже были обменены. Откройте Mini App заново.}
+        '413': {description: Размер тела превышает 64 КиБ.}
+        '415': {description: Требуется application/json.}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /auth/refresh:
+    post:
+      security: []
+      summary: Однократно обменять refresh-токен Mini App на новую пару токенов
+      description: Обмен продлевает срок сессии, сохраняет привязки MCP и отменяет оба предыдущих токена.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refreshToken]
+              properties:
+                refreshToken: {type: string, minLength: 1, writeOnly: true}
+      responses:
+        '200': {$ref: '#/components/responses/MiniAppSession'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {description: Токен недействителен, использован, отозван или просрочен.}
+        '413': {description: Размер тела превышает 64 КиБ.}
+        '415': {description: Требуется application/json.}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /auth/session:
+    delete:
+      summary: Отозвать текущую сессию Mini App и связанные разрешения MCP
+      description: Для выхода подходит последний access-токен этой сессии даже после истечения срока доступа.
+      responses:
+        '204': {description: Выход выполнен или сессия уже недействительна.}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
   /.well-known/oauth-authorization-server:
     get:
       servers: [{url: /}]
@@ -3240,6 +3292,30 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/TradeResult'}
+    MiniAppSession:
+      description: Пара токенов и текущие права. Храните токены только в памяти Mini App.
+      headers:
+        Cache-Control:
+          schema: {type: string, enum: [no-store]}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [accessToken, tokenType, expiresAt, refreshToken, refreshExpiresAt, user]
+            properties:
+              accessToken: {type: string}
+              tokenType: {type: string, enum: [Bearer]}
+              expiresAt: {type: string, format: date-time}
+              refreshToken: {type: string}
+              refreshExpiresAt: {type: string, format: date-time}
+              user:
+                type: object
+                required: [id, telegramId, username, roles]
+                properties:
+                  id: {type: string}
+                  telegramId: {type: string}
+                  username: {type: string, nullable: true}
+                  roles: {type: array, items: {type: string}}
     MarketResultRejection:
       description: Переход невозможен, лимит недопустим или у игроков остались акции.
       content:

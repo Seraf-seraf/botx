@@ -262,6 +262,11 @@ export class IntegrationsClient {
     }
   }
 
+  updateUser(user: Session['user']): void {
+    if (this.user.id === user.id) this.user = user;
+    else this.open(user);
+  }
+
   close(): void {
     this.user = {id: '', roles: []};
     this.pending = [];

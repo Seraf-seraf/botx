@@ -175,7 +175,7 @@ async function checkOversell(page: Page): Promise<void> {
   await click(page, 'Назад');
 }
 
-async function execute(page: Page, side: TradeSide, quantity: string): Promise<Execution> {
+async function execute(page: Page, side: TradeSide, quantity: string, expireAccess = false): Promise<Execution> {
   const buy = side === 'buy';
   const quoted = page.waitForResponse(
     (reply: Response): boolean =>
@@ -192,9 +192,28 @@ async function execute(page: Page, side: TradeSide, quantity: string): Promise<E
   expect([q.grossMinor, q.feeMinor, q.netMinor]).toEqual([String(gross), String(fee), String(net)]);
   await expect(page.getByText(amount(q.netMinor), {exact: true})).toBeVisible();
   await capture(page, side + '-quote-' + quantity);
+  if (expireAccess) {
+    // Let the server expire this player's access between quote and execution.
+    await page.route('**/api/v1/trades', async (route): Promise<void> => {
+      expect(query(`UPDATE auth_sessions SET access_expires_at = now() - interval '1 second'
+        WHERE token_hash = (SELECT s.token_hash FROM auth_sessions s JOIN users u ON u.id=s.user_id
+          WHERE u.telegram_id=${playerId} ORDER BY s.created_at DESC LIMIT 1)`)).toBe('UPDATE 1');
+      await route.continue();
+    }, {times: 1});
+  }
   const sent = response(page, '/trades', 'POST');
+  const renewed = expireAccess && response(page, '/auth/refresh', 'POST');
+  const retried = expireAccess && page.waitForResponse(
+    (reply: Response): boolean => reply.url().endsWith('/api/v1/trades') && reply.status() !== 401,
+  );
   await click(page, buy ? 'Подтвердить покупку' : 'Подтвердить продажу');
-  const reply = await sent;
+  const first = await sent;
+  const reply = retried ? await retried : first;
+  if (renewed) {
+    expect(first.status()).toBe(401);
+    expect((await renewed).status()).toBe(200);
+    expect(reply.request().postDataJSON()).toEqual(first.request().postDataJSON());
+  }
   const result: Execution = await reply.json();
   expect(result).toMatchObject({
     kind: 'trade',
@@ -238,7 +257,7 @@ test('be06 initial', async ({browser}): Promise<void> => {
   await openMarket(admin, marketId);
   await player.getByRole('link', {name: 'Биржа', exact: true}).click();
   await player.getByRole('link', {name: /NAVI/}).click();
-  const bought = await execute(player, 'buy', '3');
+  const bought = await execute(player, 'buy', '3', true);
   await capture(player, 'receipt');
   expect(await portfolio(player)).toMatchObject({
     availableMinor: bought.receipt.balanceMinor,
@@ -247,7 +266,7 @@ test('be06 initial', async ({browser}): Promise<void> => {
   await capture(player, 'holding');
   await player.getByRole('link', {name: /NAVI/}).click();
   await checkOversell(player);
-  const sold = await execute(player, 'sell', '3');
+  const sold = await execute(player, 'sell', '3', true);
   expect(sold.receipt).toMatchObject({priceMinor: '10005', positionQuantity: '0', costMinor: '0'});
   expect(await portfolio(player)).toMatchObject({items: [], availableMinor: sold.receipt.balanceMinor});
   await player.getByRole('link', {name: 'На биржу'}).click();

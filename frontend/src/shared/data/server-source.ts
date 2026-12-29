@@ -36,7 +36,7 @@ export class ServerSource {
   private generation = 0;
   private pendingKey = '';
   private replay: (() => Promise<Receipt>) | undefined;
-  readonly api = new EconomyClient(() => this.close());
+  readonly api = new EconomyClient(() => this.close(), (user) => this.onSessionUser(user));
   readonly integrations = new IntegrationsClient(this.api, (): void => this.refreshAfterTransaction());
   readonly listing = new ListingClient(this.api);
   readonly news = new NewsClient(this.api);
@@ -56,6 +56,23 @@ export class ServerSource {
     if (this.state.expired) return;
     this.state = {...this.state, ...values};
     for (const fn of this.listeners) fn();
+  }
+  private onSessionUser(user: Session['user']): void {
+    const current = this.state.user;
+    if (!current) return;
+    if (current.id !== user.id) {
+      this.close();
+      return;
+    }
+    const previousRoles = [...current.roles].sort();
+    const nextRoles = [...user.roles].sort();
+    const rolesChanged = previousRoles.length !== nextRoles.length ||
+      previousRoles.some((role, index) => role !== nextRoles[index]);
+    if (rolesChanged) {
+      this.integrations.updateUser(user);
+      this.listing.admin.open(user);
+    }
+    if (rolesChanged || current.username !== user.username) this.update({user});
   }
   private close(): void {
     this.generation++;

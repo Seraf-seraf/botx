@@ -42,6 +42,24 @@ it('does not fall back to demo or repeat Telegram login under StrictMode', async
   expect(screen.queryByText(/12345/)).toBeNull();
 });
 
+it('retries the session check when the app regains network access', async (): Promise<void> => {
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});
+  let walletReads = 0;
+  vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
+    if (path.endsWith('/telegram'))
+      return Response.json({accessToken: 'token', user: {id: '1', roles: ['player']}});
+    if (path.endsWith('/wallet') && ++walletReads === 1) throw new TypeError('offline');
+    return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+  });
+  window.location.hash = '#/balance';
+  render(<App />);
+  expect(await screen.findByText('Баланс не обновлён.')).toBeInTheDocument();
+  fireEvent(window, new Event('online'));
+  expect(await screen.findByText(/123,00 BC/)).toBeInTheDocument();
+  expect(walletReads).toBe(2);
+});
+
 it('shows a restored admin receipt before allowing another command', async () => {
   vi.stubEnv('VITE_DATA_SOURCE', 'server');
   vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});

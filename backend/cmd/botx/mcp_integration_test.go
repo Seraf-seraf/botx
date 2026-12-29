@@ -184,7 +184,16 @@ func TestDynamicAgent(t *testing.T) {
 	t.Cleanup(server.Close)
 	issuer := server.URL
 	f.config.Integrations = config.Integrations{Issuer: issuer, Origins: []string{issuer}, Secret: make([]byte, 32)}
+	f.config.Auth.SessionTTL = 15 * time.Minute
+	f.config.Auth.RefreshTTL = 30 * 24 * time.Hour
 	f.handler = appHandlerWithClock(f.config, f.db, fakeToken, f.clock)
+	userSession := f.call("", "POST", "auth/telegram", launchBody(300, "agent-rotation"), 200)
+	renew := func() {
+		userSession = f.call("", "POST", "auth/refresh", fmt.Sprintf(`{"refreshToken":%q}`, userSession["refreshToken"]), 200)
+		f.other = userSession["accessToken"].(string)
+	}
+	renew() // Grant consent using a rotated access token.
+
 	mux.Handle("/", f.handler)
 	post := func(client *http.Client, path, body string, status int) map[string]any {
 		t.Helper()
@@ -280,6 +289,7 @@ func TestDynamicAgent(t *testing.T) {
 		t.Fatal("no refresh token for the Telegram session")
 	}
 	f.now = f.now.Add(16 * time.Minute)
+	renew() // The MCP grant belongs to the same parent session.
 	token.Expiry = time.Now().Add(-time.Minute)
 	// Standard Go clients omit resource when refreshing.
 	fresh, err := agent.TokenSource(t.Context(), token).Token()

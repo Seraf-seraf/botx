@@ -118,7 +118,7 @@ func integrationService(pool *pgxpool.Pool, now func() time.Time) *integrations.
 func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() time.Time, keys *integrations.Service) http.Handler {
 	policy := identity.NewPolicy(cfg.Auth.AdminTelegramIDs)
 	svc := identity.NewService(pool, identity.Options{
-		BotToken: token, MaxAge: cfg.Auth.InitDataMaxAge, TTL: cfg.Auth.SessionTTL,
+		BotToken: token, MaxAge: cfg.Auth.InitDataMaxAge, TTL: cfg.Auth.SessionTTL, RefreshTTL: cfg.Auth.RefreshTTL,
 		Policy: policy, Now: now,
 	})
 	mux := http.NewServeMux()

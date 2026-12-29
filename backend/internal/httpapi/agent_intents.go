@@ -38,7 +38,7 @@ func registerAgentRoutes(mux *http.ServeMux, cfg config.Integrations, sessions *
 				authError(w, identity.ErrUnauthorized)
 				return
 			}
-			p, err := sessions.Current(r.Context(), token)
+			p, session, err := sessions.CurrentSession(r.Context(), token)
 			if err != nil {
 				authError(w, err)
 				return
@@ -57,7 +57,7 @@ func registerAgentRoutes(mux *http.ServeMux, cfg config.Integrations, sessions *
 			if !ok {
 				return
 			}
-			result, err := writeAgent(r, svc, oauth, p, path, id, raw, token)
+			result, err := writeAgent(r, svc, oauth, p, path, id, raw, session)
 			if err == nil {
 				switch v := result.(type) {
 				case integrations.ConnectionResult:
@@ -110,7 +110,7 @@ func readAgent(r *http.Request, svc *integrations.Service, oauth *integrations.O
 	return svc.AgentIntents(ctx, p, cursor)
 }
 
-func writeAgent(r *http.Request, svc *integrations.Service, oauth *integrations.OAuth, p identity.Principal, path string, id int64, raw []byte, token string) (any, error) {
+func writeAgent(r *http.Request, svc *integrations.Service, oauth *integrations.OAuth, p identity.Principal, path string, id int64, raw []byte, session [sha256.Size]byte) (any, error) {
 	ctx := r.Context()
 	if path == agentConnections {
 		var cmd struct {
@@ -120,7 +120,7 @@ func writeAgent(r *http.Request, svc *integrations.Service, oauth *integrations.
 		if !decodeIntegration(raw, &cmd, "requestId", "authorization") {
 			return nil, economy.ErrInvalid
 		}
-		return oauth.Consent(ctx, p, sha256.Sum256([]byte(token)), cmd.RequestID, cmd.Authorization)
+		return oauth.Consent(ctx, p, session, cmd.RequestID, cmd.Authorization)
 	}
 	var cmd integrations.Command
 	if !decodeIntegration(raw, &cmd, "requestId", "expectedRevision") {

@@ -17,7 +17,7 @@ func TestLoad(t *testing.T) {
 	env := func(k string) (string, bool) { return "MARKER", k == "BOTX_DATABASE_URL" }
 	c, err := Load(path, env)
 	want := Config{
-		Auth: Auth{InitDataMaxAge: 5 * time.Minute, SessionTTL: 24 * time.Hour},
+		Auth: Auth{InitDataMaxAge: 5 * time.Minute, SessionTTL: 15 * time.Minute, RefreshTTL: 30 * 24 * time.Hour},
 		Addr: "127.0.0.1:8090", DSN: "MARKER", MaxConns: 4,
 		ReadHeaderTimeout: 5 * time.Second, ShutdownTimeout: 10 * time.Second,
 		PingTimeout: 2 * time.Second, MigrationTimeout: 30 * time.Second,

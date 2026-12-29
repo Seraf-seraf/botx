@@ -54,7 +54,7 @@ func authError(w http.ResponseWriter, err error) {
 }
 
 // Read tokens explicitly so duplicate keys cannot override earlier values.
-func loginData(data []byte) (string, bool) {
+func credential(data []byte, field string) (string, bool) {
 	if !utf8.Valid(data) {
 		return "", false
 	}
@@ -62,7 +62,7 @@ func loginData(data []byte) (string, bool) {
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return "", false
 	}
-	if key, err := d.Token(); err != nil || key != "initData" {
+	if key, err := d.Token(); err != nil || key != field {
 		return "", false
 	}
 	var raw string
@@ -76,7 +76,7 @@ func loginData(data []byte) (string, bool) {
 	return raw, err == io.EOF
 }
 
-func login(w http.ResponseWriter, r *http.Request, svc *identity.Service) {
+func issueSession(w http.ResponseWriter, r *http.Request, svc *identity.Service, refresh bool) {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
 		failure(w, 415, "unsupported_media_type")
@@ -88,20 +88,31 @@ func login(w http.ResponseWriter, r *http.Request, svc *identity.Service) {
 		failure(w, 413, "payload_too_large")
 		return
 	}
-	raw, ok := loginData(data)
+	field := "initData"
+	exchange := svc.Login
+	if refresh {
+		field = "refreshToken"
+		exchange = svc.Refresh
+	}
+	raw, ok := credential(data, field)
 	if err != nil || !ok || len(r.Header.Values("Authorization")) > 1 {
 		failure(w, 400, "invalid_request")
 		return
 	}
-	session, err := svc.Login(r.Context(), raw)
+	session, err := exchange(r.Context(), raw)
 	if err != nil {
 		authError(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{
+	response := map[string]any{
 		"accessToken": session.Token, "tokenType": "Bearer",
 		"expiresAt": session.ExpiresAt.UTC().Format(time.RFC3339Nano), "user": userProfile(session.Principal),
-	})
+	}
+	if session.RefreshToken != "" {
+		response["refreshToken"] = session.RefreshToken
+		response["refreshExpiresAt"] = session.RefreshExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
+	writeJSON(w, 200, response)
 }
 
 func NewAuthHandler(svc *identity.Service) http.Handler {
@@ -109,7 +120,7 @@ func NewAuthHandler(svc *identity.Service) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		var method string
 		switch r.URL.Path {
-		case "/api/v1/auth/telegram":
+		case "/api/v1/auth/telegram", "/api/v1/auth/refresh":
 			method = http.MethodPost
 		case "/api/v1/me":
 			method = http.MethodGet
@@ -125,7 +136,7 @@ func NewAuthHandler(svc *identity.Service) http.Handler {
 			return
 		}
 		if method == http.MethodPost {
-			login(w, r, svc)
+			issueSession(w, r, svc, r.URL.Path == "/api/v1/auth/refresh")
 			return
 		}
 		token, ok := bearer(r)

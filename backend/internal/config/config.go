@@ -63,7 +63,7 @@ func Load(path string, lookupEnv func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.New("cannot open config file")
 	}
 	defer f.Close()
-	file.Auth = authFile{MaxAge: "5m", TTL: "24h"}
+	file.Auth = authFile{MaxAge: "5m", TTL: "15m"}
 	dec := yaml.NewDecoder(f)
 	dec.KnownFields(true)
 	if dec.Decode(&file) != nil || dec.Decode(new(yaml.Node)) != io.EOF {

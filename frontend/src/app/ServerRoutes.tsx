@@ -80,10 +80,12 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
     if (source.snapshot().wallet) refresh();
     const timer = window.setInterval(refresh, 15000);
     window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       clearInterval(timer);
       window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [source, state.user, active]);

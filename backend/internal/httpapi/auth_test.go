@@ -14,6 +14,7 @@ func TestAuthRequests(t *testing.T) {
 	svc := identity.NewService(nil, identity.Options{BotToken: "fake", MaxAge: time.Minute, Now: time.Now})
 	h := NewAuthHandler(svc)
 	const login = "/api/v1/auth/telegram"
+	const refresh = "/api/v1/auth/refresh"
 	const body = `{"initData":"MARKER"}`
 	full := body + strings.Repeat(" ", 65536-len(body))
 	for _, v := range []struct {
@@ -21,6 +22,12 @@ func TestAuthRequests(t *testing.T) {
 		status                    int
 	}{
 		{"GET", login, "", "", 405},
+		{"GET", refresh, "", "", 405},
+		{"POST", refresh, "text/plain", body, 415},
+		{"POST", refresh, "application/json", body, 400},
+		{"POST", refresh, "application/json", `{"refreshToken":"MARKER","refreshToken":"other"}`, 400},
+		{"POST", refresh, "application/json", `{"refreshToken":"MARKER","userId":1}`, 400},
+		{"POST", refresh, "application/json", `{"refreshToken":"MARKER"}`, 401},
 		{"POST", login, "text/plain", body, 415},
 		{"POST", login, "application/json", full, 401},
 		{"POST", login, "application/json", full + " ", 413},

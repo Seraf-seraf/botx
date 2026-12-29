@@ -161,3 +161,46 @@ func TestAuth(t *testing.T) {
 	call("GET", "/readyz", "", "", 503)
 	call("GET", "/healthz", "", "", 200)
 }
+
+func TestSessionRenewal(t *testing.T) {
+	f := newRatingFixture(t, 1)
+	cfg, err := config.Load("../../config.example.yaml", func(string) (string, bool) { return "test", true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.config.Auth = cfg.Auth
+	f.handler = appHandlerWithClock(f.config, f.db, fakeToken, f.clock)
+	const login = "auth/telegram"
+	const refresh = "auth/refresh"
+	const ttl = 15 * time.Minute
+	const idle = 30 * 24 * time.Hour
+	launch := launchBody(300, "renewal")
+	session := f.call("", "POST", login, launch, 200)
+	deadline := func(result map[string]any, field string, want time.Time) {
+		t.Helper()
+		value, _ := result[field].(string)
+		got, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil || !got.Equal(want) {
+			t.Fatalf("wrong %s deadline", field)
+		}
+	}
+	deadline(session, "expiresAt", f.now.Add(ttl))
+	deadline(session, "refreshExpiresAt", f.now.Add(idle))
+	body := func(token any) string { return fmt.Sprintf(`{"refreshToken":%q}`, token) }
+	old := session["accessToken"].(string)
+	grant := session["refreshToken"].(string)
+	f.call("", "POST", login, launch, 409)
+	f.call("", "POST", refresh, body(old), 401)
+	f.get(grant, "me", 401)
+	f.now = f.now.Add(ttl)
+	f.get(old, "me", 401)
+	next := f.call("", "POST", refresh, body(grant), 200)
+	deadline(next, "expiresAt", f.now.Add(ttl))
+	deadline(next, "refreshExpiresAt", f.now.Add(idle))
+	if next["refreshToken"] == grant || next["accessToken"] == old || next["user"].(map[string]any)["id"] != "2" {
+		t.Fatal("wrong rotation")
+	}
+	f.get(next["accessToken"].(string), "me", 200)
+	f.now = f.now.Add(idle)
+	f.call("", "POST", refresh, body(next["refreshToken"]), 401)
+}

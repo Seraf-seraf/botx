@@ -10,7 +10,8 @@ database:
 
 auth:
   init_data_max_age: 5m
-  session_ttl: 24h
+  session_ttl: 15m
+  refresh_ttl: 720h
   admin_telegram_ids: []
 
 # /mcp/bot accepts the existing bot API key even without OAuth.
