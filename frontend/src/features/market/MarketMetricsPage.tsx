@@ -4,6 +4,7 @@ import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
 import type {Quote} from '../../shared/data/contracts';
 import {Card} from '../../shared/ui/Card';
+import {Icon} from '../../shared/ui/Icon';
 import {formatBc, pluralCount} from '../../shared/ui/market';
 import styles from './MarketDetails.module.css';
 
@@ -23,7 +24,7 @@ export function MarketMetricsPage({quote}: {quote: Quote}): ReactElement {
       <div className={styles.row}><span>Оборот за 24 ч</span><strong>{formatBc(metrics.turnoverMinor24h)}</strong></div>
       <div className={styles.row}><span>Обновлено</span><strong>{new Date(metrics.quoteAsOf).toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'})}</strong></div>
     </Card> : <p role="status">Показатели временно недоступны</p>}
-    <Link className={styles.ratingLink} to={`/asset/${quote.symbol}/vote`} state={{from: 'asset'}}>☆ &nbsp; Оценка {votes?.status === 'ready' ? `${votes.count < 3 ? '—' : (votes.scoreNumerator / votes.scoreDenominator).toFixed(2).replace('.', ',')} · ${pluralCount(votes.count, ['голос', 'голоса', 'голосов'])}` : 'недоступна'} <span>›</span></Link>
+    <Link className={styles.ratingLink} to={`/asset/${quote.symbol}/vote`} state={{from: 'asset'}}><Icon name="star" size={20} /> Оценка {votes?.status === 'ready' ? `${votes.count < 3 ? '—' : (votes.scoreNumerator / votes.scoreDenominator).toFixed(2).replace('.', ',')} · ${pluralCount(votes.count, ['голос', 'голоса', 'голосов'])}` : 'недоступна'} <Icon name="chevron-right" /></Link>
     <Link className={styles.backLink} to={`/asset/${quote.symbol}`}>К акции</Link>
   </article>;
 }
@@ -82,7 +83,7 @@ export function RatingSummary({summary, viewedAt}: {summary: PublishedRating | u
 export function RatingLink({quote, fromMetrics = false}: {quote: PublishedMarket; fromMetrics?: boolean}): ReactElement {
   if (quote.tradingStatus === 'delisted') return <p className={styles.caption}>Оценки закрыты.</p>;
   return <Link className={styles.ratingLink} state={{fromRating: true, fromMetrics}} to={'/asset/' + quote.marketId + '/vote'}>
-    Оценить бота <span>›</span>
+    <Icon name="star" size={20} /> Оценить бота <Icon name="chevron-right" />
   </Link>;
 }
 

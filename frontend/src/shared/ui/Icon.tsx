@@ -25,6 +25,7 @@ export function Icon({name, size = 24}: IconProps): ReactElement {
   return (
     <span
       aria-hidden="true"
+      data-icon={name}
       className={styles.icon}
       style={{'--icon-url': `url("${source}")`, '--icon-size': `${size}px`} as CSSProperties}
     />

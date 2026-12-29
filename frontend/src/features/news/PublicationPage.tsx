@@ -101,7 +101,7 @@ export function ChannelActions({channel, action}: {
   };
   return <>
     {marketId && <Link className={styles.row} to={'/asset/' + marketId} state={{fromPricing: true}}>
-      Страница {name} <Icon name="chevron-right" />
+      <span>Страница {name} <Icon name="chevron-right" /></span>
     </Link>}
     {following && <>
       {!channel.subscribed && <div role="status" className={styles.notice}>
@@ -138,7 +138,7 @@ export function ConnectedArticle({post}: {post: NewsArticle}): ReactElement {
       <Button onClick={(): void => {void navigate('/news', {state: {newsBack: true}});}}>К новостям</Button>}
     <button className={styles.row} type="button" onClick={(): void => {
       void navigate(location.pathname + '/history' + location.search, {state: {newsBack: true}});
-    }}>История изменений</button>
+    }}><span>История изменений <Icon name="chevron-right" /></span></button>
     {post.source === 'bot' && botId && <Button variant="secondary"
       onClick={(): void => {void navigate('/news?' + new URLSearchParams({botId, origin}), {state: {newsBack: true}});}}>Все новости бота</Button>}
   </article>;

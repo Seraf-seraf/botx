@@ -167,6 +167,7 @@
 
 .compactLink {
   min-height: 46px;
+  overflow-wrap: anywhere;
   border: 0;
   padding: 0;
   background: transparent;
@@ -175,10 +176,9 @@
   font: var(--botx-font-caption);
 }
 
-.compactLink > span:last-child {
+.compactLink > [data-icon="chevron-right"] {
   margin-inline-start: auto;
   color: var(--botx-muted);
-  font-size: 24px;
 }
 
 .details > summary:not([hidden]) {
