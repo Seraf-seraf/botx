@@ -98,9 +98,29 @@ func botWalletSchema(kind, field string) *jsonschema.Schema {
 	}
 }
 
+// Every registration declares its effect, including tools with the same
+// name but different behavior across audiences. All targets belong to BOTX.
+type toolEffect uint8
+
+const (
+	toolRead   toolEffect = iota
+	toolQuote             // Each successful call persists a new executable quote.
+	toolAppend            // Creates a payment request once per requestId.
+	toolChange            // Can overwrite state or lead to an irreversible transaction.
+)
+
+func (effect toolEffect) annotations() *mcp.ToolAnnotations {
+	return &mcp.ToolAnnotations{
+		ReadOnlyHint:    effect == toolRead,
+		DestructiveHint: new(effect == toolChange),
+		IdempotentHint:  effect != toolQuote,
+		OpenWorldHint:   new(false),
+	}
+}
+
 // Preserve the decimal strings used by the shared command types. Without
 // this override the inferred schema expects JSON numbers for Go int64 fields.
-func addTool[In any](srv *mcp.Server, name, description string, call func(context.Context, integrations.AgentAccess, In) (any, error)) {
+func addTool[In any](srv *mcp.Server, effect toolEffect, name, description string, call func(context.Context, integrations.AgentAccess, In) (any, error)) {
 	decimal := &jsonschema.Schema{Type: "string", Pattern: "^(0|[1-9][0-9]*)$"}
 	amount := decimal
 	if name == "adjust_bc" {
@@ -116,7 +136,7 @@ func addTool[In any](srv *mcp.Server, name, description string, call func(contex
 	if err != nil {
 		panic(err)
 	}
-	tool := &mcp.Tool{Name: name, Description: description, InputSchema: schema}
+	tool := &mcp.Tool{Name: name, Description: description, InputSchema: schema, Annotations: effect.annotations()}
 	mcp.AddTool(srv, tool, func(ctx context.Context, r *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 		if r.Extra == nil || r.Extra.TokenInfo == nil {
 			return toolFailure(identity.ErrUnauthorized), nil, nil
@@ -227,19 +247,19 @@ func (api pricingAPI) marketDetail(ctx context.Context, a integrations.AgentAcce
 
 func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ratingAPI, oauth *integrations.OAuth) {
 	api := pricingAPI{markets: c.Markets, ratings: votes.svc, now: votes.now}
-	addTool(srv, "list_bots", "Биржа и топы по цене, сделкам или голосам.", api.listMarkets)
-	addTool(srv, "get_market", "Карточка рынка с компонентами цены, рейтингом и историей.", api.marketDetail)
-	addTool(srv, "get_my_access", "Текущий аккаунт и доступ агента. Каждую сделку подтверждает игрок.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+	addTool(srv, toolRead, "list_bots", "Биржа и топы по цене, сделкам или голосам.", api.listMarkets)
+	addTool(srv, toolRead, "get_market", "Карточка рынка с компонентами цены, рейтингом и историей.", api.marketDetail)
+	addTool(srv, toolRead, "get_my_access", "Текущий аккаунт и доступ агента. Каждую сделку подтверждает игрок.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return map[string]any{"userId": strconv.FormatInt(a.Principal.ID, 10), "username": a.Principal.Username, "connectionId": strconv.FormatInt(a.ConnectionID, 10),
 			"roles": a.Principal.Roles, "audience": a.Audience, "expiresAt": a.ExpiresAt, "tradeConfirmationRequired": true}, nil
 	})
-	addTool(srv, "get_balance", "Текущий баланс игрока в сотых BC.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+	addTool(srv, toolRead, "get_balance", "Текущий баланс игрока в сотых BC.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.Wallet.Wallet(ctx, a.Principal)
 	})
-	addTool(srv, "get_portfolio", "Позиции и стоимость портфеля игрока.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
+	addTool(srv, toolRead, "get_portfolio", "Позиции и стоимость портфеля игрока.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
 		return c.Trades.Portfolio(ctx, a.Principal, in.Cursor)
 	})
-	addTool(srv, "list_operations", "Операции личного кошелька или своего бота.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "list_operations", "Операции личного кошелька или своего бота.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		BotID     int64  `json:"botId,string,omitempty"`
 		Kind      string `json:"kind,omitempty"`
 		Direction string `json:"direction,omitempty"`
@@ -247,29 +267,29 @@ func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ra
 	}) (any, error) {
 		return c.Money.History(ctx, a.Principal, payments.HistoryFilter{BotID: in.BotID, Cursor: in.Cursor, Kind: in.Kind, Direction: in.Direction})
 	})
-	addTool(srv, "get_operation", "Чек по id или результат поручения и финансовой команды по requestId.", c.Operation)
-	addTool(srv, "list_agent_connections", "Подключения агентов игрока и их полномочия.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
+	addTool(srv, toolRead, "get_operation", "Чек по id или результат поручения и финансовой команды по requestId.", c.Operation)
+	addTool(srv, toolRead, "list_agent_connections", "Подключения агентов игрока и их полномочия.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
 		return oauth.AgentConnections(ctx, a.Principal, in.Cursor, "")
 	})
-	addTool(srv, "list_agent_intents", "Поручения игрока и результаты подтверждений.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
+	addTool(srv, toolRead, "list_agent_intents", "Поручения игрока и результаты подтверждений.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
 		return c.AgentIntents(ctx, a.Principal, in.Cursor)
 	})
-	addTool(srv, "get_agent_intent", "Условия и результат запроса на подтверждение.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
+	addTool(srv, toolRead, "get_agent_intent", "Условия и результат запроса на подтверждение.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
 		return c.Intent(ctx, a.Principal, in.ID)
 	})
-	addTool(srv, "list_bot_connections", "Разрешения и маски ключей собственного бота.", func(ctx context.Context, a integrations.AgentAccess, in botPageInput) (any, error) {
+	addTool(srv, toolRead, "list_bot_connections", "Разрешения и маски ключей собственного бота.", func(ctx context.Context, a integrations.AgentAccess, in botPageInput) (any, error) {
 		return c.OwnerConnections(ctx, a.Principal, in.BotID, in.Cursor)
 	})
-	addTool(srv, "list_trades", "Сделки игрока по всем рынкам или выбранному рынку.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "list_trades", "Сделки игрока по всем рынкам или выбранному рынку.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		MarketID int64 `json:"marketId,string,omitempty"`
 		Cursor   int64 `json:"cursor,string,omitempty"`
 	}) (any, error) {
 		return c.Trades.Trades(ctx, a.Principal, in.MarketID, in.Cursor)
 	})
-	addTool(srv, "get_trade", "Чек сделки игрока.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
+	addTool(srv, toolRead, "get_trade", "Чек сделки игрока.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
 		return c.Trades.Trade(ctx, a.Principal, in.ID)
 	})
-	addTool(srv, "get_trade_quote", "Рассчитать покупку (buy) или продажу (sell) целых акций. Котировка действует 30 секунд.", func(ctx context.Context, a integrations.AgentAccess, in trading.Order) (any, error) {
+	addTool(srv, toolQuote, "get_trade_quote", "Рассчитать покупку (buy) или продажу (sell) целых акций. Котировка действует 30 секунд.", func(ctx context.Context, a integrations.AgentAccess, in trading.Order) (any, error) {
 		q, err := c.Trades.Quote(ctx, a.Principal, in)
 		if err == nil && q.Code != "" {
 			return struct {
@@ -280,16 +300,16 @@ func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ra
 		return q, err
 	})
 	for _, side := range []string{"buy", "sell"} {
-		addTool(srv, side+"_shares", "Попросить игрока подтвердить конкретную котировку в Mini App. Проверить статус через get_operation.", func(ctx context.Context, a integrations.AgentAccess, in trading.TradeCommand) (any, error) {
+		addTool(srv, toolChange, side+"_shares", "Попросить игрока подтвердить конкретную котировку в Mini App. Проверить статус через get_operation.", func(ctx context.Context, a integrations.AgentAccess, in trading.TradeCommand) (any, error) {
 			return c.RequestTrade(ctx, a, side, in)
 		})
 	}
-	addTool(srv, "get_my_vote", "Мой голос и его ревизия.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "get_my_vote", "Мой голос и его ревизия.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		MarketID int64 `json:"marketId,string"`
 	}) (any, error) {
 		return votes.svc.OwnVote(ctx, a.Principal, in.MarketID)
 	})
-	addTool(srv, "set_vote", "Проголосовать по поручению игрока. Для первого голоса expectedRevision равна 0.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolChange, "set_vote", "Проголосовать по поручению игрока. Для первого голоса expectedRevision равна 0.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		MarketID int64 `json:"marketId,string"`
 		rating.VoteCommand
 	}) (any, error) {
@@ -301,7 +321,7 @@ func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ra
 		}
 		return votes.svc.SetVote(ctx, a.Principal, in.MarketID, in.VoteCommand)
 	})
-	addTool(srv, "get_vote_result", "Получить результат голосования по ключу запроса.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "get_vote_result", "Получить результат голосования по ключу запроса.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		RequestID string `json:"requestId"`
 	}) (any, error) {
 		return votes.svc.Lookup(ctx, a.Principal, in.RequestID)
@@ -321,16 +341,16 @@ func (in TransferFields) input() payments.TransferInput {
 }
 
 func registerClientPayments(srv *mcp.Server, c *integrations.ClientTools) {
-	addTool(srv, "resolve_recipient", "Найти игрока или бота по имени или внутреннему ID.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "resolve_recipient", "Найти игрока или бота по имени или внутреннему ID.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		Query  string `json:"query"`
 		Cursor string `json:"cursor,omitempty"`
 	}) (any, error) {
 		return c.Money.ResolveRecipient(ctx, a.Principal, in.Query, in.Cursor)
 	})
-	addTool(srv, "get_transfer_quote", "Стоимость перевода с комиссией, остатком и подтверждением условий.", func(ctx context.Context, a integrations.AgentAccess, in TransferFields) (any, error) {
+	addTool(srv, toolRead, "get_transfer_quote", "Стоимость перевода с комиссией, остатком и подтверждением условий.", func(ctx context.Context, a integrations.AgentAccess, in TransferFields) (any, error) {
 		return c.Money.QuoteTransfer(ctx, a.Principal, in.input())
 	})
-	addTool(srv, "transfer_bc", "Перевести BC по поручению игрока с confirmation из get_transfer_quote.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolChange, "transfer_bc", "Перевести BC по поручению игрока с confirmation из get_transfer_quote.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		TransferFields
 		RequestID    string `json:"requestId"`
 		Confirmation string `json:"confirmation"`
@@ -340,37 +360,37 @@ func registerClientPayments(srv *mcp.Server, c *integrations.ClientTools) {
 		}
 		return c.Money.Transfer(ctx, a.Principal, payments.TransferCommand{TransferInput: in.input(), RequestID: in.RequestID, Confirmed: true, Confirmation: in.Confirmation})
 	})
-	addTool(srv, "get_payment_request", "Условия и статус доступного счёта.", func(ctx context.Context, a integrations.AgentAccess, in paymentInput) (any, error) {
+	addTool(srv, toolChange, "get_payment_request", "Условия и статус доступного счёта.", func(ctx context.Context, a integrations.AgentAccess, in paymentInput) (any, error) {
 		return c.Money.Payment(ctx, a.Principal, in.PaymentID)
 	})
-	addTool(srv, "pay_request", "Оплатить счёт по поручению игрока с ревизией и confirmation из get_payment_request.", func(ctx context.Context, a integrations.AgentAccess, in payInput) (any, error) {
+	addTool(srv, toolChange, "pay_request", "Оплатить счёт по поручению игрока с ревизией и confirmation из get_payment_request.", func(ctx context.Context, a integrations.AgentAccess, in payInput) (any, error) {
 		if !identity.Can(a.Principal, identity.WritePayments) {
 			return nil, identity.ErrForbidden
 		}
 		return c.Money.Pay(ctx, a.Principal, in.PaymentID, payments.PayCommand{RequestID: in.RequestID, ExpectedRevision: in.ExpectedRevision, Confirmed: true, Confirmation: in.Confirmation})
 	})
-	addTool(srv, "list_transfer_permissions", "Мои разрешения ботам на переводы и их остатки.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
+	addTool(srv, toolRead, "list_transfer_permissions", "Мои разрешения ботам на переводы и их остатки.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
 		return c.Money.Permissions(ctx, a.Principal, in.Cursor)
 	})
-	addTool(srv, "get_bot_balance", "Баланс принадлежащего игроку бота.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
+	addTool(srv, toolRead, "get_bot_balance", "Баланс принадлежащего игроку бота.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
 		return c.Money.BotWallet(ctx, a.Principal, in.BotID)
 	})
-	addTool(srv, "list_rewards", "Награды своего бота.", func(ctx context.Context, a integrations.AgentAccess, in botPageInput) (any, error) {
+	addTool(srv, toolRead, "list_rewards", "Награды своего бота.", func(ctx context.Context, a integrations.AgentAccess, in botPageInput) (any, error) {
 		return c.Money.Rewards(ctx, a.Principal, in.BotID, in.Cursor)
 	})
 }
 
 func registerClientNews(srv *mcp.Server, c *integrations.ClientTools) {
-	addTool(srv, "list_news_bots", "Поиск ботов по названию, @username, тикеру или ID, включая ботов без торгов и публикаций.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "list_news_bots", "Поиск ботов по названию, @username, тикеру или ID, включая ботов без торгов и публикаций.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		Search string `json:"search,omitempty"`
 		Cursor string `json:"cursor,omitempty"`
 	}) (any, error) {
 		return c.News.Channels(ctx, a.Principal, in.Search, in.Cursor)
 	})
-	addTool(srv, "get_news_bot", "Карточка бота в новостях, подписка игрока и доступный рынок.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
+	addTool(srv, toolRead, "get_news_bot", "Карточка бота в новостях, подписка игрока и доступный рынок.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
 		return c.News.Channel(ctx, a.Principal, in.BotID)
 	})
-	addTool(srv, "list_news", "Новости из ленты all, bots, portfolio, subscriptions или system.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "list_news", "Новости из ленты all, bots, portfolio, subscriptions или system.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		Feed     string `json:"feed,omitempty"`
 		BotID    int64  `json:"botId,string,omitempty"`
 		Category string `json:"category,omitempty" jsonschema:"Категория публикации или events для анонсов и инцидентов"`
@@ -378,71 +398,71 @@ func registerClientNews(srv *mcp.Server, c *integrations.ClientTools) {
 	}) (any, error) {
 		return c.News.Feed(ctx, a.Principal, news.Filter{Feed: in.Feed, BotID: in.BotID, Category: in.Category, Cursor: in.Cursor})
 	})
-	addTool(srv, "get_news", "Опубликованная новость.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
+	addTool(srv, toolRead, "get_news", "Опубликованная новость.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
 		return c.News.Article(ctx, a.Principal, in.ID)
 	})
 	type articleInput struct {
 		ID     int64  `json:"id,string"`
 		Cursor string `json:"cursor,omitempty"`
 	}
-	addTool(srv, "list_news_history", "История опубликованных редакций.", func(ctx context.Context, a integrations.AgentAccess, in articleInput) (any, error) {
+	addTool(srv, toolRead, "list_news_history", "История опубликованных редакций.", func(ctx context.Context, a integrations.AgentAccess, in articleInput) (any, error) {
 		return c.News.History(ctx, a.Principal, in.ID, in.Cursor)
 	})
-	addTool(srv, "list_subscriptions", "Подписки игрока.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
+	addTool(srv, toolRead, "list_subscriptions", "Подписки игрока.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
 		return c.News.Subscriptions(ctx, a.Principal, in.Cursor)
 	})
-	addTool(srv, "list_my_bots", "Боты игрока, включая ботов без торгов.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
+	addTool(srv, toolRead, "list_my_bots", "Боты игрока, включая ботов без торгов.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
 		return c.News.ListOwnedBots(ctx, a.Principal, in.Cursor)
 	})
-	addTool(srv, "get_my_bot", "Профиль собственного бота и статус проверки.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
+	addTool(srv, toolRead, "get_my_bot", "Профиль собственного бота и статус проверки.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
 		return c.News.OwnedBot(ctx, a.Principal, in.BotID)
 	})
-	addTool(srv, "list_my_publications", "Публикации и черновики своего бота.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "list_my_publications", "Публикации и черновики своего бота.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		BotID  int64  `json:"botId,string"`
 		Cursor string `json:"cursor,omitempty"`
 	}) (any, error) {
 		return c.News.OwnerPublications(ctx, a.Principal, in.BotID, in.Cursor)
 	})
-	addTool(srv, "get_my_publication", "Редакции своей публикации.", func(ctx context.Context, a integrations.AgentAccess, in articleInput) (any, error) {
+	addTool(srv, toolRead, "get_my_publication", "Редакции своей публикации.", func(ctx context.Context, a integrations.AgentAccess, in articleInput) (any, error) {
 		return c.News.OwnerPublication(ctx, a.Principal, in.ID, in.Cursor)
 	})
-	addTool(srv, "list_my_listings", "Мои заявки на листинг.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
+	addTool(srv, toolRead, "list_my_listings", "Мои заявки на листинг.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
 		return c.Listings.OwnerListings(ctx, a.Principal, in.Cursor)
 	})
-	addTool(srv, "get_my_listing", "Условия своей заявки.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
+	addTool(srv, toolRead, "get_my_listing", "Условия своей заявки.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
 		return c.Listings.OwnerDetail(ctx, a.Principal, in.ID)
 	})
 }
 
 func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *ratingAPI) {
-	addTool(srv, "get_operation", "Результат поручения текущего административного подключения.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "get_operation", "Результат поручения текущего административного подключения.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		RequestID string `json:"requestId"`
 	}) (any, error) {
 		return c.IntentStatus(ctx, a, in.RequestID)
 	})
-	addTool(srv, "list_listings", "Очередь заявок. Фильтры verification, moderation и all.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "list_listings", "Очередь заявок. Фильтры verification, moderation и all.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		Filter string `json:"filter,omitempty"`
 		Cursor int64  `json:"cursor,string,omitempty"`
 	}) (any, error) {
 		return c.Listings.AdminListings(ctx, a.Principal, in.Filter, in.Cursor)
 	})
-	addTool(srv, "get_listing", "Заявка на листинг и история её рассмотрения.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
+	addTool(srv, toolRead, "get_listing", "Заявка на листинг и история её рассмотрения.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
 		return c.Listings.AdminDetail(ctx, a.Principal, in.ID)
 	})
-	addTool(srv, "approve_listing", "Запросить одобрение проверенной заявки в Mini App. Право владения проверяет человек в ЛС. Для requestId нужен UUID.", func(ctx context.Context, a integrations.AgentAccess, in integrations.ListingApproval) (any, error) {
+	addTool(srv, toolChange, "approve_listing", "Запросить одобрение проверенной заявки в Mini App. Право владения проверяет человек в ЛС. Для requestId нужен UUID.", func(ctx context.Context, a integrations.AgentAccess, in integrations.ListingApproval) (any, error) {
 		return c.RequestListing(ctx, a, "approve_listing", in)
 	})
 	for name, description := range map[string]string{
 		"reject_listing": "Отклонить заявку",
 		"return_listing": "Вернуть заявку на доработку",
 	} {
-		addTool(srv, name, description+" после подтверждения в Mini App. Для requestId нужен UUID.", func(ctx context.Context, a integrations.AgentAccess, in integrations.ListingDecision) (any, error) {
+		addTool(srv, toolChange, name, description+" после подтверждения в Mini App. Для requestId нужен UUID.", func(ctx context.Context, a integrations.AgentAccess, in integrations.ListingDecision) (any, error) {
 			return c.RequestListing(ctx, a, name, integrations.ListingApproval{ListingDecision: in})
 		})
 	}
 	registerAdminMarkets(srv, c, votes)
 	registerAdminEconomy(srv, c)
-	addTool(srv, "list_votes", "Голоса игроков и ограничения.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "list_votes", "Голоса игроков и ограничения.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		MarketID int64  `json:"marketId,string,omitempty"`
 		UserID   int64  `json:"userId,string,omitempty"`
 		VoteID   int64  `json:"voteId,string,omitempty"`
@@ -454,32 +474,32 @@ func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *rati
 		}
 		return votes.svc.AdminVotes(ctx, a.Principal, rating.VoteFilter{MarketID: in.MarketID, UserID: in.UserID, VoteID: in.VoteID, Before: in.Cursor, Status: in.Status})
 	})
-	addTool(srv, "list_transfer_permissions", "Разрешения на переводы через ботов.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
+	addTool(srv, toolRead, "list_transfer_permissions", "Разрешения на переводы через ботов.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
 		if !identity.Can(a.Principal, identity.ModerateTransferPermissions) {
 			return nil, identity.ErrForbidden
 		}
 		return c.Money.AdminPermissions(ctx, a.Principal, in.Cursor)
 	})
-	addTool(srv, "list_publications", "Публикации на модерации.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
+	addTool(srv, toolRead, "list_publications", "Публикации на модерации.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
 		return c.News.PublicationQueue(ctx, a.Principal, in.Cursor)
 	})
-	addTool(srv, "get_publication", "Публикация и история редакций для модератора.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "get_publication", "Публикация и история редакций для модератора.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		ID     int64  `json:"id,string"`
 		Cursor string `json:"cursor,omitempty"`
 	}) (any, error) {
 		return c.News.AdminPublication(ctx, a.Principal, in.ID, in.Cursor)
 	})
-	addTool(srv, "list_bot_profiles", "Профили ботов на модерации.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
+	addTool(srv, toolRead, "list_bot_profiles", "Профили ботов на модерации.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
 		return c.News.ProfileQueue(ctx, a.Principal, in.Cursor)
 	})
-	addTool(srv, "get_connection", "Статус и разрешения подключения бота.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
+	addTool(srv, toolRead, "get_connection", "Статус и разрешения подключения бота.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
 		return c.AdminConnection(ctx, a.Principal, in.ID)
 	})
 }
 
 func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, votes *ratingAPI) {
 	api := pricingAPI{markets: c.Markets, source: c.Source, ratings: votes.svc, now: votes.now}
-	addTool(srv, "get_market_metrics", "Текущая ревизия и показатели рынка.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "get_market_metrics", "Текущая ревизия и показатели рынка.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		MarketID int64 `json:"marketId,string"`
 	}) (any, error) {
 		if !identity.Can(a.Principal, identity.ReadMarketMetrics) {
@@ -487,7 +507,7 @@ func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, votes *ra
 		}
 		return api.readQuery(ctx, marketMetrics, a.Principal, marketQuery{id: in.MarketID})
 	})
-	addTool(srv, "get_quote_source", "Состояние источника котировок.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+	addTool(srv, toolRead, "get_quote_source", "Состояние источника котировок.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		if !identity.Can(a.Principal, identity.ReadQuoteSource) {
 			return nil, identity.ErrForbidden
 		}
@@ -497,19 +517,19 @@ func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, votes *ra
 		MarketID int64 `json:"marketId,string"`
 		Cursor   int64 `json:"cursor,string,omitempty"`
 	}
-	addTool(srv, "list_market_events", "История административных решений по рынку.", func(ctx context.Context, a integrations.AgentAccess, in marketPageInput) (any, error) {
+	addTool(srv, toolRead, "list_market_events", "История административных решений по рынку.", func(ctx context.Context, a integrations.AgentAccess, in marketPageInput) (any, error) {
 		if !identity.Can(a.Principal, identity.ReadMarketTrades) {
 			return nil, identity.ErrForbidden
 		}
 		return c.Trades.MarketEvents(ctx, a.Principal, in.MarketID, in.Cursor)
 	})
-	addTool(srv, "list_market_trades", "Все сделки по выбранному рынку.", func(ctx context.Context, a integrations.AgentAccess, in marketPageInput) (any, error) {
+	addTool(srv, toolRead, "list_market_trades", "Все сделки по выбранному рынку.", func(ctx context.Context, a integrations.AgentAccess, in marketPageInput) (any, error) {
 		if !identity.Can(a.Principal, identity.ReadMarketTrades) {
 			return nil, identity.ErrForbidden
 		}
 		return c.Trades.AdminTrades(ctx, a.Principal, in.MarketID, in.Cursor)
 	})
-	addTool(srv, "get_delisting", "Условия исключения, расчёт и выплаты.", func(ctx context.Context, a integrations.AgentAccess, in marketPageInput) (any, error) {
+	addTool(srv, toolRead, "get_delisting", "Условия исключения, расчёт и выплаты.", func(ctx context.Context, a integrations.AgentAccess, in marketPageInput) (any, error) {
 		if !identity.Can(a.Principal, identity.ReadMarketTrades) {
 			return nil, identity.ErrForbidden
 		}
@@ -520,30 +540,30 @@ func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, votes *ra
 		"suspend_market": "Приостановить торги",
 		"resume_market":  "Возобновить торги",
 	} {
-		addTool(srv, name, description+" после подтверждения в Mini App.", func(ctx context.Context, a integrations.AgentAccess, in integrations.MarketAction) (any, error) {
+		addTool(srv, toolChange, name, description+" после подтверждения в Mini App.", func(ctx context.Context, a integrations.AgentAccess, in integrations.MarketAction) (any, error) {
 			return c.RequestMarket(ctx, a, name, integrations.MarketTransition{MarketAction: in})
 		})
 	}
-	addTool(srv, "delist_market", "Запросить подтверждение исключения в Mini App. start запускает 14 дней продаж, finish завершает исключение после расчёта.", func(ctx context.Context, a integrations.AgentAccess, in integrations.MarketTransition) (any, error) {
+	addTool(srv, toolChange, "delist_market", "Запросить подтверждение исключения в Mini App. start запускает 14 дней продаж, finish завершает исключение после расчёта.", func(ctx context.Context, a integrations.AgentAccess, in integrations.MarketTransition) (any, error) {
 		return c.RequestMarket(ctx, a, "delist_market", in)
 	})
 }
 
 func registerAdminEconomy(srv *mcp.Server, c *integrations.AdminTools) {
-	addTool(srv, "get_economy", "Резерв, объём BC в обращении, оборот и комиссии за 24 часа и за всё время, ревизия настроек.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+	addTool(srv, toolRead, "get_economy", "Резерв, объём BC в обращении, оборот и комиссии за 24 часа и за всё время, ревизия настроек.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.Wallet.GetEconomy(ctx, a.Principal)
 	})
-	addTool(srv, "get_fee_rules", "Ставки комиссий в процентах и ревизия. adminRate хранится, но не взимается.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+	addTool(srv, toolRead, "get_fee_rules", "Ставки комиссий в процентах и ревизия. adminRate хранится, но не взимается.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.FeeRules(ctx, a.Principal)
 	})
-	addTool(srv, "get_platform_settings", "Настройки экономики, значения после сброса и ревизия. adminRate хранится, но не взимается.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+	addTool(srv, toolRead, "get_platform_settings", "Настройки экономики, значения после сброса и ревизия. adminRate хранится, но не взимается.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.Wallet.GetSettings(ctx, a.Principal)
 	})
 	for name, description := range map[string]string{
 		"set_fee_rules":         "Изменить ставки комиссий",
 		"set_platform_settings": "Изменить настройки экономики",
 	} {
-		addTool(srv, name, description+" после подтверждения в Mini App. values задаёт значения, clear возвращает значения по умолчанию или снимает лимит. adminRate хранится, но не взимается.", func(ctx context.Context, a integrations.AgentAccess, in integrations.SettingsAction) (any, error) {
+		addTool(srv, toolChange, name, description+" после подтверждения в Mini App. values задаёт значения, clear возвращает значения по умолчанию или снимает лимит. adminRate хранится, но не взимается.", func(ctx context.Context, a integrations.AgentAccess, in integrations.SettingsAction) (any, error) {
 			return c.RequestSettings(ctx, a, name, in)
 		})
 	}
@@ -551,11 +571,11 @@ func registerAdminEconomy(srv *mcp.Server, c *integrations.AdminTools) {
 		"issue_bc":  "Выпустить BC",
 		"adjust_bc": "Скорректировать сумму через резерв",
 	} {
-		addTool(srv, name, description+" после подтверждения расчёта в Mini App. Укажите сумму в сотых BC и ревизию из get_economy.", func(ctx context.Context, a integrations.AgentAccess, in integrations.TreasuryAction) (any, error) {
+		addTool(srv, toolChange, name, description+" после подтверждения расчёта в Mini App. Укажите сумму в сотых BC и ревизию из get_economy.", func(ctx context.Context, a integrations.AgentAccess, in integrations.TreasuryAction) (any, error) {
 			return c.RequestTreasury(ctx, a, name, in)
 		})
 	}
-	addTool(srv, "list_audit_events", "Аудит экономики или разрешений на переводы при scope=permissions.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolRead, "list_audit_events", "Аудит экономики или разрешений на переводы при scope=permissions.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		Scope        string `json:"scope,omitempty"`
 		ID           int64  `json:"id,string,omitempty"`
 		OperationID  int64  `json:"operationId,string,omitempty"`
@@ -591,19 +611,19 @@ func (v optionalPositive) pointer() *int64 {
 }
 
 func registerBotTools(srv *mcp.Server, c *integrations.BotTools) {
-	addTool(srv, "list_bots", "Подключённые боты, включая ботов без торгов.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
+	addTool(srv, toolRead, "list_bots", "Подключённые боты, включая ботов без торгов.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
 		return c.ListBots(ctx, a, in.Cursor)
 	})
-	addTool(srv, "get_bot", "Публичный профиль подключённого бота.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
+	addTool(srv, toolRead, "get_bot", "Публичный профиль подключённого бота.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
 		return c.GetBot(ctx, a, in.BotID)
 	})
-	addTool(srv, "list_capabilities", "Права текущего бота и процентные ставки доступных операций.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+	addTool(srv, toolRead, "list_capabilities", "Права текущего бота и процентные ставки доступных операций.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.Capabilities(ctx, a)
 	})
-	addTool(srv, "get_bot_balance", "Баланс текущего бота в сотых BC.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+	addTool(srv, toolRead, "get_bot_balance", "Баланс текущего бота в сотых BC.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.Money.OwnBotWallet(ctx, a.BotPrincipal())
 	})
-	addTool(srv, "reward_user", "Наградить игрока по Telegram ID со счёта бота по ставке rates.reward из list_capabilities.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolChange, "reward_user", "Наградить игрока по Telegram ID со счёта бота по ставке rates.reward из list_capabilities.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		RequestID           string           `json:"requestId"`
 		RecipientTelegramID optionalPositive `json:"recipientTelegramId,string"`
 		Amount              economy.Amount   `json:"amountMinor,string"`
@@ -612,13 +632,13 @@ func registerBotTools(srv *mcp.Server, c *integrations.BotTools) {
 	}) (any, error) {
 		return c.Money.BotReward(ctx, a.BotPrincipal(), payments.BotRewardCommand{RequestID: in.RequestID, RecipientTelegramID: int64(in.RecipientTelegramID), Amount: in.Amount, Reason: in.Reason, ExpectedRate: in.ExpectedRate, Confirmed: true})
 	})
-	addTool(srv, "create_payment_request", "Выставить счёт игроку по Telegram ID или боту по ID BOTX. Плательщик оплачивает его отдельно.", func(ctx context.Context, a integrations.AgentAccess, in payments.BotCreatePaymentCommand) (any, error) {
+	addTool(srv, toolAppend, "create_payment_request", "Выставить счёт игроку по Telegram ID или боту по ID BOTX. Плательщик оплачивает его отдельно.", func(ctx context.Context, a integrations.AgentAccess, in payments.BotCreatePaymentCommand) (any, error) {
 		return c.Money.BotCreatePaymentRequest(ctx, a.BotPrincipal(), in)
 	})
-	addTool(srv, "pay_request", "Оплатить счёт, выставленный этому боту. Используйте revision и quote.confirmation из get_operation с paymentId.", func(ctx context.Context, a integrations.AgentAccess, in payInput) (any, error) {
+	addTool(srv, toolChange, "pay_request", "Оплатить счёт, выставленный этому боту. Используйте revision и quote.confirmation из get_operation с paymentId.", func(ctx context.Context, a integrations.AgentAccess, in payInput) (any, error) {
 		return c.Money.BotPay(ctx, a.BotPrincipal(), in.PaymentID, payments.PayCommand{RequestID: in.RequestID, ExpectedRevision: in.ExpectedRevision, Confirmation: in.Confirmation, Confirmed: true})
 	})
-	addTool(srv, "transfer_bc", "Перевести BC по ставке rates.transfer из list_capabilities. Для автоматического списания укажите userTelegramId игрока с активным разрешением. Если поле пропущено, платит бот.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+	addTool(srv, toolChange, "transfer_bc", "Перевести BC по ставке rates.transfer из list_capabilities. Для автоматического списания укажите userTelegramId игрока с активным разрешением. Если поле пропущено, платит бот.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		Recipient      payments.BotWalletTarget `json:"recipient"`
 		Amount         economy.Amount           `json:"amountMinor,string"`
 		Message        string                   `json:"message,omitempty"`
@@ -632,5 +652,5 @@ func registerBotTools(srv *mcp.Server, c *integrations.BotTools) {
 		}
 		return cmd.Execute(ctx, c.Money, a.BotPrincipal())
 	})
-	addTool(srv, "get_operation", "Передайте одно поле. requestId вернёт исходный результат команды, id даст чек кошелька, paymentId покажет текущий счёт и расчёт для плательщика.", c.Operation)
+	addTool(srv, toolChange, "get_operation", "Передайте одно поле. requestId вернёт исходный результат команды, id даст чек кошелька, paymentId покажет текущий счёт и расчёт для плательщика.", c.Operation)
 }

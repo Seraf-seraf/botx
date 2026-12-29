@@ -31,6 +31,84 @@ func connectAgent(ctx context.Context, issuer, audience, token string) (*mcp.Cli
 	}, nil)
 }
 
+// Inspect the JSON on the wire. Decoding into ToolAnnotations alone would
+// make an omitted boolean indistinguishable from an explicit false.
+func checkToolCatalog(t *testing.T, issuer, audience, token string, status int) []string {
+	t.Helper()
+	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, issuer+"/mcp/"+audience, strings.NewReader(list))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s tools/list: %T", audience, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != status {
+		t.Fatalf("%s tools/list returned %d, want %d", audience, resp.StatusCode, status)
+	}
+	if status == http.StatusUnauthorized {
+		challenge := resp.Header.Get("WWW-Authenticate")
+		if !strings.Contains(challenge, issuer+"/.well-known/oauth-protected-resource/mcp/"+audience) ||
+			!strings.Contains(challenge, `error="invalid_token"`) || !strings.Contains(challenge, `scope="`+audience+`"`) {
+			t.Fatal("incomplete OAuth challenge for expired token")
+		}
+		return nil
+	}
+	var result struct {
+		Result struct {
+			Tools []struct {
+				Name        string
+				Annotations map[string]*bool
+			}
+			NextCursor string
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]int{"client": 39, "admin": 29, "bot": 9}
+	if len(result.Result.Tools) != expected[audience] || result.Result.NextCursor != "" {
+		t.Fatalf("unexpected %s catalog size: %d", audience, len(result.Result.Tools))
+	}
+	var names []string
+	reads := 0
+	for _, tool := range result.Result.Tools {
+		if slices.Contains(names, tool.Name) {
+			t.Fatalf("duplicate tool %s", tool.Name)
+		}
+		names = append(names, tool.Name)
+		read, destructive, idempotent := true, false, true
+		switch tool.Name {
+		case "get_trade_quote":
+			read, idempotent = false, false
+		case "create_payment_request":
+			read = false
+		case "buy_shares", "sell_shares", "set_vote", "transfer_bc", "pay_request", "get_payment_request", "reward_user",
+			"approve_listing", "reject_listing", "return_listing", "open_market", "suspend_market", "resume_market",
+			"delist_market", "set_fee_rules", "set_platform_settings", "issue_bc", "adjust_bc":
+			read, destructive = false, true
+		case "get_operation":
+			read, destructive = audience != "bot", audience == "bot"
+		}
+		if read {
+			reads++
+		}
+		for hint, want := range map[string]bool{"readOnlyHint": read, "destructiveHint": destructive, "idempotentHint": idempotent, "openWorldHint": false} {
+			if got := tool.Annotations[hint]; got == nil || *got != want {
+				t.Fatalf("%s/%s: expected explicit %s=%t", audience, tool.Name, hint, want)
+			}
+		}
+	}
+	t.Logf("%s tools/list: %d tools, %d read-only", audience, len(names), reads)
+	slices.Sort(names)
+	return names
+}
+
 // The browser fixture uses this client too. Keep credentials and arguments out of diagnostics.
 func callAgent(t *testing.T, issuer, audience, token, tool string, args map[string]any, wantError bool) map[string]any {
 	t.Helper()
@@ -125,6 +203,9 @@ func TestMCPAudiences(t *testing.T) {
 		t.Fatal("bot authorization failed")
 	}
 	access := token.AccessToken
+	checkToolCatalog(t, issuer, "client", player, 200)
+	checkToolCatalog(t, issuer, "admin", admin, 200)
+	checkToolCatalog(t, issuer, "bot", access, 200)
 	if token.RefreshToken != "" {
 		t.Fatal("bot received a refresh token")
 	}
