@@ -178,7 +178,7 @@ func newAgentEnv(t *testing.T, audience string) *clientEnv {
 	verifier := oauth2.GenerateVerifier()
 	handle, err := oauth.Begin(ctx, url.Values{"client_id": {"agent"}, "redirect_uri": {callback}, "response_type": {"code"}, "resource": {resource}, "state": {"player_state"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"}})
 	check(t, err)
-	allowed, err := oauth.Consent(ctx, actor, "consent", handle)
+	allowed, err := oauth.Consent(ctx, actor, digest, "consent", handle)
 	check(t, err)
 	callbackURL, err := url.Parse(allowed.RedirectURI)
 	check(t, err)

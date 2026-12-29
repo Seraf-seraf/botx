@@ -31,16 +31,18 @@ paths:
       summary: Метаданные сервера авторизации OAuth
       responses:
         '200':
-          description: RFC 8414. Клиенты регистрируются заранее.
+          description: RFC 8414 с динамической регистрацией публичных клиентов.
           content:
             application/json:
               schema:
                 type: object
-                required: [issuer, authorization_endpoint, token_endpoint, response_types_supported, code_challenge_methods_supported]
+                required: [issuer, authorization_endpoint, token_endpoint, registration_endpoint, response_types_supported, code_challenge_methods_supported]
                 properties:
                   issuer: {type: string, format: uri}
                   authorization_endpoint: {type: string, format: uri}
                   token_endpoint: {type: string, format: uri}
+                  registration_endpoint: {type: string, format: uri}
+                  grant_types_supported: {type: array, items: {type: string, enum: [authorization_code, refresh_token, client_credentials]}}
                   response_types_supported: {type: array, items: {type: string, enum: [code]}}
                   code_challenge_methods_supported: {type: array, items: {type: string, enum: [S256]}}
         '503': {$ref: '#/components/responses/MarketUnavailable'}
@@ -63,6 +65,79 @@ paths:
                   resource: {type: string, format: uri}
                   authorization_servers: {type: array, items: {type: string, format: uri}}
                   scopes_supported: {type: array, items: {type: string, enum: [client, admin, bot]}}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /oauth/register:
+    post:
+      servers: [{url: /}]
+      security: []
+      summary: Автоматическая регистрация публичного OAuth-клиента
+      description: Для client и admin. Регистрация сама по себе не даёт доступа. Клиенту нужен PKCE S256.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [redirect_uris]
+              properties:
+                client_name: {type: string, maxLength: 80}
+                redirect_uris:
+                  type: array
+                  minItems: 1
+                  maxItems: 8
+                  description: Точные HTTPS-адреса или HTTP для localhost, 127.0.0.1 и [::1].
+                  items: {type: string, format: uri}
+                token_endpoint_auth_method: {type: string, enum: [none]}
+                response_types: {type: array, items: {type: string, enum: [code]}}
+                grant_types: {type: array, items: {type: string, enum: [authorization_code, refresh_token]}}
+      responses:
+        '201':
+          description: Идентификатор публичного клиента для входа с PKCE и обновления токенов.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_id, redirect_uris, token_endpoint_auth_method, grant_types, response_types]
+                properties:
+                  client_id: {type: string}
+                  client_name: {type: string}
+                  redirect_uris: {type: array, items: {type: string, format: uri}}
+                  token_endpoint_auth_method: {type: string, enum: [none]}
+                  response_types: {type: array, items: {type: string, enum: [code]}}
+                  grant_types: {type: array, items: {type: string, enum: [authorization_code, refresh_token]}}
+        '400': {description: Недопустимые метаданные или адрес возврата.}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+  /oauth/complete:
+    post:
+      servers: [{url: /}]
+      security: []
+      summary: Завершить вход из браузера, начавшего подключение
+      description: Для динамической регистрации требуется HttpOnly cookie этого запроса из /oauth/authorize.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [authorization]
+              properties:
+                authorization: {type: string, writeOnly: true}
+      responses:
+        '200':
+          description: Одноразовый переход после подтверждения в Telegram.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [redirectUri]
+                properties:
+                  redirectUri: {type: string, format: uri}
+        '202': {description: Ожидание согласия.}
+        '400': {description: Некорректный запрос.}
+        '403': {description: Нет подходящей cookie или запрещён источник.}
+        '410': {description: Запрос просрочен, отозван или выполнен.}
         '503': {$ref: '#/components/responses/MarketUnavailable'}
   /oauth/authorize:
     get:
@@ -91,17 +166,28 @@ paths:
     post:
       servers: [{url: /}]
       security: [{}, {botClient: []}]
-      summary: Обменять код с PKCE или получить токен подключённого бота
-      description: Код действует минуту. Для client_credentials обязателен HTTP Basic с отдельным секретом конфиденциального клиента.
+      summary: Обменять код с PKCE, обновить пользовательский доступ или получить токен бота
+      description: >
+        Код действует минуту. Для client_credentials обязателен HTTP Basic с отдельным секретом бота.
+        При refresh_token действуют исходные клиент, ресурс и права. Обновление заменяет оба токена
+        без продления сессии Mini App. Повторное использование закрывает цепочку этого входа.
       requestBody:
         required: true
         content:
           application/x-www-form-urlencoded:
             schema:
               type: object
-              required: [grant_type, resource]
+              required: [grant_type]
+              oneOf:
+                - required: [client_id, resource, code, code_verifier, redirect_uri]
+                  properties: {grant_type: {enum: [authorization_code]}}
+                - required: [client_id, refresh_token]
+                  properties: {grant_type: {enum: [refresh_token]}}
+                - required: [resource]
+                  properties: {grant_type: {enum: [client_credentials]}}
               properties:
-                grant_type: {type: string, enum: [authorization_code, client_credentials]}
+                grant_type: {type: string, enum: [authorization_code, refresh_token, client_credentials]}
+                refresh_token: {type: string, writeOnly: true}
                 resource: {type: string, format: uri}
                 client_id: {type: string}
                 code: {type: string, writeOnly: true}
@@ -118,6 +204,7 @@ paths:
                 required: [access_token, token_type, expires_in]
                 properties:
                   access_token: {type: string}
+                  refresh_token: {type: string, description: Одноразовый токен обновления только для игрока или администратора.}
                   token_type: {type: string}
                   expires_in: {type: integer}
                   scope: {type: string}
@@ -224,8 +311,8 @@ paths:
         '405': {$ref: '#/components/responses/MarketMethod'}
         '503': {$ref: '#/components/responses/MarketUnavailable'}
     post:
-      summary: Разрешить доступ указанному сервером клиенту
-      description: Право agent-connections.manage.self. После согласия перейти по redirectUri из первого ответа.
+      summary: Разрешить доступ клиенту из запроса OAuth
+      description: Право agent-connections.manage.self. При динамической регистрации исходный браузер получит адрес через /oauth/complete.
       requestBody:
         required: true
         content:
@@ -239,7 +326,7 @@ paths:
                 authorization: {type: string, writeOnly: true}
       responses:
         '200':
-          description: Квитанция и однократный переход обратно к клиенту.
+          description: Квитанция. Для статического клиента первый ответ также содержит адрес возврата.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AgentConnectionResult'}
@@ -3403,7 +3490,7 @@ components:
         code: {type: string}
         createdAt: {type: string, format: date-time}
         connection: {$ref: '#/components/schemas/AgentConnection'}
-        redirectUri: {type: string, format: uri, readOnly: true, description: Только в первом ответе на согласие.}
+        redirectUri: {type: string, format: uri, readOnly: true, description: Только в первом ответе на согласие для статического клиента.}
     AgentIntent:
       type: object
       required: [id, connectionId, clientId, audience, userId, requestId, kind, target, terms, createdAt, expiresAt, revision, status]

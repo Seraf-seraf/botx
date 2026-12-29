@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
-import type {ChangeEvent, FocusEvent, FormEvent, ReactElement, RefObject} from 'react';
+import type {ChangeEvent, FormEvent, ReactElement, RefObject} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
-import {activeFor} from '../../shared/data/integrations-client';
+import {activeFor, agentLabel, finishAgentLogin} from '../../shared/data/integrations-client';
 import type {AgentConnection, AgentIntent, Authorization, IntegrationsClient, SubmitIntegration} from '../../shared/data/integrations-client';
 import {intentName, useExpired} from './AgentConfirmationPage';
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
@@ -9,6 +9,7 @@ import {Button} from '../../shared/ui/Button';
 import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Icon} from '../../shared/ui/Icon';
 import {AgentRights} from './ScopeFields';
+import {ConnectionField} from './ConnectionField';
 import styles from './Integrations.module.css';
 
 type Stage = 'edit' | 'confirm-save' | 'confirm-revoke' | 'saving' | 'saved' | 'revoked' | 'disconnected' | 'error';
@@ -145,22 +146,57 @@ export function validAgentCode(code: string): boolean {
   return /^[A-Z2-7]{26,}$/.test(code);
 }
 
-export function ExternalAgentRequest({code}: {code: string}): ReactElement {
+const pollIntervalMs = 2000;
+const consentTimeoutMs = 5 * 60 * 1000;
+
+export function ExternalAgentRequest({code, browser}: {code: string; browser: boolean}): ReactElement {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!browser) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    const deadline = window.setTimeout((): void => {
+      controller.abort();
+      setFailed(true);
+    }, consentTimeoutMs);
+    let timer: number;
+    async function poll(): Promise<void> {
+      if (signal.aborted) return;
+      try {
+        const url = await finishAgentLogin(code, signal);
+        if (signal.aborted) return;
+        if (url) window.location.replace(url);
+        else timer = window.setTimeout(poll, pollIntervalMs);
+      } catch {
+        if (!signal.aborted) setFailed(true);
+      }
+    }
+    timer = window.setTimeout(poll, pollIntervalMs);
+    return (): void => {
+      controller.abort();
+      window.clearTimeout(timer);
+      window.clearTimeout(deadline);
+    };
+  }, [code, browser]);
+  if (failed) return <section className={styles.page}>
+    <h1>Вход не завершён</h1>
+    <p role="alert">Запрос истёк или связь прервалась. Начните подключение заново в приложении агента.</p>
+  </section>;
   return <section className={styles.page}>
     <h1>Откройте BOTX в Telegram</h1>
-    <p>Скопируйте код. В течение 5 минут откройте «Профиль» → «Доступ агента» и начните подключение.</p>
-    <label className={styles.fieldLabel}>Код подключения
-      <span className={styles.fieldInput}>
-        <input readOnly value={code} onFocus={(event: FocusEvent<HTMLInputElement>): void => event.currentTarget.select()} />
-      </span>
-    </label>
-    <p>Введите код только в BOTX. Перед выдачей доступа проверьте приложение, права и адрес возврата.</p>
+    <p>Откройте «Профиль» → «Доступ агента» → «Подключить агента». Введите код в течение 5 минут.</p>
+    <ConnectionField label="Код подключения" value={code} action="Скопировать код" />
+    <p>Перед выдачей доступа проверьте приложение, права и адрес возврата. Никому не отправляйте код.</p>
+    {browser && <div className={styles.card}>
+      <strong>Ждём подтверждения в Telegram</strong>
+      <p>Оставьте вкладку открытой. После подтверждения она вернёт вас в приложение агента.</p>
+    </div>}
   </section>;
 }
 
 function Identity({agent, userId}: {agent: AgentConnection | Authorization; userId: string}): ReactElement {
   return <div className={styles.card}>
-    <strong className={styles.agentName}>{agent.clientId}</strong>
+    <strong className={styles.agentName}>{agentLabel(agent.clientId)}</strong>
     <span className={styles.agentBadge}>{agent.audience === 'admin' ? 'Administrative MCP' : 'Client MCP'}</span>
     <p>От имени аккаунта BOTX №{userId}</p>
     {'id' in agent && <small>Подключение №{agent.id}</small>}
@@ -177,8 +213,9 @@ export function AgentConsent({authorization: a, handle, userId, client, submit}:
     <Identity agent={a} userId={userId} />
     <AgentRights admin={a.audience === 'admin'} />
     <div className={styles.card}>
-      <strong>После согласия вы вернётесь в приложение агента</strong>
+      <strong>Адрес возврата агента</strong>
       <p>{a.redirectUri}</p>
+      {a.clientId.startsWith('dcr1.') && <p>Название указал сам агент. Подтверждайте только свой запрос и знакомый адрес возврата.</p>}
       <p>{expired ? 'Срок запроса истёк. Начните подключение у агента заново.' :
         'Действует до ' + new Date(a.expiresAt).toLocaleString('ru-RU')}</p>
     </div>
@@ -209,7 +246,7 @@ export function ConnectedAgentAccess({userId, admin, client, submit, agents, int
 
   const link = (i: AgentIntent): ReactElement => <Link className={styles.intent} key={i.id} to={'/integrations/mcp/intents/' + i.id}>
     <strong>{intentName(i)}</strong>
-    <small>{i.clientId} · №{i.id} · {i.status === 'pending' ? 'до ' + new Date(i.expiresAt).toLocaleTimeString('ru-RU') :
+    <small>{agentLabel(i.clientId)} · №{i.id} · {i.status === 'pending' ? 'до ' + new Date(i.expiresAt).toLocaleTimeString('ru-RU') :
       {confirmed: 'Выполнено', declined: 'Отклонено', rejected: 'Отказ', expired: 'Срок истёк'}[i.status]}</small>
   </Link>;
   return <section className={styles.page}>
@@ -238,8 +275,11 @@ export function ConnectedAgentAccess({userId, admin, client, submit, agents, int
       if (validAgentCode(code)) void navigate('/integrations/mcp?authorization=' + code);
     }}>
       <strong>Начните подключение в приложении агента</strong>
-      <p>Введите код из окна входа BOTX. Проверяйте только те запросы, которые вы начали сами.</p>
-      {admin && <p>Для управления биржей отдельно подключите Administrative MCP.</p>}
+      <p>Добавьте адрес сервера MCP в агенте и выберите вход через OAuth. Скопируйте код из открывшейся страницы BOTX.</p>
+      <ConnectionField label="Client MCP" value={window.location.origin + '/mcp/client'} action="Скопировать адрес" />
+      {admin && <ConnectionField label="Administrative MCP" value={window.location.origin + '/mcp/admin'}
+        action="Скопировать адрес администратора" />}
+      <p>Вводите только код из своего браузера. Не используйте коды, которые вам прислали.</p>
       <label className={styles.fieldLabel}>Код подключения
         <span className={styles.fieldInput}>
           <input autoComplete="off" spellCheck={false} value={code}

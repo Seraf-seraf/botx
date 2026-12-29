@@ -3,6 +3,8 @@
 package integrations
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"net/url"
@@ -13,6 +15,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/config"
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/ory/fosite"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
 )
@@ -38,6 +41,15 @@ func authForm(client, audience, verifier string) url.Values {
 
 func exchange(t *testing.T, o *OAuth, form url.Values, secret string) (string, error) {
 	t.Helper()
+	res, err := exchangeResponse(t, o, form, secret)
+	if err != nil {
+		return "", err
+	}
+	return res.GetAccessToken(), nil
+}
+
+func exchangeResponse(t *testing.T, o *OAuth, form url.Values, secret string) (fosite.AccessResponder, error) {
+	t.Helper()
 	r, err := http.NewRequest("POST", testIssuer+"/oauth/token", strings.NewReader(form.Encode()))
 	must(t, err)
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -45,11 +57,16 @@ func exchange(t *testing.T, o *OAuth, form url.Values, secret string) (string, e
 		r.SetBasicAuth("partner", secret)
 	}
 	must(t, r.ParseForm())
-	res, err := o.Exchange(t.Context(), r)
-	if err != nil {
-		return "", err
-	}
-	return res.GetAccessToken(), nil
+	return o.Exchange(t.Context(), r)
+}
+
+func testSession(t *testing.T, s *Service, id int64) [sha256.Size]byte {
+	t.Helper()
+	hash := sha256.Sum256([]byte(rand.Text()))
+	_, err := s.db.Exec(t.Context(), `INSERT INTO auth_sessions(token_hash,init_hash,user_id,created_at,expires_at,replay_until)
+ VALUES($1,$1,$2,$3,$4,$3)`, hash[:], id, s.now(), s.now().Add(time.Hour))
+	must(t, err)
+	return hash
 }
 
 func authorize(t *testing.T, o *OAuth, p identity.Principal, key, client, audience string) (Connection, url.Values) {
@@ -63,7 +80,8 @@ func authorize(t *testing.T, o *OAuth, p identity.Principal, key, client, audien
 	if page.Authorization == nil || page.Authorization.ClientID != client || page.Authorization.Audience != audience {
 		t.Fatal("missing consent preview")
 	}
-	res, err := o.Consent(ctx, p, key, handle)
+	session := testSession(t, o.s, p.ID)
+	res, err := o.Consent(ctx, p, session, key, handle)
 	must(t, err)
 	redirect, err := url.Parse(res.RedirectURI)
 	must(t, err)
@@ -71,12 +89,12 @@ func authorize(t *testing.T, o *OAuth, p identity.Principal, key, client, audien
 	if code == "" || redirect.Query().Get("use") != "1" || redirect.Query().Get("state") != "original_state" || res.Connection.OwnerID != p.ID || res.Connection.ClientID != client {
 		t.Fatal("authorization not bound")
 	}
-	again, err := o.Consent(ctx, p, key, handle)
+	again, err := o.Consent(ctx, p, session, key, handle)
 	must(t, err)
 	if again.RedirectURI != "" || again.Connection.ID != res.Connection.ID {
 		t.Fatal("replayed OAuth code")
 	}
-	if _, err = o.Consent(ctx, player(2), "copy", handle); err == nil {
+	if _, err = o.Consent(ctx, player(2), session, "copy", handle); err == nil {
 		t.Fatal("reused consent")
 	}
 	return res.Connection, url.Values{"client_id": {client}, "grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {verifier}, "redirect_uri": {callback}, "resource": {testIssuer + "/mcp/" + audience}}
@@ -102,8 +120,10 @@ func TestOAuthConsentAndPKCE(t *testing.T) {
 		}
 		form.Set(field, original)
 	}
-	token, err := exchange(t, o, form, "")
+	res, err := exchangeResponse(t, o, form, "")
 	must(t, err)
+	token := res.GetAccessToken()
+	refresh := refreshForm(t, res, "agent")
 	a, err := o.Verify(ctx, "client", token)
 	must(t, err)
 	if a.Principal.ID != p.ID || a.ConnectionID != c.ID || a.BotID != 0 {
@@ -116,7 +136,7 @@ func TestOAuthConsentAndPKCE(t *testing.T) {
 	}
 	var persisted string
 	must(t, s.db.QueryRow(ctx, `SELECT (SELECT string_agg(session::text,' ') FROM oauth_grants) || (SELECT string_agg(result::text,' ') FROM integration_events)`).Scan(&persisted))
-	for _, secret := range []string{token, form.Get("code"), form.Get("code_verifier"), botSecret} {
+	for _, secret := range []string{token, refresh.Get("refresh_token"), form.Get("code"), form.Get("code_verifier"), botSecret} {
 		if strings.Contains(persisted, secret) {
 			t.Error("OAuth credential leaked")
 		}
@@ -127,6 +147,9 @@ func TestOAuthConsentAndPKCE(t *testing.T) {
 	if _, err = o.Verify(ctx, "client", token); err == nil {
 		t.Fatal("replay did not revoke the associated token")
 	}
+	if _, err = exchange(t, o, refresh, ""); err == nil {
+		t.Fatal("code replay did not revoke refresh")
+	}
 }
 
 func TestOAuthConsentRevocationExpiryAndRole(t *testing.T) {
@@ -134,7 +157,7 @@ func TestOAuthConsentRevocationExpiryAndRole(t *testing.T) {
 	o := testOAuth(t, s)
 	handle, err := o.Begin(ctx, authForm("operator", "admin", oauth2.GenerateVerifier()))
 	must(t, err)
-	if _, err = o.Consent(ctx, player(1), "admin", handle); !errors.Is(err, identity.ErrForbidden) {
+	if _, err = o.Consent(ctx, player(1), testSession(t, s, 1), "admin", handle); !errors.Is(err, identity.ErrForbidden) {
 		t.Fatal("granted admin", err)
 	}
 	c, form := authorize(t, o, admin(3), "connect", "operator", "admin")
@@ -172,7 +195,7 @@ func TestOAuthConsentRevocationExpiryAndRole(t *testing.T) {
 	if _, err = restarted.Verify(ctx, "admin", newToken); err == nil {
 		t.Fatal("restart renewed expired grant")
 	}
-	if _, err = restarted.Consent(ctx, admin(3), "late", handle); err == nil {
+	if _, err = restarted.Consent(ctx, admin(3), testSession(t, s, 3), "late", handle); err == nil {
 		t.Fatal("expired request accepted")
 	}
 }

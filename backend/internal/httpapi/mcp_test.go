@@ -31,7 +31,10 @@ import (
 
 func TestMCPContract(t *testing.T) {
 	spec := readIntegrationSpec(t)
-	for _, path := range []string{"/mcp/client", "/mcp/bot", "/mcp/admin", "/oauth/token", "/me/agent-connections", "/me/agent-connections/{id}/revoke", "/me/agent-intents/{id}/confirm", "/me/agent-intents/{id}/decline"} {
+	if op := spec.Paths["/oauth/register"].Post; op.Body == nil || op.Responses["201"] == nil {
+		t.Error("missing registration contract")
+	}
+	for _, path := range []string{"/mcp/client", "/mcp/bot", "/mcp/admin", "/oauth/token", "/oauth/complete", "/me/agent-connections", "/me/agent-connections/{id}/revoke", "/me/agent-intents/{id}/confirm", "/me/agent-intents/{id}/decline"} {
 		op := spec.Paths[path].Post
 		if op.Body == nil || op.Responses["200"] == nil {
 			t.Errorf("missing POST contract %s", path)
@@ -47,7 +50,7 @@ func TestMCPContract(t *testing.T) {
 func TestMCPDisabled(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterMCP(mux, nil, integrations.NewService(nil, time.Now), config.Integrations{}, identity.Policy{}, nil)
-	for _, path := range []string{"/mcp/client", "/oauth/authorize", "/api/v1/me/agent-intents"} {
+	for _, path := range []string{"/mcp/client", "/oauth/authorize", "/oauth/register", "/oauth/complete", "/api/v1/me/agent-intents"} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		if rec.Code != 503 {

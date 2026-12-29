@@ -5,13 +5,16 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/config"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -122,6 +125,9 @@ func TestMCPAudiences(t *testing.T) {
 		t.Fatal("bot authorization failed")
 	}
 	access := token.AccessToken
+	if token.RefreshToken != "" {
+		t.Fatal("bot received a refresh token")
+	}
 	if got := callAgent(t, issuer, "client", player, "get_my_access", map[string]any{}, false); got["userId"] != "2" || got["audience"] != "client" {
 		t.Fatal("wrong actor")
 	}
@@ -169,4 +175,141 @@ func TestMCPBotKeyWithoutOAuth(t *testing.T) {
 	tools(replacement, false)
 	f.call(f.player, "POST", owner1+"connections/1/revoke", `{"requestId":"stop","expectedRevision":"3"}`, 200)
 	unauthorized(replacement)
+}
+
+func TestDynamicAgent(t *testing.T) {
+	f := paymentFixture(t)
+	mux := http.NewServeMux()
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	issuer := server.URL
+	f.config.Integrations = config.Integrations{Issuer: issuer, Origins: []string{issuer}, Secret: make([]byte, 32)}
+	f.handler = appHandlerWithClock(f.config, f.db, fakeToken, f.clock)
+	mux.Handle("/", f.handler)
+	post := func(client *http.Client, path, body string, status int) map[string]any {
+		t.Helper()
+		r, err := client.Post(issuer+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal("request failed", path)
+		}
+		defer r.Body.Close()
+		if r.StatusCode != status {
+			t.Fatalf("%s returned %d, want %d", path, r.StatusCode, status)
+		}
+		var result map[string]any
+		if json.NewDecoder(r.Body).Decode(&result) != nil {
+			t.Fatal("expected JSON", path)
+		}
+		return result
+	}
+	const register = "/oauth/register"
+	const callback = "http://127.0.0.1:53412/callback/client"
+	for _, invalid := range []string{
+		`{"redirect_uris":["http://example.org/cb"]}`,
+		`{"redirect_uris":["https://user@example.com/cb"]}`,
+		`{"redirect_uris":["https://example.com/cb#fragment"]}`,
+		`{"redirect_uris":["https://example.com/*"]}`,
+		`{"redirect_uris":["https://example.com/cb?code=foo"]}`,
+		`{"redirect_uris":["https://example.com/cb"],"grant_types":["client_credentials"]}`,
+		`{"redirect_uris":["https://example.com/cb"],"token_endpoint_auth_method":"client_secret_basic"}`,
+	} {
+		post(http.DefaultClient, register, invalid, 400)
+	}
+	jar, _ := cookiejar.New(nil)
+	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	registered := post(browser, register, `{"client_name":"Example","redirect_uris":["`+callback+`"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"]}`, 201)
+	if registered["client_secret"] != nil || registered["token_endpoint_auth_method"] != "none" {
+		t.Fatal("expected a public client")
+	}
+	agent := oauth2.Config{ClientID: registered["client_id"].(string), RedirectURL: callback,
+		Endpoint: oauth2.Endpoint{AuthURL: issuer + "/oauth/authorize", TokenURL: issuer + "/oauth/token", AuthStyle: oauth2.AuthStyleInParams}}
+	verifier, state := oauth2.GenerateVerifier(), rand.Text()
+	resource := oauth2.SetAuthURLParam("resource", issuer+"/mcp/client")
+	begin := func(c oauth2.Config, status int) string {
+		t.Helper()
+		r, err := browser.Get(c.AuthCodeURL(state, resource, oauth2.S256ChallengeOption(verifier)))
+		if err != nil {
+			t.Fatal("authorization failed")
+		}
+		defer r.Body.Close()
+		if r.StatusCode != status {
+			t.Fatalf("authorization returned %d, want %d", r.StatusCode, status)
+		}
+		_, query, _ := strings.Cut(r.Header.Get("Location"), "?")
+		params, _ := url.ParseQuery(query)
+		if status == 302 && params.Get("browser") != "1" {
+			t.Fatal("missing browser marker")
+		}
+		return params.Get("authorization")
+	}
+	invalid := agent
+	invalid.RedirectURL += "-other"
+	begin(invalid, 400)
+	invalid = agent
+	invalid.ClientID += "x"
+	begin(invalid, 400)
+	resource = oauth2.SetAuthURLParam("resource", issuer+"/mcp/bot")
+	begin(agent, 400)
+	resource = oauth2.SetAuthURLParam("resource", issuer+"/mcp/admin")
+	adminHandle := begin(agent, 302)
+	f.call(f.other, "POST", "me/agent-connections", fmt.Sprintf(`{"requestId":"admin-denied","authorization":%q}`, adminHandle), 403)
+	resource = oauth2.SetAuthURLParam("resource", issuer+"/mcp/client")
+	handle := begin(agent, 302)
+	if handle == "" {
+		t.Fatal("missing Telegram approval code")
+	}
+	payload := fmt.Sprintf(`{"authorization":%q}`, handle)
+	post(browser, "/oauth/complete", payload, 202)
+	body := fmt.Sprintf(`{"requestId":"grant-dynamic","authorization":%q}`, handle)
+	f.call("", "POST", "me/agent-connections", body, 401)
+	if f.call(f.other, "POST", "me/agent-connections", body, 200)["redirectUri"] != nil {
+		t.Fatal("callback must be delivered to the original browser")
+	}
+	post(http.DefaultClient, "/oauth/complete", payload, 403)
+	done := post(browser, "/oauth/complete", payload, 200)
+	redirect, err := url.Parse(done["redirectUri"].(string))
+	if err != nil || redirect.Query().Get("state") != state || !strings.HasPrefix(redirect.String(), callback+"?") {
+		t.Fatal("wrong callback")
+	}
+	post(browser, "/oauth/complete", payload, 403)
+	token, err := agent.Exchange(t.Context(), redirect.Query().Get("code"), oauth2.VerifierOption(verifier), resource)
+	if err != nil {
+		t.Fatal("token exchange failed")
+	}
+	if token.RefreshToken == "" {
+		t.Fatal("no refresh token for the Telegram session")
+	}
+	f.now = f.now.Add(16 * time.Minute)
+	token.Expiry = time.Now().Add(-time.Minute)
+	// Standard Go clients omit resource when refreshing.
+	fresh, err := agent.TokenSource(t.Context(), token).Token()
+	if err != nil || fresh.RefreshToken == "" || fresh.RefreshToken == token.RefreshToken {
+		t.Fatal("automatic token rotation failed")
+	}
+	token = fresh
+	got := callAgent(t, issuer, "client", token.AccessToken, "get_my_access", map[string]any{}, false)
+	if got["userId"] != "2" || got["audience"] != "client" {
+		t.Fatal("wrong actor")
+	}
+	if session, err := connectAgent(t.Context(), issuer, "admin", token.AccessToken); err == nil {
+		session.Close()
+		t.Fatal("user credential accepted for admin")
+	}
+	logout := httptest.NewRequest("DELETE", "/api/v1/auth/session", nil)
+	logout.Header.Set("Authorization", "Bearer "+f.other)
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, logout)
+	if rec.Code != http.StatusNoContent {
+		t.Fatal("logout failed")
+	}
+	if session, err := connectAgent(t.Context(), issuer, "client", token.AccessToken); err == nil {
+		session.Close()
+		t.Fatal("logout did not end MCP access")
+	}
+	token.Expiry = time.Now().Add(-time.Minute)
+	if _, err = agent.TokenSource(t.Context(), token).Token(); err == nil {
+		t.Fatal("logout did not end automatic renewal")
+	}
+	f.now = f.now.Add(6 * time.Minute)
+	post(browser, "/oauth/complete", fmt.Sprintf(`{"authorization":%q}`, adminHandle), 410)
 }

@@ -5,7 +5,7 @@ import {AdminConnection} from '../features/admin/AdminPermissionsPage';
 import {AgentConfirmationPage} from '../features/integrations/AgentConfirmationPage';
 import {ApiAccessResult, ConnectedApiAccess} from '../features/integrations/ApiAccessPage';
 import {AgentConsent, AgentResult, ConnectedAgentAccess} from '../features/integrations/McpAccessPage';
-import {integrationMessage, UnresolvedIntegration} from '../shared/data/integrations-client';
+import {agentLabel, integrationMessage, UnresolvedIntegration} from '../shared/data/integrations-client';
 import type {IntegrationKind, IntegrationResult, SubmitIntegration} from '../shared/data/integrations-client';
 import type {Session} from '../shared/data/economy-client';
 import {validMarketId as validId} from '../shared/data/pricing-client';
@@ -68,9 +68,10 @@ function Result({value}: {value: IntegrationResult}): ReactElement {
   if (c.audience === 'http') return <ApiAccessResult result={value} />;
   return <section className={styles.page} aria-live="polite">
     <AgentResult revoked={value.kind === 'agent_revoke'} admin={c.audience === 'admin'} />
-    <p>{c.clientId} · Подключение №{c.id}</p>
+    <p>{agentLabel(c.clientId)} · Подключение №{c.id}</p>
     {value.kind === 'agent_consent' && !value.redirectUri &&
-      <p>Если вход не завершён, начните подключение у агента заново.</p>}
+      <p>{c.clientId.startsWith('dcr1.') ? 'Вернитесь в браузер, где начали подключение. Вход завершится автоматически.' :
+        'Если вход не завершён, начните подключение у агента заново.'}</p>}
     <Button onClick={(): void => void navigate(mcp, {replace: true})}>К настройкам</Button>
   </section>;
 }

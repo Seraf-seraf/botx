@@ -121,7 +121,7 @@ func (c *Integrations) configure(lookup func(string) (string, bool)) error {
 	if c.Issuer == "" && len(c.Origins) == 0 && len(c.Clients) == 0 {
 		return nil
 	}
-	if !validEndpoint(c.Issuer, true) || len(c.Origins) == 0 || len(c.Clients) == 0 {
+	if !validEndpoint(c.Issuer, true) || len(c.Origins) == 0 {
 		return errors.New("invalid integrations configuration")
 	}
 	for _, origin := range c.Origins {

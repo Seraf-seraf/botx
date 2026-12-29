@@ -14,11 +14,12 @@ auth:
   admin_telegram_ids: []
 
 # /mcp/bot accepts the existing bot API key even without OAuth.
-# Optional. BOTX_OAUTH_SECRET is 32 random bytes encoded as unpadded base64url.
-# Each confidential client uses a separate random secret from its secret_env.
+# For Telegram consent and automatic registration enable issuer and origins.
+# BOTX_OAUTH_SECRET is 32 random bytes encoded as unpadded base64url.
 # integrations:
 #   issuer: https://botx.example
 #   origins: [https://botx.example]
+#   # Optional static clients. Confidential clients use a separate secret_env.
 #   clients:
 #     - {id: assistant, audience: client, redirect_uri: https://app.example/callback}
 #     - {id: operator, audience: admin, redirect_uri: https://admin.example/callback}

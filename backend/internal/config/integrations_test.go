@@ -32,6 +32,10 @@ integrations:
 	if err != nil || len(cfg.Integrations.Secret) != 32 || len(cfg.Integrations.Clients) != 3 || len(cfg.Integrations.Clients[2].Secret) == 0 {
 		t.Fatal("valid integration config", err)
 	}
+	public, _, _ := strings.Cut(settings, "  clients:")
+	if cfg, err := load(public); err != nil || len(cfg.Integrations.Secret) != 32 {
+		t.Fatal("expected issuer and origins without a manual client list", err)
+	}
 	for _, change := range [][2]string{{"https://botx.example", "http://botx.example"}, {"[https://botx.example]", "[*]"}, {"https://client.example/callback", "https://client.example/callback#fragment"}, {"id: finance", "id: example"}, {"audience: client", "audience: bot"}, {"bot_id: 3", "bot_id: 0"}, {"secret_env", "secret"}} {
 		if _, err = load(strings.Replace(settings, change[0], change[1], 1)); err == nil {
 			t.Errorf("accepted %q", change)

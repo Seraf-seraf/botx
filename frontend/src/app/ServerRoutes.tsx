@@ -88,9 +88,10 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
     };
   }, [source, state.user, active]);
   if (state.expired) {
-    const code = new URLSearchParams(search).get('authorization') ?? '';
+    const params = new URLSearchParams(search);
+    const code = params.get('authorization') ?? '';
     if (pathname === '/integrations/mcp' && !getTelegramApp(window)?.initData && validAgentCode(code)) {
-      return <AppShell navigation={null}><ExternalAgentRequest code={code} /></AppShell>;
+      return <AppShell navigation={null}><ExternalAgentRequest key={code} code={code} browser={params.get('browser') === '1'} /></AppShell>;
     }
     return <AppShell navigation={null}><p role="alert">Откройте приложение заново через Telegram.</p></AppShell>;
   }

@@ -9,6 +9,36 @@ const intentPath = '/me/agent-intents';
 const storagePrefix = 'botx.pending.integration.';
 type Audience = 'client' | 'admin';
 
+// The signed public client ID contains the name supplied by the app. It is
+// a display hint only. Use the complete ID for all comparisons and requests.
+export function agentLabel(id: string): string {
+  if (!id.startsWith('dcr1.')) return id;
+  const [, install, metadata] = id.split('.');
+  const suffix = ' · ' + (install ?? '').slice(0, 6);
+  try {
+    const bytes = Uint8Array.from(atob((metadata ?? '').replaceAll('-', '+').replaceAll('_', '/')),
+      (c: string): number => c.charCodeAt(0));
+    const name: unknown = JSON.parse(new TextDecoder().decode(bytes)).client_name;
+    if (typeof name === 'string' && name.trim()) return name.trim() + suffix;
+  } catch {
+    // Unknown or malformed metadata must not hide a revocable connection.
+  }
+  return 'MCP-клиент' + suffix;
+}
+
+export async function finishAgentLogin(code: string, signal: AbortSignal): Promise<string | undefined> {
+  const res = await fetch('/oauth/complete', {method: 'POST', signal, credentials: 'same-origin', redirect: 'error',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({authorization: code})});
+  if (res.status === 202) return undefined;
+  if (!res.ok) return invalid();
+  const {redirectUri} = await res.json();
+  const url = new URL(redirectUri);
+  const loopback = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !loopback || url.username || url.password || url.hash ||
+    !url.searchParams.get('code')) return invalid();
+  return url.href;
+}
+
 interface Connection {
   id: string;
   ownerId: string;

@@ -81,7 +81,17 @@ async function consent(page: Page, audience: 'client' | 'admin'): Promise<Agent>
   const callback = process.env.BOTX_E2E_CALLBACK!;
   const verifier = randomBytes(32).toString('base64url');
   const state = randomUUID();
-  const client = 'be10-' + audience;
+  const dynamic = audience === 'client';
+  let client = 'be10-' + audience;
+  if (dynamic) {
+    const meta = await (await external.request.get('/.well-known/oauth-authorization-server')).json();
+    expect(meta.registration_endpoint).toBe(issuer + '/oauth/register');
+    const registration = await external.request.post(meta.registration_endpoint, {
+      data: {client_name: 'Тест MCP', redirect_uris: [callback], token_endpoint_auth_method: 'none'},
+    });
+    expect(registration.status()).toBe(201);
+    client = (await registration.json()).client_id;
+  }
   const resource = issuer + '/mcp/' + audience;
   const params = new URLSearchParams({response_type: 'code', client_id: client, redirect_uri: callback, resource, state,
     code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url')});
@@ -90,28 +100,43 @@ async function consent(page: Page, audience: 'client' | 'admin'): Promise<Agent>
   await expect(external.getByRole('button', {name: 'Выдать доступ'})).toHaveCount(0);
   const handle = await external.getByLabel('Код подключения').inputValue();
   expect(/^[A-Z2-7]{26,}$/.test(handle)).toBe(true);
+  if (dynamic) await capture(external, 'browser');
   await page.goto('/#/balance');
   await page.getByRole('link', {name: 'Профиль', exact: true}).click();
   await page.getByRole('link', {name: /Доступ агента/}).click();
   await page.getByRole('button', {name: /Подключить агента|Выдать доступ заново/}).click();
+  await expect(page.getByLabel('Client MCP')).toHaveValue(issuer + '/mcp/client');
+  if (dynamic) await capture(page, 'connect');
   await page.getByLabel('Код подключения').fill(handle);
   await click(page, 'Проверить запрос');
   await expect(page.getByRole('heading', {name: 'Выдать доступ?'})).toBeVisible();
-  await expect(page.getByText(client, {exact: true})).toBeVisible();
+  await expect(page.getByText(dynamic ? /^Тест MCP · / : client, {exact: true})).toBeVisible();
   await expect(page.getByText(audience === 'client' ? 'Client MCP' : 'Administrative MCP', {exact: true})).toBeVisible();
   await expect(page.getByText(callback, {exact: true})).toBeVisible();
+  if (dynamic) await capture(page, 'consent');
   expect((await external.request.get('/api/v1/me/agent-connections')).status()).toBe(401);
   await click(page, 'Выдать доступ');
-  await page.waitForURL((url: URL): boolean => url.origin + url.pathname === callback);
-  const query = new URL(page.url()).searchParams;
+  const destination = dynamic ? external : page;
+  await destination.waitForURL((url: URL): boolean => url.origin + url.pathname === callback);
+  if (dynamic) await expect(page.getByText(/Вернитесь в браузер/)).toBeVisible();
+  const query = new URL(destination.url()).searchParams;
   expect(query.get('state')).toBe(state);
   const res = await external.request.post('/oauth/token', {form: {
     client_id: client, redirect_uri: callback, code_verifier: verifier, resource,
     code: query.get('code')!, grant_type: 'authorization_code',
   }});
   expect(res.status()).toBe(200);
-  const token: string = (await res.json()).access_token;
-  expect(new URL(external.url()).searchParams.has('code')).toBe(false);
+  const first = await res.json();
+  expect(typeof first.refresh_token).toBe('string');
+  const refreshed = await external.request.post('/oauth/token', {form: {
+    grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: client, resource,
+  }});
+  expect(refreshed.status()).toBe(200);
+  const next = await refreshed.json();
+  expect(Boolean(next.refresh_token && next.refresh_token !== first.refresh_token)).toBe(true);
+  expect(next.scope).toBe(audience);
+  const token: string = next.access_token;
+  expect(new URL((dynamic ? page : external).url()).searchParams.has('code')).toBe(false);
   await external.close();
   await page.goto('/#/balance');
   await expect(page.getByRole('link', {name: 'Профиль', exact: true})).toBeVisible();

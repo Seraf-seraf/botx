@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -41,7 +42,7 @@ type AgentAccess struct {
 	Scopes       []string
 	ExpiresAt    time.Time
 	botKey       *BotAccess
-	grantID      string
+	grantDigest  []byte
 	now          func() time.Time
 }
 
@@ -74,14 +75,18 @@ func allowedParams(form url.Values, allowed ...string) bool {
 	return true
 }
 
-func (o *OAuth) authorization(ctx context.Context, provider fosite.OAuth2Provider, form url.Values) (fosite.AuthorizeRequester, error) {
-	client, err := o.client(form.Get("client_id"))
+func (o *OAuth) store(tx pgx.Tx, form url.Values) *oauthStore {
+	return &oauthStore{oauth: o, tx: tx, audience: strings.TrimPrefix(form.Get("resource"), o.cfg.Issuer+"/mcp/")}
+}
+
+func (s *oauthStore) authorization(ctx context.Context, form url.Values) (fosite.AuthorizeRequester, error) {
+	client, err := s.client(form.Get("client_id"))
 	challenge, decodeErr := base64.RawURLEncoding.Strict().DecodeString(form.Get("code_challenge"))
-	if err != nil || client.Audience == "bot" || form.Get("redirect_uri") != client.RedirectURI || form.Get("resource") != o.resource(client.Audience) ||
+	if err != nil || client.Audience == "bot" || !slices.Contains(client.redirects, form.Get("redirect_uri")) || form.Get("resource") != s.oauth.resource(client.Audience) ||
 		form.Get("code_challenge_method") != "S256" || decodeErr != nil || len(challenge) != sha256.Size {
 		return nil, fosite.ErrInvalidRequest
 	}
-	r, err := http.NewRequestWithContext(ctx, "GET", o.cfg.Issuer+"/oauth/authorize?"+form.Encode(), nil)
+	r, err := http.NewRequestWithContext(ctx, "GET", s.oauth.cfg.Issuer+"/oauth/authorize?"+form.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -89,26 +94,45 @@ func (o *OAuth) authorization(ctx context.Context, provider fosite.OAuth2Provide
 		return nil, fosite.ErrInvalidRequest
 	}
 	r.Form.Set("audience", form.Get("resource"))
-	return provider.NewAuthorizeRequest(ctx, r)
+	return s.provider().NewAuthorizeRequest(ctx, r)
 }
 
 func (o *OAuth) Begin(ctx context.Context, form url.Values) (string, error) {
+	handle, _, err := o.BeginBrowser(ctx, form)
+	return handle, err
+}
+
+// Only the originating browser gets the random proof. The Mini App receives
+// its one-way reference and cannot redirect the user's phone to a PC loopback.
+func BrowserHandle(proof string) string {
+	const handleBytes = 16 // 128 bits, 26 base32 characters like rand.Text.
+	sum := sha256.Sum256([]byte(proof))
+	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:handleBytes])
+}
+
+func (o *OAuth) BeginBrowser(ctx context.Context, form url.Values) (string, string, error) {
 	if !allowedParams(form, "client_id", "redirect_uri", "response_type", "scope", "state", "resource", "code_challenge", "code_challenge_method") {
-		return "", fosite.ErrInvalidRequest
+		return "", "", fosite.ErrInvalidRequest
 	}
-	req, err := o.authorization(ctx, (&oauthStore{oauth: o}).provider(), form)
+	store := o.store(nil, form)
+	req, err := store.authorization(ctx, form)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err = o.s.CleanupExpiredGrants(ctx); err != nil {
-		return "", err
+		return "", "", err
 	}
 	handle := rand.Text()
+	var proof string
+	if client, err := store.client(req.GetClient().GetID()); err == nil && client.dynamic {
+		proof = handle
+		handle = BrowserHandle(proof)
+	}
 	hash := sha256.Sum256([]byte(handle))
 	now := o.s.now().UTC()
 	_, err = o.s.db.Exec(ctx, `INSERT INTO oauth_grants(kind,digest,request_id,client_id,audience,session,created_at,expires_at)
- VALUES('request',$1,$2,$3,$4,$5,$6,$7)`, hash[:], req.GetID(), req.GetClient().GetID(), req.GetClient().GetScopes()[0], form, now, now.Add(consentTTL))
-	return handle, err
+ VALUES('request',$1,$2,$3,$4,$5,$6,$7)`, hash[:], req.GetID(), req.GetClient().GetID(), req.GetClient().GetScopes()[0], form, now, now.Add(ConsentTTL))
+	return handle, proof, err
 }
 
 func canUse(p identity.Principal, audience string) bool {
@@ -124,7 +148,7 @@ func canUse(p identity.Principal, audience string) bool {
 
 func (o *OAuth) pending(ctx context.Context, tx pgx.Tx, p identity.Principal, handle string, lock bool) (Authorization, url.Values, error) {
 	hash := sha256.Sum256([]byte(handle))
-	query := `SELECT client_id,audience,session,expires_at FROM oauth_grants WHERE kind='request' AND digest=$1 AND revoked_at IS NULL AND expires_at>$2`
+	query := `SELECT client_id,audience,session,expires_at FROM oauth_grants WHERE kind='request' AND digest=$1 AND connection_id IS NULL AND revoked_at IS NULL AND expires_at>$2`
 	if lock {
 		query += " FOR UPDATE"
 	}
@@ -226,22 +250,22 @@ func (e agentEvent) save(ctx context.Context, tx pgx.Tx, connectionID int64, bef
 	return err
 }
 
-func (o *OAuth) Consent(ctx context.Context, p identity.Principal, key, handle string) (ConsentResult, error) {
+func (o *OAuth) Consent(ctx context.Context, p identity.Principal, session [sha256.Size]byte, key, handle string) (ConsentResult, error) {
 	if handle == "" {
 		return ConsentResult{}, economy.ErrInvalid
 	}
-	return o.change(ctx, p, Command{RequestID: key}, 0, handle)
+	return o.change(ctx, p, Command{RequestID: key}, 0, handle, session[:])
 }
 
 func (o *OAuth) RevokeAgent(ctx context.Context, p identity.Principal, id int64, cmd Command) (ConnectionResult, error) {
 	if id <= 0 || cmd.ExpectedRevision <= 0 {
 		return ConnectionResult{}, economy.ErrInvalid
 	}
-	result, err := o.change(ctx, p, cmd, id, "")
+	result, err := o.change(ctx, p, cmd, id, "", nil)
 	return result.ConnectionResult, err
 }
 
-func (o *OAuth) change(ctx context.Context, p identity.Principal, cmd Command, id int64, handle string) (ConsentResult, error) {
+func (o *OAuth) change(ctx context.Context, p identity.Principal, cmd Command, id int64, handle string, sessionHash []byte) (ConsentResult, error) {
 	if !identity.Can(p, identity.ManageAgentConnections) {
 		return ConsentResult{}, identity.ErrForbidden
 	}
@@ -277,8 +301,8 @@ func (o *OAuth) change(ctx context.Context, p identity.Principal, cmd Command, i
 		if err != nil {
 			return ConsentResult{}, err
 		}
-		provider := (&oauthStore{oauth: o, tx: tx}).provider()
-		req, err := o.authorization(ctx, provider, form)
+		store := o.store(tx, form)
+		req, err := store.authorization(ctx, form)
 		if err != nil {
 			return ConsentResult{}, economy.ErrInvalid
 		}
@@ -292,22 +316,19 @@ func (o *OAuth) change(ctx context.Context, p identity.Principal, cmd Command, i
 		if err != nil {
 			return ConsentResult{}, err
 		}
-		req.GrantScope(a.Audience)
-		req.GrantAudience(o.resource(a.Audience))
-		response, err := provider.NewAuthorizeResponse(ctx, req, &fosite.DefaultSession{Subject: strconv.FormatInt(id, 10)})
+		if err := store.bindSession(ctx, sessionHash, p.ID); err != nil {
+			return ConsentResult{}, err
+		}
+		client, err := store.client(a.ClientID)
 		if err != nil {
 			return ConsentResult{}, err
 		}
-		// Only the consenting Mini App receives the single-use callback URL.
-		dest := req.GetRedirectURI()
-		query := dest.Query()
-		for k, v := range response.GetParameters() {
-			query[k] = v
-		}
-		dest.RawQuery = query.Encode()
-		r.RedirectURI = dest.String()
 		digest := sha256.Sum256([]byte(handle))
-		_, err = tx.Exec(ctx, `UPDATE oauth_grants SET connection_id=$1,revoked_at=$2,revision=revision+1,session='{}' WHERE kind='request' AND digest=$3`, id, now, digest[:])
+		if client.dynamic {
+			_, err = tx.Exec(ctx, `UPDATE oauth_grants SET connection_id=$1,auth_session_hash=$3,revision=revision+1 WHERE kind='request' AND digest=$2`, id, digest[:], sessionHash)
+		} else {
+			r.RedirectURI, err = store.finish(ctx, req, id, digest[:])
+		}
 		if err != nil {
 			return ConsentResult{}, err
 		}
@@ -349,26 +370,45 @@ func (o *OAuth) change(ctx context.Context, p identity.Principal, cmd Command, i
 
 func (o *OAuth) Exchange(ctx context.Context, r *http.Request) (fosite.AccessResponder, error) {
 	form := r.PostForm
-	if !allowedParams(form, "grant_type", "client_id", "code", "code_verifier", "resource", "scope", "redirect_uri") || form.Get("resource") == "" || r.URL.RawQuery != "" {
+	if r.URL.RawQuery != "" {
 		return nil, fosite.ErrInvalidRequest
 	}
-	form.Set("audience", form.Get("resource"))
-	if form.Get("grant_type") == "client_credentials" {
+	switch form.Get("grant_type") {
+	case "authorization_code":
+		if !allowedParams(form, "grant_type", "client_id", "code", "code_verifier", "resource", "scope", "redirect_uri") || form.Get("resource") == "" {
+			return nil, fosite.ErrInvalidRequest
+		}
+	case "refresh_token":
+		if !allowedParams(form, "grant_type", "client_id", "refresh_token", "resource", "scope") || form.Get("client_id") == "" || form.Get("refresh_token") == "" {
+			return nil, fosite.ErrInvalidRequest
+		}
+	case "client_credentials":
+		if !allowedParams(form, "grant_type", "client_id", "resource", "scope") || form.Get("resource") == "" {
+			return nil, fosite.ErrInvalidRequest
+		}
 		if err := o.s.CleanupExpiredGrants(ctx); err != nil {
 			return nil, err
 		}
+	default:
+		return nil, fosite.ErrUnsupportedGrantType
 	}
 	tx, err := o.s.db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	store := &oauthStore{oauth: o, tx: tx}
+	store := o.store(tx, form)
+	if form.Get("grant_type") != "client_credentials" {
+		if err := store.bindGrant(ctx, form); err != nil {
+			return nil, err
+		}
+	}
+	form.Set("audience", form.Get("resource"))
 	provider := store.provider()
 	session := &fosite.DefaultSession{}
 	req, err := provider.NewAccessRequest(ctx, r, session)
 	if err != nil {
-		// Fosite revokes the first access token on a second use of its code.
+		// Fosite revokes both tokens on code or refresh token reuse.
 		if store.replayed {
 			if commitErr := tx.Commit(ctx); commitErr != nil {
 				return nil, commitErr
@@ -376,7 +416,7 @@ func (o *OAuth) Exchange(ctx context.Context, r *http.Request) (fosite.AccessRes
 		}
 		return nil, err
 	}
-	c, err := o.client(req.GetClient().GetID())
+	c, err := store.client(req.GetClient().GetID())
 	if err != nil || form.Get("resource") != o.resource(c.Audience) {
 		return nil, fosite.ErrInvalidGrant
 	}
@@ -392,8 +432,19 @@ func (o *OAuth) Exchange(ctx context.Context, r *http.Request) (fosite.AccessRes
 		session.Subject = strconv.FormatInt(id, 10)
 		req.GrantScope("bot")
 		req.GrantAudience(o.resource("bot"))
-	} else if _, err = o.subject(ctx, tx, req, c); err != nil {
-		return nil, fosite.ErrInvalidGrant
+	} else {
+		if _, err = o.subject(ctx, tx, req, c.OAuthClient); err != nil {
+			return nil, fosite.ErrInvalidGrant
+		}
+		remaining := store.sessionExpiry.Sub(o.s.now())
+		if remaining < time.Second {
+			return nil, fosite.ErrInvalidGrant
+		}
+		// Fosite uses the wall clock for expires_in. The DB uses the service
+		// clock and the original session deadline, including after rotation.
+		now := time.Now().UTC()
+		req.GetSession().SetExpiresAt(fosite.RefreshToken, now.Add(remaining))
+		req.GetSession().SetExpiresAt(fosite.AccessToken, now.Add(min(tokenTTL, remaining)))
 	}
 	response, err := provider.NewAccessResponse(ctx, req)
 	if err != nil {
@@ -410,7 +461,7 @@ func (o *OAuth) subject(ctx context.Context, tx pgx.Tx, req fosite.Requester, c 
 	if err != nil {
 		return AgentAccess{}, identity.ErrUnauthorized
 	}
-	a := AgentAccess{ConnectionID: id, Audience: c.Audience, ExpiresAt: req.GetSession().GetExpiresAt(fosite.AccessToken), grantID: req.GetID(), now: o.s.now}
+	a := AgentAccess{ConnectionID: id, Audience: c.Audience, ExpiresAt: req.GetSession().GetExpiresAt(fosite.AccessToken), now: o.s.now}
 	if c.Audience == "bot" {
 		err = tx.QueryRow(ctx, `SELECT bot_id,scopes FROM connections WHERE id=$1 AND bot_id=$2 AND audience='http' AND revoked_at IS NULL FOR SHARE`, id, c.BotID).Scan(&a.BotID, &a.Scopes)
 	} else {
@@ -446,16 +497,19 @@ func (o *OAuth) Verify(ctx context.Context, audience, token string) (AgentAccess
 		return AgentAccess{}, err
 	}
 	defer tx.Rollback(ctx)
-	provider := (&oauthStore{oauth: o, tx: tx}).provider()
+	store := &oauthStore{oauth: o, tx: tx, audience: audience}
+	provider := store.provider()
 	use, req, err := provider.IntrospectToken(ctx, token, fosite.AccessToken, &fosite.DefaultSession{}, audience)
 	if err != nil || use != fosite.AccessToken || !req.GetGrantedAudience().ExactOne(o.resource(audience)) {
 		return AgentAccess{}, identity.ErrUnauthorized
 	}
-	c, err := o.client(req.GetClient().GetID())
+	c, err := store.client(req.GetClient().GetID())
 	if err != nil || c.Audience != audience {
 		return AgentAccess{}, identity.ErrUnauthorized
 	}
-	return o.subject(ctx, tx, req, c)
+	a, err := o.subject(ctx, tx, req, c.OAuthClient)
+	a.grantDigest = store.accessDigest
+	return a, err
 }
 
 // CheckTx binds a command to its live grant, not just to the initial handshake.
@@ -465,10 +519,12 @@ func (a AgentAccess) CheckTx(ctx context.Context, tx pgx.Tx, scope string) error
 	}
 	var scopes []string
 	err := tx.QueryRow(ctx, `SELECT c.scopes FROM connections c JOIN oauth_grants g ON g.connection_id=c.id
- WHERE c.id=$1 AND g.kind='access' AND g.request_id=$2 AND g.audience=$3 AND g.expires_at>$4
+ WHERE c.id=$1 AND g.kind='access' AND g.digest=$2 AND g.audience=$3 AND g.expires_at>$4
  AND g.revoked_at IS NULL AND c.revoked_at IS NULL AND
- ((c.bot_id=$5 AND c.audience='http') OR (c.owner_user_id=$6 AND c.audience=$3)) FOR SHARE OF c,g`,
-		a.ConnectionID, a.grantID, a.Audience, a.now().UTC(), a.BotID, a.Principal.ID).Scan(&scopes)
+ ((c.bot_id=$5 AND c.audience='http') OR (c.owner_user_id=$6 AND c.audience=$3 AND EXISTS (
+ SELECT 1 FROM auth_sessions s WHERE s.token_hash=g.auth_session_hash AND s.user_id=c.owner_user_id
+ AND s.revoked_at IS NULL AND s.expires_at>$4 FOR SHARE))) FOR SHARE OF c,g`,
+		a.ConnectionID, a.grantDigest, a.Audience, a.now().UTC(), a.BotID, a.Principal.ID).Scan(&scopes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return identity.ErrUnauthorized
 	}
@@ -479,4 +535,72 @@ func (a AgentAccess) CheckTx(ctx context.Context, tx pgx.Tx, scope string) error
 		return identity.ErrForbidden
 	}
 	return nil
+}
+
+// CompleteBrowser consumes an approved request exactly once. An empty
+// destination means that Telegram consent is still pending.
+func (o *OAuth) CompleteBrowser(ctx context.Context, proof string) (string, error) {
+	if proof == "" {
+		return "", identity.ErrUnauthorized
+	}
+	digest := sha256.Sum256([]byte(BrowserHandle(proof)))
+	tx, err := o.s.db.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback(ctx)
+	var id int64
+	var form url.Values
+	var sessionHash []byte
+	err = tx.QueryRow(ctx, `SELECT COALESCE(connection_id,0),session,auth_session_hash FROM oauth_grants
+ WHERE kind='request' AND digest=$1 AND expires_at>$2 AND revoked_at IS NULL FOR UPDATE`,
+		digest[:], o.s.now().UTC()).Scan(&id, &form, &sessionHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", economy.ErrMissing
+	}
+	if err != nil || id == 0 {
+		return "", err
+	}
+	store := o.store(tx, form)
+	req, err := store.authorization(ctx, form)
+	if err != nil {
+		return "", err
+	}
+	var owner int64
+	err = tx.QueryRow(ctx, `SELECT owner_user_id FROM connections
+ WHERE id=$1 AND client_id=$2 AND audience=$3 AND revoked_at IS NULL FOR SHARE`, id, req.GetClient().GetID(), store.audience).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", economy.ErrMissing
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := store.bindSession(ctx, sessionHash, owner); errors.Is(err, identity.ErrUnauthorized) {
+		return "", economy.ErrMissing
+	} else if err != nil {
+		return "", err
+	}
+	dest, err := store.finish(ctx, req, id, digest[:])
+	if err != nil {
+		return "", err
+	}
+	return dest, tx.Commit(ctx)
+}
+
+func (s *oauthStore) finish(ctx context.Context, req fosite.AuthorizeRequester, id int64, digest []byte) (string, error) {
+	req.GrantScope(s.audience)
+	req.GrantAudience(s.oauth.resource(s.audience))
+	response, err := s.provider().NewAuthorizeResponse(ctx, req, &fosite.DefaultSession{Subject: strconv.FormatInt(id, 10)})
+	if err != nil {
+		return "", err
+	}
+	dest := req.GetRedirectURI()
+	query := dest.Query()
+	for k, v := range response.GetParameters() {
+		query[k] = v
+	}
+	dest.RawQuery = query.Encode()
+	_, err = s.tx.Exec(ctx, `UPDATE oauth_grants SET connection_id=$1,revoked_at=$2,revision=revision+1,session='{}'
+ WHERE kind='request' AND digest=$3`, id, s.oauth.s.now().UTC(), digest)
+	return dest.String(), err
 }

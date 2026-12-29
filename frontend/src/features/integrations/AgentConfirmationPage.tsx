@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import type {ReactElement} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {bc} from '../../shared/data/economy-client';
+import {agentLabel} from '../../shared/data/integrations-client';
 import type {AgentIntent, IntegrationsClient, SubmitIntegration} from '../../shared/data/integrations-client';
 import {Button} from '../../shared/ui/Button';
 import {groups} from '../admin/EconomySettingsForm';
@@ -96,7 +97,7 @@ export function AgentConfirmationPage({item, decision}: {item: AgentIntent; deci
   return <section className={`${styles.page} ${styles.confirm}`}>
     <header>
       <h1>{title}</h1>
-      <p>{item.clientId} · {trade ? 'Client MCP' : 'Administrative MCP'} · BOTX №{item.userId}</p>
+      <p>{agentLabel(item.clientId)} · {trade ? 'Client MCP' : 'Administrative MCP'} · BOTX №{item.userId}</p>
       <p>Поручение №{item.id} · Подключение №{item.connectionId}</p>
       {item.decidedAt && <p>Решение · {new Date(item.decidedAt).toLocaleString('ru-RU')}</p>}
     </header>
