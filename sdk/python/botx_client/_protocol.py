@@ -1,0 +1,238 @@
+"""Validation for the BOTX wire format. Money and IDs are decimal strings."""
+
+from __future__ import annotations
+
+import base64
+from collections.abc import Mapping
+import hashlib
+import hmac
+import json
+import re
+from typing import Any, TypeGuard
+
+Id = int | str
+Record = dict[str, Any]
+
+_MAX_INT64 = 2**63 - 1
+_MAX_DIGITS = len(str(_MAX_INT64))
+_MAX_KEY_CHARS = 128
+_FRACTION_DIGITS = 2
+_WEBHOOK_KEY_BYTES = 32
+_WEBHOOK_KEY_CHARS = (_WEBHOOK_KEY_BYTES * 8 + 5) // 6
+_SIGNATURE_HEX_CHARS = hashlib.sha256().digest_size * 2
+_KINDS = ('transfer', 'reward', 'payment', 'payment_create')
+
+
+class BotxError(Exception):
+    """API or transport error, without a raw request, key or response body."""
+
+    def __init__(
+        self,
+        code: str,
+        *,
+        http_status: int = 0,
+        request_id: str | None = None,
+        outcome_unknown: bool = False,
+        rejected: bool = False,
+    ) -> None:
+        super().__init__('BOTX: ' + code)
+        self.code = code
+        self.http_status = http_status
+        self.request_id = request_id
+        self.outcome_unknown = outcome_unknown
+        self.rejected = rejected
+
+
+def positive(value: object) -> TypeGuard[str]:
+    return (
+        isinstance(value, str)
+        and len(value) <= _MAX_DIGITS
+        and bool(re.fullmatch(r'[1-9][0-9]*', value))
+        and int(value) <= _MAX_INT64
+    )
+
+
+def integer(value: Id, field: str = 'id') -> str:
+    if type(value) is int and 0 < value <= _MAX_INT64:
+        return str(value)
+    if isinstance(value, str) and positive(value):
+        return value
+    raise ValueError(f'{field} must be a positive int64')
+
+
+def bc(value: str) -> str:
+    """Convert a positive decimal amount in BC to hundredths without rounding."""
+    if not isinstance(value, str) or not re.fullmatch(
+        r'(?:0|[1-9][0-9]*)(?:\.[0-9]+)?', value
+    ):
+        raise ValueError('amount must be a decimal string in BC')
+    whole, _, fraction = value.partition('.')
+    if len(fraction) > _FRACTION_DIGITS:
+        raise ValueError('Use at most two decimal places')
+    minor = whole + fraction.ljust(_FRACTION_DIGITS, '0')
+    return integer(minor.lstrip('0'), 'amount_minor')
+
+
+def key(value: str, *, order: bool = False) -> str:
+    # All methods share one namespace, also used by the JavaScript SDK.
+    prefix = 'order_' if order else ''
+    if (not isinstance(value, str)
+            or len(prefix) + len(value) > _MAX_KEY_CHARS
+            or not re.fullmatch(r'[a-zA-Z0-9_-]+', value)):
+        raise ValueError('Invalid order_id' if order else 'Invalid request_id')
+    return prefix + value
+
+
+def text(value: str, name: str) -> str:
+    if not isinstance(value, str) or not value.strip() or '\0' in value:
+        raise ValueError(f'{name} must be a non-empty string')
+    value.encode('utf-8')
+    return value
+
+
+def target(value: Mapping[str, Id]) -> Record:
+    if isinstance(value, Mapping):
+        if value.keys() == {'telegram_id'}:
+            return {'kind': 'user',
+                    'telegramId': integer(value['telegram_id'], 'telegram_id')}
+        if value.keys() == {'bot_id'}:
+            return {'kind': 'bot', 'id': integer(value['bot_id'], 'bot_id')}
+    raise ValueError('Specify exactly one of telegram_id and bot_id')
+
+
+def rate(value: object) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', value))
+
+
+def _wallet(value: object) -> bool:
+    return (isinstance(value, dict) and value.get('kind') in ('user', 'bot')
+            and positive(value.get('id')))
+
+
+def _matches(ref: Record, requested: Record) -> bool:
+    # User IDs in responses refer to wallets, not Telegram accounts.
+    if ref['kind'] != requested['kind']:
+        return False
+    return bool(ref['kind'] == 'user' or ref['id'] == requested['id'])
+
+
+def valid_invoice(data: object) -> TypeGuard[Record]:
+    if not isinstance(data, dict):
+        return False
+    if not (_wallet(data.get('payer')) and all(positive(data.get(k)) for k in (
+        'id', 'providerBotId', 'amountMinor'
+    ))):
+        return False
+    if data.get('status') == 'paid':
+        return positive(data.get('operationId')) and positive(data.get('eventId'))
+    return data.get('status') in ('open', 'expired', 'canceled')
+
+
+def _confirmed(data: Record, command: Record | None) -> bool:
+    if data.get('status') != 'confirmed' or data.get('code'):
+        return False
+    if data['kind'] == 'payment_create':
+        invoice = data.get('payment')
+        return (valid_invoice(invoice) and invoice['status'] == 'open'
+                and (command is None or (
+                    invoice['amountMinor'] == command['amountMinor']
+                    and _matches(invoice['payer'], command['payer'])
+                )))
+    quote = data.get('quote')
+    if not isinstance(quote, dict) or not positive(data.get('operationId')):
+        return False
+    fee = quote.get('feeMinor')
+    if not (
+        positive(quote.get('amountMinor')) and positive(quote.get('totalMinor'))
+        and (fee == '0' or positive(fee)) and rate(quote.get('rate'))
+        and _wallet(quote.get('sender')) and _wallet(quote.get('recipient'))
+    ):
+        return False
+    if int(quote['amountMinor']) + int(fee) != int(quote['totalMinor']):
+        return False
+    if command is None:
+        return True
+    sender = 'user' if 'userTelegramId' in command else 'bot'
+    recipient = command.get('recipient', {'kind': 'user'})
+    return (quote['amountMinor'] == command['amountMinor']
+            and quote['rate'] == command['expectedRate']
+            and quote['sender']['kind'] == sender
+            and _matches(quote['recipient'], recipient))
+
+
+def decode(
+    raw: bytes,
+    status: int,
+    request_id: str | None,
+    command: Record | None,
+    kind: str | None,
+) -> Record:
+    """Distinguish a missing response from a saved rejection, including HTTP 200."""
+    def invalid() -> BotxError:
+        return BotxError('invalid_response', http_status=status,
+                         request_id=request_id, outcome_unknown=command is not None)
+
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise invalid() from None
+    if not isinstance(data, dict):
+        raise invalid()
+    code = data.get('code')
+    if not isinstance(code, str) or not re.fullmatch('[a-z][a-z0-9_]*', code):
+        code = None
+    if status != 200 and data.get('status') != 'rejected':
+        raise BotxError(
+            code or 'http_error', http_status=status, request_id=request_id,
+            outcome_unknown=command is not None and (status >= 500 or status == 408),
+        )
+    if request_id is not None:
+        if (data.get('requestId') != request_id or data.get('kind') not in _KINDS
+                or (kind is not None and data['kind'] != kind)):
+            raise invalid()
+        if data.get('status') == 'rejected' and code and status in (200, 409, 422):
+            raise BotxError(code, http_status=status, request_id=request_id,
+                            rejected=True)
+        if status != 200 or not _confirmed(data, command):
+            raise invalid()
+    elif status != 200 or data.get('code'):
+        raise invalid()
+    return data
+
+
+def verify_payment_webhook(
+    *, secret: str, headers: Mapping[str, str], body: bytes
+) -> Record:
+    """Authenticate the original HTTP body before parsing the payment notice."""
+    if not isinstance(body, bytes):
+        raise TypeError('Pass raw webhook bytes')
+    if (not isinstance(secret, str) or len(secret) != _WEBHOOK_KEY_CHARS
+            or not re.fullmatch('[a-zA-Z0-9_-]+', secret)):
+        raise ValueError('Invalid base64url webhook secret')
+    secret_bytes = base64.urlsafe_b64decode(secret + '=')
+    if base64.urlsafe_b64encode(secret_bytes).rstrip(b'=') != secret.encode():
+        raise ValueError('Invalid base64url webhook secret')
+
+    values = {k.lower(): v for k, v in headers.items()}
+    event = values.get('x-botx-event-id')
+    stamp = values.get('x-botx-timestamp')
+    signature = values.get('x-botx-signature', '')
+    if (not positive(event) or not positive(stamp)
+            or not isinstance(signature, str)
+            or not re.fullmatch(rf'sha256=[0-9a-f]{{{_SIGNATURE_HEX_CHARS}}}', signature)):
+        raise BotxError('invalid_webhook')
+    message = f'{stamp}.{event}.'.encode() + body
+    digest = hmac.digest(secret_bytes, message, 'sha256').hex()
+    if not hmac.compare_digest('sha256=' + digest, signature):
+        raise BotxError('invalid_webhook')
+    try:
+        data = json.loads(body.decode('utf-8'))
+    except (ValueError, RecursionError):
+        raise BotxError('invalid_webhook') from None
+    if (not isinstance(data, dict) or data.get('eventId') != event
+            or data.get('status') != 'paid'
+            or not all(positive(data.get(name)) for name in (
+                'paymentId', 'operationId', 'amountMinor'
+            ))):
+        raise BotxError('invalid_webhook')
+    return data
