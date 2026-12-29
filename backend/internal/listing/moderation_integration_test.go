@@ -4,11 +4,13 @@ package listing
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"reflect"
 	"testing"
 
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func submitted(t *testing.T, s *Service, p identity.Principal, n int, telegramID int64) Application {
@@ -188,7 +190,8 @@ func TestApproveReserveAndReplay(t *testing.T) {
 	rejected(t, r, err, "invalid_transition")
 	owner, err := s.OwnerDetail(ctx, p, a.ID)
 	must(t, err)
-	if !reflect.DeepEqual(owner.Market, b.Market) || owner.Status != "approved" || len(owner.Events) != 6 {
+	if !reflect.DeepEqual(owner.Market, b.Market) || owner.Status != "approved" || len(owner.Events) != 6 ||
+		owner.Trading == nil || owner.Trading.Status != "awaiting_open" || owner.Trading.ReserveQuantity != b.Market.IssuedQuantity {
 		t.Fatal(owner)
 	}
 	detail, err := s.AdminDetail(ctx, m, a.ID)
@@ -306,13 +309,27 @@ func TestConcurrentTicker(t *testing.T) {
 }
 
 func TestIssueRollback(t *testing.T) {
+	checkIssueRollback(t,
+		"ALTER TABLE listing_events ADD CONSTRAINT fail_issue CHECK (kind<>'shares_issued')",
+		"ALTER TABLE listing_events DROP CONSTRAINT fail_issue")
+}
+
+func TestInitialReserveRollback(t *testing.T) {
+	checkIssueRollback(t,
+		"ALTER TABLE trading_markets ADD CONSTRAINT fail_issue CHECK (false)",
+		"ALTER TABLE trading_markets DROP CONSTRAINT fail_issue")
+}
+
+func checkIssueRollback(t *testing.T, block, restore string) {
+	t.Helper()
 	s, p, m, ctx := fixture(t), player(2), admin(1), t.Context()
 	a := submitted(t, s, p, 1, 100)
 	cmd := Command{key(5), a.Revision}
 	before := balanceSnapshot(t, s)
-	_, err := s.db.Exec(ctx, "ALTER TABLE listing_events ADD CONSTRAINT fail_issue CHECK (kind<>'shares_issued')")
+	_, err := s.db.Exec(ctx, block)
 	must(t, err)
-	if r, err := s.Decide(ctx, m, a.ID, cmd, approval("TEST")); err == nil || r.Status != "" {
+	var pgErr *pgconn.PgError
+	if r, err := s.Decide(ctx, m, a.ID, cmd, approval("TEST")); !errors.As(err, &pgErr) || pgErr.ConstraintName != "fail_issue" || r.Status != "" {
 		t.Fatal(r, err)
 	}
 	if _, err := s.Lookup(ctx, m, cmd.RequestID); err != ErrMissing {
@@ -324,7 +341,7 @@ func TestIssueRollback(t *testing.T) {
 	if view.Status != "pending" || view.Revision != a.Revision || view.Market != nil || len(view.Events) != 4 {
 		t.Fatal(view)
 	}
-	_, err = s.db.Exec(ctx, "ALTER TABLE listing_events DROP CONSTRAINT fail_issue")
+	_, err = s.db.Exec(ctx, restore)
 	must(t, err)
 	r, err := s.Decide(ctx, m, a.ID, cmd, approval("TEST"))
 	confirmed(t, r, err)
