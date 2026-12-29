@@ -10,6 +10,7 @@ import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc} from '../../shared/ui/market';
 import styles from './AdminAdjustmentPage.module.css';
+import form from './AdminInitialBalancePage.module.css';
 
 interface Props {snapshot: AppSnapshot; source: AppDataSource; backRef: MutableRefObject<(() => void) | undefined>; onPendingChange: (pending: boolean) => void}
 type Step = 'edit' | 'confirm' | 'processing' | 'funds';
@@ -138,10 +139,10 @@ export function AdjustmentDirection({
   onChange: (value: boolean) => void;
 }): ReactElement {
   return (
-    <label>
+    <label className={form.label}>
       Направление
       <select
-        style={{display: 'block', width: '100%', padding: 12}}
+        className={form.row}
         value={debit ? 'debit' : 'credit'}
         onChange={(event) => onChange(event.target.value === 'debit')}
       >
