@@ -19,6 +19,7 @@ import {ServerListingRoutes} from './ServerListingRoutes';
 import {isPricingRoute, ServerPricingRoutes} from './ServerPricingRoutes';
 import {isRatingRoute, ServerRatingRoutes} from './ServerRatingRoutes';
 import {ServerSource} from '../shared/data/server-source';
+import {positiveInt64} from '../shared/data/wire-values';
 import {isPaymentRoute, PaymentRecovery, ServerPaymentsRoutes} from './ServerPaymentsRoutes';
 import {isTransferRoute, ServerTransfersRoutes, TransferRecovery} from './ServerTransfersRoutes';
 import {ConnectedBalance} from '../pages/BalancePage';
@@ -30,8 +31,21 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const state = useSyncExternalStore(source.subscribe, source.snapshot);
   const navigate = useNavigate();
   const {pathname, search, key, state: routeState} = useLocation();
-  const {state: telegram} = useTelegram();
+  const {app, state: telegram} = useTelegram();
   const active = telegram.active;
+  const [launch, setLaunch] = useState((): {pathname: string; path: string} | undefined => {
+    // Telegram can supply its own initialization hash. Explicit app routes take precedence.
+    const {hash, search} = window.location;
+    if (hash && hash !== '#/' && !hash.startsWith('#tgWebApp')) return;
+    const start = new URLSearchParams(app?.initData).get('start_param') ??
+      new URLSearchParams(search).get('tgWebAppStartParam');
+    const prefix = 'pay_';
+    if (!start?.startsWith(prefix)) return;
+    const id = start.slice(prefix.length);
+    if (positiveInt64(id)) return {pathname, path: '/payments/' + id};
+  });
+  // Returning to the initial route must not reopen the invoice.
+  if (launch && pathname !== launch.pathname) setLaunch(undefined);
   // Both tabs open the same sections. A nested screen can replace its own
   // history entry without changing which tab the user selected.
   const homeTab = useRef('/balance');
@@ -98,6 +112,11 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
     return <AppShell navigation={null}><p role="alert">Откройте приложение заново через Telegram.</p></AppShell>;
   }
   if (!state.user) return <AppShell navigation={null}><p>Вход через Telegram…</p></AppShell>;
+  if (launch) {
+    // Resolve the launch before recovery so leaving its result cannot trigger a second redirect.
+    const recovering = state.pending || state.recovered || state.tradeRecovery || state.transferRecovery || state.paymentRecovery;
+    return <Navigate replace to={recovering ? '/balance' : launch.path} />;
+  }
   const admin = state.user.roles.includes('admin');
   if (integrationRoute) return <ServerIntegrationsRoutes key={state.user.id + pathname + search + key} source={source} user={state.user} />;
   if (state.tradeRecovery) return <TradingRecovery key={state.user.id} source={source} />;

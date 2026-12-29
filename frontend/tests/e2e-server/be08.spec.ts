@@ -380,6 +380,9 @@ async function createInvoice(owner: Account, player: Account, botId: string): Pr
   await expect(player.page.getByText('100,50 BC', {exact: true})).toBeVisible();
   await expect(player.page.getByText('Списано')).toHaveCount(0);
   await capture(player.page, 'invoice-open');
+  await player.page.goto('/?tgWebAppStartParam=pay_' + result.payment.id);
+  await heading(player.page, 'Оплата услуги');
+  await expect(player.page.getByRole('button', {name: 'Оплатить', exact: true})).toBeVisible();
   return result.payment.id;
 }
 
@@ -615,6 +618,8 @@ test('be08 restart', async ({browser}: {browser: Browser}): Promise<void> => {
   await click(player.page, 'Открыть счёт');
   await player.page.getByLabel('Номер или ссылка на счёт').fill(state.invoice.id);
   await click(player.page, 'Проверить счёт');
+  await heading(player.page, 'Услуга оплачена');
+  await player.page.goto('/?tgWebAppStartParam=pay_' + state.invoice.id);
   await heading(player.page, 'Услуга оплачена');
   await expect(player.page.getByRole('button', {name: /оплат|отмен/i})).toHaveCount(0);
   await capture(player.page, 'invoice-paid');

@@ -28,7 +28,7 @@ it('honours an explicitly supplied source even when the default is the server', 
 
 it('does not fall back to demo or repeat Telegram login under StrictMode', async (): Promise<void> => {
   vi.stubEnv('VITE_DATA_SOURCE', 'server');
-  vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});
+  vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'start_param=pay_3&hash=signed'}});
   const fetch = vi.fn(async (): Promise<Response> => Response.json({code: 'replay'}, {status: 409}));
   vi.stubGlobal('fetch', fetch);
   localStorage.setItem('balance', '12345');
@@ -39,6 +39,7 @@ it('does not fall back to demo or repeat Telegram login under StrictMode', async
   );
   expect(await screen.findByText(/откройте.*Telegram/i)).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledTimes(1);
+  expect(window.location.hash).toBe('');
   expect(screen.queryByText(/12345/)).toBeNull();
 });
 

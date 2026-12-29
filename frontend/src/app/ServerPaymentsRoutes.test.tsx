@@ -10,13 +10,19 @@ interface Call {
   body: Record<string, unknown>;
 }
 type Reply = (call: Call) => Response | Promise<Response>;
-function start(path: string, reply: Reply, admin = false, userId = '1'): Call[] {
+interface Launch {
+  url: string;
+  initData: string;
+}
+function start(path: string | Launch, reply: Reply, admin = false, userId = '1'): Call[] {
   const calls: Call[] = [];
+  const {url, initData} = typeof path === 'string' ? {url: '/#' + path, initData: 'signed'} : path;
   HTMLElement.prototype.scrollTo = vi.fn();
   vi.stubEnv('VITE_DATA_SOURCE', 'server');
-  vi.stubGlobal('Telegram', {WebApp: {initData: 'signed', platform: 'web'}});
+  vi.stubGlobal('Telegram', {WebApp: {initData, platform: 'web'}});
   vi.stubGlobal('fetch', async (input: string, init: RequestInit): Promise<Response> => {
     if (input.endsWith('/auth/telegram')) {
+      expect(JSON.parse(String(init.body))).toEqual({initData});
       return Response.json({accessToken: 'secret', user: {id: userId, roles: admin ? ['admin', 'player'] : ['player']}});
     }
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer secret');
@@ -25,7 +31,7 @@ function start(path: string, reply: Reply, admin = false, userId = '1'): Call[] 
     if (call.path === '/wallet') return Response.json({granted: true, ready: true, availableMinor: '328000', lockedMinor: '0'});
     return reply(call);
   });
-  window.location.hash = '#' + path;
+  window.history.replaceState(null, '', url);
   render(<App />);
   return calls;
 }
@@ -34,7 +40,7 @@ afterEach((): void => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   sessionStorage.clear();
-  window.location.hash = '';
+  window.history.replaceState(null, '', '/');
 });
 async function click(name: string | RegExp): Promise<void> {
   fireEvent.click(await screen.findByRole('button', {name}));
@@ -284,6 +290,58 @@ it('opens an unlisted wallet through verification and the owner list, issues and
     .toEqual([ownerPath + '/payment-requests', '/payments/3/cancel']);
 });
 
+it('opens the initData invoice once and waits for explicit consent', async (): Promise<void> => {
+  const calls = start({
+    initData: 'start_param=pay_3&hash=signed',
+    url: '/?tgWebAppStartParam=pay_9#tgWebAppData=start_param%3Dpay_3%26hash%3Dsigned',
+  }, (): Response => Response.json({...invoice, quote}));
+  expect(await screen.findByText('№3')).toBeVisible();
+  expect(window.location.hash).toBe('#/payments/3');
+  expect(screen.getByText('Комиссия · 0,5%')).toBeVisible();
+  expect(screen.getByText('0,25 BC')).toBeVisible();
+  expect(screen.getByText('К оплате')).toBeVisible();
+  expect(screen.getByText('50,25 BC')).toBeVisible();
+  await click('Оплатить');
+  expect(await screen.findByRole('button', {name: 'Подтвердить оплату'})).toBeVisible();
+  await click('Назад');
+  await click('Назад');
+  expect(await screen.findByRole('heading', {name: 'Баланс'})).toBeVisible();
+  expect(window.location.hash).toBe('#/balance');
+  window.location.hash = '#/';
+  await waitFor((): void => {expect(window.location.hash).toBe('#/balance');});
+  expect(calls.filter(({path}: Call): boolean => path !== '/wallet'))
+    .toEqual([{path: '/payments/3', method: 'GET', body: {}}]);
+});
+
+it('uses the Telegram query parameter when initData omits start_param', async (): Promise<void> => {
+  start({initData: 'hash=signed', url: '/?tgWebAppStartParam=pay_3'}, (): Response => Response.json({...invoice, quote}));
+  expect(await screen.findByText('№3')).toBeVisible();
+  expect(window.location.hash).toBe('#/payments/3');
+});
+
+it.each(['', 'pay_3/pay', 'other_3'])(
+  'keeps the normal launch for missing or invalid Telegram parameter %s', async (param: string): Promise<void> => {
+    const initData = param ? 'hash=signed&start_param=' + encodeURIComponent(param) : 'hash=signed';
+    const calls = start({initData, url: '/'}, (): Response => Response.json({}));
+    expect(await screen.findByRole('heading', {name: 'Баланс'})).toBeVisible();
+    expect(calls.every(({path}: Call): boolean => path === '/wallet')).toBe(true);
+  });
+
+it('preserves an explicit route on Telegram launch', async (): Promise<void> => {
+  const calls = start({initData: 'start_param=pay_3&hash=signed', url: '/#/profile'}, (): Response => Response.json({}));
+  expect(await screen.findByRole('heading', {name: 'Профиль'})).toBeVisible();
+  expect(calls.every(({path}: Call): boolean => path === '/wallet')).toBe(true);
+});
+
+it('keeps an unresolved account operation visible on Telegram launch', async (): Promise<void> => {
+  sessionStorage.setItem('botx.pending.1', 'pending');
+  const calls = start({initData: 'start_param=pay_3&hash=signed', url: '/'}, ({path}: Call): Response =>
+    path === '/requests/pending' ? Response.json({}, {status: 503}) : Response.json({...invoice, quote}));
+  expect(await screen.findByRole('heading', {name: 'Баланс'})).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Проверить результат операции'})).toBeVisible();
+  expect(calls.every(({path}: Call): boolean => path === '/wallet' || path === '/requests/pending')).toBe(true);
+});
+
 it('presents the debit before consent, then looks up a lost receipt before any replay', async (): Promise<void> => {
   const calls = start('/payments/3', ({path}: Call): Response => {
     if (path === '/payments/3') return Response.json({...invoice, quote});
@@ -304,15 +362,33 @@ it('presents the debit before consent, then looks up a lost receipt before any r
   expect(screen.queryByRole('button', {name: /оплат/i})).toBeNull();
 });
 
-it('restores a pending payment after reload by reference without resubmitting', async (): Promise<void> => {
-  const requestId = crypto.randomUUID();
-  sessionStorage.setItem('botx.pending.payments', JSON.stringify({userId: '1', requestId, kind: 'payment'}));
-  const calls = start('/payments/3', ({path}: Call): Response => path === '/requests/' + requestId
-    ? receipt(requestId) : Response.json({...invoice, quote}));
-  expect(await screen.findByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
-  expect(calls.every((c: Call): boolean => c.method === 'GET' && c.path !== '/payments/3')).toBe(true);
-  expect(screen.queryByRole('button', {name: /оплат/i})).toBeNull();
-});
+it.each(['/payments/3', {initData: 'start_param=pay_3&hash=signed', url: '/'}])(
+  'restores a pending payment on %j by reference without resubmitting', async (entry: string | Launch): Promise<void> => {
+    const requestId = crypto.randomUUID();
+    sessionStorage.setItem('botx.pending.payments', JSON.stringify({userId: '1', requestId, kind: 'payment'}));
+    const calls = start(entry, ({path}: Call): Response => path === '/requests/' + requestId
+      ? receipt(requestId) : Response.json({...invoice, quote}));
+    expect(await screen.findByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
+    expect(calls.every((c: Call): boolean => c.method === 'GET' && c.path !== '/payments/3')).toBe(true);
+    expect(screen.queryByRole('button', {name: /оплат/i})).toBeNull();
+  });
+
+it.each([['К балансу', 'Баланс'], ['Открыть чек', 'Чек №7']])(
+  'honours “%s” after payment recovery instead of reopening the Telegram invoice',
+  async (button: string, heading: string): Promise<void> => {
+    const requestId = crypto.randomUUID();
+    sessionStorage.setItem('botx.pending.payments', JSON.stringify({userId: '1', requestId, kind: 'payment'}));
+    const calls = start({initData: 'start_param=pay_9&hash=signed', url: '/'}, ({path}: Call): Response => {
+      if (path === '/requests/' + requestId) return receipt(requestId);
+      if (path === '/operations/7') return Response.json({operationId: '7', createdAt, amountMinor: '-5025',
+        afterMinor: quote.afterMinor, kind: 'payment', transfer: quote});
+      return Response.json({...invoice, id: '9', quote: {...quote, paymentId: '9'}});
+    });
+    expect(await screen.findByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
+    await click(button);
+    expect(await screen.findByRole('heading', {name: heading})).toBeVisible();
+    expect(calls.every((c: Call): boolean => c.method === 'GET' && c.path !== '/payments/9')).toBe(true);
+  });
 
 it('retains only the unresolved reference and offers a status check when a lookup fails', async (): Promise<void> => {
   let recover = false;
