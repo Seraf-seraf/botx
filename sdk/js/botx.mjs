@@ -1,4 +1,6 @@
 // BOTX Bot API. Only use the bot's key in a trusted, server-side runtime.
+import {executeOrder} from './orders.mjs';
+
 const DEFAULT_ORIGIN = 'https://botx.charm-by-sylora.ru';
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
@@ -191,6 +193,9 @@ function decode(raw, httpStatus, {command, kind, requestId, check}) {
   return data;
 }
 
+// The transport can notify a shared order without exposing a public option.
+const ON_SUBMIT = Symbol('onSubmit');
+
 // A caller may stop waiting without cancelling the other callers' request.
 class PendingCall {
   controller = new AbortController();
@@ -237,7 +242,14 @@ function share(pending, id, {signal} = {}, start, requestId) {
     call.waiters.add(finish);
     signal?.addEventListener('abort', cancel, {once: true});
   });
-  if (!existing) start(call).then(value => complete(null, value), error => complete(error));
+  if (!existing) {
+    start({
+      signal: call.signal,
+      [ON_SUBMIT]() {
+        call.submitted = true;
+      },
+    }).then(value => complete(null, value), error => complete(error));
+  }
   return result;
 }
 
@@ -318,7 +330,7 @@ export function createBotx(config) {
       }
       controller.signal.throwIfAborted();
       submitted = Boolean(command);
-      if (submitted && options instanceof PendingCall) options.submitted = true;
+      if (submitted) options[ON_SUBMIT]?.();
       const response = await send(base + path, {
         method: command ? 'POST' : 'GET', headers, body: JSON.stringify(command),
         signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store',
@@ -394,95 +406,29 @@ export function createBotx(config) {
     const amountMinor = bc(input.amount);
     const message = input[note] === undefined ? (isReward ? 'Награда' : undefined) :
         text(input[note], note);
-    const id = JSON.stringify([action, requestId, telegramId, amountMinor, message]);
-    return share(pending, id, options, call =>
-      executeOrder(action, requestId, telegramId, amountMinor, message, call), requestId);
+    const order = {action, requestId, telegramId, amountMinor, message};
+    return share(pending, JSON.stringify(order), options, call => executeOrder(order, {
+      BotxError,
+      signal: call.signal,
+      getRates: () => getRates(call),
+      getBotId: async () => botId ?? (await getWallet(call)).botId,
+      getRequest: id => getRequest(id, call),
+      submit: (input, rate, recipientBotId) => submitOrder(input, rate, recipientBotId, call),
+    }), requestId);
   }
 
-  async function executeOrder(action, requestId, telegramId, amountMinor, message, options) {
-    const isBuy = action === 'buy';
-    const isReward = action === 'reward';
-    const kind = isReward ? 'reward' : 'transfer';
-    let rates;
-    try {
-      if (isBuy && !botId) {
-        [rates] = await Promise.all([getRates(options), getWallet(options)]);
-      } else {
-        rates = await getRates(options);
-      }
-    } catch (error) {
-      if (error instanceof BotxError) error.requestId = requestId;
-      throw error;
+  function submitOrder(order, expectedRate, recipientBotId, options) {
+    const {action, requestId, telegramId, amountMinor, message} = order;
+    const terms = {requestId, amountMinor, expectedRate};
+    if (action === 'reward') {
+      return postReward({...terms, recipientTelegramId: telegramId, reason: message}, options);
     }
-
-    function submit(expectedRate) {
-      const terms = {requestId, amountMinor, expectedRate};
-      if (isReward) {
-        return postReward({...terms, recipientTelegramId: telegramId, reason: message},
-            options);
-      }
-      if (isBuy) {
-        return transfer({
-          ...terms, userTelegramId: telegramId, recipient: {botId}, message,
-        }, true, options);
-      }
-      return transfer({...terms, recipient: {telegramId}, message}, false, options);
+    if (action === 'buy') {
+      return transfer({
+        ...terms, userTelegramId: telegramId, recipient: {botId: recipientBotId}, message,
+      }, true, options);
     }
-
-    const expectedRate = rates[kind];
-    try {
-      if (expectedRate === undefined) throw new BotxError('rate_unavailable', {requestId});
-      return await submit(expectedRate);
-    } catch (error) {
-      if (!(error instanceof BotxError) || error.rejected || options?.signal?.aborted ||
-          !(error.outcomeUnknown || error.code === 'idempotency_conflict' ||
-          error.code === 'rate_unavailable')) throw error;
-
-      // An existing order can outlive a rate change. Only retry a recorded
-      // operation, with its original rate and the same key.
-      const saved = await lookupOrder(error, options);
-      if (saved.kind !== kind || saved.quote.amountMinor !== amountMinor ||
-          saved.quote.sender.kind !== (isBuy ? 'user' : 'bot') ||
-          saved.quote.recipient.kind !== (isBuy ? 'bot' : 'user') ||
-          (isBuy && saved.quote.recipient.id !== botId)) {
-        if (error.code === 'idempotency_conflict') throw error;
-        throw new BotxError('idempotency_conflict', {requestId, httpStatus: 200});
-      }
-      if (error.code === 'idempotency_conflict' && saved.quote.rate === expectedRate) {
-        throw error;
-      }
-      return verifyOrder(saved, submit);
-    }
-  }
-
-  async function lookupOrder(original, options) {
-    try {
-      return await getRequest(original.requestId, options);
-    } catch (lookup) {
-      // A recorded rejection is final. A missing or unreadable response
-      // cannot turn an uncertain payment into a refusal.
-      if (original.code !== 'idempotency_conflict' && lookup.rejected) throw lookup;
-      throw original;
-    }
-  }
-
-  // GET only returns internal wallet IDs. An idempotent POST lets BOTX
-  // verify the Telegram ID and every other field against the saved command.
-  async function verifyOrder(saved, submit) {
-    const requestId = saved.requestId;
-    let checked;
-    try {
-      checked = await submit(saved.quote.rate);
-    } catch (error) {
-      if (error.code === 'idempotency_conflict') throw error;
-      throw new BotxError(error.code, {
-        requestId, httpStatus: error.httpStatus, outcomeUnknown: true,
-      });
-    }
-    if (checked.operationId !== saved.operationId) {
-      throw new BotxError('invalid_response', {requestId, outcomeUnknown: true});
-    }
-    return checked;
+    return transfer({...terms, recipient: {telegramId}, message}, false, options);
   }
 
   const market = item => positive(item?.marketId);

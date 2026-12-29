@@ -34,7 +34,7 @@
     }
   },
   "sideEffects": false,
-  "files": ["botx.mjs", "botx.d.mts"],
+  "files": ["botx.mjs", "orders.mjs", "botx.d.mts"],
   "engines": {
     "node": ">=18"
   },

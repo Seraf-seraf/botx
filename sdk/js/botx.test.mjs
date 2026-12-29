@@ -3,6 +3,7 @@ import {createHmac, webcrypto} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {BotxError, bc, createBotx, verifyPaymentWebhook} from './botx.mjs';
+import {executeOrder} from './orders.mjs';
 
 const apiKey = 'test-secret';
 const root = 'https://botx.charm-by-sylora.ru/api/bot/v1';
@@ -561,6 +562,27 @@ test('после отмены отправленной команды клиен
   await assert.rejects(botx.sell(purchase, {signal: controller.signal}),
       {code: 'aborted', outcomeUnknown: true});
   assert.equal(calls.length, 2);
+
+  // The waiter can finish before the shared order sees the failed submission.
+  const pending = new AbortController();
+  const order = {
+    action: 'sell', requestId: sold.requestId, telegramId: '300', amountMinor: '30000',
+  };
+  let lookups = 0;
+  await assert.rejects(executeOrder(order, {
+    BotxError,
+    signal: pending.signal,
+    getRates: async () => rates,
+    async submit() {
+      pending.abort();
+      throw new BotxError('aborted', {requestId: sold.requestId, outcomeUnknown: true});
+    },
+    async getRequest() {
+      lookups++;
+      return sold;
+    },
+  }), {code: 'aborted', requestId: sold.requestId, outcomeUnknown: true});
+  assert.equal(lookups, 0);
 });
 
 function latch() {
@@ -724,6 +746,32 @@ test('отмена запроса в очереди освобождает ме�
   gate.release();
   assert.deepEqual(await Promise.all([first, last]), [rates, ownWallet]);
   assert.deepEqual(methods, ['GET', 'GET']);
+
+  // Both orders get the same rates. Only the first gets a slot for its POST.
+  const started = latch();
+  const release = latch();
+  const submitted = [];
+  const client = createBotx({apiKey, maxConnections: 1, async fetch(url, init) {
+    if (init.method === 'GET') return Response.json(rates);
+    submitted.push(JSON.parse(init.body).requestId);
+    started.release();
+    await release.ready;
+    return Response.json(sold);
+  }});
+  const waiting = new AbortController();
+  const active = client.sell({...purchase, orderId: 'sale_43'});
+  const next = client.sell(purchase, {signal: waiting.signal});
+  await started.ready;
+  waiting.abort();
+  try {
+    await assert.rejects(next, {
+      code: 'aborted', requestId: bought.requestId, outcomeUnknown: false,
+    });
+  } finally {
+    release.release();
+  }
+  assert.deepEqual(await active, sold);
+  assert.deepEqual(submitted, [sold.requestId]);
 });
 
 test('при таймауте в очереди клиент знает, что команда не отправлена', async t => {
