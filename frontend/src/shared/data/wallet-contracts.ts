@@ -93,6 +93,8 @@ export interface WalletReceipt extends WalletResultHeader {
 }
 export interface WalletEntry {
   operationId: string;
+  originalOperationId?: string;
+  refundOperationId?: string;
   kind: string;
   amountMinor: string;
   feeMinor?: string;
@@ -157,9 +159,10 @@ export interface Invoice {
   createdAt: string;
   expiresAt: string;
   revision: string;
-  status: 'open' | 'paid' | 'canceled' | 'expired' | '';
+  status: 'open' | 'paid' | 'refunded' | 'canceled' | 'expired' | '';
   eventId?: string;
   operationId?: string;
+  refundOperationId?: string;
   quote?: WalletQuote;
   rate?: string;
   feeMinor: string;

@@ -43,13 +43,13 @@ export function TransferResultPage({source, backRef}: {source: AppDataSource; ba
   return <div className={styles.page}><h1>Перевод не выполнен</h1><div className={styles.center}><span className={`${styles.symbol} ${styles.negative}`}><Icon name="x" size={28} /></span><h2>Сумма не списана</h2><p className={styles.caption}>{result.status === 'blocked' ? 'Сначала проверь незавершённую операцию.' : 'reason' in result && result.reason === 'recipient' ? 'Получатель временно не принимает переводы. Проверь данные перед новой попыткой.' : 'Не удалось выполнить перевод. Проверь данные перед новой попыткой.'}</p></div><Card className={styles.card ?? ''}><strong>Операция</strong>{'number' in result && result.number && <div className={styles.pair}><span>Номер</span><strong>{result.number}</strong></div>}<div className={styles.pair}><span>Статус</span><strong>Отклонена</strong></div><div className={styles.pair}><span>Списано</span><strong>0 BC</strong></div><div className={styles.pair}><span>Комиссия</span><strong>0 BC</strong></div></Card><Button onClick={back}>Изменить перевод</Button></div>;
 }
 
-export function TransferTerms({terms}: {terms: WalletTerms}): ReactElement {
+export function TransferTerms({terms, refund = false}: {terms: WalletTerms; refund?: boolean}): ReactElement {
   return <>
     <WalletPair label="Отправитель" value={walletName(terms.sender)} />
     <WalletPair label="Получатель" value={walletName(terms.recipient)} />
-    <WalletPair label="Сумма получателю" value={bc(terms.amountMinor)} />
-    <WalletPair label={'Комиссия · ' + terms.rate.replace('.', ',') + '%'} value={bc(terms.feeMinor)} />
-    <WalletPair label="Сумма с комиссией" value={bc(terms.totalMinor)} />
+    <WalletPair label={refund ? 'Списано с бота' : 'Сумма получателю'} value={bc(terms.amountMinor)} />
+    <WalletPair label={(refund ? 'Возврат комиссии' : 'Комиссия') + ' · ' + terms.rate.replace('.', ',') + '%'} value={bc(terms.feeMinor)} />
+    <WalletPair label={refund ? 'Возвращено игроку' : 'Сумма с комиссией'} value={bc(terms.totalMinor)} />
     {terms.message && <WalletPair label="Сообщение" value={terms.message} />}
   </>;
 }

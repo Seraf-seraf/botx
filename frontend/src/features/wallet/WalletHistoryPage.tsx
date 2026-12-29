@@ -34,6 +34,7 @@ export function WalletHistoryPage({snapshot}: {snapshot: AppSnapshot}): ReactEle
 const historyLabels: Record<string, string> = {
   grant: 'Стартовое начисление', issuance: 'Эмиссия', adjust: 'Корректировка',
   buy: 'Покупка акций', sell: 'Продажа или выкуп акций', transfer: 'Перевод', reward: 'Награда', payment: 'Оплата услуги',
+  refund: 'Возврат',
 };
 
 function WalletEntries({source, botId, kind, direction}: {
@@ -64,7 +65,7 @@ function WalletEntries({source, botId, kind, direction}: {
         onClick={(): void => {void navigate('/operations/' + item.operationId + search, {state: {fromWallet: true}});}}>
         <span>{title}<Icon name="chevron-right" /></span>
         <span>{amount} · {incoming ? 'Отправитель' : 'Получатель'} · {walletName(incoming ? item.transfer.sender : item.transfer.recipient)}</span>
-        <small className={styles.caption}>{time}</small>
+        <small className={styles.caption}>{time}{item.refundOperationId && ' · Возврат №' + item.refundOperationId}</small>
       </button>;
       return <div key={item.operationId}>
         <h2>{title}</h2>
@@ -83,7 +84,7 @@ function WalletEntries({source, botId, kind, direction}: {
   </>;
 }
 
-const kinds = [['', 'Все'], ['transfer', 'Переводы'], ['payment', 'Оплаты'], ['reward', 'Награды']] as const;
+const kinds = [['', 'Все'], ['transfer', 'Переводы'], ['payment', 'Оплаты'], ['refund', 'Возвраты'], ['reward', 'Награды']] as const;
 const directions = [['', 'Оба'], ['incoming', 'Входящие'], ['outgoing', 'Исходящие']] as const;
 
 export function ConnectedHistory({source, botId}: {source: ServerSource; botId: string}): ReactElement {
@@ -125,6 +126,7 @@ export function ConnectedOperation({source, operationId, botId}: {
     source.transfers.receipt(operationId, botId, signal), [source, operationId, botId]);
   const {data, notice} = useWalletData(read);
   const terms = data?.transfer;
+  const relatedId = data?.originalOperationId ?? data?.refundOperationId;
   const rewards = botId && data?.kind === 'reward' ? '/owner/bots/' + botId + '/rewards' : undefined;
   const history = (): void => {void navigate('/wallet/history' + search, {replace: true});};
   const back = (): void => {
@@ -140,7 +142,7 @@ export function ConnectedOperation({source, operationId, botId}: {
       <p className={styles.caption}>{new Date(data.createdAt).toLocaleString('ru-RU')}</p>
       <Card className={styles.group ?? ''}>
         {terms && <>
-          <TransferTerms terms={terms} />
+          <TransferTerms terms={terms} refund={data.kind === 'refund'} />
           <WalletPair label="Инициатор" value={(terms.initiator === 'bot' ? 'Бот' : terms.initiator === 'owner' ?
             'Владелец бота' : 'Игрок') + ' №' + terms.initiatorId} />
           {terms.paymentId && <WalletPair label="Счёт" value={'№' + terms.paymentId} />}
@@ -148,6 +150,9 @@ export function ConnectedOperation({source, operationId, botId}: {
         <WalletPair label="Изменение баланса" value={bc(data.amountMinor)} />
         <WalletPair label="Остаток после операции" value={bc(data.afterMinor)} />
       </Card>
+      {relatedId && <Button onClick={(): void => {void navigate('/operations/' + relatedId + search, {replace: true, state});}}>
+        {data.originalOperationId ? 'Исходный чек №' : 'Чек возврата №'}{relatedId}
+      </Button>}
       {rewards && <Button onClick={(): void => {void navigate(rewards, {replace: true});}}>К наградам</Button>}
       <Button onClick={history}>История операций</Button>
     </>}

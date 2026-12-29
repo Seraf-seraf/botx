@@ -10,7 +10,7 @@ export interface McpAccess { readonly connected: boolean }
 export type McpAccessResult = {readonly ok: true; readonly access: McpAccess} |
   {readonly ok: false; readonly reason: 'invalid' | 'storage' | 'unknown'};
 
-export type ApiScope = 'quotes' | 'history' | 'rewards' | 'payments' | 'transfers';
+export type ApiScope = 'quotes' | 'history' | 'rewards' | 'payments' | 'transfers' | 'refunds';
 export interface ApiAccess { readonly connected: boolean; readonly scopes: readonly ApiScope[] }
 export type ApiAccessResult = {readonly ok: true; readonly access: ApiAccess} |
   {readonly ok: false; readonly reason: 'invalid' | 'storage' | 'unknown'};

@@ -132,7 +132,7 @@ export function ConnectedApiAccess({bot, connections, client, submit}: Commands 
   if (stage === 'edit') return <section className={styles.page}>
     <h1>Доступ бота</h1>
     {identity}
-    <div className={styles.card}><ScopeFields scopes={draft} onChange={setDraft} /></div>
+    <div className={styles.card}><ScopeFields scopes={draft} onChange={setDraft} includeRefunds /></div>
     <div className={styles.card}>
       <strong>Права пользователя</strong>
       <p>Платёж требует авторизации. Перевод из кошелька игрока доступен только с отдельным разрешением.</p>

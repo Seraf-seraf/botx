@@ -218,6 +218,7 @@ it('manages the selected unlisted bot and only reveals the new key on first deli
   await click('Подключения');
   await click('Создать ключ');
   expect(screen.getByText(/StudyBot/)).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', {name: /Возвраты/})).not.toBeChecked();
   fireEvent.click(screen.getByRole('checkbox', {name: /Запросы оплаты/}));
   await click('Сохранить доступ');
   await click('Подтвердить');
@@ -397,11 +398,13 @@ it('shows the selected bot’s delivery and edits its scopes using the displayed
   expect(await screen.findByText(/Платёж №31 · Доставлено · Попыток 2/)).toBeInTheDocument();
   await click('Настроить доступ');
   fireEvent.click(screen.getByRole('checkbox', {name: /Переводы/}));
+  fireEvent.click(screen.getByRole('checkbox', {name: /Возвраты/}));
   await click('Сохранить доступ');
+  expect(screen.getByText('Возвраты')).toBeInTheDocument();
   await click('Подтвердить');
   expect(await screen.findByText('Доступ сохранён')).toBeInTheDocument();
   expect(calls).toEqual([{path: connections + '/22', method: 'PATCH',
-    body: {expectedRevision: '1', requestId: expect.any(String), scopes: ['payments', 'transfers']}}]);
+    body: {expectedRevision: '1', requestId: expect.any(String), scopes: ['payments', 'transfers', 'refunds']}}]);
 });
 
 it('keeps revocation available while the list of proposals is down', async (): Promise<void> => {

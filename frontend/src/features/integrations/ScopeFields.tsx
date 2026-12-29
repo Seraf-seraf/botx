@@ -3,16 +3,18 @@ import type {ApiScope} from '../../shared/data/contracts';
 import {Icon} from '../../shared/ui/Icon';
 import styles from './Integrations.module.css';
 
-export const apiFields: Record<ApiScope, string> = {
+const demoFields = {
   quotes: 'Котировки', history: 'Своя история', rewards: 'Награды', payments: 'Запросы оплаты', transfers: 'Переводы',
 };
+export const apiFields: Record<ApiScope, string> = {...demoFields, refunds: 'Возвраты'};
 
-export function ScopeFields({scopes, onChange}: {
+export function ScopeFields({scopes, onChange, includeRefunds = false}: {
   scopes: readonly ApiScope[]; onChange: (scopes: readonly ApiScope[]) => void;
+  includeRefunds?: boolean;
 }): ReactElement {
   return <fieldset className={styles.scopes}>
     <legend className={styles.visuallyHidden}>Разрешённые действия</legend>
-    {(Object.keys(apiFields) as ApiScope[]).map((scope: ApiScope): ReactElement =>
+    {(Object.keys(includeRefunds ? apiFields : demoFields) as ApiScope[]).map((scope: ApiScope): ReactElement =>
       <label className={styles.scope} key={scope}>
         <span>{apiFields[scope]}</span>
         <input type="checkbox" checked={scopes.includes(scope)}

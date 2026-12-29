@@ -19,9 +19,13 @@ function invoice(v: unknown): v is Invoice {
       typeof v.purpose !== 'string' || !id(v.amountMinor) || !instant(v.createdAt) || !instant(v.expiresAt) ||
       !count(v.feeMinor) || !count(v.totalMinor) || v.eventId !== undefined && !id(v.eventId) ||
       v.balanceAfterMinor !== undefined && !count(v.balanceAfterMinor)) return false;
+  if (v.status !== 'refunded' && v.refundOperationId !== undefined) return false;
   if (v.status === '') return v.id === '0' && v.revision === '0';
   if (!id(v.id) || !id(v.revision)) return false;
-  if (v.status === 'paid') return id(v.operationId) && v.quote === undefined;
+  if (v.status === 'paid' || v.status === 'refunded') {
+    return id(v.operationId) && v.quote === undefined && (v.status === 'paid' ||
+      v.payer.kind === 'user' && id(v.refundOperationId) && v.refundOperationId !== v.operationId);
+  }
   return (v.status === 'open' || v.status === 'canceled' || v.status === 'expired') && v.operationId === undefined &&
     (v.quote === undefined || v.status === 'open' && walletQuote(v.quote));
 }
@@ -46,7 +50,7 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
     if (!id(paymentId)) invalidWalletData();
     const value = await this.read('/payments/' + paymentId, signal);
     if (!invoice(value) || value.id !== paymentId || !id(value.eventId)) invalidWalletData();
-    if (value.status === 'paid' && (!walletRate(value.rate) ||
+    if ((value.status === 'paid' || value.status === 'refunded') && (!walletRate(value.rate) ||
         BigInt(value.amountMinor) + BigInt(value.feeMinor) !== BigInt(value.totalMinor))) invalidWalletData();
     if (value.quote && (!paymentTerms(value, value.quote) || value.quote.initiatorId !== this.userId ||
         value.payer.kind === 'user' && value.payer.id !== this.userId)) invalidWalletData();

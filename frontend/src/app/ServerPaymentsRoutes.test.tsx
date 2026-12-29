@@ -225,6 +225,12 @@ const quote = {
   message: invoice.purpose, paymentId: invoice.id, confirmation: 'token', availableMinor: '328000', afterMinor: '322975',
 };
 const paid = {...invoice, ...price, status: 'paid', revision: '2', eventId: '5', operationId: '7', balanceAfterMinor: '322975'};
+const refund = {
+  operationId: '8', originalOperationId: paid.operationId, createdAt, kind: 'refund',
+  amountMinor: price.totalMinor, afterMinor: '328000', feeMinor: price.feeMinor,
+  transfer: {...price, sender: bot, recipient: payer, initiator: 'bot', initiatorId: bot.id,
+    amountMinor: invoice.amountMinor, message: invoice.purpose},
+};
 function receipt(requestId: unknown): Response {
   return Response.json({requestId, kind: 'payment', status: 'confirmed', createdAt, quote, operationId: '7'});
 }
@@ -666,6 +672,52 @@ it('discards another account’s marker and opens the provider receipt in its ow
   await click('Открыть чек');
   expect(await screen.findByRole('heading', {name: 'Чек №7'})).toBeVisible();
   expect(calls.some((c: Call): boolean => c.path.includes('/requests/'))).toBe(false);
+});
+
+it('shows a refunded invoice and links the full player credit to the original payment without another debit', async (): Promise<void> => {
+  const calls = start('/payments/3', ({path}: Call): Response => {
+    if (path === '/payments/3') return Response.json({...paid, status: 'refunded', refundOperationId: refund.operationId});
+    if (path === '/operations/8') return Response.json({...refund, transfer: {...refund.transfer, paymentId: invoice.id}});
+    if (path === '/operations/7') return Response.json({operationId: paid.operationId, refundOperationId: refund.operationId,
+      createdAt, amountMinor: '-5025', afterMinor: quote.afterMinor, kind: 'payment', transfer: quote});
+    throw Error(path);
+  });
+  expect(await screen.findByRole('heading', {name: 'Платёж возвращён'})).toBeVisible();
+  expect(screen.getByText('50,25 BC')).toBeVisible();
+  expect(screen.queryByText('Остаток после операции')).toBeNull();
+  expect(screen.queryByRole('button', {name: /Оплатить|Отменить счёт/})).toBeNull();
+  await click('Открыть чек возврата');
+  expect(await screen.findByText('Чек №8')).toBeVisible();
+  expect(screen.getByText('Возвращено игроку').parentElement).toHaveTextContent('50,25 BC');
+  expect(screen.getByText(/Возврат комиссии/).parentElement).toHaveTextContent('0,25 BC');
+  expect(screen.getByText('Изменение баланса').parentElement).toHaveTextContent('50,25 BC');
+  await click('Исходный чек №7');
+  expect(await screen.findByText('Чек №7')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Чек возврата №8'})).toBeVisible();
+  expect(calls.every((call: Call): boolean => call.method === 'GET')).toBe(true);
+});
+
+it('shows only the price debited from the bot for a refund without an invoice', async (): Promise<void> => {
+  const entry = {...refund, amountMinor: '-5000', afterMinor: '1250000'};
+  start('/wallet/history?botId=31', ({path}: Call): Response => {
+    if (path === '/wallet/history?botId=31') return Response.json({items: [entry]});
+    if (path === '/wallet/history?botId=31&kind=refund') return Response.json({items: [entry]});
+    if (path === '/operations/8?botId=31') return Response.json(entry);
+    throw Error(path);
+  });
+  expect(await screen.findByRole('button', {name: /Возврат · №8/})).toHaveTextContent('−50,00 BC');
+  await click('Возвраты');
+  await click(/Возврат · №8/);
+  expect(await screen.findByText('Чек №8')).toBeVisible();
+  expect(screen.getByText('Изменение баланса').parentElement).toHaveTextContent('−50,00 BC');
+  expect(screen.getByText('Возвращено игроку').parentElement).toHaveTextContent('50,25 BC');
+  expect(screen.queryByText('Счёт')).toBeNull();
+});
+
+it('rejects a refund that excludes the original fee from the player credit', async (): Promise<void> => {
+  start('/operations/8', (): Response => Response.json({...refund, amountMinor: invoice.amountMinor}));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Не удалось получить данные/);
+  expect(screen.queryByText('Чек №8')).toBeNull();
 });
 
 it('recovers creation through the nonfinancial request endpoint without creating a duplicate invoice', async (): Promise<void> => {

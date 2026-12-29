@@ -274,7 +274,8 @@ export function ConnectedInvoiceForm({source, botId}: {source: ServerSource; bot
 
 function InvoiceDetails({invoice}: {invoice: Invoice}): ReactElement {
   const {quote, status} = invoice;
-  const terms = status === 'paid' ? invoice : quote;
+  const refunded = status === 'refunded';
+  const terms = status === 'paid' || refunded ? invoice : quote;
   return <Card className={styles.card ?? ''}>
     <strong>{invoice.purpose}</strong>
     <WalletPair label="Счёт" value={'№' + invoice.id} />
@@ -284,14 +285,16 @@ function InvoiceDetails({invoice}: {invoice: Invoice}): ReactElement {
     {status === 'open' && <WalletPair label="Оплатить до" value={new Date(invoice.expiresAt).toLocaleString('ru-RU')} />}
     {terms?.rate && terms.totalMinor !== '0' && <>
       <WalletPair label={'Комиссия · ' + terms.rate.replace('.', ',') + '%'} value={bc(terms.feeMinor)} />
-      <WalletPair label={status === 'paid' ? 'Списано' : 'К оплате'} value={bc(terms.totalMinor)} />
+      <WalletPair label={refunded ? 'Возвращено игроку' : status === 'paid' ? 'Списано' : 'К оплате'} value={bc(terms.totalMinor)} />
     </>}
     {quote && !quote.code && <>
       <WalletPair label="Доступно" value={bc(quote.availableMinor)} />
       <WalletPair label="Останется" value={bc(quote.afterMinor)} />
     </>}
-    {invoice.balanceAfterMinor !== undefined && <WalletPair label="Остаток после операции" value={bc(invoice.balanceAfterMinor)} />}
-    {invoice.operationId && <WalletPair label="Операция" value={'№' + invoice.operationId} />}
+    {!refunded && invoice.balanceAfterMinor !== undefined &&
+      <WalletPair label="Остаток после операции" value={bc(invoice.balanceAfterMinor)} />}
+    {invoice.operationId && <WalletPair label={refunded ? 'Оплата' : 'Операция'} value={'№' + invoice.operationId} />}
+    {invoice.refundOperationId && <WalletPair label="Возврат" value={'№' + invoice.refundOperationId} />}
   </Card>;
 }
 
@@ -345,7 +348,8 @@ export function ConnectedPaymentResult({result, leave}: {
 }
 
 const invoiceTitles = {
-  open: 'Оплата услуги', paid: 'Услуга оплачена', canceled: 'Счёт отменён', expired: 'Срок действия истёк', '': 'Счёт',
+  open: 'Оплата услуги', paid: 'Услуга оплачена', refunded: 'Платёж возвращён',
+  canceled: 'Счёт отменён', expired: 'Срок действия истёк', '': 'Счёт',
 };
 
 export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource; paymentId: string}): ReactElement {
@@ -382,6 +386,7 @@ export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource;
   const paying = confirm === 'payment';
   const open = data?.status === 'open';
   const quote = data?.quote;
+  const receiptId = data?.refundOperationId ?? data?.operationId;
   return <WalletScreen back={back} busy={busy}>
     {notice}
     {data && <>
@@ -405,9 +410,9 @@ export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource;
         <Button variant="secondary" onClick={(): void => setConfirm('payment_cancel')}>Отменить счёт</Button>
         <Button variant="secondary" onClick={(): void => {setError(''); refresh();}}>Обновить</Button>
       </> : <>
-        {data.operationId ? <Button onClick={(): void => leave(receiptPath(data.operationId!,
+        {receiptId ? <Button onClick={(): void => leave(receiptPath(receiptId,
           data.balanceAfterMinor !== undefined ? data.payer : {kind: 'bot', id: data.providerBotId}))}>
-          Открыть чек
+          {data.refundOperationId ? 'Открыть чек возврата' : 'Открыть чек'}
         </Button> : <p className={styles.note}>Средства не списаны.</p>}
         <Button variant="secondary" onClick={back}>К балансу</Button>
       </>}

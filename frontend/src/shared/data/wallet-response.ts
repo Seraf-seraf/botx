@@ -52,8 +52,17 @@ export function walletEntry(v: unknown): v is WalletEntry {
   if (!record(v) || !id(v.operationId) || !instant(v.createdAt) || !count(v.afterMinor) ||
       typeof v.amountMinor !== 'string' || !/^-?\d+$/.test(v.amountMinor) ||
       typeof v.kind !== 'string' || v.feeMinor !== undefined && !count(v.feeMinor)) return false;
-  if (!['transfer', 'reward', 'payment'].includes(v.kind)) return v.transfer === undefined;
   const t = v.transfer;
+  if (v.kind === 'refund') {
+    return id(v.originalOperationId) && v.originalOperationId !== v.operationId && v.refundOperationId === undefined &&
+      terms(t) && priced(t) && t.sender.kind === 'bot' && t.recipient.kind === 'user' &&
+      t.initiator === 'bot' && t.initiatorId === t.sender.id &&
+      (v.amountMinor === t.totalMinor || v.amountMinor === '-' + t.amountMinor);
+  }
+  if (v.originalOperationId !== undefined || v.refundOperationId !== undefined &&
+      (!id(v.refundOperationId) || v.refundOperationId === v.operationId ||
+        v.kind !== 'payment' && v.kind !== 'transfer')) return false;
+  if (!['transfer', 'reward', 'payment'].includes(v.kind)) return t === undefined;
   return terms(t) && priced(t) && (v.amountMinor === t.amountMinor || v.amountMinor === '-' + t.totalMinor);
 }
 
