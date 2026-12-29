@@ -46,7 +46,7 @@ func TestMCPContract(t *testing.T) {
 
 func TestMCPDisabled(t *testing.T) {
 	mux := http.NewServeMux()
-	RegisterMCP(mux, nil, nil, config.Integrations{}, identity.Policy{}, nil)
+	RegisterMCP(mux, nil, integrations.NewService(nil, time.Now), config.Integrations{}, identity.Policy{}, nil)
 	for _, path := range []string{"/mcp/client", "/oauth/authorize", "/api/v1/me/agent-intents"} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))

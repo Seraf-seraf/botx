@@ -35,6 +35,7 @@
 .fieldInput input { width: 100%; min-width: 0; height: 100%; border: 0; background: transparent; color: var(--botx-text); font: var(--botx-font-body); }
 .fieldInput:focus-within { outline: 2px solid var(--botx-accent); outline-offset: 2px; }
 .fieldInput input:focus { outline: 0; }
+.copyField { composes: fieldInput; display: block; width: 100%; min-width: 0; height: auto; padding-block: 10px; resize: none; overflow-wrap: anywhere; color: var(--botx-text); font-family: ui-monospace, monospace; }
 .allowed { color: var(--botx-green); }
 
 .group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }

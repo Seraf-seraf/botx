@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/config"
@@ -39,6 +40,7 @@ type AgentAccess struct {
 	BotID        int64
 	Scopes       []string
 	ExpiresAt    time.Time
+	botKey       *BotAccess
 	grantID      string
 	now          func() time.Time
 }
@@ -429,6 +431,16 @@ func (o *OAuth) subject(ctx context.Context, tx pgx.Tx, req fosite.Requester, c 
 }
 
 func (o *OAuth) Verify(ctx context.Context, audience, token string) (AgentAccess, error) {
+	if audience == "bot" && strings.HasPrefix(token, keyPrefix) {
+		key, err := o.s.AuthenticateKey(ctx, token)
+		if err != nil {
+			return AgentAccess{}, err
+		}
+		return AgentAccess{Audience: audience, BotID: key.BotID, ConnectionID: key.ConnectionID, Scopes: key.Scopes, botKey: &key}, nil
+	}
+	if len(o.cfg.Secret) == 0 {
+		return AgentAccess{}, identity.ErrUnauthorized
+	}
 	tx, err := o.s.db.Begin(ctx)
 	if err != nil {
 		return AgentAccess{}, err
@@ -448,6 +460,9 @@ func (o *OAuth) Verify(ctx context.Context, audience, token string) (AgentAccess
 
 // CheckTx binds a command to its live grant, not just to the initial handshake.
 func (a AgentAccess) CheckTx(ctx context.Context, tx pgx.Tx, scope string) error {
+	if a.botKey != nil {
+		return a.botKey.CheckTx(ctx, tx, scope)
+	}
 	var scopes []string
 	err := tx.QueryRow(ctx, `SELECT c.scopes FROM connections c JOIN oauth_grants g ON g.connection_id=c.id
  WHERE c.id=$1 AND g.kind='access' AND g.request_id=$2 AND g.audience=$3 AND g.expires_at>$4

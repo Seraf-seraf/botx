@@ -132,12 +132,41 @@ func TestMCPAudiences(t *testing.T) {
 	if wallet := callAgent(t, issuer, "bot", access, "get_bot_balance", map[string]any{}, false); wallet["availableMinor"] != "1250000" {
 		t.Fatal("wrong bot wallet")
 	}
+	if wallet := callAgent(t, issuer, "bot", key, "get_bot_balance", map[string]any{}, false); wallet["availableMinor"] != "1250000" {
+		t.Fatal("bot key did not select its own wallet")
+	}
 	for _, denied := range []struct{ audience, token string }{
-		{"client", admin}, {"admin", player}, {"bot", player}, {"client", access}, {"bot", key},
+		{"client", admin}, {"admin", player}, {"bot", player}, {"client", access}, {"client", key}, {"admin", key}, {"bot", f.player},
 	} {
 		if session, err := connectAgent(t.Context(), issuer, denied.audience, denied.token); err == nil {
 			session.Close()
 			t.Fatalf("%s accepted a foreign credential", denied.audience)
 		}
 	}
+}
+
+func TestMCPBotKeyWithoutOAuth(t *testing.T) {
+	f := paymentFixture(t)
+	server := httptest.NewServer(f.handler)
+	t.Cleanup(server.Close)
+	key := issueTestKey(f, f.player, owner1, `["history"]`)
+	tools := func(key string, denied bool) {
+		t.Helper()
+		callAgent(t, server.URL, "bot", key, "get_bot_balance", map[string]any{}, denied)
+	}
+	tools(key, false)
+	f.call(f.player, "PATCH", owner1+"connections/1", `{"requestId":"limit","expectedRevision":"1","scopes":["payments"]}`, 200)
+	tools(key, true)
+	replacement := f.call(f.player, "POST", owner1+"keys", `{"requestId":"rotate","expectedRevision":"2","connectionId":"1","scopes":["history"]}`, 200)["key"].(string)
+	unauthorized := func(key string) {
+		t.Helper()
+		if session, err := connectAgent(t.Context(), server.URL, "bot", key); err == nil {
+			session.Close()
+			t.Fatal("accepted inactive bot key")
+		}
+	}
+	unauthorized(key)
+	tools(replacement, false)
+	f.call(f.player, "POST", owner1+"connections/1/revoke", `{"requestId":"stop","expectedRevision":"3"}`, 200)
+	unauthorized(replacement)
 }

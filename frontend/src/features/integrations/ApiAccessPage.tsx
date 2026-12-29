@@ -9,6 +9,7 @@ import {Button} from '../../shared/ui/Button';
 import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
 import {Icon} from '../../shared/ui/Icon';
 import {apiFields, ScopeFields} from './ScopeFields';
+import {ConnectionField} from './ConnectionField';
 import styles from './Integrations.module.css';
 
 type Stage = 'overview' | 'edit' | 'confirm-save' | 'confirm-revoke' | 'saving' | 'saved' | 'revoked' | 'error';
@@ -198,7 +199,8 @@ export function ConnectedApiAccess({bot, connections, client, submit}: Commands 
         <strong>{apiFields[s]}</strong><Icon name="check" />
       </div>)}
       {!current.scopes.length && <p>Нет разрешений</p>}
-      <p>Для Bot2Bot MCP нужна отдельная авторизация бота. Используются эти же права.</p>
+      <ConnectionField label="Bot2Bot MCP" value={window.location.origin + '/mcp/bot'} action="Скопировать адрес" />
+      <p>В настройках агента выберите Bearer и укажите действующий API-ключ бота. Для HTTP API и MCP действуют одинаковые права.</p>
     </div>
     <Button onClick={edit}>Настроить доступ</Button>
     <Button variant="secondary" onClick={(): void => setStage('rotate')}>Заменить ключ</Button>

@@ -13,12 +13,18 @@ import (
 )
 
 func agentOrigin(cfg config.Integrations, next http.Handler) http.Handler {
+	if len(cfg.Secret) == 0 {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			failure(w, 503, "unavailable")
+		})
+	}
+	return checkOrigin(cfg, next)
+}
+
+func checkOrigin(cfg config.Integrations, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if len(cfg.Secret) == 0 {
-			failure(w, 503, "unavailable")
-			return
-		}
 		if origins := r.Header.Values("Origin"); len(origins) > 0 {
 			if len(origins) != 1 || !slices.Contains(cfg.Origins, origins[0]) {
 				failure(w, 403, "forbidden")

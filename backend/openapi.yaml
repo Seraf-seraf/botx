@@ -170,9 +170,9 @@ paths:
   /mcp/bot:
     post:
       servers: [{url: /}]
-      security: [{mcpToken: []}]
+      security: [{botKey: []}, {mcpToken: []}]
       summary: Streamable HTTP для бота
-      description: Токен со scope bot для полного URL /mcp/bot. Заголовок Accept включает application/json и text/event-stream.
+      description: Используйте действующий Bearer-ключ HTTP API бота или токен OAuth для /mcp/bot. Заголовок Accept включает application/json и text/event-stream.
       requestBody:
         required: true
         content:

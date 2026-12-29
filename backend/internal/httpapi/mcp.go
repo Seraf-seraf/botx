@@ -37,14 +37,14 @@ func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integratio
 		mux.Handle(metadata, agentOrigin(cfg, resource))
 		srv := mcp.NewServer(&mcp.Implementation{Name: "botx-" + audience, Version: "1"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})
 		srv.AddReceivingMiddleware(toolInputErrors)
-		if len(cfg.Secret) > 0 {
+		if audience == "bot" {
+			registerBotTools(srv, svc.BotTools())
+		} else if len(cfg.Secret) > 0 {
 			switch audience {
 			case "client":
 				registerClientTools(srv, svc.ClientTools(), votes, oauth)
 			case "admin":
 				registerAdminTools(srv, svc.AdminTools(), votes)
-			case "bot":
-				registerBotTools(srv, svc.BotTools())
 			}
 		}
 		transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -62,8 +62,16 @@ func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integratio
 			}
 			return &auth.TokenInfo{UserID: strconv.FormatInt(a.ConnectionID, 10), Scopes: []string{audience}, Expiration: a.ExpiresAt, Extra: map[string]any{"access": a}}, nil
 		}
-		protect := auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{ResourceMetadataURL: cfg.Issuer + metadata, Scopes: []string{audience}})
-		mux.Handle(path, agentOrigin(cfg, protect(transport)))
+		opts := &auth.RequireBearerTokenOptions{Scopes: []string{audience}, AllowMissingExpiration: audience == "bot"}
+		if len(cfg.Secret) > 0 {
+			opts.ResourceMetadataURL = cfg.Issuer + metadata
+		}
+		protect := auth.RequireBearerToken(verify, opts)
+		if audience == "bot" {
+			mux.Handle(path, checkOrigin(cfg, protect(transport)))
+		} else {
+			mux.Handle(path, agentOrigin(cfg, protect(transport)))
+		}
 	}
 }
 

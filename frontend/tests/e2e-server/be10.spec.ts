@@ -161,8 +161,11 @@ async function connectBot(owner: Account, botId: string): Promise<string> {
   const wallet = await page.request.get('/api/bot/v1/wallet', {headers: {authorization: 'Bearer ' + result.key}});
   expect(wallet.status()).toBe(200);
   expect((await wallet.json()).botId).toBe(botId);
+  expect(tool<{botId: string}>({audience: 'bot', token: result.key}, 'get_bot_balance').botId).toBe(botId);
   await click(page, 'К интеграции');
   await expect(page.getByText(result.connection.mask, {exact: true})).toBeVisible();
+  await expect(page.getByLabel('Bot2Bot MCP')).toHaveValue(issuer + '/mcp/bot');
+  await capture(page, 'bot-mcp');
   await expect(page.locator('code')).toHaveCount(0);
   expect(await page.evaluate((): string => JSON.stringify(sessionStorage) + JSON.stringify(localStorage))
     .then((storage: string): boolean => storage.includes(result.key))).toBe(false);

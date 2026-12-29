@@ -21,7 +21,7 @@ func (s *Service) BotTools() *BotTools {
 	return &BotTools{Service: s, Money: payments.NewService(s.db, s.now)}
 }
 
-// BotPrincipal carries the OAuth grant check into the payment transaction.
+// BotPrincipal carries the key or OAuth grant check into the payment transaction.
 // No player or owner identity participates in this conversion.
 func (a AgentAccess) BotPrincipal() payments.BotPrincipal {
 	if a.Audience != "bot" {
@@ -90,7 +90,11 @@ func (c *BotTools) Capabilities(ctx context.Context, a AgentAccess) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"botId": strconv.FormatInt(a.BotID, 10), "scopes": a.Scopes, "rates": rates, "expiresAt": a.ExpiresAt}, nil
+	result := map[string]any{"botId": strconv.FormatInt(a.BotID, 10), "scopes": a.Scopes, "rates": rates}
+	if !a.ExpiresAt.IsZero() {
+		result["expiresAt"] = a.ExpiresAt
+	}
+	return result, nil
 }
 
 type BotOperationQuery struct {

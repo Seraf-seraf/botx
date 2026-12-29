@@ -87,6 +87,10 @@ func partners(t *testing.T) (*clientEnv, *partner, *partner, *partner) {
 		creds := clientcredentials.Config{ClientID: client.ID, ClientSecret: secrets[ix], TokenURL: srv.URL + "/oauth/token", AuthStyle: oauth2.AuthStyleInHeader, EndpointParams: url.Values{"resource": {resource}}}
 		token, err := creds.Token(ctx)
 		check(t, err)
+		if ix == 0 {
+			// The shop uses its HTTP API key for MCP billing and delegated transfers.
+			token = &oauth2.Token{AccessToken: bot.key}
+		}
 		bot.accessToken = token.AccessToken
 		sdk := mcp.NewClient(&mcp.Implementation{Name: client.ID, Version: "1"}, nil)
 		bot.mcp, err = sdk.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: resource, HTTPClient: oauth2.NewClient(ctx, oauth2.StaticTokenSource(token))}, nil)
@@ -213,7 +217,7 @@ func TestBotMCPScopesAndRewards(t *testing.T) {
 			t.Fatal("bot has elevated tool", name)
 		}
 	}
-	for _, path := range []string{"/mcp/client", "/mcp/admin", "/mcp/bot"} {
+	for _, path := range []string{"/mcp/client", "/mcp/admin"} {
 		payer.request(t, "POST", path, payer.key, nil, 401)
 	}
 	payer.request(t, "POST", "/mcp/bot", e.accessToken, nil, 401)

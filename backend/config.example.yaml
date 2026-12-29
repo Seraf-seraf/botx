@@ -13,6 +13,7 @@ auth:
   session_ttl: 24h
   admin_telegram_ids: []
 
+# /mcp/bot accepts the existing bot API key even without OAuth.
 # Optional. BOTX_OAUTH_SECRET is 32 random bytes encoded as unpadded base64url.
 # Each confidential client uses a separate random secret from its secret_env.
 # integrations:
