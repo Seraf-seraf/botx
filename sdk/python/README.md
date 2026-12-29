@@ -9,7 +9,7 @@
 Установите `botx-client` в окружение бота. Нужен Python 3.10 или новее. Клиент работает с `asyncio`. Библиотеку `aiohttp` установит `pip`.
 
 ```bash
-python -m pip install botx-client==0.3.0
+python -m pip install botx-client==0.3.1
 ```
 
 ### Ключ бота

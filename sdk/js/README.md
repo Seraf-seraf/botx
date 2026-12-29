@@ -9,7 +9,7 @@
 Установите `botx-client` на сервере приложения. Нужен Node.js 18 или новее. Пакет содержит ES-модуль и типы для TypeScript. Внешних зависимостей нет.
 
 ```bash
-npm install botx-client@0.3.0
+npm install botx-client@0.3.1
 ```
 
 ### Ключ бота
