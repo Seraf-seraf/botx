@@ -378,8 +378,21 @@ func TestBotTelegramInvoice(t *testing.T) {
 		t.Fatal("provider received private quote")
 	}
 	f.call(f.player, "POST", "payments/1/pay", `{"requestId":"other","expectedRevision":"1","confirmation":"no","confirmed":true}`, 404)
-	if f.get(f.other, "payments/1", 200)["status"] != "open" {
+	invoice := f.get(f.other, "payments/1", 200)
+	if invoice["status"] != "open" {
 		t.Fatal("invoice not open for the intended payer")
+	}
+	// Confirming a single invoice leaves automatic debits disabled.
+	quote := invoice["quote"].(map[string]any)
+	confirm := fmt.Sprintf(`{"requestId":"pay","expectedRevision":"1","confirmation":"%s","confirmed":true}`, quote["confirmation"])
+	receipt := f.call(f.other, "POST", "payments/1/pay", confirm, 200)
+	paid := call(key, "GET", "payment-requests/1", "", 200)
+	if receipt["status"] != "confirmed" || paid["status"] != "paid" || paid["operationId"] == nil ||
+		paid["operationId"] != receipt["operationId"] || paid["quote"] != nil || paid["balanceAfterMinor"] != nil {
+		t.Fatal(paid)
+	}
+	if f.get(f.other, "me/transfer-permissions", 200)["total"] != "0" {
+		t.Fatal("one-time payment created an automatic debit grant")
 	}
 }
 

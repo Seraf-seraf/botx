@@ -261,6 +261,54 @@ func TestPaymentRace(t *testing.T) {
 	}
 }
 
+func TestPaymentCompetesWithTransfer(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	payer := player(2)
+	// Both quotes are affordable separately, including the fee.
+	_, err := s.db.Exec(ctx, "UPDATE wallets SET available_minor=10050 WHERE user_id=2")
+	must(t, err)
+	invoice, pay := openPayment(t, s, "invoice")
+	send := command(t, s, payer, "elsewhere", TransferInput{Recipient: user(4), Amount: invoice.Amount})
+
+	start := make(chan struct{})
+	out := make(chan TransferResult, 1)
+	go func() {
+		<-start
+		r, err := s.Transfer(ctx, payer, send)
+		if err != nil {
+			t.Error(err)
+		}
+		out <- r
+	}()
+	close(start)
+	payment, err := s.Pay(ctx, payer, invoice.ID, pay)
+	transfer := <-out
+	must(t, err)
+
+	vendor, err := s.Payment(ctx, player(3), invoice.ID)
+	must(t, err)
+	winner, loser := payment, transfer
+	if payment.Status == "confirmed" {
+		if vendor.Status != "paid" || vendor.OperationID != payment.OperationID {
+			t.Fatal(vendor, payment)
+		}
+		checkBalance(t, s, bot(2), invoice.Amount)
+	} else {
+		winner, loser = transfer, payment
+		if vendor.Status != "open" || vendor.OperationID != 0 {
+			t.Fatal(vendor, payment)
+		}
+		checkBalance(t, s, user(4), invoice.Amount)
+	}
+	if winner.Status != "confirmed" || winner.OperationID == 0 ||
+		loser.Status != "rejected" || loser.Code != "insufficient_funds" || loser.OperationID != 0 {
+		t.Fatal(payment, transfer)
+	}
+	checkBalance(t, s, user(2), 0)
+	checkBalance(t, s, economy.WalletRef{Kind: "system"}, 50)
+}
+
 func TestPaymentCancelAndRollback(t *testing.T) {
 	ctx := t.Context()
 	s := fixture(t)
