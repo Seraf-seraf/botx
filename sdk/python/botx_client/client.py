@@ -8,7 +8,7 @@ import copy
 from dataclasses import dataclass
 import math
 import re
-from types import TracebackType
+from types import SimpleNamespace, TracebackType
 from typing import Any, overload
 from urllib import parse
 
@@ -41,6 +41,15 @@ class _Pending:
     waiters: int = 0
 
 
+async def _queue_state(
+    session: aiohttp.ClientSession,
+    context: SimpleNamespace,
+    event: aiohttp.TraceConnectionQueuedStartParams | aiohttp.TraceConnectionQueuedEndParams,
+) -> None:
+    # A timeout while waiting for a connection cannot have submitted the POST.
+    context.trace_request_ctx.queued = isinstance(event, aiohttp.TraceConnectionQueuedStartParams)
+
+
 class BotxClient:
     """One pooled client per bot and event loop. Use async with or await close()."""
 
@@ -66,14 +75,19 @@ class BotxClient:
         self._closed = False
         self._bot_id: str | None = None
         self._pending: dict[tuple[str, ...], _Pending] = {}
+        self._requests: set[asyncio.Task[Any]] = set()
 
     def _pool(self) -> aiohttp.ClientSession:
         if self._closed:
             raise RuntimeError('BOTX client is closed')
         if self._session is None:
+            trace = aiohttp.TraceConfig()
+            trace.on_connection_queued_start.append(_queue_state)
+            trace.on_connection_queued_end.append(_queue_state)
             self._session = aiohttp.ClientSession(
                 connector=aiohttp.TCPConnector(limit=self._limit),
                 timeout=self._timeout,
+                trace_configs=[trace],
                 headers={'Authorization': 'Bearer ' + self._api_key,
                          'Accept': 'application/json'},
                 cookie_jar=aiohttp.DummyCookieJar(),
@@ -96,8 +110,10 @@ class BotxClient:
     async def close(self) -> None:
         """Cancel pending work and close the connection pool permanently."""
         self._closed = True
-        tasks = [p.task for p in self._pending.values()]
-        for task in tasks:
+        tasks = {p.task for p in self._pending.values()}
+        # Direct commands can be waiting for a connection as the pool closes.
+        # Cancel their I/O, but only join tasks owned by this client.
+        for task in tasks | self._requests:
             task.cancel()
         try:
             if tasks:
@@ -112,6 +128,8 @@ class BotxClient:
         start: Callable[[], Coroutine[Any, Any, Record]],
     ) -> Record:
         """Share only active work. A cancelled waiter must not cancel its peers."""
+        if self._closed:
+            raise RuntimeError('BOTX client is closed')
         pending = self._pending.get(key)
         if pending is None or pending.task.done():
             pending = _Pending(asyncio.create_task(start()))
@@ -145,23 +163,34 @@ class BotxClient:
         status = 0
         if command is not None:
             request_id = command['requestId']
+        state = SimpleNamespace(queued=False)
+        task = asyncio.current_task()
+        if task is not None:
+            self._requests.add(task)
         try:
             async with self._pool().request(
                 'GET' if command is None else 'POST',
                 self._base + path,
                 json=command,
                 allow_redirects=False,
+                trace_request_ctx=state,
             ) as response:
                 status = response.status
                 raw = await response.read()
         except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as error:
             code = 'timeout' if isinstance(error, asyncio.TimeoutError) else 'network_error'
             raise BotxError(code, request_id=request_id, http_status=status,
-                            outcome_unknown=command is not None) from None
+                            outcome_unknown=command is not None and not state.queued) from None
+        finally:
+            if task is not None:
+                self._requests.discard(task)
         return wire.decode(raw, status, request_id, command, kind)
 
     async def get_rates(self) -> Record:
         """Return the currently available commission rates in percent."""
+        return await self._share(('rates',), self._load_rates)
+
+    async def _load_rates(self) -> Record:
         data = await self._request('/rates')
         if not all(wire.rate(value) for value in data.values()):
             raise BotxError('invalid_response', http_status=200)
@@ -169,6 +198,9 @@ class BotxClient:
 
     async def get_wallet(self) -> Record:
         """Read the bot's wallet. Only the bot ID is retained between calls."""
+        return await self._share(('wallet',), self._load_wallet)
+
+    async def _load_wallet(self) -> Record:
         data = await self._request('/wallet')
         if (not wire.positive(data.get('botId')) or not all(
             data.get(k) == '0' or wire.positive(data.get(k))
@@ -257,10 +289,13 @@ class BotxClient:
         else:
             wanted = wire.integer(invoice)
         data = await self._request('/payment-requests/' + wanted)
-        if (not wire.valid_invoice(data) or data['id'] != wanted
-                or (isinstance(invoice, dict) and any(
-                    data[k] != invoice[k] for k in ('providerBotId', 'payer', 'amountMinor')
-                ))):
+        if not wire.valid_invoice(data) or data['id'] != wanted:
+            raise BotxError('invalid_response', http_status=200)
+        if isinstance(invoice, dict) and (
+            data['providerBotId'] != invoice['providerBotId']
+            or data['amountMinor'] != invoice['amountMinor']
+            or any(data['payer'][k] != invoice['payer'][k] for k in ('kind', 'id'))
+        ):
             raise BotxError('invalid_response', http_status=200)
         return data
 
@@ -357,12 +392,9 @@ class BotxClient:
         kind = 'reward' if action == 'reward' else 'transfer'
         try:
             if action == 'buy' and self._bot_id is None:
-                rates, _ = await asyncio.gather(
-                    self._share(('rates',), self.get_rates),
-                    self._share(('wallet',), self.get_wallet),
-                )
+                rates, _ = await asyncio.gather(self.get_rates(), self.get_wallet())
             else:
-                rates = await self._share(('rates',), self.get_rates)
+                rates = await self.get_rates()
         except BotxError as error:
             error.request_id = request_id
             raise

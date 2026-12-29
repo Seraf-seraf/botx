@@ -2,6 +2,7 @@
 const DEFAULT_ORIGIN = 'https://botx.charm-by-sylora.ru';
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+const DEFAULT_MAX_CONNECTIONS = 64;
 const MAX_INT64 = '9223372036854775807';
 const MAX_REQUEST_ID_LENGTH = 128;
 const ORDER_PREFIX = 'order_';
@@ -55,7 +56,7 @@ function key(value, prefix = '') {
 }
 
 function text(value, field) {
-  if (typeof value !== 'string' || !value.trim() || value.includes('\0')) {
+  if (typeof value !== 'string' || !value.trim() || /[\0\uD800-\uDFFF]/u.test(value)) {
     throw new TypeError(field + ' must be a non-empty string');
   }
   return value;
@@ -135,7 +136,8 @@ function confirmed(result, command) {
   const quote = result.quote;
   if (!positive(result.operationId) || !positive(quote?.amountMinor) || !rate(quote.rate) ||
       !positive(quote.totalMinor) || !nonnegative(quote.feeMinor) ||
-      !walletRef(quote.sender) || !walletRef(quote.recipient)) return false;
+      !walletRef(quote.sender) || !walletRef(quote.recipient) ||
+      BigInt(quote.amountMinor) + BigInt(quote.feeMinor) !== BigInt(quote.totalMinor)) return false;
   if (!command) return true;
   const sender = command.userTelegramId ? 'user' : 'bot';
   const recipient = result.kind === 'reward' ? {kind: 'user'} : command.recipient;
@@ -144,10 +146,13 @@ function confirmed(result, command) {
 }
 
 function endpoint(origin) {
+  if (typeof origin !== 'string' || /[\s\\?#\x00-\x1f]/.test(origin)) {
+    throw new TypeError('Invalid origin');
+  }
   const url = new URL(origin);
   const local = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
   if ((url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||
-      url.username || url.password || url.href !== url.origin + '/') {
+      url.username || url.password || url.port === '0' || url.href !== url.origin + '/') {
     throw new TypeError('Use an HTTPS origin or a local test server');
   }
   return url.origin + '/api/bot/v1';
@@ -186,10 +191,61 @@ function decode(raw, httpStatus, {command, kind, requestId, check}) {
   return data;
 }
 
+// A caller may stop waiting without cancelling the other callers' request.
+class PendingCall {
+  controller = new AbortController();
+  signal = this.controller.signal;
+  waiters = new Set();
+  submitted = false;
+}
+
+function share(pending, id, {signal} = {}, start, requestId) {
+  if (signal?.aborted) return Promise.reject(new BotxError('aborted', {requestId}));
+  const existing = pending.get(id);
+  const call = existing ?? new PendingCall();
+  if (!existing) pending.set(id, call);
+
+  function remove() {
+    if (pending.get(id) === call) pending.delete(id);
+  }
+
+  function complete(error, value) {
+    remove();
+    for (const waiter of call.waiters) {
+      call.waiters.delete(waiter);
+      waiter(error, value);
+    }
+  }
+
+  const result = new Promise((resolve, reject) => {
+    function finish(error, value) {
+      signal?.removeEventListener('abort', cancel);
+      if (error instanceof BotxError) reject(new BotxError(error.code, error));
+      else if (error) reject(error);
+      else resolve(call.waiters.size ? structuredClone(value) : value);
+    }
+
+    function cancel() {
+      call.waiters.delete(finish);
+      reject(new BotxError('aborted', {requestId, outcomeUnknown: call.submitted}));
+      if (!call.waiters.size) {
+        remove();
+        call.controller.abort();
+      }
+    }
+
+    call.waiters.add(finish);
+    signal?.addEventListener('abort', cancel, {once: true});
+  });
+  if (!existing) start(call).then(value => complete(null, value), error => complete(error));
+  return result;
+}
+
 export function createBotx(config) {
-  fields(config, ['apiKey', 'origin', 'fetch', 'timeoutMs']);
+  fields(config, ['apiKey', 'origin', 'fetch', 'timeoutMs', 'maxConnections']);
   const {
     apiKey, origin = DEFAULT_ORIGIN, fetch: send = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS,
+    maxConnections = DEFAULT_MAX_CONNECTIONS,
   } = config;
   const base = endpoint(origin);
   if (typeof apiKey !== 'string' || !/^[\w.-]+$/.test(apiKey)) {
@@ -199,33 +255,86 @@ export function createBotx(config) {
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
     throw new TypeError('Invalid timeoutMs');
   }
+  if (!Number.isSafeInteger(maxConnections) || maxConnections <= 0) {
+    throw new TypeError('Invalid maxConnections');
+  }
 
-  async function request(path, spec, {signal} = {}) {
+  const pending = new Map();
+  const active = new Set();
+  const queue = new Map();
+  let botId;
+  let closed = false;
+
+  // Fetch owns the sockets. Hold a slot until the response body has been read.
+  function acquire(controller) {
+    if (active.size < maxConnections) {
+      active.add(controller);
+      return;
+    }
+    return new Promise((resolve, reject) => {
+      function cancel() {
+        queue.delete(controller);
+        reject(controller.signal.reason);
+      }
+      controller.signal.addEventListener('abort', cancel, {once: true});
+      queue.set(controller, () => {
+        queue.delete(controller);
+        controller.signal.removeEventListener('abort', cancel);
+        active.add(controller);
+        resolve();
+      });
+    });
+  }
+
+  async function close() {
+    closed = true;
+    for (const call of pending.values()) call.controller.abort();
+    pending.clear();
+    for (const controller of queue.keys()) controller.abort();
+    for (const controller of active) controller.abort();
+  }
+
+  async function request(path, spec, options = {}) {
+    if (closed) throw new Error('BOTX client is closed');
+    const {signal} = options;
     const {command, requestId} = spec;
     if (signal?.aborted) throw new BotxError('aborted', {requestId});
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, {once: true});
+    const deadline = performance.now() + timeoutMs;
     const timer = setTimeout(abort, timeoutMs);
     const headers = {Authorization: 'Bearer ' + apiKey, Accept: 'application/json'};
     if (command) headers['Content-Type'] = 'application/json';
     let status = 0;
+    let submitted = false;
     let raw;
     try {
+      const slot = acquire(controller);
+      if (slot) {
+        await slot;
+        // A preceding timeout can release a slot before our timer gets to run.
+        if (performance.now() >= deadline) controller.abort();
+      }
+      controller.signal.throwIfAborted();
+      submitted = Boolean(command);
+      if (submitted && options instanceof PendingCall) options.submitted = true;
       const response = await send(base + path, {
         method: command ? 'POST' : 'GET', headers, body: JSON.stringify(command),
         signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store',
       });
       status = response.status;
       raw = await response.text();
+      controller.signal.throwIfAborted();
     } catch {
       // A transport error can include the Authorization header. Do not expose it.
-      const code = signal?.aborted ? 'aborted' :
+      const code = closed || signal?.aborted ? 'aborted' :
           controller.signal.aborted ? 'timeout' : 'network_error';
-      throw new BotxError(code, {httpStatus: status, requestId, outcomeUnknown: Boolean(command)});
+      throw new BotxError(code, {httpStatus: status, requestId, outcomeUnknown: submitted});
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
+      if (active.delete(controller) && !closed) queue.values().next().value?.();
     }
     return decode(raw, status, spec);
   }
@@ -255,14 +364,19 @@ export function createBotx(config) {
   }
 
   function getRates(options) {
-    return request('/rates', {check: data => Object.values(data).every(rate)}, options);
+    return share(pending, 'rates', options, call =>
+      request('/rates', {check: data => Object.values(data).every(rate)}, call));
   }
 
   function getWallet(options) {
-    return request('/wallet', {
-      check: data => positive(data.botId) && nonnegative(data.availableMinor) &&
-          nonnegative(data.lockedMinor),
-    }, options);
+    return share(pending, 'wallet', options, async call => {
+      const wallet = await request('/wallet', {
+        check: data => positive(data.botId) && nonnegative(data.availableMinor) &&
+            nonnegative(data.lockedMinor),
+      }, call);
+      botId = wallet.botId;
+      return wallet;
+    });
   }
 
   async function getRequest(id, options) {
@@ -271,22 +385,31 @@ export function createBotx(config) {
   }
 
   async function payOrder(action, input, options) {
-    const isBuy = action === 'buy';
     const isReward = action === 'reward';
-    const kind = isReward ? 'reward' : 'transfer';
     const note = isReward ? 'reason' : 'message';
     fields(input, ['orderId', 'telegramId', 'amount', note]);
     // One key across all three methods, even if the caller changes direction.
     const requestId = key(input.orderId, ORDER_PREFIX);
     const telegramId = integer(input.telegramId, 'telegramId');
     const amountMinor = bc(input.amount);
-    const message = input[note] === undefined ? undefined : text(input[note], note);
+    const message = input[note] === undefined ? (isReward ? 'Награда' : undefined) :
+        text(input[note], note);
+    const id = JSON.stringify([action, requestId, telegramId, amountMinor, message]);
+    return share(pending, id, options, call =>
+      executeOrder(action, requestId, telegramId, amountMinor, message, call), requestId);
+  }
+
+  async function executeOrder(action, requestId, telegramId, amountMinor, message, options) {
+    const isBuy = action === 'buy';
+    const isReward = action === 'reward';
+    const kind = isReward ? 'reward' : 'transfer';
     let rates;
-    let wallet;
     try {
-      [rates, wallet] = await Promise.all([
-        getRates(options), isBuy ? getWallet(options) : undefined,
-      ]);
+      if (isBuy && !botId) {
+        [rates] = await Promise.all([getRates(options), getWallet(options)]);
+      } else {
+        rates = await getRates(options);
+      }
     } catch (error) {
       if (error instanceof BotxError) error.requestId = requestId;
       throw error;
@@ -295,12 +418,12 @@ export function createBotx(config) {
     function submit(expectedRate) {
       const terms = {requestId, amountMinor, expectedRate};
       if (isReward) {
-        return postReward({...terms, recipientTelegramId: telegramId, reason: message ?? 'Награда'},
+        return postReward({...terms, recipientTelegramId: telegramId, reason: message},
             options);
       }
       if (isBuy) {
         return transfer({
-          ...terms, userTelegramId: telegramId, recipient: {botId: wallet.botId}, message,
+          ...terms, userTelegramId: telegramId, recipient: {botId}, message,
         }, true, options);
       }
       return transfer({...terms, recipient: {telegramId}, message}, false, options);
@@ -321,7 +444,7 @@ export function createBotx(config) {
       if (saved.kind !== kind || saved.quote.amountMinor !== amountMinor ||
           saved.quote.sender.kind !== (isBuy ? 'user' : 'bot') ||
           saved.quote.recipient.kind !== (isBuy ? 'bot' : 'user') ||
-          (isBuy && saved.quote.recipient.id !== wallet.botId)) {
+          (isBuy && saved.quote.recipient.id !== botId)) {
         if (error.code === 'idempotency_conflict') throw error;
         throw new BotxError('idempotency_conflict', {requestId, httpStatus: 200});
       }
@@ -368,6 +491,7 @@ export function createBotx(config) {
       (data.nextCursor === undefined || typeof data.nextCursor === 'string');
 
   return {
+    close,
     getRates,
     getWallet,
     async listMarkets(params = {}, options) {

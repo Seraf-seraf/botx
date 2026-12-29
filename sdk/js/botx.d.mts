@@ -138,6 +138,8 @@ export interface OperationFilter {
 }
 
 export interface BotxClient {
+  /** Cancel pending requests and stop accepting new ones. */
+  close(): Promise<void>;
   getRates(options?: Options): Promise<Rates>;
   getWallet(options?: Options): Promise<Wallet>;
   listMarkets(filter?: {search?: string; cursor?: string}, options?: Options):
@@ -175,6 +177,8 @@ export function createBotx(config: {
   origin?: string;
   fetch?: typeof globalThis.fetch;
   timeoutMs?: number;
+  /** Maximum concurrent HTTP requests per client, including body reads. Defaults to 64. */
+  maxConnections?: number;
 }): BotxClient;
 
 export function bc(value: string): string;

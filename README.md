@@ -97,6 +97,8 @@ npm run dev
 
 ## Проверки и сборка
 
+Для проверки обоих SDK нужны Node.js, Python и uv. Из `sdk/python/` выполните `uv sync --frozen --no-dev --no-install-project`, затем `uv run --no-sync python ../check_parity.py`. Команда сравнивает методы клиентов, запускает оба набора тестов и показывает, какие сценарии есть только в одном из них. Ключ бота и сервер BOTX для этой проверки не нужны.
+
 Из `frontend/` выполните:
 
 ```sh

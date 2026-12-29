@@ -45,6 +45,7 @@ function mock(...responses) {
       });
       const response = responses.shift();
       if (response instanceof Error) throw response;
+      if (typeof response === 'function') return response(init);
       return response instanceof Response ? response : Response.json(response);
     },
   });
@@ -80,6 +81,19 @@ test('нельзя выдать услугу по чужому или непол
   }
 });
 
+test('клиент отклоняет неполный счёт при создании, восстановлении и чтении', async () => {
+  const {botx, calls} = mock({...creation, payment: null},
+      {...creation, payment: {...invoice, amountMinor: '0'}},
+      {...creation, payment: paid}, paid, {...paid, payer: {...paid.payer, name: 'Иван'}});
+  await assert.rejects(botx.getInvoice({...invoice, payer: {}}), TypeError);
+  assert.equal(calls.length, 0);
+  await assert.rejects(botx.createInvoice(order), {code: 'invalid_response', outcomeUnknown: true});
+  await assert.rejects(botx.getRequest(order.requestId), {code: 'invalid_response'});
+  await assert.rejects(botx.createInvoice(order), {code: 'invalid_response', outcomeUnknown: true});
+  assert.deepEqual(await botx.getInvoice(invoice.id), paid);
+  assert.equal((await botx.getInvoice(invoice)).operationId, paid.operationId);
+});
+
 test('перевод бота, списание у игрока и награда имеют разные команды', async () => {
   const {botx, calls} = mock(receipt, {...outgoing, requestId: 'send'},
       {...outgoing, requestId: 'gift', kind: 'reward'});
@@ -112,7 +126,8 @@ test('ошибка источника не может привести к спи
   await assert.rejects(botx.debit(own), TypeError);
   for (const extra of [
     {userTelegramId}, {userId: 1}, {expectedRevision: 1}, {recipient: {kind: 'user', id: 2}},
-    {recipient: {botId: 7, telegramId: 300}}, {amountMinor: 0}, {expectedRate: undefined},
+    {recipient: {botId: 7, telegramId: 300}}, {recipient: null},
+    {amountMinor: 0}, {expectedRate: undefined},
     {requestId: ' '}, {requestId: 'x'.repeat(129)},
   ]) {
     await assert.rejects(botx.transfer({...own, ...extra}), TypeError);
@@ -125,7 +140,8 @@ test('суммы в BC преобразуются в сотые без окру�
   assert.equal(bc('0.1'), '10');
   assert.equal(bc('100'), '10000');
   assert.equal(bc('92233720368547758.07'), '9223372036854775807');
-  for (const value of ['0', '1.001', '1e3', '-1', '92233720368547758.08', 0.1]) {
+  for (const value of [false, 0.1, '0', '00', '1.', '.4', ' 1', '1.001', '1e3', '-1', '１',
+    '92233720368547758.08']) {
     assert.throws(() => bc(value), TypeError);
   }
 });
@@ -135,11 +151,14 @@ test('котировки, пагинация и история использу�
   const wallet = {botId: '7', availableMinor: '10000', lockedMinor: '0'};
   const operation = {operationId: '45', amountMinor: '-100'};
   const {botx, calls} = mock(
-      {reward: '0'}, wallet, {items: [market]}, market, {items: [operation]}, operation);
+      {reward: '0'}, wallet, {items: [market], nextCursor: '9:3'}, market,
+      {items: [operation]}, operation);
   assert.equal((await botx.getRates()).reward, '0');
   assert.deepEqual(await botx.getWallet(), wallet);
   const search = 'Клуб & доставка';
-  assert.deepEqual((await botx.listMarkets({search, cursor: '500:23'})).items, [market]);
+  const page = await botx.listMarkets({search, cursor: '500:23'});
+  assert.deepEqual(page.items, [market]);
+  assert.equal(page.nextCursor, '9:3');
   assert.deepEqual(await botx.getMarket(23), market);
   const query = {kind: 'transfer', direction: 'outgoing', cursor: '51'};
   assert.deepEqual((await botx.listOperations(query)).items, [operation]);
@@ -186,24 +205,33 @@ test('нельзя считать конфликт, неполное тело и
   const {botx, calls} = mock(
       Response.json({code: 'idempotency_conflict'}, {status: 409}),
       Response.json({code: 'unavailable'}, {status: 503}),
+      Response.json({}, {status: 408}),
       new Response('<html>offline'), {...receipt, requestId: 'other'},
       {...receipt, operationId: undefined}, {...receipt, kind: 'reward'},
-      {...receipt, quote: {amountMinor: '1'}},
+      {...receipt, quote: {amountMinor: '1'}}, [], {...receipt, status: 'pending'},
+      {...receipt, code: 'permission_denied'},
       Response.json({code: 'forbidden'}, {status: 403}));
   await assert.rejects(botx.debit(charge), {code: 'idempotency_conflict', outcomeUnknown: false});
   await assert.rejects(botx.debit(charge), {code: 'unavailable', outcomeUnknown: true});
-  for (let i = 0; i < 5; i++) {
+  await assert.rejects(botx.debit(charge), {code: 'http_error', httpStatus: 408, outcomeUnknown: true});
+  for (let i = 0; i < 8; i++) {
     await assert.rejects(botx.debit(charge), {code: 'invalid_response', outcomeUnknown: true});
   }
   await assert.rejects(botx.getWallet(), {code: 'forbidden', httpStatus: 403});
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 12);
 });
 
 test('ключ уходит только на настроенный сервер, HTTP разрешён для loopback', async () => {
-  for (const origin of ['http://example.org', 'https://x:y@example.org', 'https://example.org/x']) {
+  for (const origin of ['http://example.org', 'https://x:y@example.org', 'https://example.org/x',
+    'https://a.test/#x', 'https://a.test?secret=1', 'https://a.test:0', 'https://a.test\n']) {
     assert.throws(() => createBotx({apiKey, origin}), TypeError);
   }
   assert.throws(() => createBotx({apiKey: ''}), TypeError);
+  assert.throws(() => createBotx({apiKey, fetch: null}), TypeError);
+  for (const config of [{timeoutMs: 0}, {timeoutMs: NaN}, {maxConnections: 0},
+    {maxConnections: true}, {maxConnections: 1.5}]) {
+    assert.throws(() => createBotx({apiKey, ...config}), TypeError);
+  }
   assert.throws(() => createBotx({apiKey, baseURL: 'http://127.0.0.1:8080'}), TypeError);
   let address;
   const botx = createBotx({
@@ -223,10 +251,14 @@ test('квитанция должна совпадать с направлени
     {recipient: {kind: 'bot', id: '8'}},
     {recipient: {kind: 'user', id: '7'}},
     {feeMinor: undefined},
+    {totalMinor: '30151'}, {amountMinor: '5'}, {rate: '1'},
   ]) {
     const {botx} = mock({...receipt, quote: {...receipt.quote, ...change}});
     await assert.rejects(botx.debit(charge), {code: 'invalid_response', outcomeUnknown: true});
   }
+  const large = {...receipt, quote: {...receipt.quote,
+    amountMinor: '9007199254740992', feeMinor: '1', totalMinor: '9007199254740992'}};
+  await assert.rejects(mock(large).botx.getRequest(charge.requestId), {code: 'invalid_response'});
 });
 
 test('отмена в полёте прерывает чтение тела, но не доказывает отмену платежа', async () => {
@@ -263,6 +295,8 @@ test('отмена до отправки и таймаут после отпра
   controller.abort();
   await assert.rejects(botx.debit(charge, {signal: controller.signal}),
       {code: 'aborted', outcomeUnknown: false});
+  await assert.rejects(botx.buy(purchase, {signal: controller.signal}),
+      {code: 'aborted', requestId: bought.requestId, outcomeUnknown: false});
   assert.equal(sent, 0);
   await assert.rejects(botx.debit(charge), {code: 'timeout', outcomeUnknown: true});
   assert.equal(sent, 1);
@@ -274,12 +308,12 @@ test('webhook проверяется по исходным байтам и но�
     eventId: '2', paymentId: '1', operationId: '3', status: 'paid', amountMinor: '10000',
   };
   const body = Buffer.from(JSON.stringify(notice));
-  function signed(eventId) {
+  function signed(eventId, payload = body) {
     const timestamp = '1800000000';
     const signature = createHmac('sha256', secret)
-        .update(timestamp + '.' + eventId + '.').update(body).digest('hex');
+        .update(timestamp + '.' + eventId + '.').update(payload).digest('hex');
     return {
-      secret: secret.toString('base64url'), body, subtle: webcrypto.subtle,
+      secret: secret.toString('base64url'), body: payload, subtle: webcrypto.subtle,
       headers: new Headers({
         'X-Botx-Timestamp': timestamp, 'X-Botx-Event-ID': eventId,
         'X-Botx-Signature': 'sha256=' + signature,
@@ -287,7 +321,19 @@ test('webhook проверяется по исходным байтам и но�
     };
   }
   assert.deepEqual(await verifyPaymentWebhook(signed('2')), notice);
+  const {subtle, ...options} = signed('2');
+  if (globalThis.crypto?.subtle) {
+    assert.deepEqual(await verifyPaymentWebhook(options), notice);
+  } else {
+    await assert.rejects(verifyPaymentWebhook(options), /Web Crypto/);
+  }
+  await assert.rejects(verifyPaymentWebhook({...options, subtle: null}), /Web Crypto/);
+  await assert.rejects(verifyPaymentWebhook({...signed('2'), secret: 'bad'}), TypeError);
+  await assert.rejects(verifyPaymentWebhook({...signed('2'), secret: 'A'.repeat(42) + 'B'}),
+      TypeError);
+  await assert.rejects(verifyPaymentWebhook({...signed('2'), body: body.toString()}), TypeError);
   for (const params of [
+    signed('2', Buffer.from('{')), signed('2', Buffer.from('[]')),
     {...signed('2'), body: Buffer.concat([body, Buffer.from('\n')])},
     signed('3'), {...signed('2'), headers: {}},
     {...signed('2'), secret: Buffer.alloc(32, 13).toString('base64url')},
@@ -326,7 +372,7 @@ test('buy, sell и reward выбирают кошельки и ставки по
   ]);
 });
 
-test('для всех методов orderId задаёт один ключ, параметры фиксируются до запросов', async () => {
+test('номер заказа задаёт один ключ для всех методов, параметры фиксируются до запросов', async () => {
   const input = {...purchase, orderId: 'a'.repeat(122), amount: '20.50'};
   const requestId = 'order_' + input.orderId;
   const {botx, calls} = mock(rates, ownWallet, {
@@ -376,7 +422,7 @@ test('отказ в оплате и смена ставки не запуска�
     const {botx, calls} = mock(rates, ownWallet, Response.json({
       kind: 'transfer', status: 'rejected', code, requestId: bought.requestId,
     }, {status: code === 'quote_changed' ? 409 : 422}));
-    await assert.rejects(botx.buy(purchase), {code, outcomeUnknown: false});
+    await assert.rejects(botx.buy(purchase), {code, outcomeUnknown: false, rejected: true});
     assert.equal(calls.length, 3);
     assert.equal(calls[2].body.userTelegramId, '300');
   }
@@ -442,12 +488,22 @@ test('сверка не принимает чужую выплату и пров
   assert.equal(calls[3].body.recipient.telegramId, '999');
   for (const other of [
     {...bought, requestId: sold.requestId}, {...prize, requestId: sold.requestId},
-    {...sold, quote: {...sold.quote, amountMinor: '42'}},
+    {...sold, quote: {...sold.quote, amountMinor: '42', totalMinor: '192'}},
   ]) {
     const client = mock(rates, conflict(), other);
     await assert.rejects(client.botx.sell(input), {code: 'idempotency_conflict'});
     assert.equal(client.calls.length, 3);
   }
+});
+
+test('после обрыва чужой чек означает конфликт без повторного списания', async () => {
+  const other = {...bought, quote: {...bought.quote, recipient: {kind: 'bot', id: '8'}}};
+  const {botx, calls} = mock(rates, ownWallet, new Error('dropped'), other);
+  await assert.rejects(botx.buy(purchase), {
+    code: 'idempotency_conflict', requestId: bought.requestId, httpStatus: 200,
+    outcomeUnknown: false, rejected: false,
+  });
+  assert.deepEqual(calls.map(c => c.method), ['GET', 'GET', 'POST', 'GET']);
 });
 
 test('после отмены отправленной команды клиент не выполняет запросы в фоне', async () => {
@@ -462,4 +518,289 @@ test('после отмены отправленной команды клиен
   await assert.rejects(botx.sell(purchase, {signal: controller.signal}),
       {code: 'aborted', outcomeUnknown: true});
   assert.equal(calls.length, 2);
+});
+
+function latch() {
+  let release;
+  const ready = new Promise(resolve => {
+    release = resolve;
+  });
+  return {ready, release};
+}
+
+function waitForAbort({signal}) {
+  return new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), {once: true});
+  });
+}
+
+test('отмена одного покупателя не прерывает общий запрос одинаковых заказов', async () => {
+  const started = latch();
+  const release = latch();
+  const {botx, calls} = mock(rates, ownWallet, async () => {
+    started.release();
+    await release.ready;
+    return Response.json(bought);
+  }, rates, bought);
+  const controller = new AbortController();
+  const first = botx.buy(purchase, {signal: controller.signal});
+  const peers = Array.from({length: 23}, () =>
+    botx.buy({...purchase, telegramId: '300', amount: '300.00'}));
+  await started.ready;
+  controller.abort();
+  await assert.rejects(first, {code: 'aborted', requestId: bought.requestId, outcomeUnknown: true});
+  release.release();
+  const results = await Promise.all(peers);
+  assert.ok(results.every(item => item.operationId === bought.operationId));
+  assert.equal(calls.length, 3);
+  results[0].quote.sender.id = '8';
+  assert.deepEqual(results.at(-1), bought);
+  await botx.buy(purchase);
+  assert.deepEqual(calls.map(c => c.url.slice(root.length)),
+      ['/rates', '/wallet', '/transfers', '/rates', '/transfers']);
+});
+
+test('30 разных покупок делят запросы ставок и кошелька и получают отдельные чеки', async () => {
+  let active = 0;
+  let peak = 0;
+  const paths = [];
+  const botx = createBotx({apiKey, maxConnections: 3, async fetch(url, init) {
+    const path = url.slice(root.length);
+    paths.push(path);
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    if (path === '/rates') return Response.json(rates);
+    if (path === '/wallet') return Response.json(ownWallet);
+    return Response.json({...bought, requestId: JSON.parse(init.body).requestId});
+  }});
+  const orders = Array.from({length: 30}, (_, i) => ({...purchase, orderId: 'item_' + i}));
+  const receipts = await Promise.all(orders.map(o => botx.buy(o)));
+  assert.deepEqual(receipts.map(r => r.requestId), orders.map(o => 'order_' + o.orderId));
+  assert.equal(paths.filter(path => path === '/transfers').length, 30);
+  assert.equal(paths.length, 32);
+  assert.equal(peak, 3);
+});
+
+test('общий номер заказа не объединяет платежи с разными параметрами', async () => {
+  const posts = [];
+  const botx = createBotx({apiKey, async fetch(url, init) {
+    if (url.endsWith('/rates')) return Response.json(rates);
+    if (url.endsWith('/wallet')) return Response.json(ownWallet);
+    if (init.method === 'GET') return Response.json(bought);
+    const command = JSON.parse(init.body);
+    posts.push(command);
+    if (command.userTelegramId === '300' && command.amountMinor === '30000' && !command.message) {
+      return Response.json(bought);
+    }
+    return Response.json({code: 'idempotency_conflict'}, {status: 409});
+  }});
+  const [accepted, ...failed] = await Promise.allSettled([
+    botx.buy(purchase), botx.buy({...purchase, telegramId: 301}),
+    botx.buy({...purchase, amount: '99'}), botx.buy({...purchase, message: 'другое'}),
+    botx.sell(purchase), botx.reward(purchase), botx.reward({...purchase, reason: 'бонус'}),
+  ]);
+  assert.deepEqual(accepted.value, bought);
+  for (const result of failed) assert.equal(result.reason.code, 'idempotency_conflict');
+  assert.equal(posts.length, 7);
+  assert.ok(posts.every(p => p.requestId === bought.requestId));
+});
+
+test('ошибка общего запроса ставок сохраняет номер каждого заказа', async () => {
+  const {botx, calls} = mock(Response.json({code: 'unavailable'}, {status: 503}), rates, sold);
+  const sale = {...purchase, orderId: 'sale_43'};
+  const errors = await Promise.allSettled([
+    botx.sell(sale), botx.reward({...purchase, orderId: 'gift_44'}),
+  ]);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(errors.map(x => x.reason.requestId), [sold.requestId, prize.requestId]);
+  for (const {reason} of errors) {
+    assert.equal(reason.code, 'unavailable');
+    assert.equal(reason.outcomeUnknown, false);
+  }
+  assert.deepEqual(await botx.sell(sale), sold);
+  assert.equal(calls.length, 3);
+});
+
+test('отмена до расчёта не отправляет платёж, закрытый клиент отклоняет запросы', async () => {
+  const {botx, calls} = mock(waitForAbort);
+  const controller = new AbortController();
+  const result = botx.sell(purchase, {signal: controller.signal});
+  controller.abort();
+  await assert.rejects(result, {code: 'aborted', outcomeUnknown: false});
+  await botx.close();
+  await botx.close();
+  await assert.rejects(botx.getRates(), /closed/);
+  await assert.rejects(botx.getOperation(1), /closed/);
+  assert.deepEqual(calls.map(c => c.method), ['GET']);
+});
+
+test('клиент не следует перенаправлению и не раскрывает ключ', async () => {
+  const {botx, calls} = mock(new Response(apiKey, {status: 307, headers: {Location: '/other'}}));
+  await assert.rejects(botx.getWallet(), error => {
+    assert.equal(error.httpStatus, 307);
+    assert.ok(!String(error).includes(apiKey));
+    return true;
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].redirect, 'error');
+});
+
+test('прямые запросы и заказы делят чтение ставок и кошелька только до ответа', async () => {
+  const updated = {...ownWallet, availableMinor: '101'};
+  const {botx, calls} = mock(rates, ownWallet, bought, {transfer: '2'}, updated, rates, bought);
+  const [a, b, x, y] = await Promise.all([
+    botx.getRates(), botx.getRates(), botx.getWallet(), botx.getWallet(), botx.buy(purchase),
+  ]);
+  a.transfer = '3';
+  x.botId = '8';
+  assert.deepEqual(b, rates);
+  assert.deepEqual(y, ownWallet);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(await botx.getRates(), {transfer: '2'});
+  assert.deepEqual(await botx.getWallet(), updated);
+  await botx.buy(purchase);
+  assert.equal(calls[6].body.recipient.id, '7');
+});
+
+test('отмена запроса в очереди освобождает место без отправки команды', async () => {
+  const gate = latch();
+  const methods = [];
+  const botx = createBotx({apiKey, maxConnections: 1, async fetch(url, init) {
+    methods.push(init.method);
+    await gate.ready;
+    return Response.json(url.endsWith('/rates') ? rates : ownWallet);
+  }});
+  const first = botx.getRates();
+  const controller = new AbortController();
+  const queued = botx.debit(charge, {signal: controller.signal});
+  const last = botx.getWallet();
+  controller.abort();
+  await assert.rejects(queued, {code: 'aborted', outcomeUnknown: false});
+  gate.release();
+  assert.deepEqual(await Promise.all([first, last]), [rates, ownWallet]);
+  assert.deepEqual(methods, ['GET', 'GET']);
+});
+
+test('при таймауте в очереди клиент знает, что команда не отправлена', async t => {
+  const release = latch();
+  const commands = [];
+  const botx = createBotx({apiKey, maxConnections: 1, timeoutMs: 30, async fetch(url, init) {
+    commands.push(JSON.parse(init.body).requestId);
+    await release.ready;
+    return Response.json(receipt);
+  }});
+  const first = assert.rejects(botx.debit(charge), {code: 'timeout', outcomeUnknown: true});
+  try {
+    await assert.rejects(botx.debit({...charge, requestId: 'queued'}),
+        {code: 'timeout', requestId: 'queued', outcomeUnknown: false});
+  } finally {
+    release.release();
+    await first;
+  }
+  assert.deepEqual(commands, [charge.requestId]);
+
+  // A freed connection can wake the next promise before the event loop
+  // handles its timeout. The command must still stay off the wire.
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const timeoutMs = 1000;
+  const delayed = createBotx({apiKey, maxConnections: 1, timeoutMs, async fetch(url, init) {
+    commands.push(JSON.parse(init.body).requestId);
+    return Response.json(receipt);
+  }});
+  const active = delayed.debit(charge);
+  const expired = delayed.debit({...charge, requestId: 'expired'});
+  now += timeoutMs;
+  await Promise.all([
+    active,
+    assert.rejects(expired, {code: 'timeout', requestId: 'expired', outcomeUnknown: false}),
+  ]);
+  assert.deepEqual(commands, [charge.requestId, charge.requestId]);
+});
+
+test('запросы разных клиентов и прямые команды выполняются независимо', async () => {
+  const a = mock(rates, ownWallet, bought, receipt, receipt);
+  const b = mock(rates, ownWallet, bought);
+  await Promise.all([a.botx.buy(purchase), b.botx.buy(purchase)]);
+  await Promise.all([a.botx.debit(charge), a.botx.debit(charge)]);
+  assert.equal(a.calls.filter(c => c.method === 'POST').length, 3);
+  assert.equal(b.calls.filter(c => c.method === 'POST').length, 1);
+});
+
+test('одновременные повторы продажи и награды восстанавливают один чек на заказ', async () => {
+  for (const [action, result, input] of [
+    ['sell', sold, {orderId: 'sale_43'}], ['reward', prize, {orderId: 'gift_44'}],
+  ]) {
+    const {botx, calls} = mock(rates, new Error('dropped'), result, result);
+    const order = {...purchase, ...input};
+    const orders = Array.from({length: 10}, (_, i) =>
+      botx[action](action === 'reward' && i ? {...order, reason: 'Награда'} : order));
+    for (const value of await Promise.all(orders)) assert.deepEqual(value, result);
+    assert.deepEqual(calls.map(c => c.method), ['GET', 'POST', 'GET', 'POST']);
+    assert.deepEqual(calls[1].body, calls[3].body);
+  }
+});
+
+test('повтор после общего отказа снова проверяет заказ в BOTX', async () => {
+  const rejected = () => Response.json({
+    requestId: sold.requestId, kind: 'transfer', status: 'rejected', code: 'insufficient_funds',
+  }, {status: 422});
+  const {botx, calls} = mock(rates, rejected(), rates, rejected());
+  const order = {...purchase, orderId: 'sale_43'};
+  const result = await Promise.allSettled([botx.sell(order), botx.sell(order)]);
+  assert.notEqual(result[0].reason, result[1].reason);
+  for (const {reason} of result) assert.equal(reason.rejected, true);
+  assert.equal(calls.length, 2);
+  await assert.rejects(botx.sell(order), {code: 'insufficient_funds', rejected: true});
+  assert.equal(calls.length, 4);
+});
+
+test('чтение отклоняет неверные ставки, балансы, номера и страницы', async () => {
+  const {botx} = mock({transfer: 0.5}, {...ownWallet, availableMinor: '-1'},
+      {marketId: '2'}, {operationId: '2'}, {items: [{marketId: '0'}]},
+      {items: [], nextCursor: 3}, {items: [{operationId: 1}]}, {...ownWallet, code: 'forbidden'});
+  for (const run of [() => botx.getRates(), () => botx.getWallet(), () => botx.getMarket(1),
+    () => botx.getOperation(1), () => botx.listMarkets(), () => botx.listOperations(),
+    () => botx.listOperations(), () => botx.getWallet()]) {
+    await assert.rejects(run(), {code: 'invalid_response'});
+  }
+});
+
+test('закрытие клиента отменяет активные и ожидающие запросы', async () => {
+  const started = latch();
+  let requests = 0;
+  const botx = createBotx({apiKey, maxConnections: 1, async fetch(url, init) {
+    requests++;
+    started.release();
+    return waitForAbort(init);
+  }});
+  const pending = Promise.allSettled([botx.getRates(), botx.getRates(), botx.buy(purchase)]);
+  await started.ready;
+  await botx.close();
+  for (const item of await pending) assert.equal(item.reason.code, 'aborted');
+  assert.equal(requests, 1);
+  await assert.rejects(botx.buy(purchase), /closed/);
+});
+
+test('закрытие клиента прерывает прямую команду и снимает следующую с очереди', async () => {
+  const started = latch();
+  const commands = [];
+  const botx = createBotx({apiKey, maxConnections: 1, async fetch(url, init) {
+    commands.push(JSON.parse(init.body).requestId);
+    started.release();
+    return waitForAbort(init);
+  }});
+  const results = Promise.allSettled([
+    botx.debit(charge), botx.debit({...charge, requestId: 'next'}),
+  ]);
+  await started.ready;
+  await botx.close();
+  const [active, queued] = await results;
+  assert.equal(active.reason.code, 'aborted');
+  assert.equal(active.reason.outcomeUnknown, true);
+  assert.equal(queued.reason.code, 'aborted');
+  assert.equal(queued.reason.outcomeUnknown, false);
+  assert.deepEqual(commands, [charge.requestId]);
 });
