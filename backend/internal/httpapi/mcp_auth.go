@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json/v2"
 	"errors"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -189,6 +190,15 @@ func registerOAuth(mux *http.ServeMux, cfg config.Integrations, oauth *integrati
 			return
 		}
 		response, err := oauth.Exchange(r.Context(), r)
+		if r.PostForm.Get("grant_type") == "refresh_token" {
+			// Only log the outcome. The request and response contain credentials.
+			if err != nil {
+				failure := fosite.ErrorToRFC6749Error(err)
+				slog.InfoContext(r.Context(), "MCP OAuth refresh", "status", failure.StatusCode(), "error", failure.ErrorField)
+			} else {
+				slog.InfoContext(r.Context(), "MCP OAuth refresh", "status", http.StatusOK)
+			}
+		}
 		if err != nil {
 			oauthFailure(w, err)
 			return

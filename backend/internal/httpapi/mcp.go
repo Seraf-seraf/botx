@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -36,7 +37,7 @@ func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integratio
 		})
 		mux.Handle(metadata, agentOrigin(cfg, resource))
 		srv := mcp.NewServer(&mcp.Implementation{Name: "botx-" + audience, Version: "1"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})
-		srv.AddReceivingMiddleware(toolInputErrors)
+		srv.AddReceivingMiddleware(toolResponses)
 		if audience == "bot" {
 			registerBotTools(srv, svc.BotTools())
 		} else if len(cfg.Secret) > 0 {
@@ -75,11 +76,16 @@ func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integratio
 	}
 }
 
-// SDK validation runs before the typed handler. Keep raw arguments out of
-// diagnostics and give clients the same error format on either path.
-func toolInputErrors(next mcp.MethodHandler) mcp.MethodHandler {
+func toolResponses(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		result, err := next(ctx, method, req)
+		if list, ok := result.(*mcp.ListToolsResult); ok && list != nil && err == nil {
+			if extra := req.GetExtra(); extra != nil && extra.TokenInfo != nil && len(extra.TokenInfo.Scopes) == 1 {
+				slog.InfoContext(ctx, "MCP tools/list", "audience", extra.TokenInfo.Scopes[0], "count", len(list.Tools))
+			}
+		}
+		// SDK validation runs before the typed handler. Keep raw arguments out of
+		// diagnostics and give clients the same error format on either path.
 		if r, ok := result.(*mcp.CallToolResult); ok && r != nil && r.IsError && r.StructuredContent == nil {
 			return toolFailure(economy.ErrInvalid), nil
 		}
