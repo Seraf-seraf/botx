@@ -36,6 +36,11 @@ _PAID = {
     **_INVOICE, 'status': 'paid', 'operationId': '3', 'eventId': '2',
     'rate': '0.5', 'feeMinor': '50', 'totalMinor': '10050',
 }
+_REFUND = {
+    'requestId': 'refund_42', 'kind': 'refund', 'status': 'confirmed',
+    'originalOperationId': '3', 'operationId': '4', 'createdAt': '2027-01-01T10:00:00Z',
+    'amountMinor': '10000', 'rate': '0.5', 'feeMinor': '50', 'totalMinor': '10050',
+}
 
 
 def _receipt(action='buy', request_id='order_item_42', operation_id='11'):
@@ -381,6 +386,69 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
         no_fee = {**_PAID, 'rate': '0', 'feeMinor': '0', 'totalMinor': _PAID['amountMinor']}
         self.replies.append(no_fee)
         self.assertEqual(await self.client.get_invoice(_INVOICE), no_fee)
+
+    async def test_refund_by_receipt(self):
+        """возврат по чеку включает комиссию и связывает обе операции"""
+        refunded = {**_PAID, 'status': 'refunded', 'refundOperationId': '4'}
+        operation = {'kind': 'refund', 'operationId': '4', 'originalOperationId': '3'}
+        original = {'kind': 'payment', 'operationId': '3', 'refundOperationId': '4'}
+        self.replies.extend([_REFUND, refunded, {'items': [operation]}, original])
+        result = await self.client.refund(request_id='refund_42', operation_id=3)
+        self.assertEqual(result, _REFUND)
+        self.assertEqual(await self.client.get_invoice(_PAID), refunded)
+        history = await self.client.list_operations(kind='refund')
+        self.assertEqual(history['items'], [operation])
+        self.assertEqual(await self.client.get_operation(result['originalOperationId']), original)
+        self.assertEqual(self.calls, [
+            (_API + '/refunds', {'requestId': 'refund_42', 'operationId': '3'}),
+            (_API + '/payment-requests/1', None),
+            (_API + '/operations', None),
+            (_API + '/operations/3', None),
+        ])
+
+    async def test_refund_recovery_and_rejection(self):
+        """после обрыва можно сверить возврат, повторный возврат даёт сохранённый отказ"""
+        rejected = {
+            'kind': 'refund', 'requestId': 'second', 'status': 'rejected',
+            'code': 'already_refunded', 'originalOperationId': '3',
+            'createdAt': '2027-01-01T10:01:00Z',
+        }
+        self.replies.extend([None, _REFUND, web.json_response(rejected, status=409), rejected])
+        with self.assertRaisesRegex(BotxError, 'network_error') as failed:
+            await self.client.refund(request_id='refund_42', operation_id=_PAID['operationId'])
+        self.assertTrue(failed.exception.outcome_unknown)
+        self.assertEqual(failed.exception.request_id, 'refund_42')
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(await self.client.get_request('refund_42'), _REFUND)
+        with self.assertRaisesRegex(BotxError, 'already_refunded') as post:
+            await self.client.refund(request_id='second', operation_id=_PAID['operationId'])
+        with self.assertRaisesRegex(BotxError, 'already_refunded') as saved:
+            await self.client.get_request('second')
+        for error, status in ((post.exception, 409), (saved.exception, 200)):
+            self.assertEqual(error.http_status, status)
+            self.assertTrue(error.rejected)
+            self.assertFalse(error.outcome_unknown)
+
+    async def test_invalid_refund(self):
+        """чужой чек и неверный итог не подтверждают возврат"""
+        self.replies.extend([
+            {**_REFUND, 'originalOperationId': '8'}, {**_REFUND, 'totalMinor': '10000'},
+            {'operationId': '4', 'kind': 'refund'},
+        ])
+        with self.assertRaisesRegex(BotxError, 'invalid_response') as failed:
+            await self.client.refund(request_id='refund_42', operation_id=_PAID['operationId'])
+        self.assertTrue(failed.exception.outcome_unknown)
+        with self.assertRaisesRegex(BotxError, 'invalid_response'):
+            await self.client.get_request('refund_42')
+        with self.assertRaisesRegex(BotxError, 'invalid_response'):
+            await self.client.get_operation('4')
+        for change in [
+            {'status': 'refunded'}, {'refundOperationId': '4'},
+            {'status': 'refunded', 'refundOperationId': '4', 'operationId': '8'},
+        ]:
+            self.replies.append({**_PAID, **change})
+            with self.assertRaisesRegex(BotxError, 'invalid_response'):
+                await self.client.get_invoice(_PAID)
 
     async def test_invalid_invoice_creation_and_replay(self):
         """клиент отклоняет неполный счёт при создании, восстановлении и чтении"""

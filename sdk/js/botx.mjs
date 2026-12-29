@@ -134,18 +134,35 @@ function validTotals(value) {
       BigInt(value.amountMinor) + BigInt(value.feeMinor) === BigInt(value.totalMinor);
 }
 
+function validOperation(value) {
+  if (!positive(value?.operationId)) return false;
+  const {kind, operationId, originalOperationId, refundOperationId} = value;
+  if (kind === 'refund') {
+    return positive(originalOperationId) && originalOperationId !== operationId &&
+        refundOperationId === undefined;
+  }
+  if (originalOperationId !== undefined) return false;
+  return refundOperationId === undefined || (['payment', 'transfer'].includes(kind) &&
+      positive(refundOperationId) && refundOperationId !== operationId);
+}
+
 function validInvoice(value) {
   if (!positive(value?.id) || !positive(value.providerBotId) || !walletRef(value.payer)) {
     return false;
   }
-  if (value.status === 'paid') {
-    return positive(value.operationId) && positive(value.eventId) && validTotals(value);
+  if (value.status !== 'refunded' && value.refundOperationId !== undefined) return false;
+  if (value.status === 'paid' || value.status === 'refunded') {
+    return positive(value.operationId) && positive(value.eventId) && validTotals(value) &&
+        (value.status === 'paid' || (positive(value.refundOperationId) &&
+        value.refundOperationId !== value.operationId));
   }
   return ['open', 'expired', 'canceled'].includes(value.status) &&
       positive(value.amountMinor) && value.operationId === undefined;
 }
 
 function sameInvoice(saved, current) {
+  if (saved.operationId && saved.operationId !== current.operationId) return false;
+  if (saved.refundOperationId && saved.refundOperationId !== current.refundOperationId) return false;
   return saved.providerBotId === current.providerBotId &&
       saved.amountMinor === current.amountMinor &&
       saved.payer.kind === current.payer.kind && saved.payer.id === current.payer.id;
@@ -153,6 +170,7 @@ function sameInvoice(saved, current) {
 
 function confirmed(result, command) {
   if (result.status !== 'confirmed' || result.code) return false;
+  if (result.kind === 'refund') return validOperation(result) && validTotals(result);
   if (result.kind === 'payment_create') {
     const p = result.payment;
     return validInvoice(p) && p.status === 'open' && (!command ||
@@ -201,7 +219,11 @@ function decode(raw, httpStatus, {command, kind, requestId, check}) {
   }
   if (requestId) {
     if (data.requestId !== requestId || (kind && data.kind !== kind) ||
-        !['payment_create', 'payment', 'transfer', 'reward'].includes(data.kind)) {
+        !['payment_create', 'payment', 'transfer', 'reward', 'refund'].includes(data.kind)) {
+      throw malformed();
+    }
+    if (data.kind === 'refund' && (!positive(data.originalOperationId) ||
+        (command && data.originalOperationId !== command.operationId))) {
       throw malformed();
     }
     if (data.status === 'rejected' && code && [200, 409, 422].includes(httpStatus)) {
@@ -453,7 +475,6 @@ export function createBotx(config) {
   }
 
   const market = item => positive(item?.marketId);
-  const operation = item => positive(item?.operationId);
   const page = valid => data => Array.isArray(data.items) && data.items.every(valid) &&
       (data.nextCursor === undefined || typeof data.nextCursor === 'string');
 
@@ -471,12 +492,12 @@ export function createBotx(config) {
     },
     async listOperations(params = {}, options) {
       return request('/operations' + query(params, ['kind', 'direction', 'cursor']),
-          {check: page(operation)}, options);
+          {check: page(validOperation)}, options);
     },
     async getOperation(id, options) {
       const operationId = integer(id);
       return request('/operations/' + operationId,
-          {check: data => data.operationId === operationId}, options);
+          {check: data => data.operationId === operationId && validOperation(data)}, options);
     },
     getRequest,
     async createInvoice(input, options) {
@@ -495,6 +516,12 @@ export function createBotx(config) {
       return request('/payment-requests/' + id, {
         check: data => data.id === id && validInvoice(data) &&
             (!saved || sameInvoice(invoice, data)),
+      }, options);
+    },
+    async refund(input, options) {
+      fields(input, ['requestId', 'operationId']);
+      return post('/refunds', 'refund', {
+        requestId: key(input.requestId), operationId: integer(input.operationId, 'operationId'),
       }, options);
     },
     buy(input, options) {

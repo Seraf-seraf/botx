@@ -48,6 +48,8 @@ export interface Terms {
 
 export interface Operation {
   operationId: string;
+  originalOperationId?: string;
+  refundOperationId?: string;
   kind: string;
   amountMinor: string;
   feeMinor: string;
@@ -79,7 +81,19 @@ export type Invoice = {
 } & (
   | {status: 'open' | 'canceled' | 'expired'; eventId?: string}
   | {status: 'paid'; operationId: string; eventId: string; rate: string}
+  | {
+    status: 'refunded';
+    operationId: string;
+    eventId: string;
+    rate: string;
+    refundOperationId: string;
+  }
 );
+
+export interface RefundCommand {
+  requestId: string;
+  operationId: Int64;
+}
 
 interface PaymentCommand {
   requestId: string;
@@ -127,12 +141,23 @@ export interface Receipt extends Confirmation {
   quote: Terms;
 }
 
+export interface RefundReceipt extends Confirmation {
+  kind: 'refund';
+  originalOperationId: string;
+  operationId: string;
+  amountMinor: string;
+  rate: string;
+  feeMinor: string;
+  totalMinor: string;
+}
+
 export type OpenInvoice = Invoice & {status: 'open'};
-export type RequestResult = Receipt |
+export type RequestResult = Receipt | RefundReceipt |
     (Confirmation & {kind: 'payment_create'; payment: OpenInvoice});
 
 export interface OperationFilter {
-  kind?: 'grant' | 'issuance' | 'adjust' | 'buy' | 'sell' | 'transfer' | 'payment' | 'reward';
+  kind?: 'grant' | 'issuance' | 'adjust' | 'buy' | 'sell' |
+      'transfer' | 'payment' | 'reward' | 'refund';
   direction?: 'incoming' | 'outgoing';
   cursor?: string;
 }
@@ -150,6 +175,8 @@ export interface BotxClient {
   getRequest(requestId: string, options?: Options): Promise<RequestResult>;
   createInvoice(input: InvoiceCommand, options?: Options): Promise<OpenInvoice>;
   getInvoice(invoice: Invoice | Int64, options?: Options): Promise<Invoice>;
+  /** Refund the original payment and its full fee to the payer. */
+  refund(input: RefundCommand, options?: Options): Promise<RefundReceipt>;
   /** Debit the player under an active grant and pay this bot. */
   buy(input: TransferOrder, options?: Options): Promise<Receipt>;
   /** Pay the player from this bot's wallet. */

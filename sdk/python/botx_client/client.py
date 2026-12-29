@@ -212,7 +212,7 @@ class BotxClient:
         return data
 
     async def _page(
-        self, path: str, id_field: str, **filters: str | None
+        self, path: str, valid: Callable[[Record], bool], **filters: str | None
     ) -> Record:
         params = {k: wire.text(v, k) for k, v in filters.items() if v is not None}
         if params:
@@ -221,8 +221,7 @@ class BotxClient:
         items = data.get('items')
         if (not isinstance(items, list)
                 or not isinstance(data.get('nextCursor', ''), str)
-                or not all(isinstance(item, dict) and wire.positive(item.get(id_field))
-                           for item in items)):
+                or not all(isinstance(item, dict) and valid(item) for item in items)):
             raise BotxError('invalid_response', http_status=200)
         return data
 
@@ -230,7 +229,8 @@ class BotxClient:
         self, *, search: str | None = None, cursor: str | None = None
     ) -> Record:
         """List markets with an optional search and pagination cursor."""
-        return await self._page('/markets', 'marketId', search=search, cursor=cursor)
+        return await self._page('/markets', lambda item: wire.positive(item.get('marketId')),
+                                search=search, cursor=cursor)
 
     async def get_market(self, market_id: Id) -> Record:
         """Read a market by its BOTX ID."""
@@ -248,14 +248,14 @@ class BotxClient:
         cursor: str | None = None,
     ) -> Record:
         """List entries in this bot's wallet history."""
-        return await self._page('/operations', 'operationId', kind=kind,
+        return await self._page('/operations', wire.valid_operation, kind=kind,
                                 direction=direction, cursor=cursor)
 
     async def get_operation(self, operation_id: Id) -> Record:
         """Read a wallet entry by the posting's operation ID."""
         wanted = wire.integer(operation_id, 'operation_id')
         data = await self._request('/operations/' + wanted)
-        if data.get('operationId') != wanted:
+        if data.get('operationId') != wanted or not wire.valid_operation(data):
             raise BotxError('invalid_response', http_status=200)
         return data
 
@@ -295,6 +295,14 @@ class BotxClient:
         if isinstance(invoice, dict) and not wire.same_invoice(invoice, data):
             raise BotxError('invalid_response', http_status=200)
         return data
+
+    async def refund(self, *, request_id: str, operation_id: Id) -> Record:
+        """Refund the original payment and its full fee to the payer."""
+        command = {
+            'requestId': wire.key(request_id),
+            'operationId': wire.integer(operation_id, 'operation_id'),
+        }
+        return await self._request('/refunds', command=command, kind='refund')
 
     async def _send(self, kind: str, payload: Record, expected_rate: str) -> Record:
         if not wire.rate(expected_rate):

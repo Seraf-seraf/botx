@@ -23,6 +23,11 @@ const paid = {
   ...invoice, status: 'paid', operationId: '3', eventId: '2',
   rate: '0.5', feeMinor: '50', totalMinor: '10050',
 };
+const refund = {
+  requestId: 'refund_42', kind: 'refund', status: 'confirmed',
+  originalOperationId: '3', operationId: '4', createdAt: '2027-01-01T10:00:00Z',
+  amountMinor: '10000', rate: '0.5', feeMinor: '50', totalMinor: '10050',
+};
 const charge = {
   requestId: 'club_42', userTelegramId: 300, recipient: {botId: 7},
   amountMinor: '30000', expectedRate: '0.5',
@@ -111,6 +116,59 @@ test('оплаченный счёт требует согласованного 
   const noFee = {...paid, rate: '0', feeMinor: '0', totalMinor: paid.amountMinor};
   const {botx} = mock(noFee);
   assert.deepEqual(await botx.getInvoice(invoice), noFee);
+});
+
+test('возврат по чеку включает комиссию и связывает обе операции', async () => {
+  const refunded = {...paid, status: 'refunded', refundOperationId: '4'};
+  const operation = {kind: 'refund', operationId: '4', originalOperationId: '3'};
+  const original = {kind: 'payment', operationId: '3', refundOperationId: '4'};
+  const {botx, calls} = mock(refund, refunded, {items: [operation]}, original);
+  const result = await botx.refund({requestId: refund.requestId, operationId: 3n});
+  assert.deepEqual(result, refund);
+  assert.deepEqual(await botx.getInvoice(paid), refunded);
+  assert.deepEqual((await botx.listOperations({kind: 'refund'})).items, [operation]);
+  assert.deepEqual(await botx.getOperation(result.originalOperationId), original);
+  assert.deepEqual(calls.map(c => [c.method, c.url]), [
+    ['POST', root + '/refunds'],
+    ['GET', root + '/payment-requests/1'],
+    ['GET', root + '/operations?kind=refund'],
+    ['GET', root + '/operations/3'],
+  ]);
+  assert.deepEqual(calls[0].body, {requestId: 'refund_42', operationId: '3'});
+});
+
+test('после обрыва можно сверить возврат, повторный возврат даёт сохранённый отказ', async () => {
+  const rejected = {
+    kind: 'refund', requestId: 'second', status: 'rejected', code: 'already_refunded',
+    originalOperationId: '3', createdAt: '2027-01-01T10:01:00Z',
+  };
+  const {botx, calls} = mock(new Error('offline'), refund,
+      Response.json(rejected, {status: 409}), rejected);
+  const operationId = paid.operationId;
+  await assert.rejects(botx.refund({requestId: refund.requestId, operationId}),
+      {code: 'network_error', outcomeUnknown: true, requestId: refund.requestId});
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await botx.getRequest(refund.requestId), refund);
+  const expected = {code: 'already_refunded', rejected: true, outcomeUnknown: false};
+  await assert.rejects(botx.refund({requestId: 'second', operationId}),
+      {...expected, httpStatus: 409});
+  await assert.rejects(botx.getRequest('second'), {...expected, httpStatus: 200});
+});
+
+test('чужой чек и неверный итог не подтверждают возврат', async () => {
+  const {botx} = mock({...refund, originalOperationId: '8'}, {...refund, totalMinor: '10000'},
+      {operationId: '4', kind: 'refund'});
+  const command = {requestId: refund.requestId, operationId: paid.operationId};
+  await assert.rejects(botx.refund(command), {code: 'invalid_response', outcomeUnknown: true});
+  await assert.rejects(botx.getRequest(command.requestId), {code: 'invalid_response'});
+  await assert.rejects(botx.getOperation('4'), {code: 'invalid_response'});
+  for (const change of [
+    {status: 'refunded'}, {refundOperationId: '4'},
+    {status: 'refunded', refundOperationId: '4', operationId: '8'},
+  ]) {
+    const {botx} = mock({...paid, ...change});
+    await assert.rejects(botx.getInvoice(paid), {code: 'invalid_response'});
+  }
 });
 
 test('клиент отклоняет неполный счёт при создании, восстановлении и чтении', async () => {

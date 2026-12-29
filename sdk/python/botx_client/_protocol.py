@@ -24,7 +24,7 @@ _FRACTION_DIGITS = 2
 _WEBHOOK_KEY_BYTES = 32
 _WEBHOOK_KEY_CHARS = (_WEBHOOK_KEY_BYTES * 8 + 5) // 6
 _SIGNATURE_HEX_CHARS = hashlib.sha256().digest_size * 2
-_KINDS = ('transfer', 'reward', 'payment', 'payment_create')
+_KINDS = ('transfer', 'reward', 'payment', 'payment_create', 'refund')
 
 
 class BotxError(Exception):
@@ -180,20 +180,43 @@ def _valid_totals(data: Record) -> bool:
     )
 
 
+def valid_operation(data: Record) -> bool:
+    operation = data.get('operationId')
+    if not positive(operation):
+        return False
+    if data.get('kind') == 'refund':
+        original = data.get('originalOperationId')
+        return positive(original) and original != operation and 'refundOperationId' not in data
+    if 'originalOperationId' in data:
+        return False
+    if 'refundOperationId' not in data:
+        return True
+    refund = data['refundOperationId']
+    return data.get('kind') in ('payment', 'transfer') and positive(refund) and refund != operation
+
+
 def valid_invoice(data: object) -> TypeGuard[Record]:
     if not isinstance(data, dict):
         return False
     if not (positive(data.get('id')) and positive(data.get('providerBotId'))
             and _wallet(data.get('payer'))):
         return False
-    if data.get('status') == 'paid':
+    if data.get('status') != 'refunded' and 'refundOperationId' in data:
+        return False
+    if data.get('status') in ('paid', 'refunded'):
+        refund = data.get('refundOperationId')
         return (positive(data.get('operationId')) and positive(data.get('eventId'))
-                and _valid_totals(data))
+                and _valid_totals(data) and (data['status'] == 'paid' or (
+                    positive(refund) and refund != data['operationId']
+                )))
     return (data.get('status') in ('open', 'expired', 'canceled')
             and positive(data.get('amountMinor')) and 'operationId' not in data)
 
 
 def same_invoice(saved: Record, current: Record) -> bool:
+    for key in ('operationId', 'refundOperationId'):
+        if key in saved and saved[key] != current.get(key):
+            return False
     return (
         saved['providerBotId'] == current['providerBotId']
         and saved['amountMinor'] == current['amountMinor']
@@ -204,6 +227,8 @@ def same_invoice(saved: Record, current: Record) -> bool:
 def _confirmed(data: Record, command: Record | None) -> bool:
     if data.get('status') != 'confirmed' or data.get('code'):
         return False
+    if data['kind'] == 'refund':
+        return valid_operation(data) and _valid_totals(data)
     if data['kind'] == 'payment_create':
         invoice = data.get('payment')
         return (valid_invoice(invoice) and invoice['status'] == 'open'
@@ -258,6 +283,11 @@ def decode(
     if request_id is not None:
         if (data.get('requestId') != request_id or data.get('kind') not in _KINDS
                 or (kind is not None and data['kind'] != kind)):
+            raise invalid()
+        if data['kind'] == 'refund' and (
+            not positive(data.get('originalOperationId'))
+            or (command is not None and data['originalOperationId'] != command['operationId'])
+        ):
             raise invalid()
         if data.get('status') == 'rejected' and code and status in (200, 409, 422):
             raise BotxError(code, http_status=status, request_id=request_id,
