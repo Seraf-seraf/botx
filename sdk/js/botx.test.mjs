@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHmac, webcrypto} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
-import {BotxError, bc, createBotx, verifyPaymentWebhook} from './botx.mjs';
+import {BotxError, bc, createBotx, invoiceLink, verifyPaymentWebhook} from './botx.mjs';
 import {executeOrder} from './orders.mjs';
 
 const apiKey = 'test-secret';
@@ -19,7 +19,10 @@ const order = {
 const creation = {
   kind: 'payment_create', status: 'confirmed', requestId: order.requestId, payment: invoice,
 };
-const paid = {...invoice, status: 'paid', operationId: '3', eventId: '2'};
+const paid = {
+  ...invoice, status: 'paid', operationId: '3', eventId: '2',
+  rate: '0.5', feeMinor: '50', totalMinor: '10050',
+};
 const charge = {
   requestId: 'club_42', userTelegramId: 300, recipient: {botId: 7},
   amountMinor: '30000', expectedRate: '0.5',
@@ -77,14 +80,37 @@ test('создание и восстановление счёта не озна�
   }
 });
 
+test('счёт со статусом open, canceled или expired не подтверждает оплату', async () => {
+  for (const status of ['open', 'canceled', 'expired']) {
+    const {botx, calls} = mock({...invoice, status});
+    const current = await botx.getInvoice(invoice);
+    assert.equal(current.status, status);
+    assert.equal(current.operationId, undefined);
+    assert.deepEqual(calls.map(c => [c.method, c.url]), [['GET', root + '/payment-requests/1']]);
+  }
+});
+
 test('нельзя выдать услугу по чужому или неполному чеку', async () => {
   for (const change of [
-    {id: '2'}, {providerBotId: '8'}, {amountMinor: '1'}, {payer: {kind: 'user', id: '9'}},
+    {id: '2'}, {providerBotId: '8'}, {payer: {kind: 'user', id: '9'}},
+    {amountMinor: '20000', feeMinor: '100', totalMinor: '20100'},
     {payer: {kind: 'bot', id: '2'}}, {operationId: ''}, {eventId: undefined}, {status: 'unknown'},
   ]) {
     const {botx} = mock({...paid, ...change});
     await assert.rejects(botx.getInvoice(invoice), {code: 'invalid_response'});
   }
+});
+
+test('оплаченный счёт требует согласованного итога с комиссией', async () => {
+  for (const change of [
+    {totalMinor: '10000'}, {feeMinor: undefined}, {rate: undefined}, {status: 'open'},
+  ]) {
+    const {botx} = mock({...paid, ...change});
+    await assert.rejects(botx.getInvoice(invoice), {code: 'invalid_response'});
+  }
+  const noFee = {...paid, rate: '0', feeMinor: '0', totalMinor: paid.amountMinor};
+  const {botx} = mock(noFee);
+  assert.deepEqual(await botx.getInvoice(invoice), noFee);
 });
 
 test('клиент отклоняет неполный счёт при создании, восстановлении и чтении', async () => {
@@ -150,6 +176,13 @@ test('суммы в BC преобразуются в сотые без окру�
     '92233720368547758.08']) {
     assert.throws(() => bc(value), TypeError);
   }
+});
+
+test('ссылка открывает счёт в Telegram у выбранного бота', () => {
+  assert.equal(invoiceLink('123'), 'https://t.me/botxchange_bot?startapp=pay_123');
+  assert.equal(invoiceLink(123, 'ExampleBot'), 'https://t.me/ExampleBot?startapp=pay_123');
+  assert.throws(() => invoiceLink(0), TypeError);
+  assert.throws(() => invoiceLink(123, '@ExampleBot'), TypeError);
 });
 
 test('котировки, пагинация и история используют точные адреса Bot API', async () => {

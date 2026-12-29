@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 from aiohttp import test_utils
 from aiohttp import web
 
-from botx_client import BotxClient, BotxError, bc, verify_payment_webhook
+from botx_client import BotxClient, BotxError, bc, invoice_link, verify_payment_webhook
 from botx_client._orders import execute_order
 from botx_client._protocol import Order
 
@@ -31,6 +31,10 @@ _DEBIT = {
 _INVOICE = {
     'id': '1', 'status': 'open', 'providerBotId': '7', 'payer': _USER,
     'amountMinor': '10000', 'purpose': 'Lesson', 'expiresAt': '2027-01-01T10:00:00Z',
+}
+_PAID = {
+    **_INVOICE, 'status': 'paid', 'operationId': '3', 'eventId': '2',
+    'rate': '0.5', 'feeMinor': '50', 'totalMinor': '10050',
 }
 
 
@@ -73,6 +77,16 @@ class InputTest(unittest.TestCase):
                       '-1', '１', '92233720368547758.08']:
             with self.assertRaises(ValueError):
                 bc(value)
+
+    def test_invoice_link(self):
+        """ссылка открывает счёт в Telegram у выбранного бота"""
+        self.assertEqual(invoice_link('123'), 'https://t.me/botxchange_bot?startapp=pay_123')
+        self.assertEqual(invoice_link(123, bot_username='ExampleBot'),
+                         'https://t.me/ExampleBot?startapp=pay_123')
+        with self.assertRaises(ValueError):
+            invoice_link(0)
+        with self.assertRaises(ValueError):
+            invoice_link(123, bot_username='@ExampleBot')
 
     def test_origin_and_config(self):
         """ключ уходит только на настроенный сервер, HTTP разрешён для loopback"""
@@ -317,15 +331,14 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
         """создание и восстановление счёта не означают, что игрок заплатил"""
         creation = {'requestId': 'lesson', 'kind': 'payment_create',
                     'status': 'confirmed', 'payment': _INVOICE}
-        paid = {**_INVOICE, 'status': 'paid', 'operationId': '3', 'eventId': '2'}
-        self.replies.extend([creation, creation, paid])
+        self.replies.extend([creation, creation, _PAID])
         invoice = await self.client.create_invoice(
             request_id='lesson', payer={'telegram_id': 300}, amount_minor=bc('100'),
             purpose='Lesson', expires_at=_INVOICE['expiresAt'],
         )
         self.assertEqual(invoice['status'], 'open')
         self.assertEqual((await self.client.get_request('lesson')), creation)
-        self.assertEqual(await self.client.get_invoice(invoice), paid)
+        self.assertEqual(await self.client.get_invoice(invoice), _PAID)
         self.assertEqual(self.calls, [
             (_API + '/payment-requests', {
                 'requestId': 'lesson', 'payer': {'kind': 'user', 'telegramId': '300'},
@@ -335,26 +348,49 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
             (_API + '/payment-requests/1', None),
         ])
 
+    async def test_unpaid_invoices(self):
+        """счёт со статусом open, canceled или expired не подтверждает оплату"""
+        for number, status in enumerate(('open', 'canceled', 'expired'), start=1):
+            invoice = {**_INVOICE, 'id': str(number)}
+            self.replies.append({**invoice, 'status': status})
+            current = await self.client.get_invoice(invoice)
+            self.assertEqual(current['status'], status)
+            self.assertNotIn('operationId', current)
+        self.assertEqual(self.calls, [
+            (_API + '/payment-requests/' + number, None) for number in ('1', '2', '3')
+        ])
+
     async def test_invalid_invoice(self):
         """нельзя выдать услугу по чужому или неполному чеку"""
-        paid = {**_INVOICE, 'status': 'paid', 'operationId': '3', 'eventId': '2'}
         for change in [{'id': '9'}, {'eventId': None}, {'operationId': None},
-                       {'amountMinor': '1'}, {'providerBotId': '2'}, {'status': 'unknown'},
+                       {'amountMinor': '20000', 'feeMinor': '100', 'totalMinor': '20100'},
+                       {'providerBotId': '2'}, {'status': 'unknown'},
                        {'payer': {**_USER, 'id': '9'}}, {'payer': {**_USER, 'kind': 'bot'}}]:
-            self.replies.append({**paid, **change})
+            self.replies.append({**_PAID, **change})
             with self.assertRaisesRegex(BotxError, 'invalid_response'):
                 await self.client.get_invoice(_INVOICE)
+
+    async def test_invoice_total(self):
+        """оплаченный счёт требует согласованного итога с комиссией"""
+        for change in [
+            {'totalMinor': '10000'}, {'feeMinor': None}, {'rate': None}, {'status': 'open'},
+        ]:
+            self.replies.append({**_PAID, **change})
+            with self.assertRaisesRegex(BotxError, 'invalid_response'):
+                await self.client.get_invoice(_INVOICE)
+        no_fee = {**_PAID, 'rate': '0', 'feeMinor': '0', 'totalMinor': _PAID['amountMinor']}
+        self.replies.append(no_fee)
+        self.assertEqual(await self.client.get_invoice(_INVOICE), no_fee)
 
     async def test_invalid_invoice_creation_and_replay(self):
         """клиент отклоняет неполный счёт при создании, восстановлении и чтении"""
         creation = {'requestId': 'lesson', 'kind': 'payment_create', 'status': 'confirmed'}
         order = dict(request_id='lesson', payer={'telegram_id': 300}, amount_minor='10000',
                      purpose='Lesson', expires_at=_INVOICE['expiresAt'])
-        paid = {**_INVOICE, 'status': 'paid', 'operationId': '3', 'eventId': '2'}
         self.replies.extend([
             {**creation, 'payment': None},
             {**creation, 'payment': {**_INVOICE, 'amountMinor': '0'}},
-            {**creation, 'payment': paid}, paid, {**paid, 'payer': {**_USER, 'name': 'Иван'}},
+            {**creation, 'payment': _PAID}, _PAID, {**_PAID, 'payer': {**_USER, 'name': 'Иван'}},
         ])
         with self.assertRaises(ValueError):
             await self.client.get_invoice({**_INVOICE, 'payer': {}})
@@ -367,7 +403,7 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(BotxError, 'invalid_response') as failed:
             await self.client.create_invoice(**order)
         self.assertTrue(failed.exception.outcome_unknown)
-        self.assertEqual(await self.client.get_invoice(_INVOICE['id']), paid)
+        self.assertEqual(await self.client.get_invoice(_INVOICE['id']), _PAID)
         self.assertEqual((await self.client.get_invoice(_INVOICE))['operationId'], '3')
 
     async def test_history_markets_and_correct_query_encoding(self):

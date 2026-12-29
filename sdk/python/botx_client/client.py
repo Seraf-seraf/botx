@@ -292,11 +292,7 @@ class BotxClient:
         data = await self._request('/payment-requests/' + wanted)
         if not wire.valid_invoice(data) or data['id'] != wanted:
             raise BotxError('invalid_response', http_status=200)
-        if isinstance(invoice, dict) and (
-            data['providerBotId'] != invoice['providerBotId']
-            or data['amountMinor'] != invoice['amountMinor']
-            or any(data['payer'][k] != invoice['payer'][k] for k in ('kind', 'id'))
-        ):
+        if isinstance(invoice, dict) and not wire.same_invoice(invoice, data):
             raise BotxError('invalid_response', http_status=200)
         return data
 

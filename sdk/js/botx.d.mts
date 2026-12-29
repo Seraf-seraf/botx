@@ -183,6 +183,9 @@ export function createBotx(config: {
 
 export function bc(value: string): string;
 
+/** Build the Telegram link to an invoice. Pass a bot username without @. */
+export function invoiceLink(invoiceId: Int64, botUsername?: string): string;
+
 export interface PaymentNotice {
   eventId: string;
   paymentId: string;

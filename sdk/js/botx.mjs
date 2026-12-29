@@ -7,6 +7,8 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const DEFAULT_MAX_CONNECTIONS = 64;
 const MAX_INT64 = '9223372036854775807';
 const MAX_REQUEST_ID_LENGTH = 128;
+const MIN_BOT_USERNAME_CHARS = 5;
+const MAX_BOT_USERNAME_CHARS = 32;
 const ORDER_PREFIX = 'order_';
 const FRACTION_DIGITS = 2;
 
@@ -47,6 +49,16 @@ export function bc(value) {
   if (fraction.length > FRACTION_DIGITS) throw new TypeError('Use at most two decimal places');
   return integer((whole + fraction.padEnd(FRACTION_DIGITS, '0')).replace(/^0+/, ''),
       'amountMinor');
+}
+
+/** Build the link to a saved invoice in the BOTX bot's Main Mini App. */
+export function invoiceLink(invoiceId, botUsername = 'botxchange_bot') {
+  const id = integer(invoiceId, 'invoiceId');
+  if (typeof botUsername !== 'string' || botUsername.length < MIN_BOT_USERNAME_CHARS ||
+      botUsername.length > MAX_BOT_USERNAME_CHARS || !/^[a-z0-9_]+bot$/i.test(botUsername)) {
+    throw new TypeError('Invalid botUsername');
+  }
+  return `https://t.me/${botUsername}?startapp=pay_${id}`;
 }
 
 function key(value, prefix = '') {
@@ -116,16 +128,27 @@ function matchesTarget(ref, requested) {
   return ref.kind === requested.kind && (ref.kind === 'user' || ref.id === requested.id);
 }
 
-function validInvoice(value) {
-  return positive(value?.id) && positive(value.providerBotId) && positive(value.amountMinor) &&
-      walletRef(value.payer) &&
-      (['open', 'expired', 'canceled'].includes(value.status) ||
-      (value.status === 'paid' && positive(value.operationId) && positive(value.eventId)));
+function validTotals(value) {
+  return positive(value?.amountMinor) && rate(value.rate) &&
+      nonnegative(value.feeMinor) && positive(value.totalMinor) &&
+      BigInt(value.amountMinor) + BigInt(value.feeMinor) === BigInt(value.totalMinor);
 }
 
-function sameInvoice(a, b) {
-  return a.providerBotId === b.providerBotId && a.amountMinor === b.amountMinor &&
-      a.payer.kind === b.payer.kind && a.payer.id === b.payer.id;
+function validInvoice(value) {
+  if (!positive(value?.id) || !positive(value.providerBotId) || !walletRef(value.payer)) {
+    return false;
+  }
+  if (value.status === 'paid') {
+    return positive(value.operationId) && positive(value.eventId) && validTotals(value);
+  }
+  return ['open', 'expired', 'canceled'].includes(value.status) &&
+      positive(value.amountMinor) && value.operationId === undefined;
+}
+
+function sameInvoice(saved, current) {
+  return saved.providerBotId === current.providerBotId &&
+      saved.amountMinor === current.amountMinor &&
+      saved.payer.kind === current.payer.kind && saved.payer.id === current.payer.id;
 }
 
 function confirmed(result, command) {
@@ -136,10 +159,8 @@ function confirmed(result, command) {
         (p.amountMinor === command.amountMinor && matchesTarget(p.payer, command.payer)));
   }
   const quote = result.quote;
-  if (!positive(result.operationId) || !positive(quote?.amountMinor) || !rate(quote.rate) ||
-      !positive(quote.totalMinor) || !nonnegative(quote.feeMinor) ||
-      !walletRef(quote.sender) || !walletRef(quote.recipient) ||
-      BigInt(quote.amountMinor) + BigInt(quote.feeMinor) !== BigInt(quote.totalMinor)) return false;
+  if (!positive(result.operationId) || !validTotals(quote) ||
+      !walletRef(quote.sender) || !walletRef(quote.recipient)) return false;
   if (!command) return true;
   const sender = command.userTelegramId ? 'user' : 'bot';
   const recipient = result.kind === 'reward' ? {kind: 'user'} : command.recipient;

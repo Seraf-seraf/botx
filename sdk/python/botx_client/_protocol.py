@@ -18,6 +18,8 @@ OrderAction = Literal['buy', 'sell', 'reward']
 _MAX_INT64 = 2**63 - 1
 _MAX_DIGITS = len(str(_MAX_INT64))
 _MAX_KEY_CHARS = 128
+_MIN_BOT_USERNAME_CHARS = 5
+_MAX_BOT_USERNAME_CHARS = 32
 _FRACTION_DIGITS = 2
 _WEBHOOK_KEY_BYTES = 32
 _WEBHOOK_KEY_CHARS = (_WEBHOOK_KEY_BYTES * 8 + 5) // 6
@@ -73,6 +75,16 @@ def bc(value: str) -> str:
         raise ValueError('Use at most two decimal places')
     minor = whole + fraction.ljust(_FRACTION_DIGITS, '0')
     return integer(minor.lstrip('0'), 'amount_minor')
+
+
+def invoice_link(invoice_id: Id, *, bot_username: str = 'botxchange_bot') -> str:
+    """Build the Telegram link to an invoice. Pass a bot username without @."""
+    number = integer(invoice_id, 'invoice_id')
+    if (not isinstance(bot_username, str)
+            or not _MIN_BOT_USERNAME_CHARS <= len(bot_username) <= _MAX_BOT_USERNAME_CHARS
+            or not re.fullmatch(r'[a-z0-9_]+bot', bot_username, re.ASCII | re.IGNORECASE)):
+        raise ValueError('Invalid bot_username')
+    return f'https://t.me/{bot_username}?startapp=pay_{number}'
 
 
 def key(value: str, *, order: bool = False) -> str:
@@ -159,16 +171,34 @@ def _matches(ref: Record, requested: Record) -> bool:
     return bool(ref['kind'] == 'user' or ref['id'] == requested['id'])
 
 
+def _valid_totals(data: Record) -> bool:
+    fee = data.get('feeMinor')
+    return (
+        positive(data.get('amountMinor')) and rate(data.get('rate'))
+        and (fee == '0' or positive(fee)) and positive(data.get('totalMinor'))
+        and int(data['amountMinor']) + int(fee) == int(data['totalMinor'])
+    )
+
+
 def valid_invoice(data: object) -> TypeGuard[Record]:
     if not isinstance(data, dict):
         return False
-    if not (_wallet(data.get('payer')) and all(positive(data.get(k)) for k in (
-        'id', 'providerBotId', 'amountMinor'
-    ))):
+    if not (positive(data.get('id')) and positive(data.get('providerBotId'))
+            and _wallet(data.get('payer'))):
         return False
     if data.get('status') == 'paid':
-        return positive(data.get('operationId')) and positive(data.get('eventId'))
-    return data.get('status') in ('open', 'expired', 'canceled')
+        return (positive(data.get('operationId')) and positive(data.get('eventId'))
+                and _valid_totals(data))
+    return (data.get('status') in ('open', 'expired', 'canceled')
+            and positive(data.get('amountMinor')) and 'operationId' not in data)
+
+
+def same_invoice(saved: Record, current: Record) -> bool:
+    return (
+        saved['providerBotId'] == current['providerBotId']
+        and saved['amountMinor'] == current['amountMinor']
+        and all(saved['payer'][k] == current['payer'][k] for k in ('kind', 'id'))
+    )
 
 
 def _confirmed(data: Record, command: Record | None) -> bool:
@@ -184,14 +214,10 @@ def _confirmed(data: Record, command: Record | None) -> bool:
     quote = data.get('quote')
     if not isinstance(quote, dict) or not positive(data.get('operationId')):
         return False
-    fee = quote.get('feeMinor')
     if not (
-        positive(quote.get('amountMinor')) and positive(quote.get('totalMinor'))
-        and (fee == '0' or positive(fee)) and rate(quote.get('rate'))
+        _valid_totals(quote)
         and _wallet(quote.get('sender')) and _wallet(quote.get('recipient'))
     ):
-        return False
-    if int(quote['amountMinor']) + int(fee) != int(quote['totalMinor']):
         return False
     if command is None:
         return True
