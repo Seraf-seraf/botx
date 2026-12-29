@@ -189,7 +189,6 @@ export function ListingRecovery({client, reload, auto, id, children}: {
 }
 
 function OwnerScreen({client, backRef, onHeaderChange, reload}: ScreenProps): ReactElement {
-  const navigate = useNavigate();
   const {pathname} = useLocation();
   const match = useMatch('/owner/applications/:id/:page');
   const id = match?.params.id;
@@ -235,11 +234,9 @@ function OwnerScreen({client, backRef, onHeaderChange, reload}: ScreenProps): Re
   if (page === 'status' && item?.status !== 'draft') return <ListingStatusPage {...props} />;
   if (!item?.draft || Object.keys(source.validate(item.draft)).length) return <Navigate replace to={base + 'edit'} />;
   if (page === 'verification') {
-    const walletPath = item.managementVerification === 'verified' && item.botId && positiveId(item.botId)
-      ? '/owner/bots/' + item.botId + '/wallet' : undefined;
-    return <><BotVerificationPage {...props} walletPath={walletPath} />
-      {walletPath && <Button variant="secondary" onClick={(): void => {void navigate('/owner/bots/' + item.botId);}}>В кабинет бота</Button>}
-    </>;
+    const botPath = item.managementVerification === 'verified' && item.botId && positiveId(item.botId)
+      ? '/owner/bots/' + item.botId : undefined;
+    return <BotVerificationPage {...props} botPath={botPath} />;
   }
   if (item.managementVerification !== 'verified') return <Navigate replace to={base + 'verification'} />;
   return <ListingSubmissionPage {...props} />;

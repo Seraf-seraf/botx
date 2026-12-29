@@ -194,6 +194,16 @@ async function verify(owner: Page, admin: Page, id: string, accept: boolean): Pr
   if (accept) {
     await expect(owner.getByText(verificationNote)).toHaveCount(0);
     await capture(owner, 'O31-verified');
+    const actions = owner.getByRole('button', {name: /^(Продолжить без торгов|Проверить заявку|В кабинет бота)$/});
+    await expect(actions).toHaveCount(3);
+    const aligned = await actions.evaluateAll((buttons: Element[]): boolean => {
+      const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--botx-space-8'));
+      const [wallet, review, cabinet] = buttons.map((button: Element): DOMRect => button.getBoundingClientRect());
+      return wallet!.left === review!.left && review!.left === cabinet!.left &&
+        wallet!.width === review!.width && review!.width === cabinet!.width &&
+        review!.top - wallet!.bottom === gap && cabinet!.top - review!.bottom === gap;
+    });
+    expect(aligned).toBe(true);
   } else {
     await expect(owner.getByText(failedCheck)).toBeVisible();
     await capture(owner, 'O11-check-failed');
