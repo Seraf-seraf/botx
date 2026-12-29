@@ -8,6 +8,8 @@ type Insets = Readonly<Record<Edge, number>>;
 export interface TelegramApp {
   readonly platform?: string;
   readonly colorScheme?: 'light' | 'dark';
+  readonly isExpanded?: boolean;
+  readonly viewportHeight?: number;
   readonly viewportStableHeight?: number;
   readonly safeAreaInset?: Partial<Insets>;
   readonly contentSafeAreaInset?: Partial<Insets>;
@@ -38,6 +40,7 @@ export interface TelegramSnapshot {
   readonly active: boolean;
   readonly theme: 'light' | 'dark' | undefined;
   readonly stableHeight: number | undefined;
+  readonly expandedHeight: number | undefined;
   readonly insets: Insets;
   readonly profile: TelegramProfile;
 }
@@ -116,6 +119,7 @@ export function readTelegramSnapshot(app: TelegramApp | null, visible: boolean):
     active: visible && app?.isActive !== false,
     theme: app?.colorScheme,
     stableHeight: positivePixels(app?.viewportStableHeight) || undefined,
+    expandedHeight: app?.isExpanded ? positivePixels(app.viewportHeight) || undefined : undefined,
     insets,
     profile: readProfile(app?.initDataUnsafe?.user),
   };

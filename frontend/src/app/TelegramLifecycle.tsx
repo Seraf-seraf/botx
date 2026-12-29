@@ -19,18 +19,36 @@ export function TelegramLifecycle({children}: {children: ReactNode}): ReactEleme
   const {app} = context;
 
   useEffect(() => {
-    const refresh = (): void => setContext(readContext());
+    let backgroundHeight: number | undefined;
+    const refresh = (): void => {
+      const next = readContext();
+      const {active, stableHeight} = next.state;
+      if (!active) backgroundHeight = stableHeight;
+      // Activation may be the only event on return. Keep the last foreground
+      // height until Telegram replaces the size reported while minimized.
+      if (stableHeight && stableHeight === backgroundHeight) {
+        setContext(({state}) => state.stableHeight && state.stableHeight > stableHeight
+          ? {...next, state: {...next.state, stableHeight: state.stableHeight}}
+          : next);
+      } else {
+        setContext(next);
+      }
+    };
     const viewport = window.visualViewport;
     const applyColors = (): void => {
       const color = getComputedStyle(document.documentElement).getPropertyValue('--botx-bg').trim();
       if (color) setTelegramColors(app, color);
     };
     const unsubscribe = subscribeTelegram(app, (event) => {
+      if (event === 'viewportChanged') backgroundHeight = undefined;
       refresh();
       if (event === 'themeChanged') applyColors();
     });
 
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('pageshow', refresh);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('resize', refresh);
     viewport?.addEventListener('resize', refresh);
     applyColors();
     startTelegram(app);
@@ -39,6 +57,9 @@ export function TelegramLifecycle({children}: {children: ReactNode}): ReactEleme
     return () => {
       unsubscribe();
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('pageshow', refresh);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('resize', refresh);
       viewport?.removeEventListener('resize', refresh);
     };
   }, [app]);

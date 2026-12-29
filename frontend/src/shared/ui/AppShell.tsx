@@ -36,8 +36,11 @@ export function AppShell({
   const [screenBackDisabled, setScreenBackDisabled] = useState(false);
   const disabled = backDisabled || screenBackDisabled;
   useTelegramBack(onBack, {enabled: !disabled && !backHidden});
-  const {insets, stableHeight} = state;
-  const height = Math.min(stableHeight ?? Infinity, visibleHeight ?? Infinity);
+  const {insets, stableHeight, expandedHeight} = state;
+  // Telegram can still report the minimized stable height after expanding.
+  // The visual viewport stays an upper bound when the keyboard is open.
+  const hostHeight = Math.max(stableHeight ?? 0, expandedHeight ?? 0);
+  const height = Math.min(hostHeight || Infinity, visibleHeight ?? Infinity);
   const viewportStyle = {
     '--botx-viewport': Number.isFinite(height) ? `${height}px` : undefined,
     '--botx-telegram-top': `${insets.top}px`,

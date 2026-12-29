@@ -149,6 +149,84 @@ test('Telegram bridge uses WebApp viewport, theme, BackButton and activation', a
   await expect(page.getByRole('heading', {name: 'Администрирование'})).toBeVisible();
 });
 
+test('restores Telegram screens and scroll even if viewport events are missing', async ({page}) => {
+  const full = {width: 390, height: 844};
+  const minimizedHeightPx = 80;
+  const keyboardHeightPx = 350;
+  const partialHeightPx = 510;
+  await page.setViewportSize(full);
+  await page.route('https://telegram.org/js/**', (route) => route.fulfill({
+    contentType: 'application/javascript',
+    body: `
+      const events = new Map();
+      const WebApp = {
+        platform: 'android', isActive: true, isExpanded: true,
+        viewportHeight: innerHeight, viewportStableHeight: innerHeight,
+        onEvent(name, handler) { events.set(name, handler); },
+        offEvent(name) { events.delete(name); },
+      };
+      window.Telegram = {WebApp};
+      window.emit = (name, update) => {
+        Object.assign(WebApp, update);
+        events.get(name)?.({isStateStable: update.viewportStableHeight !== undefined});
+      };
+    `,
+  }));
+  const emit = async (name: string, update: Record<string, number | boolean>): Promise<void> => {
+    await page.evaluate(([event, fields]) => {
+      (window as Window & {emit?: (event: string, fields: object) => void}).emit?.(event, fields);
+    }, [name, update] as const);
+  };
+  await page.goto('/#/profile');
+  const shell = page.locator('[data-app-shell]');
+  const nav = page.getByRole('navigation', {name: 'Разделы BOTX'});
+  const expectLayout = async (heightPx: number): Promise<void> => {
+    await expect(shell).toHaveCSS('height', heightPx + 'px');
+    await expect(page.getByRole('heading', {name: 'Профиль', exact: true})).toBeInViewport();
+    await expect.poll(() => nav.evaluate((el) => el.getBoundingClientRect().bottom)).toBe(heightPx);
+  };
+  await expectLayout(full.height);
+  for (const activateFirst of [true, false]) {
+    await emit('deactivated', {isActive: false});
+    await emit('viewportChanged', {isExpanded: false, viewportHeight: minimizedHeightPx, viewportStableHeight: minimizedHeightPx});
+    await page.setViewportSize({...full, height: minimizedHeightPx});
+    if (activateFirst) await emit('activated', {isActive: true});
+    await page.setViewportSize(full);
+    if (activateFirst) await expectLayout(full.height);
+    await emit('viewportChanged', {isExpanded: true, viewportHeight: full.height});
+    if (!activateFirst) await emit('activated', {isActive: true});
+    await expectLayout(full.height);
+    await emit('viewportChanged', {viewportStableHeight: full.height});
+  }
+  await page.setViewportSize({...full, height: full.height - keyboardHeightPx});
+  await expectLayout(full.height - keyboardHeightPx);
+  await page.setViewportSize(full);
+  await emit('viewportChanged', {isExpanded: false, viewportHeight: partialHeightPx, viewportStableHeight: partialHeightPx});
+  await expectLayout(partialHeightPx);
+  await emit('deactivated', {isActive: false});
+  await emit('viewportChanged', {viewportHeight: minimizedHeightPx, viewportStableHeight: minimizedHeightPx});
+  await emit('activated', {isActive: true});
+  await expectLayout(partialHeightPx);
+
+  await emit('viewportChanged', {isExpanded: true, viewportHeight: full.height, viewportStableHeight: full.height});
+  await nav.getByRole('link', {name: 'Баланс'}).click();
+  await expect(page.getByRole('heading', {name: 'Баланс', exact: true})).toBeVisible();
+  const main = page.getByRole('main');
+  const scrollTop = await main.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+    return element.scrollTop;
+  });
+  expect(scrollTop).toBeGreaterThan(0);
+  await emit('deactivated', {isActive: false});
+  await emit('viewportChanged', {isExpanded: false, viewportHeight: minimizedHeightPx, viewportStableHeight: minimizedHeightPx});
+  await page.setViewportSize({...full, height: minimizedHeightPx});
+  await expect(shell).toHaveCSS('height', minimizedHeightPx + 'px');
+  await page.setViewportSize(full);
+  await emit('activated', {isActive: true});
+  await expect(shell).toHaveCSS('height', full.height + 'px');
+  await expect(main).toHaveJSProperty('scrollTop', scrollTop);
+});
+
 test('browser visibility stops the 12-second timer and restarts without catch-up', async ({page}) => {
   await page.route('https://telegram.org/js/**', (route) => route.fulfill({body: 'Math.random = () => 1;'}));
   await page.clock.install();
