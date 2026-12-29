@@ -1,6 +1,6 @@
 # Клиент BOTX для Python
 
-Принимайте оплату в BC, выкупайте товары у игроков и выдавайте награды в своём Telegram-боте. Передайте в `BotxClient` Telegram ID игрока, сумму в BC и номер заказа. Клиент запросит ставку комиссии и проверит результат операции.
+Для разовой покупки [выставьте счёт](#счёт-с-подтверждением). Игрок откроет его в Telegram и подтвердит оплату в BOTX. Настраивать лимиты нужно только для [автоматических списаний](#покупка-продажа-и-награда).
 
 [Подключение](#подключение) · [Покупка, продажа и награда](#покупка-продажа-и-награда) · [Повтор заказа](#повтор-заказа) · [Счета](#счёт-с-подтверждением) · [Ошибки](#ошибки)
 
@@ -9,7 +9,7 @@
 Установите `botx-client` в окружение бота. Нужен Python 3.10 или новее. Клиент работает с `asyncio`. Библиотеку `aiohttp` установит `pip`.
 
 ```bash
-python -m pip install botx-client==0.3.1
+python -m pip install botx-client==0.4.0
 ```
 
 ### Ключ бота
@@ -20,10 +20,10 @@ python -m pip install botx-client==0.3.1
 
 | Действие | Метод | Права ключа |
 | --- | --- | --- |
+| Счёт с подтверждением | `create_invoice`, `get_invoice` | «Запросы оплаты» (`payments`) |
 | Покупка у бота | `buy` | «Переводы» и «Своя история» |
 | Продажа боту | `sell` | «Переводы» |
 | Награда | `reward` | «Награды» |
-| Счёт с подтверждением | `create_invoice`, `get_invoice` | «Запросы оплаты» |
 | Баланс и проводки | `get_wallet`, `list_operations`, `get_operation` | «Своя история» |
 | Рынки | `list_markets`, `get_market` | «Котировки» |
 
@@ -63,7 +63,7 @@ if __name__ == '__main__':
 
 ### Покупка
 
-Перед первой покупкой игрок открывает «Баланс» → «Разрешения ботам» → «Выдать разрешение». Он выбирает вашего бота, задаёт лимиты, отмечает «Разрешить автоматические списания» и подтверждает выбор. После этого игрок оплачивает покупки в вашем боте без перехода в BOTX.
+Перед первым автоматическим списанием через `buy` игрок открывает «Баланс» → «Разрешения ботам» → «Выдать разрешение». Он выбирает вашего бота, задаёт лимиты, отмечает «Разрешить автоматические списания» и подтверждает выбор. После этого игрок оплачивает покупки в вашем боте без перехода в BOTX.
 
 ```python
 async def buy_sword(botx, telegram_id, order_id):
@@ -119,32 +119,69 @@ async def reward_quest(botx, telegram_id, order_id):
 
 ## Счёт с подтверждением
 
-Для разовой оплаты без разрешения на списания выставьте счёт. Сохраните срок оплаты в заказе и передайте его строкой в формате RFC 3339.
+Допустим, бот генерирует картинки за 250 BC. При комиссии 0,5 % игрок заплатит 251,25 BC, а бот получит 250 BC. Для этого достаточно ключа с правом «Запросы оплаты».
+
+### Подготовка заказа
+
+Возьмите Telegram ID покупателя из `message.from.id` или `callback_query.from.id`. В группе `chat.id` — это номер чата. В примере у игрока есть десять минут на оплату.
 
 ```python
-from botx_client import bc
+from datetime import datetime, timedelta, timezone
 
+from botx_client import bc, invoice_link
 
-async def issue_invoice(botx, telegram_id, request_id, expires_at):
-    return await botx.create_invoice(
-        request_id=request_id,
-        payer={'telegram_id': telegram_id},
-        amount_minor=bc('100'),
-        purpose='Занятие 42',
-        expires_at=expires_at,
-    )
-
-
-async def paid_operation(botx, invoice):
-    current = await botx.get_invoice(invoice)
-    if current['status'] == 'paid':
-        return current['operationId']
-    return None
+order_id = 'image_42'
+order = {
+    'request_id': order_id + '_invoice_1',
+    'payer': {'telegram_id': 300},
+    'amount_minor': bc('250'),
+    'purpose': 'Генерация картинки № 42',
+    'expires_at': (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat(),
+}
 ```
 
-Сохраните `invoice` и передайте игроку `invoice['id']`. Игрок откроет в BOTX «Баланс» → «Открыть счёт», введёт номер и подтвердит оплату. Когда вы передаёте в `get_invoice` сохранённый счёт целиком, клиент сверяет номер, бота, плательщика и сумму.
+Замените `300` на Telegram ID покупателя. Для каждого нового счёта задайте свой `request_id`. Сохраните `order` до отправки запроса. При повторе возьмите его из базы, чтобы срок оплаты остался прежним.
 
-При `open` дождитесь оплаты. Только `paid` подтверждает платёж. При `expired` или `canceled` завершите проверку. `get_request(request_id)` возвращает результат создания счёта, в котором останется `open` даже после оплаты.
+### Выставление счёта
+
+```python
+async def issue_invoice(botx, order):
+    invoice = await botx.create_invoice(**order)
+    button = {'text': 'Перейти к оплате', 'url': invoice_link(invoice['id'])}
+    message = {
+        'text': f"Картинка за 250 BC. Счёт № {invoice['id']}",
+        'reply_markup': {'inline_keyboard': [[button]]},
+    }
+    return invoice, message
+```
+
+Сохраните `invoice` в заказе. Передайте поля `message` в [sendMessage](https://core.telegram.org/bots/api#sendmessage) вместе с `chat_id` покупателя. Для счёта № 123 кнопка откроет `https://t.me/botxchange_bot?startapp=pay_123`. Если кнопка не сработала, игрок может ввести номер в разделе «Баланс» → «Открыть счёт».
+
+Если вы развернули BOTX у себя, укажите имя бота без `@`, например `invoice_link(invoice['id'], bot_username='ExampleBot')`. У него должна быть настроена [основная Mini App](https://core.telegram.org/bots/webapps#launching-the-main-mini-app).
+
+### Проверка оплаты
+
+Открытый счёт не резервирует деньги. Начинайте генерацию, когда BOTX вернёт `paid`.
+
+Получив [уведомление](#уведомления-об-оплате), найдите заказ по `paymentId`. Если уведомления отключены, проверяйте счёт сами. Передайте в `get_invoice` весь сохранённый `invoice`. Тогда клиент сверит номер счёта, бота, плательщика и цену. Для оплаченного счёта он также проверит итог с комиссией. Если получили `invalid_response`, приостановите выдачу и сверьте счёт с заказом.
+
+```python
+async def check_payment(botx, order_id, invoice):
+    current = await botx.get_invoice(invoice)
+    if current['status'] == 'paid':
+        await enqueue_generation_once(order_id, current['operationId'])
+    return current['status']
+```
+
+`enqueue_generation_once` — функция вашего бота. В одной транзакции сохраните `operationId` и добавьте задание в очередь. Сделайте номер заказа уникальным в таблице заданий. Тогда повторное уведомление не добавит второе задание.
+
+| Статус | Что делать |
+| --- | --- |
+| `open` | Покажите ту же кнопку оплаты и проверьте счёт позже. |
+| `paid` | Деньги уже списаны. Если генерация прервалась, продолжите задание. Не вызывайте `buy` для этого заказа. |
+| `expired`, `canceled` | Прекратите проверку. Если игрок захочет оплатить заказ, создайте новый счёт с новым `request_id`. |
+
+`get_request(request_id)` возвращает результат создания счёта. Даже после оплаты в нём останется `open`. Текущий статус показывает `get_invoice`.
 
 ### Уведомления об оплате
 
@@ -188,7 +225,7 @@ async def send_prize(botx, request_id, telegram_id, expected_rate):
 
 | Поле или код | Действие приложения |
 | --- | --- |
-| `error.rejected` равно `True` | BOTX сохранил отказ. Устраните причину и согласуйте новую попытку с новым номером. На проверке такой отказ возможен при HTTP 200. |
+| `error.rejected` равно `True` | BOTX сохранил отказ. Устраните причину и согласуйте новую попытку с новым номером. При сверке через `get_request` такой отказ возможен при HTTP 200. |
 | `idempotency_conflict` | Остановите повтор и сверьте исходные параметры заказа. |
 | `rate_unavailable`, `forbidden`, `unauthorized` | Проверьте доступность операции, ключ и его права. |
 | `user_not_registered` | Попросите игрока открыть BOTX в Telegram. |
