@@ -78,8 +78,8 @@ func partners(t *testing.T) (*clientEnv, *partner, *partner, *partner) {
 	policy := identity.NewPolicy([]int64{10})
 	sessions := identity.NewService(e.db, identity.Options{Policy: policy, Now: e.now})
 	httpapi.RegisterBotAPI(mux, e.svc, e.money, pricing.NewService(e.db, e.now), e.now)
-	votes := httpapi.RegisterRating(mux, sessions, e.ratings, e.now)
-	httpapi.RegisterMCP(mux, sessions, e.svc, cfg, policy, votes)
+	httpapi.RegisterRating(mux, sessions, e.ratings)
+	httpapi.RegisterMCP(mux, sessions, e.svc, cfg, policy, e.ratings, e.now)
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, srv.Client())
 	resource := srv.URL + "/mcp/bot"
 	for ix, bot := range bots {

@@ -50,7 +50,7 @@ func TestMCPContract(t *testing.T) {
 
 func TestMCPDisabled(t *testing.T) {
 	mux := http.NewServeMux()
-	RegisterMCP(mux, nil, integrations.NewService(nil, time.Now), config.Integrations{}, identity.Policy{}, nil)
+	RegisterMCP(mux, nil, integrations.NewService(nil, time.Now), config.Integrations{}, identity.Policy{}, nil, time.Now)
 	for _, path := range []string{"/mcp/client", "/oauth/authorize", "/oauth/register", "/oauth/complete", "/api/v1/me/agent-intents"} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
@@ -102,8 +102,9 @@ func TestMCPAuthorization(t *testing.T) {
 	settings := config.Integrations{Issuer: issuer, Origins: []string{issuer}, Secret: make([]byte, 32), Clients: []config.OAuthClient{{ID: "agent", Audience: "client", RedirectURI: callback}}}
 	svc := integrations.NewService(db, time.Now)
 	sessions := identity.NewService(db, identity.Options{Now: time.Now})
-	votes := RegisterRating(mux, sessions, rating.NewService(db, time.Now), time.Now)
-	RegisterMCP(mux, sessions, svc, settings, identity.NewPolicy(nil), votes)
+	votes := rating.NewService(db, time.Now)
+	RegisterRating(mux, sessions, votes)
+	RegisterMCP(mux, sessions, svc, settings, identity.NewPolicy(nil), votes, time.Now)
 	local := server.Client()
 	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, local)

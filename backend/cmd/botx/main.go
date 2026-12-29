@@ -91,7 +91,7 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, token str
 	running.Go(func() { ratings.Run(workers) })
 	running.Go(func() { invoices.Run(workers) })
 	running.Go(func() { connections.RunWebhooks(workers) })
-	err = serveHTTP(ctx, ln, cfg, appRoutes(cfg, pool, token, time.Now, connections))
+	err = serveHTTP(ctx, ln, cfg, appRoutes(cfg, pool, token, time.Now, connections, ratings))
 	cancelWorkers()
 	running.Wait()
 	return err
@@ -102,7 +102,7 @@ func appHandler(cfg config.Config, pool *pgxpool.Pool, token string) http.Handle
 }
 
 func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, now func() time.Time) http.Handler {
-	return appRoutes(cfg, pool, token, now, integrationService(pool, now))
+	return appRoutes(cfg, pool, token, now, integrationService(pool, now), rating.NewService(pool, now))
 }
 
 func integrationService(pool *pgxpool.Pool, now func() time.Time) *integrations.Service {
@@ -115,7 +115,7 @@ func integrationService(pool *pgxpool.Pool, now func() time.Time) *integrations.
 	return s
 }
 
-func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() time.Time, keys *integrations.Service) http.Handler {
+func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() time.Time, keys *integrations.Service, ratings *rating.Service) http.Handler {
 	policy := identity.NewPolicy(cfg.Auth.AdminTelegramIDs)
 	svc := identity.NewService(pool, identity.Options{
 		BotToken: token, MaxAge: cfg.Auth.InitDataMaxAge, TTL: cfg.Auth.SessionTTL, RefreshTTL: cfg.Auth.RefreshTTL,
@@ -132,9 +132,8 @@ func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() t
 	httpapi.RegisterTrading(mux, svc, trades)
 	httpapi.RegisterListing(mux, svc, listing.NewService(pool))
 	httpapi.RegisterNews(mux, svc, news.NewService(pool, now))
-	ratings := rating.NewService(pool, now)
-	votes := httpapi.RegisterRating(mux, svc, ratings, now)
-	httpapi.RegisterMCP(mux, svc, keys, cfg.Integrations, policy, votes)
+	httpapi.RegisterRating(mux, svc, ratings)
+	httpapi.RegisterMCP(mux, svc, keys, cfg.Integrations, policy, ratings, now)
 	httpapi.RegisterPricing(mux, svc, markets, pricing.NewSource(pool, now), ratings, now)
 	mux.Handle("/api/v1/", httpapi.NewAuthHandler(svc))
 	mux.Handle("/", healthHandler(cfg, pool))

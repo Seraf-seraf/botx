@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
+	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/config"
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
@@ -25,7 +26,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
 
-func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integrations.Service, cfg config.Integrations, policy identity.Policy, votes *ratingAPI) {
+func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integrations.Service, cfg config.Integrations, policy identity.Policy, votes *rating.Service, now func() time.Time) {
 	oauth := integrations.NewOAuth(svc, cfg, policy)
 	registerOAuth(mux, cfg, oauth)
 	registerAgentRoutes(mux, cfg, sessions, svc, oauth)
@@ -43,9 +44,9 @@ func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integratio
 		} else if len(cfg.Secret) > 0 {
 			switch audience {
 			case "client":
-				registerClientTools(srv, svc.ClientTools(), votes, oauth)
+				registerClientTools(srv, svc.ClientTools(), votes, oauth, now)
 			case "admin":
-				registerAdminTools(srv, svc.AdminTools(), votes)
+				registerAdminTools(srv, svc.AdminTools(), votes, now)
 			}
 		}
 		transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -174,7 +175,7 @@ func toolFailure(err error) *mcp.CallToolResult {
 		code, message = "quote_expired", "Срок котировки истёк. Запросите новую."
 	case errors.Is(err, integrations.ErrQuoteUsed):
 		code, message = "quote_used", "Котировка уже использована. Запросите новую."
-	case errors.Is(err, errRatingBurst):
+	case errors.Is(err, rating.ErrTooManyCommands):
 		code, message = "too_many_requests", "Слишком много запросов. Повторите через секунду."
 	}
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: message}},
@@ -251,8 +252,8 @@ func (api pricingAPI) marketDetail(ctx context.Context, a integrations.AgentAcce
 	return map[string]any{"market": market, "history": history}, nil
 }
 
-func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ratingAPI, oauth *integrations.OAuth) {
-	api := pricingAPI{markets: c.Markets, ratings: votes.svc, now: votes.now}
+func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *rating.Service, oauth *integrations.OAuth, now func() time.Time) {
+	api := pricingAPI{markets: c.Markets, ratings: votes, now: now}
 	addTool(srv, toolRead, "list_bots", "Биржа и топы по цене, сделкам или голосам.", api.listMarkets)
 	addTool(srv, toolRead, "get_market", "Карточка рынка с компонентами цены, рейтингом и историей.", api.marketDetail)
 	addTool(srv, toolRead, "get_my_access", "Текущий аккаунт и доступ агента. Каждую сделку подтверждает игрок.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
@@ -313,7 +314,7 @@ func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ra
 	addTool(srv, toolRead, "get_my_vote", "Мой голос и его ревизия.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		MarketID int64 `json:"marketId,string"`
 	}) (any, error) {
-		return votes.svc.OwnVote(ctx, a.Principal, in.MarketID)
+		return votes.OwnVote(ctx, a.Principal, in.MarketID)
 	})
 	addTool(srv, toolChange, "set_vote", "Проголосовать по поручению игрока. Для первого голоса expectedRevision равна 0.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		MarketID int64 `json:"marketId,string"`
@@ -322,15 +323,15 @@ func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ra
 		if !identity.Can(a.Principal, identity.WriteVote) {
 			return nil, identity.ErrForbidden
 		}
-		if err := votes.check(ctx, a.Principal, in.RequestID); err != nil {
+		if err := votes.CheckCommand(ctx, a.Principal, in.RequestID); err != nil {
 			return nil, err
 		}
-		return votes.svc.SetVote(ctx, a.Principal, in.MarketID, in.VoteCommand)
+		return votes.SetVote(ctx, a.Principal, in.MarketID, in.VoteCommand)
 	})
 	addTool(srv, toolRead, "get_vote_result", "Получить результат голосования по ключу запроса.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		RequestID string `json:"requestId"`
 	}) (any, error) {
-		return votes.svc.Lookup(ctx, a.Principal, in.RequestID)
+		return votes.Lookup(ctx, a.Principal, in.RequestID)
 	})
 	registerClientPayments(srv, c)
 	registerClientNews(srv, c)
@@ -440,7 +441,7 @@ func registerClientNews(srv *mcp.Server, c *integrations.ClientTools) {
 	})
 }
 
-func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *ratingAPI) {
+func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *rating.Service, now func() time.Time) {
 	addTool(srv, toolRead, "get_operation", "Результат поручения текущего административного подключения.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		RequestID string `json:"requestId"`
 	}) (any, error) {
@@ -466,7 +467,7 @@ func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *rati
 			return c.RequestListing(ctx, a, name, integrations.ListingApproval{ListingDecision: in})
 		})
 	}
-	registerAdminMarkets(srv, c, votes)
+	registerAdminMarkets(srv, c, votes, now)
 	registerAdminEconomy(srv, c)
 	addTool(srv, toolRead, "list_votes", "Голоса игроков и ограничения.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		MarketID int64  `json:"marketId,string,omitempty"`
@@ -478,7 +479,7 @@ func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *rati
 		if !identity.Can(a.Principal, identity.ModerateVotes) {
 			return nil, identity.ErrForbidden
 		}
-		return votes.svc.AdminVotes(ctx, a.Principal, rating.VoteFilter{MarketID: in.MarketID, UserID: in.UserID, VoteID: in.VoteID, Before: in.Cursor, Status: in.Status})
+		return votes.AdminVotes(ctx, a.Principal, rating.VoteFilter{MarketID: in.MarketID, UserID: in.UserID, VoteID: in.VoteID, Before: in.Cursor, Status: in.Status})
 	})
 	addTool(srv, toolRead, "list_transfer_permissions", "Разрешения на переводы через ботов.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
 		if !identity.Can(a.Principal, identity.ModerateTransferPermissions) {
@@ -503,8 +504,8 @@ func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *rati
 	})
 }
 
-func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, votes *ratingAPI) {
-	api := pricingAPI{markets: c.Markets, source: c.Source, ratings: votes.svc, now: votes.now}
+func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, votes *rating.Service, now func() time.Time) {
+	api := pricingAPI{markets: c.Markets, source: c.Source, ratings: votes, now: now}
 	addTool(srv, toolRead, "get_market_metrics", "Текущая ревизия и показатели рынка.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		MarketID int64 `json:"marketId,string"`
 	}) (any, error) {

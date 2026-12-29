@@ -328,8 +328,8 @@ func TestAdminMCPAccess(t *testing.T) {
 	// Restart the handlers with the same grants but a policy without this administrator.
 	mux := http.NewServeMux()
 	sessions := identity.NewService(e.db, identity.Options{Policy: identity.NewPolicy(nil), Now: e.now})
-	votes := httpapi.RegisterRating(mux, sessions, e.ratings, e.now)
-	httpapi.RegisterMCP(mux, sessions, e.svc, e.cfg, identity.NewPolicy(nil), votes)
+	httpapi.RegisterRating(mux, sessions, e.ratings)
+	httpapi.RegisterMCP(mux, sessions, e.svc, e.cfg, identity.NewPolicy(nil), e.ratings, e.now)
 	restarted := httptest.NewTLSServer(mux)
 	defer restarted.Close()
 	req, err := http.NewRequestWithContext(t.Context(), "POST", restarted.URL+"/mcp/admin", nil)

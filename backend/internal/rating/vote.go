@@ -24,8 +24,9 @@ var (
 )
 
 type Service struct {
-	db  *pgxpool.Pool
-	now func() time.Time
+	burst commandBurst
+	db    *pgxpool.Pool
+	now   func() time.Time
 }
 
 func NewService(db *pgxpool.Pool, now func() time.Time) *Service {

@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -11,72 +10,22 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/rating"
 )
 
 const (
-	marketVote             = marketPath + "/vote"
-	adminVotes             = "/api/v1/admin/votes"
-	excludeVote            = adminVotes + "/{id}/exclude"
-	revokeRestriction      = "/api/v1/admin/vote-restrictions/{id}/revoke"
-	excludeDeleted         = "/api/v1/admin/users/{id}/exclude-deleted-votes"
-	ratingRequest          = "/api/v1/rating/requests/{requestId}"
-	maxRatingBodyBytes     = 64 << 10
-	maxRatingKeysPerSecond = 10
+	marketVote         = marketPath + "/vote"
+	adminVotes         = "/api/v1/admin/votes"
+	excludeVote        = adminVotes + "/{id}/exclude"
+	revokeRestriction  = "/api/v1/admin/vote-restrictions/{id}/revoke"
+	excludeDeleted     = "/api/v1/admin/users/{id}/exclude-deleted-votes"
+	ratingRequest      = "/api/v1/rating/requests/{requestId}"
+	maxRatingBodyBytes = 64 << 10
 )
 
-// This process-local burst guard covers all rating commands for an
-// account, across sessions. Receipts stay accessible during a burst.
-type ratingBurst struct {
-	mu     sync.Mutex
-	second int64
-	keys   map[int64]map[string]bool
-}
-
-func (b *ratingBurst) allow(user int64, key string, at time.Time) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.keys == nil || b.second != at.Unix() {
-		b.second = at.Unix()
-		b.keys = make(map[int64]map[string]bool)
-	}
-	if b.keys[user] == nil {
-		b.keys[user] = make(map[string]bool)
-	}
-	keys := b.keys[user]
-	if len(keys) >= maxRatingKeysPerSecond && !keys[key] {
-		return false
-	}
-	keys[key] = true
-	return true
-}
-
-var errRatingBurst = errors.New("too many rating commands")
-
-type ratingAPI struct {
-	svc   *rating.Service
-	now   func() time.Time
-	burst ratingBurst
-}
-
-func (api *ratingAPI) check(ctx context.Context, p identity.Principal, key string) error {
-	if api.burst.allow(p.ID, key, api.now()) {
-		return nil
-	}
-	// Committed keys still go through the domain fingerprint and rights checks.
-	_, err := api.svc.Lookup(ctx, p, key)
-	if errors.Is(err, rating.ErrMissing) {
-		return errRatingBurst
-	}
-	return err
-}
-
-func RegisterRating(mux *http.ServeMux, auth *identity.Service, svc *rating.Service, now func() time.Time) *ratingAPI {
-	api := &ratingAPI{svc: svc, now: now}
+func RegisterRating(mux *http.ServeMux, auth *identity.Service, svc *rating.Service) {
 	for path, rights := range map[string]map[string]identity.Permission{
 		marketVote:        {"GET": identity.ReadVote, "PUT": identity.WriteVote},
 		adminVotes:        {"GET": identity.ModerateVotes},
@@ -141,12 +90,7 @@ func RegisterRating(mux *http.ServeMux, auth *identity.Service, svc *rating.Serv
 				failure(w, 400, "invalid_request")
 				return
 			}
-			if err := api.check(r.Context(), p, input.RequestID); err != nil {
-				if errors.Is(err, errRatingBurst) {
-					w.Header().Set("Retry-After", "1")
-					failure(w, 429, "too_many_requests")
-					return
-				}
+			if err := svc.CheckCommand(r.Context(), p, input.RequestID); err != nil {
 				ratingResponse(w, r.Method, nil, err)
 				return
 			}
@@ -154,7 +98,6 @@ func RegisterRating(mux *http.ServeMux, auth *identity.Service, svc *rating.Serv
 			ratingResponse(w, r.Method, result, err)
 		})
 	}
-	return api
 }
 
 func readRating(r *http.Request, s *rating.Service, p identity.Principal, path string, id int64) (any, error) {
@@ -263,6 +206,9 @@ func (in ratingInput) apply(r *http.Request, s *rating.Service, p identity.Princ
 
 func ratingResponse(w http.ResponseWriter, method string, result any, err error) {
 	switch {
+	case errors.Is(err, rating.ErrTooManyCommands):
+		w.Header().Set("Retry-After", "1")
+		failure(w, 429, "too_many_requests")
 	case errors.Is(err, rating.ErrInvalid):
 		failure(w, 400, "invalid_request")
 	case errors.Is(err, identity.ErrForbidden):
