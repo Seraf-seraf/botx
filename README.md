@@ -483,6 +483,19 @@ GET /api/v1/admin/economy/settings возвращает revision, сохранё
 
 Для автоматической регистрации клиента нужны Dynamic Client Registration (DCR), PKCE S256 и параметр `resource`. Метаданные опубликованы в `/.well-known/oauth-authorization-server` и `/.well-known/oauth-protected-resource/mcp/{audience}`.
 
+Если Go слушает `127.0.0.1:8090`, для трёх путей MCP передавайте в `Host` адрес локального upstream. При публичном `Host` защита MCP SDK вернёт 403 после успешной проверки токена. В nginx при `proxy_pass http://127.0.0.1:8090` можно задать следующую карту в блоке `http` и использовать `proxy_set_header Host $botx_backend_host;` в общем блоке проксирования. Замените `botx.example` на точное имя своего сервера.
+
+```nginx
+map "$host:$uri" $botx_backend_host {
+    default $host;
+    "botx.example:/mcp/client" $proxy_host;
+    "botx.example:/mcp/admin" $proxy_host;
+    "botx.example:/mcp/bot" $proxy_host;
+}
+```
+
+Для `integrations.issuer`, `resource` и метаданных сохраните публичный HTTPS-адрес. После изменения проверьте `nginx -t`, затем вызовите `tools/list` через публичный домен с действующим доступом. Проверка 401 без токена завершается до вызова MCP SDK.
+
 В `GET /oauth/authorize` сервер игнорирует неизвестные параметры, в том числе `ui_locales=en-US`. Повторы известных параметров недопустимы. У подключений BOTX и BOTX Admin может быть один адрес возврата. Права каждого подключения зависят от клиента, ресурса и согласия пользователя.
 
 Для игрока и администратора сервер объявляет необязательный `offline_access` в `scopes_supported`. При входе можно запросить `scope=client offline_access` или `scope=admin offline_access`. Этот параметр позволяет клиенту обнаружить поддержку обновления. Он не меняет роль и срок сессии. Ранее выданные подключения обновляются с исходными правами. Для `bot` обновление через `refresh_token` недоступно.
