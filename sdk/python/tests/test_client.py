@@ -174,7 +174,7 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_order_examples(self):
         """запросы и результаты заказов совпадают с общими примерами SDK"""
-        path = Path(__file__).resolve().parents[2] / 'testdata' / 'orders.json'
+        path = Path(__file__).resolve().parent / 'testdata' / 'orders.json'
         examples = json.loads(path.read_text(encoding='utf-8'))
         for example in examples['cases']:
             with self.subTest(example['name']):

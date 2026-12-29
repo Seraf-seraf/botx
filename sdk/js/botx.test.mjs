@@ -359,7 +359,7 @@ const prize = {
 };
 
 test('запросы и результаты заказов совпадают с общими примерами SDK', async t => {
-  const file = new URL('../testdata/orders.json', import.meta.url);
+  const file = new URL('../python/tests/testdata/orders.json', import.meta.url);
   const {cases, replies} = JSON.parse(await readFile(file, 'utf8'));
   for (const example of cases) {
     await t.test(example.name, async () => {
