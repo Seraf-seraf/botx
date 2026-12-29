@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import type {ChangeEvent, FormEvent, ReactElement, RefObject} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
-import {activeFor, agentLabel, finishAgentLogin} from '../../shared/data/integrations-client';
+import {activeFor, agentLabel, AgentLoginError, finishAgentLogin} from '../../shared/data/integrations-client';
 import type {AgentConnection, AgentIntent, Authorization, IntegrationsClient, SubmitIntegration} from '../../shared/data/integrations-client';
 import {intentName, useExpired} from './AgentConfirmationPage';
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
@@ -148,39 +148,92 @@ export function validAgentCode(code: string): boolean {
 
 const pollIntervalMs = 2000;
 const consentTimeoutMs = 5 * 60 * 1000;
+type AgentLoginFailure = 'expired' | 'request';
 
 export function ExternalAgentRequest({code, browser}: {code: string; browser: boolean}): ReactElement {
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<AgentLoginFailure>();
   useEffect(() => {
     if (!browser) return;
     const controller = new AbortController();
     const {signal} = controller;
-    const deadline = window.setTimeout((): void => {
-      controller.abort();
-      setFailed(true);
-    }, consentTimeoutMs);
-    let timer: number;
-    async function poll(): Promise<void> {
+    const deadline = Date.now() + consentTimeoutMs;
+    let timer: number | undefined;
+    let deadlineTimer: number | undefined;
+    let inFlight = false;
+    let pollAgain = false;
+    function finish(reason: AgentLoginFailure): void {
       if (signal.aborted) return;
+      controller.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (deadlineTimer !== undefined) window.clearTimeout(deadlineTimer);
+      setFailure(reason);
+    }
+    function schedule(delay: number = pollIntervalMs): void {
+      if (signal.aborted) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout((): void => {
+        timer = undefined;
+        void poll();
+      }, Math.min(delay, Math.max(0, deadline - Date.now())));
+    }
+    async function poll(): Promise<void> {
+      if (signal.aborted || inFlight) return;
+      if (Date.now() >= deadline) { finish('expired'); return; }
+      if (document.hidden) return;
+      inFlight = true;
+      let retry = false;
       try {
         const url = await finishAgentLogin(code, signal);
         if (signal.aborted) return;
-        if (url) window.location.replace(url);
-        else timer = window.setTimeout(poll, pollIntervalMs);
-      } catch {
-        if (!signal.aborted) setFailed(true);
+        if (url) {
+          controller.abort();
+          window.location.replace(url);
+        }
+        else retry = true;
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof AgentLoginError && !error.retryable) finish(error.status === 410 ? 'expired' : 'request');
+        else retry = true;
+      } finally {
+        inFlight = false;
+        if (retry && !signal.aborted) {
+          if (Date.now() >= deadline) finish('expired');
+          else schedule(pollAgain ? 0 : pollIntervalMs);
+        }
+        pollAgain = false;
       }
     }
-    timer = window.setTimeout(poll, pollIntervalMs);
+    function resume(): void {
+      if (signal.aborted || document.hidden) return;
+      if (inFlight) {
+        pollAgain = true;
+        return;
+      }
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = undefined;
+      void poll();
+    }
+    deadlineTimer = window.setTimeout((): void => {
+      finish('expired');
+    }, consentTimeoutMs);
+    schedule();
+    window.addEventListener('focus', resume);
+    window.addEventListener('online', resume);
+    window.addEventListener('pageshow', resume);
+    document.addEventListener('visibilitychange', resume);
     return (): void => {
       controller.abort();
-      window.clearTimeout(timer);
-      window.clearTimeout(deadline);
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (deadlineTimer !== undefined) window.clearTimeout(deadlineTimer);
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('online', resume);
+      window.removeEventListener('pageshow', resume);
+      document.removeEventListener('visibilitychange', resume);
     };
   }, [code, browser]);
-  if (failed) return <section className={styles.page}>
+  if (failure) return <section className={styles.page}>
     <h1>Вход не завершён</h1>
-    <p role="alert">Запрос истёк или связь прервалась. Начните подключение заново в приложении агента.</p>
+    <p role="alert">{failure === 'expired' ? 'Время подтверждения истекло.' : 'Не удалось завершить подключение.'} Начните подключение заново в приложении агента.</p>
   </section>;
   return <section className={styles.page}>
     <h1>Откройте BOTX в Telegram</h1>

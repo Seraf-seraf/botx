@@ -30,12 +30,26 @@ export async function finishAgentLogin(code: string, signal: AbortSignal): Promi
   const res = await fetch('/oauth/complete', {method: 'POST', signal, credentials: 'same-origin', redirect: 'error',
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify({authorization: code})});
   if (res.status === 202) return undefined;
-  if (!res.ok) return invalid();
-  const {redirectUri} = await res.json();
-  const url = new URL(redirectUri);
+  if (!res.ok) throw new AgentLoginError(res.status >= 500 || res.status === 408 || res.status === 425 || res.status === 429, res.status);
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    throw new AgentLoginError(false);
+  }
+  if (typeof body !== 'object' || body === null || !('redirectUri' in body) || typeof body.redirectUri !== 'string') {
+    throw new AgentLoginError(false);
+  }
+  const {redirectUri} = body;
+  let url: URL;
+  try {
+    url = new URL(redirectUri);
+  } catch {
+    throw new AgentLoginError(false);
+  }
   const loopback = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (url.protocol !== 'https:' && !loopback || url.username || url.password || url.hash ||
-    !url.searchParams.get('code')) return invalid();
+    !url.searchParams.get('code')) throw new AgentLoginError(false);
   return url.href;
 }
 
@@ -129,6 +143,12 @@ interface Reference {
 export class UnresolvedIntegration extends Error {
   constructor(readonly requestId: string) {
     super('Integration outcome unknown');
+  }
+}
+
+export class AgentLoginError extends Error {
+  constructor(readonly retryable: boolean, readonly status?: number) {
+    super('Unable to complete agent login');
   }
 }
 
