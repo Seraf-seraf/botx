@@ -9,12 +9,14 @@ import json
 from pathlib import Path
 import re
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from aiohttp import test_utils
 from aiohttp import web
 
 from botx_client import BotxClient, BotxError, bc, verify_payment_webhook
+from botx_client._orders import execute_order
+from botx_client._protocol import Order
 
 _API = '/api/bot/v1'
 _RATES = {'transfer': '0.5', 'reward': '0'}
@@ -806,6 +808,20 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.calls), 3)
         self.assertEqual(len(self.posts), 1)
 
+        # Cancellation during reconciliation must not become a network error.
+        order = Order('sell', 'order_sale', '300', '10000', None)
+        submit = AsyncMock(side_effect=BotxError(
+            'network_error', request_id=order.request_id, outcome_unknown=True,
+        ))
+        lookup = AsyncMock(side_effect=asyncio.CancelledError)
+        with self.assertRaises(asyncio.CancelledError):
+            await execute_order(
+                order, bot_id=None, get_rates=AsyncMock(return_value=_RATES),
+                get_wallet=AsyncMock(), get_request=lookup, submit=submit,
+            )
+        lookup.assert_awaited_once_with(order.request_id)
+        submit.assert_awaited_once()
+
     async def test_share_only_in_flight_reads(self):
         """прямые запросы и заказы делят чтение ставок и кошелька только до ответа"""
         updated = {**_WALLET, 'availableMinor': '101'}
@@ -900,6 +916,30 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.posts[-1], self.posts[-2])
             self.assertEqual(self.calls[-2], (_API + '/requests/order_item_42', None))
         self.assertEqual(len(self.calls), 8)
+
+        # A lost response leaves one shared lookup. Closing the client must
+        # join it even when a caller has already stopped waiting.
+        started = asyncio.get_running_loop().create_future()
+
+        async def hold_lookup(request_id):
+            started.set_result(asyncio.current_task())
+            await asyncio.Event().wait()
+
+        self.replies.extend([_RATES, None])
+        with patch.object(self.client, 'get_request', hold_lookup):
+            first = asyncio.create_task(self.client.sell(**_BUY))
+            second = asyncio.create_task(self.client.sell(**_BUY))
+            recovery = await asyncio.wait_for(started, 2)
+            first.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await first
+            self.assertFalse(recovery.done())
+            await self.client.close()
+            self.assertTrue(recovery.cancelled())
+            with self.assertRaises(asyncio.CancelledError):
+                await second
+        self.assertEqual(len(self.calls), 10)
+        self.assertEqual(len(self.posts), 5)
 
     async def test_failed_orders_are_not_cached(self):
         """повтор после общего отказа снова проверяет заказ в BOTX"""

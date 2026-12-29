@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Mapping
+from dataclasses import dataclass
 import hashlib
 import hmac
 import json
 import re
-from typing import Any, TypeGuard
+from typing import Any, Literal, TypeGuard
 
 Id = int | str
 Record = dict[str, Any]
+OrderAction = Literal['buy', 'sell', 'reward']
 
 _MAX_INT64 = 2**63 - 1
 _MAX_DIGITS = len(str(_MAX_INT64))
@@ -102,6 +104,47 @@ def target(value: Mapping[str, Id]) -> Record:
 
 def rate(value: object) -> bool:
     return isinstance(value, str) and bool(re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', value))
+
+
+@dataclass(frozen=True, slots=True)
+class Order:
+    """Normalized input shared by the initial command and its exact replay."""
+
+    action: OrderAction
+    request_id: str
+    telegram_id: str
+    amount_minor: str
+    note: str | None
+
+    @property
+    def kind(self) -> str:
+        return 'reward' if self.action == 'reward' else 'transfer'
+
+    def payload(self, bot_id: str | None) -> Record:
+        data: Record = {'requestId': self.request_id, 'amountMinor': self.amount_minor}
+        if self.action == 'reward':
+            data.update(recipientTelegramId=self.telegram_id, confirmed=True, reason=self.note)
+            return data
+        if self.action == 'buy':
+            data['userTelegramId'] = self.telegram_id
+            data['recipient'] = {'kind': 'bot', 'id': bot_id}
+        else:
+            data['recipient'] = {'kind': 'user', 'telegramId': self.telegram_id}
+        if self.note is not None:
+            data['message'] = self.note
+        return data
+
+    def matches(self, saved: Record, bot_id: str | None) -> bool:
+        if saved['kind'] != self.kind:
+            return False
+        quote = saved['quote']
+        buy = self.action == 'buy'
+        return (
+            quote['amountMinor'] == self.amount_minor
+            and quote['sender']['kind'] == ('user' if buy else 'bot')
+            and quote['recipient']['kind'] == ('bot' if buy else 'user')
+            and (not buy or quote['recipient']['id'] == bot_id)
+        )
 
 
 def _wallet(value: object) -> bool:

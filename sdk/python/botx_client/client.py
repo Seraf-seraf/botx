@@ -15,6 +15,7 @@ from urllib import parse
 import aiohttp
 
 from . import _protocol as wire
+from ._orders import execute_order
 from ._protocol import BotxError, Id, Record
 
 _DEFAULT_ORIGIN = 'https://botx.charm-by-sylora.ru'
@@ -371,7 +372,7 @@ class BotxClient:
         }, expected_rate)
 
     async def _order(
-        self, action: str, telegram_id: Id, amount: str, order_id: str,
+        self, action: wire.OrderAction, telegram_id: Id, amount: str, order_id: str,
         note: str | None,
     ) -> Record:
         request_id = wire.key(order_id, order=True)
@@ -379,94 +380,17 @@ class BotxClient:
         minor = wire.bc(amount)
         if note is not None:
             wire.text(note, 'message')
+        order = wire.Order(action, request_id, player, minor, note)
+
+        async def execute() -> Record:
+            return await execute_order(
+                order, bot_id=self._bot_id, get_rates=self.get_rates,
+                get_wallet=self.get_wallet, get_request=self.get_request, submit=self._send,
+            )
+
         # Share identical work only. Different inputs must reach the server's
         # uniqueness check under the same request ID, even across processes.
-        return await self._share(
-            (action, request_id, player, minor, note or ''),
-            lambda: self._execute(action, request_id, player, minor, note),
-        )
-
-    async def _execute(
-        self, action: str, request_id: str, player: str, minor: str, note: str | None
-    ) -> Record:
-        kind = 'reward' if action == 'reward' else 'transfer'
-        try:
-            if action == 'buy' and self._bot_id is None:
-                rates, _ = await asyncio.gather(self.get_rates(), self.get_wallet())
-            else:
-                rates = await self.get_rates()
-        except BotxError as error:
-            error.request_id = request_id
-            raise
-
-        payload: Record = {'requestId': request_id, 'amountMinor': minor}
-        if action == 'reward':
-            payload.update(recipientTelegramId=player, confirmed=True, reason=note)
-        else:
-            if action == 'buy':
-                payload['userTelegramId'] = player
-                payload['recipient'] = {'kind': 'bot', 'id': self._bot_id}
-            else:
-                payload['recipient'] = {'kind': 'user', 'telegramId': player}
-            if note is not None:
-                payload['message'] = note
-
-        current = rates.get(kind)
-        try:
-            if current is None:
-                raise BotxError('rate_unavailable', request_id=request_id)
-            return await self._send(kind, payload, current)
-        except BotxError as error:
-            if error.rejected or not (
-                error.outcome_unknown or error.code in (
-                    'idempotency_conflict', 'rate_unavailable'
-                )
-            ):
-                raise
-            return await self._recover(error, kind, payload, current)
-
-    async def _recover(
-        self, original: BotxError, kind: str, payload: Record, rate: str | None
-    ) -> Record:
-        request_id = payload['requestId']
-        try:
-            saved = await self.get_request(request_id)
-        except BotxError as lookup:
-            if lookup.rejected and original.code != 'idempotency_conflict':
-                raise
-            # A failed lookup or a 404 cannot prove that the POST failed.
-            raise original from None
-
-        buy = 'userTelegramId' in payload
-        if saved['kind'] != kind or not _same_order(saved['quote'], payload, buy):
-            if original.code == 'idempotency_conflict':
-                raise original
-            raise BotxError('idempotency_conflict', request_id=request_id, http_status=200)
-        saved_rate = saved['quote']['rate']
-        if original.code == 'idempotency_conflict' and saved_rate == rate:
-            raise original
-
-        # A receipt lacks the Telegram ID. Replaying under the original key
-        # and rate makes BOTX compare the full command, including that ID.
-        try:
-            checked = await self._send(kind, payload, saved_rate)
-        except BotxError as error:
-            if error.code == 'idempotency_conflict':
-                raise
-            raise BotxError(error.code, request_id=request_id,
-                            http_status=error.http_status, outcome_unknown=True) from None
-        if checked['operationId'] != saved['operationId']:
-            raise BotxError('invalid_response', request_id=request_id, outcome_unknown=True)
-        return checked
-
-
-def _same_order(quote: Record, payload: Record, buy: bool) -> bool:
-    return (
-        quote['amountMinor'] == payload['amountMinor']
-        and quote['sender']['kind'] == ('user' if buy else 'bot')
-        and quote['recipient']['kind'] == ('bot' if buy else 'user')
-        and (not buy or quote['recipient']['id'] == payload['recipient']['id'])
-    )
+        return await self._share((action, request_id, player, minor, note or ''), execute)
 
 
 def _transfer(
