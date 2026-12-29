@@ -141,7 +141,7 @@ func registerOAuth(mux *http.ServeMux, cfg config.Integrations, oauth *integrati
 	meta := oauthex.AuthServerMeta{
 		RegistrationEndpoint: cfg.Issuer + "/oauth/register",
 		Issuer:               cfg.Issuer, AuthorizationEndpoint: cfg.Issuer + "/oauth/authorize", TokenEndpoint: cfg.Issuer + "/oauth/token",
-		ResponseTypesSupported: []string{"code"}, ScopesSupported: []string{"client", "admin", "bot"},
+		ResponseTypesSupported: []string{"code"}, ScopesSupported: []string{"client", "admin", "bot", integrations.OfflineAccessScope},
 		GrantTypesSupported: []string{"authorization_code", "refresh_token", "client_credentials"}, TokenEndpointAuthMethodsSupported: []string{"none", "client_secret_basic"},
 		CodeChallengeMethodsSupported: []string{"S256"},
 	}

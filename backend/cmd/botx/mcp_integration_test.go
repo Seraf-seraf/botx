@@ -317,7 +317,7 @@ func TestDynamicAgent(t *testing.T) {
 	resource := oauth2.SetAuthURLParam("resource", issuer+"/mcp/client")
 	begin := func(c oauth2.Config, status int) string {
 		t.Helper()
-		r, err := browser.Get(c.AuthCodeURL(state, resource, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("ui_locales", "en-US")))
+		r, err := browser.Get(c.AuthCodeURL(state, resource, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("ui_locales", "ru-RU")))
 		if err != nil {
 			t.Fatal("authorization failed")
 		}
@@ -344,6 +344,9 @@ func TestDynamicAgent(t *testing.T) {
 	adminHandle := begin(agent, 302)
 	f.call(f.other, "POST", "me/agent-connections", fmt.Sprintf(`{"requestId":"admin-denied","authorization":%q}`, adminHandle), 403)
 	resource = oauth2.SetAuthURLParam("resource", issuer+"/mcp/client")
+	agent.Scopes = []string{"client"}
+	begin(agent, 302) // Existing ChatGPT connection with the original scope.
+	agent.Scopes = []string{"client", "offline_access"}
 	handle := begin(agent, 302)
 	if handle == "" {
 		t.Fatal("missing Telegram approval code")
@@ -369,8 +372,9 @@ func TestDynamicAgent(t *testing.T) {
 	if token.RefreshToken == "" {
 		t.Fatal("no refresh token for the Telegram session")
 	}
+	before := checkToolCatalog(t, issuer, "client", token.AccessToken, 200)
 	f.now = f.now.Add(16 * time.Minute)
-	renew() // The MCP grant belongs to the same parent session.
+	checkToolCatalog(t, issuer, "client", token.AccessToken, 401)
 	token.Expiry = time.Now().Add(-time.Minute)
 	// Standard Go clients omit resource when refreshing.
 	fresh, err := agent.TokenSource(t.Context(), token).Token()
@@ -378,6 +382,13 @@ func TestDynamicAgent(t *testing.T) {
 		t.Fatal("automatic token rotation failed")
 	}
 	token = fresh
+	if !slices.Equal(before, checkToolCatalog(t, issuer, "client", token.AccessToken, 200)) {
+		t.Fatal("MCP catalog changed after OAuth refresh")
+	}
+	for _, name := range []string{"get_balance", "list_bots", "list_my_bots"} {
+		callAgent(t, issuer, "client", token.AccessToken, name, map[string]any{}, false)
+	}
+	renew() // The MCP grant belongs to the same parent session.
 	got := callAgent(t, issuer, "client", token.AccessToken, "get_my_access", map[string]any{}, false)
 	if got["userId"] != "2" || got["audience"] != "client" {
 		t.Fatal("wrong actor")

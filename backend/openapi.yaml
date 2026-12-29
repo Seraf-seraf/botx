@@ -94,6 +94,7 @@ paths:
                   authorization_endpoint: {type: string, format: uri}
                   token_endpoint: {type: string, format: uri}
                   registration_endpoint: {type: string, format: uri}
+                  scopes_supported: {type: array, items: {type: string, enum: [client, admin, bot, offline_access]}}
                   grant_types_supported: {type: array, items: {type: string, enum: [authorization_code, refresh_token, client_credentials]}}
                   response_types_supported: {type: array, items: {type: string, enum: [code]}}
                   code_challenge_methods_supported: {type: array, items: {type: string, enum: [S256]}}
@@ -107,7 +108,7 @@ paths:
       - {in: path, name: audience, required: true, schema: {type: string, enum: [client, admin, bot]}}
       responses:
         '200':
-          description: RFC 9728. У каждого ресурса собственная аудитория.
+          description: RFC 9728. У каждого ресурса собственная аудитория. Только client и admin дополнительно объявляют offline_access.
           content:
             application/json:
               schema:
@@ -116,7 +117,7 @@ paths:
                 properties:
                   resource: {type: string, format: uri}
                   authorization_servers: {type: array, items: {type: string, format: uri}}
-                  scopes_supported: {type: array, items: {type: string, enum: [client, admin, bot]}}
+                  scopes_supported: {type: array, items: {type: string, enum: [client, admin, bot, offline_access]}}
         '503': {$ref: '#/components/responses/MarketUnavailable'}
   /oauth/register:
     post:
@@ -205,7 +206,10 @@ paths:
       - {in: query, name: redirect_uri, required: true, schema: {type: string, format: uri}}
       - {in: query, name: response_type, required: true, schema: {type: string, enum: [code]}}
       - {in: query, name: resource, required: true, schema: {type: string, format: uri}}
-      - {in: query, name: scope, schema: {type: string, enum: [client, admin]}}
+      - in: query
+        name: scope
+        description: Область выбранного ресурса client или admin с необязательным offline_access. Порядок значений произвольный.
+        schema: {type: string, example: "client offline_access"}
       - {in: query, name: state, required: true, schema: {type: string, minLength: 8}}
       - {in: query, name: code_challenge_method, required: true, schema: {type: string, enum: [S256]}}
       - {in: query, name: code_challenge, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
@@ -248,7 +252,7 @@ paths:
                 code: {type: string, writeOnly: true}
                 code_verifier: {type: string, writeOnly: true}
                 redirect_uri: {type: string, format: uri}
-                scope: {type: string, enum: [client, admin, bot]}
+                scope: {type: string, description: Только исходная область ресурса. Для client и admin можно повторить ранее запрошенный offline_access через пробел.}
       responses:
         '200':
           description: Токен только для запрошенного ресурса. Срок в секундах.

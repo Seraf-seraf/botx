@@ -32,7 +32,7 @@ func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integratio
 		path := "/mcp/" + audience
 		metadata := "/.well-known/oauth-protected-resource" + path
 		resource := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
-			Resource: cfg.Issuer + path, AuthorizationServers: []string{cfg.Issuer}, ScopesSupported: []string{audience}, BearerMethodsSupported: []string{"header"},
+			Resource: cfg.Issuer + path, AuthorizationServers: []string{cfg.Issuer}, ScopesSupported: integrations.MCPScopes(audience), BearerMethodsSupported: []string{"header"},
 		})
 		mux.Handle(metadata, agentOrigin(cfg, resource))
 		srv := mcp.NewServer(&mcp.Implementation{Name: "botx-" + audience, Version: "1"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})

@@ -146,7 +146,7 @@ func (o *OAuth) BeginBrowser(ctx context.Context, form url.Values) (string, stri
 	hash := sha256.Sum256([]byte(handle))
 	now := o.s.now().UTC()
 	_, err = o.s.db.Exec(ctx, `INSERT INTO oauth_grants(kind,digest,request_id,client_id,audience,session,created_at,expires_at)
- VALUES('request',$1,$2,$3,$4,$5,$6,$7)`, hash[:], req.GetID(), req.GetClient().GetID(), req.GetClient().GetScopes()[0], form, now, now.Add(ConsentTTL))
+ VALUES('request',$1,$2,$3,$4,$5,$6,$7)`, hash[:], req.GetID(), req.GetClient().GetID(), store.audience, form, now, now.Add(ConsentTTL))
 	return handle, proof, err
 }
 
@@ -465,6 +465,11 @@ func (o *OAuth) Exchange(ctx context.Context, r *http.Request) (fosite.AccessRes
 	if err != nil {
 		return nil, err
 	}
+	// Fosite restores the original grant during the exchange. A token request
+	// may repeat the offline scope but cannot add it to an older grant.
+	if slices.Contains(strings.Fields(form.Get("scope")), OfflineAccessScope) && !req.GetGrantedScopes().Has(OfflineAccessScope) {
+		return nil, fosite.ErrInvalidScope
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -604,6 +609,9 @@ func (o *OAuth) CompleteBrowser(ctx context.Context, proof string) (string, erro
 
 func (s *oauthStore) finish(ctx context.Context, req fosite.AuthorizeRequester, id int64, digest []byte) (string, error) {
 	req.GrantScope(s.audience)
+	if req.GetRequestedScopes().Has(OfflineAccessScope) {
+		req.GrantScope(OfflineAccessScope)
+	}
 	req.GrantAudience(s.oauth.resource(s.audience))
 	response, err := s.provider().NewAuthorizeResponse(ctx, req, &fosite.DefaultSession{Subject: strconv.FormatInt(id, 10)})
 	if err != nil {

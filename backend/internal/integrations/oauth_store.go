@@ -17,10 +17,20 @@ import (
 )
 
 const (
-	ConsentTTL = 5 * time.Minute
-	codeTTL    = time.Minute
-	tokenTTL   = 15 * time.Minute
+	OfflineAccessScope = "offline_access"
+	ConsentTTL         = 5 * time.Minute
+	codeTTL            = time.Minute
+	tokenTTL           = 15 * time.Minute
 )
+
+// MCPScopes lists public OAuth scopes for discovery and client registration.
+// Offline access only signals renewal of an existing Mini App grant.
+func MCPScopes(audience string) []string {
+	if audience == "client" || audience == "admin" {
+		return []string{audience, OfflineAccessScope}
+	}
+	return []string{audience}
+}
 
 // Each Fosite operation uses one PostgreSQL transaction, including PKCE
 // consumption and code replay revocation. No transaction is shared by requests.
@@ -92,8 +102,12 @@ func (s *oauthStore) bindGrant(ctx context.Context, form url.Values) error {
 	if form.Get("resource") != resource {
 		return fosite.ErrInvalidGrant
 	}
-	if form.Has("scope") && form.Get("scope") != s.audience {
-		return fosite.ErrInvalidScope
+	if form.Has("scope") {
+		switch form.Get("scope") {
+		case s.audience, s.audience + " " + OfflineAccessScope, OfflineAccessScope + " " + s.audience:
+		default:
+			return fosite.ErrInvalidScope
+		}
 	}
 	err = s.bindSession(ctx, hash, owner)
 	if errors.Is(err, identity.ErrUnauthorized) {
@@ -127,7 +141,7 @@ func (s *oauthStore) GetClient(_ context.Context, id string) (fosite.Client, err
 	if err != nil {
 		return nil, err
 	}
-	client := &fosite.DefaultClient{ID: c.ID, Audience: []string{s.oauth.resource(c.Audience)}, Scopes: []string{c.Audience}}
+	client := &fosite.DefaultClient{ID: c.ID, Audience: []string{s.oauth.resource(c.Audience)}, Scopes: MCPScopes(c.Audience)}
 	if c.Audience == "bot" {
 		client.GrantTypes = []string{"client_credentials"}
 		client.Secret = c.Secret

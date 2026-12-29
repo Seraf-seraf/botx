@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -144,9 +145,19 @@ func TestMCPAuthorization(t *testing.T) {
 		if len(prm.AuthorizationServers) != 1 || prm.AuthorizationServers[0] != issuer {
 			t.Fatal("wrong issuer")
 		}
+		want := []string{audience}
+		if audience != "bot" {
+			want = append(want, "offline_access")
+		}
+		if !slices.Equal(prm.ScopesSupported, want) {
+			t.Errorf("%s resource scopes = %v, want %v", audience, prm.ScopesSupported, want)
+		}
 	}
 	meta, err := oauthex.GetAuthServerMeta(ctx, issuer+"/.well-known/oauth-authorization-server", issuer, local)
 	must(err)
+	if !slices.Contains(meta.ScopesSupported, "offline_access") || !slices.Contains(meta.GrantTypesSupported, "refresh_token") {
+		t.Error("authorization metadata does not advertise renewable grants")
+	}
 	if len(meta.CodeChallengeMethodsSupported) != 1 || meta.CodeChallengeMethodsSupported[0] != "S256" {
 		t.Fatal("PKCE not enforced")
 	}

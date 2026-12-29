@@ -24,6 +24,44 @@ func refreshForm(t *testing.T, res fosite.AccessResponder, client string) url.Va
 	return url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token}, "client_id": {client}}
 }
 
+func TestOfflineAccessScope(t *testing.T) {
+	s, ctx := fixture(t), t.Context()
+	o := testOAuth(t, s)
+	for _, target := range []struct{ client, audience string }{{"agent", "client"}, {"operator", "admin"}} {
+		verifier := oauth2.GenerateVerifier()
+		form := authForm(target.client, target.audience, verifier)
+		form.Set("scope", "offline_access "+target.audience)
+		handle, err := o.Begin(ctx, form)
+		must(t, err)
+		res, err := o.Consent(ctx, admin(3), testSession(t, s, 3), "connect-"+target.client, handle)
+		must(t, err)
+		dest, err := url.Parse(res.RedirectURI)
+		must(t, err)
+		code := url.Values{"client_id": {target.client}, "grant_type": {"authorization_code"}, "code": {dest.Query().Get("code")},
+			"code_verifier": {verifier}, "redirect_uri": {callback}, "resource": {form.Get("resource")}, "scope": {form.Get("scope")}}
+		first, err := exchangeResponse(t, o, code, "")
+		must(t, err)
+		refresh := refreshForm(t, first, target.client)
+		refresh.Set("scope", "admin client offline_access")
+		if _, err := exchange(t, o, refresh, ""); !errors.Is(err, fosite.ErrInvalidScope) {
+			t.Fatal("accepted a different audience on renewal")
+		}
+		refresh.Set("scope", target.audience+" offline_access")
+		next, err := exchangeResponse(t, o, refresh, "")
+		must(t, err)
+		for _, grant := range []fosite.AccessResponder{first, next} {
+			if grant.ToMap()["scope"] != target.audience+" offline_access" {
+				t.Fatal("unexpected OAuth scopes", grant.ToMap()["scope"])
+			}
+		}
+		a, err := o.Verify(ctx, target.audience, next.GetAccessToken())
+		must(t, err)
+		if a.Audience != target.audience || a.Principal.ID != 3 {
+			t.Fatal("renewal changed the principal or audience")
+		}
+	}
+}
+
 func TestRefreshSessionDeadline(t *testing.T) {
 	s, ctx := fixture(t), t.Context()
 	o := testOAuth(t, s)
@@ -31,6 +69,11 @@ func TestRefreshSessionDeadline(t *testing.T) {
 	first, err := exchangeResponse(t, o, code, "")
 	must(t, err)
 	refresh := refreshForm(t, first, "agent")
+	refresh.Set("scope", "client offline_access")
+	if _, err := exchange(t, o, refresh, ""); !errors.Is(err, fosite.ErrInvalidScope) {
+		t.Fatal("accepted a scope absent from the original grant")
+	}
+	refresh.Del("scope")
 	if _, err := o.Verify(ctx, "client", refresh.Get("refresh_token")); err == nil {
 		t.Fatal("refresh used as access")
 	}
