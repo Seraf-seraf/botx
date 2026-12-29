@@ -5,16 +5,15 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"reflect"
 	"strconv"
-	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/config"
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/integrations"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
+	"github.com/Seraf-seraf/botx/backend/internal/marketquery"
 	"github.com/Seraf-seraf/botx/backend/internal/news"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
@@ -26,7 +25,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
 
-func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integrations.Service, cfg config.Integrations, policy identity.Policy, votes *rating.Service, now func() time.Time) {
+func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integrations.Service, cfg config.Integrations, policy identity.Policy, votes *rating.Service, markets *marketquery.Service) {
 	oauth := integrations.NewOAuth(svc, cfg, policy)
 	registerOAuth(mux, cfg, oauth)
 	registerAgentRoutes(mux, cfg, sessions, svc, oauth)
@@ -44,9 +43,9 @@ func RegisterMCP(mux *http.ServeMux, sessions *identity.Service, svc *integratio
 		} else if len(cfg.Secret) > 0 {
 			switch audience {
 			case "client":
-				registerClientTools(srv, svc.ClientTools(), votes, oauth, now)
+				registerClientTools(srv, svc.ClientTools(), votes, oauth, markets)
 			case "admin":
-				registerAdminTools(srv, svc.AdminTools(), votes, now)
+				registerAdminTools(srv, svc.AdminTools(), votes, markets)
 			}
 		}
 		transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -207,55 +206,37 @@ type payInput struct {
 	ExpectedRevision int64  `json:"expectedRevision,string"`
 	Confirmation     string `json:"confirmation"`
 }
-type marketListInput struct {
-	Top       string `json:"top,omitempty" jsonschema:"price, trades or votes"`
-	Direction string `json:"direction,omitempty" jsonschema:"asc or desc"`
-	Search    string `json:"search,omitempty"`
-	Cursor    string `json:"cursor,omitempty"`
-}
-
 type marketDetailInput struct {
 	MarketID int64  `json:"marketId,string"`
 	Range    string `json:"range,omitempty" jsonschema:"1h, 1d, 7d or 30d"`
 }
 
-func (api pricingAPI) listMarkets(ctx context.Context, a integrations.AgentAccess, in marketListInput) (any, error) {
-	values := url.Values{}
-	for name, v := range map[string]string{"top": in.Top, "search": in.Search, "direction": in.Direction, "cursor": in.Cursor} {
-		if v != "" {
-			values.Set(name, v)
+func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *rating.Service, oauth *integrations.OAuth, markets *marketquery.Service) {
+	addTool(srv, toolRead, "list_bots", "Биржа и топы по цене, сделкам или голосам.", func(ctx context.Context, a integrations.AgentAccess, in marketListInput) (any, error) {
+		filter, err := in.filter()
+		if err != nil {
+			return nil, err
 		}
-	}
-	q, err := parseMarketFields(marketQuery{}, marketsPath, values)
-	if err != nil {
-		return nil, err
-	}
-	return api.readQuery(ctx, marketsPath, a.Principal, q)
-}
-
-func (api pricingAPI) marketDetail(ctx context.Context, a integrations.AgentAccess, in marketDetailInput) (any, error) {
-	if in.Range == "" {
-		in.Range = "1d"
-	}
-	q, err := parseMarketFields(marketQuery{id: in.MarketID}, marketHistory, url.Values{"range": {in.Range}})
-	if err != nil {
-		return nil, err
-	}
-	market, err := api.readQuery(ctx, marketPath, a.Principal, q)
-	if err != nil {
-		return nil, err
-	}
-	history, err := api.readQuery(ctx, marketHistory, a.Principal, q)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"market": market, "history": history}, nil
-}
-
-func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *rating.Service, oauth *integrations.OAuth, now func() time.Time) {
-	api := pricingAPI{markets: c.Markets, ratings: votes, now: now}
-	addTool(srv, toolRead, "list_bots", "Биржа и топы по цене, сделкам или голосам.", api.listMarkets)
-	addTool(srv, toolRead, "get_market", "Карточка рынка с компонентами цены, рейтингом и историей.", api.marketDetail)
+		page, err := markets.List(ctx, a.Principal, filter)
+		if err != nil {
+			return nil, err
+		}
+		return marketPageView(page), nil
+	})
+	addTool(srv, toolRead, "get_market", "Карточка рынка с компонентами цены, рейтингом и историей.", func(ctx context.Context, a integrations.AgentAccess, in marketDetailInput) (any, error) {
+		if in.Range == "" {
+			in.Range = "1d"
+		}
+		span, ok := historyRanges[in.Range]
+		if !ok {
+			return nil, errMarketQuery
+		}
+		card, series, err := markets.ForPlayerWithHistory(ctx, a.Principal, in.MarketID, span)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"market": playerMarketView(card), "history": historyView(in.MarketID, in.Range, series)}, nil
+	})
 	addTool(srv, toolRead, "get_my_access", "Текущий аккаунт и доступ агента. Каждую сделку подтверждает игрок.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return map[string]any{"userId": strconv.FormatInt(a.Principal.ID, 10), "username": a.Principal.Username, "connectionId": strconv.FormatInt(a.ConnectionID, 10),
 			"roles": a.Principal.Roles, "audience": a.Audience, "expiresAt": a.ExpiresAt, "tradeConfirmationRequired": true}, nil
@@ -441,7 +422,7 @@ func registerClientNews(srv *mcp.Server, c *integrations.ClientTools) {
 	})
 }
 
-func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *rating.Service, now func() time.Time) {
+func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *rating.Service, markets *marketquery.Service) {
 	addTool(srv, toolRead, "get_operation", "Результат поручения текущего административного подключения.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		RequestID string `json:"requestId"`
 	}) (any, error) {
@@ -467,7 +448,7 @@ func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *rati
 			return c.RequestListing(ctx, a, name, integrations.ListingApproval{ListingDecision: in})
 		})
 	}
-	registerAdminMarkets(srv, c, votes, now)
+	registerAdminMarkets(srv, c, markets)
 	registerAdminEconomy(srv, c)
 	addTool(srv, toolRead, "list_votes", "Голоса игроков и ограничения.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		MarketID int64  `json:"marketId,string,omitempty"`
@@ -504,21 +485,24 @@ func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *rati
 	})
 }
 
-func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, votes *rating.Service, now func() time.Time) {
-	api := pricingAPI{markets: c.Markets, source: c.Source, ratings: votes, now: now}
+func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, markets *marketquery.Service) {
 	addTool(srv, toolRead, "get_market_metrics", "Текущая ревизия и показатели рынка.", func(ctx context.Context, a integrations.AgentAccess, in struct {
 		MarketID int64 `json:"marketId,string"`
 	}) (any, error) {
 		if !identity.Can(a.Principal, identity.ReadMarketMetrics) {
 			return nil, identity.ErrForbidden
 		}
-		return api.readQuery(ctx, marketMetrics, a.Principal, marketQuery{id: in.MarketID})
+		metrics, err := markets.Inspect(ctx, a.Principal, in.MarketID)
+		if err != nil {
+			return nil, err
+		}
+		return metricsView(metrics), nil
 	})
 	addTool(srv, toolRead, "get_quote_source", "Состояние источника котировок.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		if !identity.Can(a.Principal, identity.ReadQuoteSource) {
 			return nil, identity.ErrForbidden
 		}
-		return api.readQuery(ctx, quoteSource, a.Principal, marketQuery{})
+		return readSource(ctx, c.Source)
 	})
 	type marketPageInput struct {
 		MarketID int64 `json:"marketId,string"`

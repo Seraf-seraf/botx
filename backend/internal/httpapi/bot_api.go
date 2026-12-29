@@ -4,12 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
-	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/integrations"
+	"github.com/Seraf-seraf/botx/backend/internal/marketquery"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 )
@@ -29,7 +28,7 @@ const (
 	botTransfers  = botPrefix + "/transfers"
 )
 
-func RegisterBotAPI(mux *http.ServeMux, keys *integrations.Service, money *payments.Service, markets *pricing.Service, now func() time.Time) {
+func RegisterBotAPI(mux *http.ServeMux, keys *integrations.Service, money *payments.Service, markets *marketquery.Service) {
 	for path, route := range map[string]struct{ method, scope string }{
 		botRates:   {"GET", ""},
 		botMarkets: {"GET", "quotes"}, botMarket: {"GET", "quotes"}, botWallet: {"GET", "history"},
@@ -57,7 +56,7 @@ func RegisterBotAPI(mux *http.ServeMux, keys *integrations.Service, money *payme
 			var result any
 			switch {
 			case route.scope == "quotes":
-				result, err = botQuote(r, path, markets, now)
+				result, err = botQuote(r, path, markets)
 			case route.method == "GET":
 				result, err = readBot(r, path, money, a.Principal())
 			default:
@@ -87,36 +86,28 @@ func botResponse(w http.ResponseWriter, r *http.Request, result any, err error) 
 
 // Market quotes are public projections. Never borrow the owner's identity
 // to populate a personal vote or a portfolio for a bot.
-func botQuote(r *http.Request, path string, s *pricing.Service, now func() time.Time) (any, error) {
+func botQuote(r *http.Request, path string, markets *marketquery.Service) (any, error) {
 	ctx := r.Context()
 	if path == botMarket {
 		q, err := parseMarketQuery(r, marketPath)
 		if err != nil {
 			return nil, err
 		}
-		m, err := s.Current(ctx, q.id)
+		card, err := markets.PublicMarket(ctx, q.id)
 		if err != nil {
 			return nil, err
 		}
-		return marketView(m, now()), nil
+		return marketView(card.Market, card.At), nil
 	}
 	q, err := parseMarketQuery(r, marketsPath)
-	if err != nil || q.top.Top != "" {
+	if err != nil || q.list.Ranked() {
 		return nil, errMarketQuery
 	}
-	page, err := s.List(ctx, q.search, q.cursor)
+	page, err := markets.PublicList(ctx, q.list.Search, q.list.Cursor)
 	if err != nil {
 		return nil, err
 	}
-	result := marketPage{Items: make([]marketDTO, 0, len(page.Markets))}
-	at := now()
-	for _, m := range page.Markets {
-		result.Items = append(result.Items, marketView(m, at))
-	}
-	if c := page.Next; c != nil {
-		result.NextCursor = strconv.FormatInt(int64(c.PriceMinor), 10) + ":" + strconv.FormatInt(c.MarketID, 10)
-	}
-	return result, nil
+	return marketPageView(page), nil
 }
 
 func readBot(r *http.Request, path string, s *payments.Service, p payments.BotPrincipal) (any, error) {

@@ -24,6 +24,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/integrations"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
+	"github.com/Seraf-seraf/botx/backend/internal/marketquery"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
 	"github.com/Seraf-seraf/botx/backend/internal/news"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
@@ -68,7 +69,7 @@ func mcpServices(db *pgxpool.Pool, now func() time.Time) integrations.Services {
 
 func TestMCPDisabled(t *testing.T) {
 	mux := http.NewServeMux()
-	RegisterMCP(mux, nil, integrations.NewService(nil, time.Now, mcpServices(nil, time.Now)), config.Integrations{}, identity.Policy{}, nil, time.Now)
+	RegisterMCP(mux, nil, integrations.NewService(nil, time.Now, mcpServices(nil, time.Now)), config.Integrations{}, identity.Policy{}, nil, nil)
 	for _, path := range []string{"/mcp/client", "/oauth/authorize", "/oauth/register", "/oauth/complete", "/api/v1/me/agent-intents"} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
@@ -118,11 +119,12 @@ func TestMCPAuthorization(t *testing.T) {
 	issuer := server.URL
 	const callback = "https://app.example/callback"
 	settings := config.Integrations{Issuer: issuer, Origins: []string{issuer}, Secret: make([]byte, 32), Clients: []config.OAuthClient{{ID: "agent", Audience: "client", RedirectURI: callback}}}
-	svc := integrations.NewService(db, time.Now, mcpServices(db, time.Now))
+	services := mcpServices(db, time.Now)
+	svc := integrations.NewService(db, time.Now, services)
 	sessions := identity.NewService(db, identity.Options{Now: time.Now})
 	votes := rating.NewService(db, time.Now)
 	RegisterRating(mux, sessions, votes)
-	RegisterMCP(mux, sessions, svc, settings, identity.NewPolicy(nil), votes, time.Now)
+	RegisterMCP(mux, sessions, svc, settings, identity.NewPolicy(nil), votes, marketquery.NewService(services.Markets, votes, time.Now))
 	local := server.Client()
 	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, local)

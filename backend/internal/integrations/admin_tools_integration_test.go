@@ -314,8 +314,12 @@ func TestAdminMCPAccess(t *testing.T) {
 			t.Fatal("missing list", name)
 		}
 	}
-	e.call(t, "get_market_metrics", object{"marketId": "1"})
-	e.call(t, "get_quote_source", object{})
+	if got := e.call(t, "get_market_metrics", object{"marketId": "1"}); !reflect.DeepEqual(got, e.http(t, "GET", "/admin/markets/1/metrics", nil, 200)) {
+		t.Fatal("different market metrics")
+	}
+	if got := e.call(t, "get_quote_source", object{}); !reflect.DeepEqual(got, e.http(t, "GET", "/admin/quote-source", nil, 200)) {
+		t.Fatal("different source snapshot")
+	}
 	e.call(t, "list_market_trades", object{"marketId": "1"})
 	e.call(t, "list_audit_events", object{"scope": "permissions"})
 	e.rejected(t, "list_audit_events", object{"scope": "permissions", "operationId": "1"})
@@ -329,7 +333,7 @@ func TestAdminMCPAccess(t *testing.T) {
 	mux := http.NewServeMux()
 	sessions := identity.NewService(e.db, identity.Options{Policy: identity.NewPolicy(nil), Now: e.now})
 	httpapi.RegisterRating(mux, sessions, e.ratings)
-	httpapi.RegisterMCP(mux, sessions, e.svc, e.cfg, identity.NewPolicy(nil), e.ratings, e.now)
+	httpapi.RegisterMCP(mux, sessions, e.svc, e.cfg, identity.NewPolicy(nil), e.ratings, e.markets)
 	restarted := httptest.NewTLSServer(mux)
 	defer restarted.Close()
 	req, err := http.NewRequestWithContext(t.Context(), "POST", restarted.URL+"/mcp/admin", nil)

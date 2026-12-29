@@ -18,6 +18,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/integrations"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
+	"github.com/Seraf-seraf/botx/backend/internal/marketquery"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
 	"github.com/Seraf-seraf/botx/backend/internal/news"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
@@ -133,16 +134,17 @@ func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() t
 		Policy: policy, Now: now,
 	})
 	mux := http.NewServeMux()
+	markets := marketquery.NewService(services.Markets, ratings, now)
 	httpapi.RegisterConnections(mux, svc, keys)
-	httpapi.RegisterBotAPI(mux, keys, services.Money, services.Markets, now)
+	httpapi.RegisterBotAPI(mux, keys, services.Money, markets)
 	httpapi.RegisterEconomy(mux, svc, services.Wallet, services.Money)
 	httpapi.RegisterPayments(mux, svc, services.Money)
 	httpapi.RegisterTrading(mux, svc, services.Trades)
 	httpapi.RegisterListing(mux, svc, services.Listings)
 	httpapi.RegisterNews(mux, svc, services.News)
 	httpapi.RegisterRating(mux, svc, ratings)
-	httpapi.RegisterMCP(mux, svc, keys, cfg.Integrations, policy, ratings, now)
-	httpapi.RegisterPricing(mux, svc, services.Markets, services.Source, ratings, now)
+	httpapi.RegisterMCP(mux, svc, keys, cfg.Integrations, policy, ratings, markets)
+	httpapi.RegisterPricing(mux, svc, markets, services.Source)
 	mux.Handle("/api/v1/", httpapi.NewAuthHandler(svc))
 	mux.Handle("/", healthHandler(cfg, pool))
 	return mux

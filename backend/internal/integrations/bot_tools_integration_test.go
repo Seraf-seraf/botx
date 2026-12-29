@@ -22,7 +22,6 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/integrations"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
-	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
@@ -77,9 +76,9 @@ func partners(t *testing.T) (*clientEnv, *partner, *partner, *partner) {
 	}
 	policy := identity.NewPolicy([]int64{10})
 	sessions := identity.NewService(e.db, identity.Options{Policy: policy, Now: e.now})
-	httpapi.RegisterBotAPI(mux, e.svc, e.money, pricing.NewService(e.db, e.now), e.now)
+	httpapi.RegisterBotAPI(mux, e.svc, e.money, e.markets)
 	httpapi.RegisterRating(mux, sessions, e.ratings)
-	httpapi.RegisterMCP(mux, sessions, e.svc, cfg, policy, e.ratings, e.now)
+	httpapi.RegisterMCP(mux, sessions, e.svc, cfg, policy, e.ratings, e.markets)
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, srv.Client())
 	resource := srv.URL + "/mcp/bot"
 	for ix, bot := range bots {

@@ -28,6 +28,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/integrations"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
+	"github.com/Seraf-seraf/botx/backend/internal/marketquery"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
 	"github.com/Seraf-seraf/botx/backend/internal/rating"
@@ -48,6 +49,7 @@ type clientEnv struct {
 	trade                *trading.Service
 	money                *payments.Service
 	ratings              *rating.Service
+	markets              *marketquery.Service
 	admin, player, owner identity.Principal
 	session              string
 	server               *httptest.Server
@@ -81,6 +83,11 @@ func newClientEnv(t *testing.T) *clientEnv {
 
 func newAgentEnv(t *testing.T, audience string) *clientEnv {
 	t.Helper()
+	return agentEnvWithMarkets(t, audience, 2)
+}
+
+func agentEnvWithMarkets(t *testing.T, audience string, count int) *clientEnv {
+	t.Helper()
 	ctx := t.Context()
 	dsn := os.Getenv("BOTX_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -108,6 +115,16 @@ func newAgentEnv(t *testing.T, audience string) *clientEnv {
  verification_requested_at,verification_decided_at,verification_reason)
  VALUES (3,1,'{}','pending','verified',now(),now(),'test'),(3,2,'{}','pending','verified',now(),now(),'test')`)
 	check(t, err)
+	tickers := []string{"QST", "OTH"}
+	for id := len(tickers) + 1; id <= count; id++ {
+		_, err := db.Exec(ctx, `WITH bot AS (
+ INSERT INTO bots(telegram_id,owner_user_id,username) VALUES ($1,3,$2) RETURNING id
+ ) INSERT INTO listing_applications(owner_user_id,bot_id,draft,status,verification_status,
+ verification_requested_at,verification_decided_at,verification_reason)
+ SELECT 3,id,'{}','pending','verified',now(),now(),'test' FROM bot`, 100+id, fmt.Sprint("extra_bot_", id))
+		check(t, err)
+		tickers = append(tickers, fmt.Sprintf("EX%d", id))
+	}
 	policy := identity.NewPolicy([]int64{10})
 	player := func(id int64) identity.Principal { return policy.Player(identity.User{ID: id, TelegramID: id * 10}) }
 	e := &clientEnv{db: db, admin: player(1), player: player(2), owner: player(3)}
@@ -117,6 +134,7 @@ func newAgentEnv(t *testing.T, audience string) *clientEnv {
 	e.trade = services.Trades
 	e.money = services.Money
 	e.ratings = rating.NewService(db, e.now)
+	e.markets = marketquery.NewService(services.Markets, e.ratings, e.now)
 	e.settings(t, map[string]string{"tradeEnabled": "true", "startMinor": "328000"})
 	wallet := services.Wallet
 	order := economy.Order{Kind: "reserve", Target: "system", Amount: 1000000}
@@ -134,7 +152,7 @@ func newAgentEnv(t *testing.T, audience string) *clientEnv {
 			t.Fatal("grant", result.Code)
 		}
 	}
-	for ix, ticker := range []string{"QST", "OTH"} {
+	for ix, ticker := range tickers {
 		id := int64(ix + 1)
 		approved, err := services.Listings.Decide(ctx, e.admin, id, listing.Command{RequestID: fmt.Sprintf("00000000-0000-0000-0000-%012d", id), ExpectedRevision: 1},
 			listing.ModerationDecision{Decision: "approve", Ticker: ticker, BasePriceMinor: economy.Amount(24000 / id), IssuedQuantity: 42})
@@ -170,9 +188,9 @@ func newAgentEnv(t *testing.T, audience string) *clientEnv {
 	check(t, err)
 	httpapi.RegisterPayments(mux, sessions, e.money)
 	httpapi.RegisterNews(mux, sessions, services.News)
-	httpapi.RegisterPricing(mux, sessions, services.Markets, services.Source, e.ratings, e.now)
+	httpapi.RegisterPricing(mux, sessions, e.markets, services.Source)
 	httpapi.RegisterRating(mux, sessions, e.ratings)
-	httpapi.RegisterMCP(mux, sessions, e.svc, settings, policy, e.ratings, e.now)
+	httpapi.RegisterMCP(mux, sessions, e.svc, settings, policy, e.ratings, e.markets)
 	oauth := integrations.NewOAuth(e.svc, settings, policy)
 	verifier := oauth2.GenerateVerifier()
 	handle, err := oauth.Begin(ctx, url.Values{"client_id": {"agent"}, "redirect_uri": {callback}, "response_type": {"code"}, "resource": {resource}, "state": {"player_state"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"}})
@@ -544,5 +562,60 @@ func TestAgentListingDecisionRollback(t *testing.T) {
 	check(t, e.db.QueryRow(ctx, "SELECT t.reserve_quantity FROM markets m JOIN trading_markets t ON t.market_id=m.id WHERE m.application_id=3").Scan(&reserve))
 	if reserve != 50 {
 		t.Fatal("wrong reserve after retry", reserve)
+	}
+}
+
+func TestClientMarketPages(t *testing.T) {
+	e := agentEnvWithMarkets(t, "client", 26)
+	for _, query := range []string{"", "top=price", "top=votes", "direction=asc"} {
+		values, err := url.ParseQuery(query)
+		check(t, err)
+		args := object{}
+		for key := range values {
+			args[key] = values.Get(key)
+		}
+		for page, want := range []int{25, 1} {
+			got := e.call(t, "list_bots", args)
+			ui := e.http(t, "GET", "/markets?"+values.Encode(), nil, 200)
+			if !reflect.DeepEqual(got, ui) || len(got["items"].([]any)) != want {
+				t.Fatalf("different market page %d for %q", page, query)
+			}
+			if page == 0 {
+				cursor := got["nextCursor"].(string)
+				values.Set("cursor", cursor)
+				args["cursor"] = cursor
+			} else if got["nextCursor"] != nil {
+				t.Fatalf("unexpected next cursor for %q", query)
+			}
+		}
+	}
+}
+
+func TestClientMarketFilters(t *testing.T) {
+	e := newClientEnv(t)
+	result := e.call(t, "get_market", object{"marketId": "1"})
+	if !reflect.DeepEqual(result["history"], e.http(t, "GET", "/markets/1/history?range=1d", nil, 200)) {
+		t.Fatal("wrong default history")
+	}
+	if got := e.call(t, "list_bots", object{"search": "@QUEST"}); !reflect.DeepEqual(got, e.http(t, "GET", "/markets?search=%40QUEST", nil, 200)) || len(got["items"].([]any)) != 1 {
+		t.Fatal("different market search")
+	}
+	for _, tc := range []struct {
+		name string
+		args object
+		code string
+	}{
+		{"get_market", object{"marketId": "999", "range": "2d"}, "invalid_request"},
+		{"get_market", object{"marketId": "999"}, "not_found"},
+		{"list_bots", object{"cursor": "1:02"}, "invalid_request"},
+		{"list_bots", object{"top": "votes", "cursor": "10000:1"}, "invalid_request"},
+		{"list_bots", object{"direction": "ASC"}, "invalid_request"},
+	} {
+		got, err := e.mcp.CallTool(t.Context(), &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
+		check(t, err)
+		data, ok := got.StructuredContent.(object)
+		if !got.IsError || !ok || data["code"] != tc.code {
+			t.Errorf("%s %v returned %v, want %s", tc.name, tc.args, got.StructuredContent, tc.code)
+		}
 	}
 }

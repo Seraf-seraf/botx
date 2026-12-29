@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/marketquery"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"go.yaml.in/yaml/v3"
 )
 
 func TestPricingReadOnlyAndAuth(t *testing.T) {
 	mux := http.NewServeMux()
-	RegisterPricing(mux, &identity.Service{}, &pricing.Service{}, &pricing.Source{}, nil, time.Now)
+	RegisterPricing(mux, &identity.Service{}, marketquery.NewService(&pricing.Service{}, nil, time.Now), &pricing.Source{})
 	for _, path := range []string{"markets", "markets/1", "markets/1/history?range=1h", "admin/markets/1/metrics", "admin/quote-source"} {
 		for _, tc := range []struct {
 			method string
@@ -98,5 +99,14 @@ func TestMarketTopQueries(t *testing.T) {
 		if _, err := parseMarketQuery(httptest.NewRequest("GET", marketsPath+query, nil), marketsPath); err == nil {
 			t.Errorf("accepted %s", query)
 		}
+	}
+}
+
+func TestPublicMarketView(t *testing.T) {
+	qty := int64(7)
+	m := pricing.Market{ID: 1, OwnQuantity: &qty, BuyoutReceiptID: 2, BuyoutPending: true, SellRate: "0.5"}
+	v := marketView(m, time.Unix(1, 0))
+	if v.OwnQuantity != nil || v.BuyoutReceiptID != 0 || v.BuyoutPending || v.SellRate != "" || v.Votes != nil {
+		t.Fatal("public market exposes personal data or ratings")
 	}
 }

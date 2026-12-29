@@ -13,6 +13,7 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/marketquery"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"github.com/Seraf-seraf/botx/backend/internal/rating"
 )
@@ -32,17 +33,9 @@ var (
 	historyRanges  = map[string]time.Duration{"1h": time.Hour, "1d": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour}
 )
 
-type pricingAPI struct {
-	markets *pricing.Service
-	source  *pricing.Source
-	ratings *rating.Service
-	now     func() time.Time
-}
-
 // RegisterPricing checks the current session on every request, including
 // pagination and diagnostics for markets which have not opened yet.
-func RegisterPricing(mux *http.ServeMux, auth *identity.Service, markets *pricing.Service, source *pricing.Source, ratings *rating.Service, now func() time.Time) {
-	api := pricingAPI{markets, source, ratings, now}
+func RegisterPricing(mux *http.ServeMux, auth *identity.Service, markets *marketquery.Service, source *pricing.Source) {
 	for path, permission := range map[string]identity.Permission{
 		marketsPath: identity.ReadMarkets, marketPath: identity.ReadMarkets, marketHistory: identity.ReadMarkets,
 		marketMetrics: identity.ReadMarketMetrics, quoteSource: identity.ReadQuoteSource,
@@ -68,7 +61,7 @@ func RegisterPricing(mux *http.ServeMux, auth *identity.Service, markets *pricin
 				authError(w, identity.ErrForbidden)
 				return
 			}
-			result, err := api.read(r, path, p)
+			result, err := readMarket(r, path, p, markets, source)
 			switch {
 			case errors.Is(err, errMarketQuery), errors.Is(err, rating.ErrInvalid):
 				failure(w, 400, "invalid_request")
@@ -93,11 +86,48 @@ func marketNumber(s string) (int64, error) {
 	return n, nil
 }
 
+type marketListInput struct {
+	Top       string `json:"top,omitempty" jsonschema:"price, trades or votes"`
+	Direction string `json:"direction,omitempty" jsonschema:"asc or desc"`
+	Search    string `json:"search,omitempty"`
+	Cursor    string `json:"cursor,omitempty"`
+}
+
+func (in marketListInput) filter() (marketquery.Filter, error) {
+	var f marketquery.Filter
+	if !utf8.ValidString(in.Search) || utf8.RuneCountInString(in.Search) > maxSearchRunes || strings.ContainsRune(in.Search, 0) {
+		return f, errMarketQuery
+	}
+	if in.Top != "" && in.Top != "price" && in.Top != "trades" && in.Top != "votes" {
+		return f, errMarketQuery
+	}
+	if in.Direction != "" && in.Direction != "asc" && in.Direction != "desc" {
+		return f, errMarketQuery
+	}
+	f.Search, f.Top, f.Direction = in.Search, in.Top, in.Direction
+	if f.Ranked() {
+		f.RankingCursor = in.Cursor
+		return f, nil
+	}
+	if in.Cursor != "" {
+		price, id, ok := strings.Cut(in.Cursor, ":")
+		minor, err := marketNumber(price)
+		if !ok || err != nil {
+			return f, errMarketQuery
+		}
+		f.Cursor.PriceMinor = economy.Amount(minor)
+		f.Cursor.MarketID, err = marketNumber(id)
+		if err != nil {
+			return f, err
+		}
+	}
+	return f, nil
+}
+
 type marketQuery struct {
-	id           int64
-	search, span string
-	cursor       pricing.Cursor
-	top          rating.Query
+	id   int64
+	span string
+	list marketquery.Filter
 }
 
 func parseMarketQuery(r *http.Request, path string) (marketQuery, error) {
@@ -112,51 +142,22 @@ func parseMarketQuery(r *http.Request, path string) (marketQuery, error) {
 			return q, err
 		}
 	}
-	return parseMarketFields(q, path, values)
-}
-
-func parseMarketFields(q marketQuery, path string, values url.Values) (marketQuery, error) {
-	if path == marketsPath && (values.Has("top") || values.Has("direction")) {
-		q.top = rating.Query{Top: "price", Direction: "desc"}
-	}
+	var list marketListInput
 	for name, fields := range values {
 		if len(fields) != 1 || fields[0] == "" {
 			return q, errMarketQuery
 		}
-		raw := fields[0]
 		switch {
 		case path == marketsPath && name == "search":
-			if !utf8.ValidString(raw) || utf8.RuneCountInString(raw) > maxSearchRunes || strings.ContainsRune(raw, 0) {
-				return q, errMarketQuery
-			}
-			q.search = raw
+			list.Search = fields[0]
 		case path == marketsPath && name == "top":
-			if raw != "price" && raw != "trades" && raw != "votes" {
-				return q, errMarketQuery
-			}
-			q.top.Top = raw
+			list.Top = fields[0]
 		case path == marketsPath && name == "direction":
-			if raw != "asc" && raw != "desc" {
-				return q, errMarketQuery
-			}
-			q.top.Direction = raw
+			list.Direction = fields[0]
 		case path == marketsPath && name == "cursor":
-			if q.top.Top != "" {
-				q.top.Cursor = raw
-				continue
-			}
-			price, id, ok := strings.Cut(raw, ":")
-			minor, err := marketNumber(price)
-			if !ok || err != nil {
-				return q, errMarketQuery
-			}
-			q.cursor.PriceMinor = economy.Amount(minor)
-			q.cursor.MarketID, err = marketNumber(id)
-			if err != nil {
-				return q, err
-			}
+			list.Cursor = fields[0]
 		case path == marketHistory && name == "range":
-			q.span = raw
+			q.span = fields[0]
 		default:
 			return q, errMarketQuery
 		}
@@ -164,96 +165,90 @@ func parseMarketFields(q marketQuery, path string, values url.Values) (marketQue
 	if path == marketHistory && historyRanges[q.span] == 0 {
 		return q, errMarketQuery
 	}
-	return q, nil
+	if path == marketsPath {
+		q.list, err = list.filter()
+	}
+	return q, err
 }
 
-func (api pricingAPI) read(r *http.Request, path string, p identity.Principal) (any, error) {
+func readMarket(r *http.Request, path string, p identity.Principal, markets *marketquery.Service, source *pricing.Source) (any, error) {
 	q, err := parseMarketQuery(r, path)
 	if err != nil {
 		return nil, err
 	}
-	return api.readQuery(r.Context(), path, p, q)
-}
-
-func (api pricingAPI) readQuery(ctx context.Context, path string, p identity.Principal, q marketQuery) (any, error) {
+	ctx := r.Context()
 	switch path {
 	case marketsPath:
-		if q.top.Top != "" {
-			q.top.Search = q.search
-			return api.ratings.Leaderboard(ctx, p, q.top)
-		}
-		page, err := api.markets.List(ctx, q.search, q.cursor)
+		page, err := markets.List(ctx, p, q.list)
 		if err != nil {
 			return nil, err
 		}
-		ids := make([]int64, len(page.Markets))
-		for i, m := range page.Markets {
-			ids[i] = m.ID
-		}
-		summaries, err := api.ratings.Summaries(ctx, p, ids)
-		if err != nil {
-			return nil, err
-		}
-		result := marketPage{Items: make([]marketDTO, 0, len(page.Markets))}
-		at := api.now()
-		for _, m := range page.Markets {
-			view := marketView(m, at)
-			view.Votes = summaries[m.ID]
-			result.Items = append(result.Items, view)
-		}
-		if c := page.Next; c != nil {
-			result.NextCursor = strconv.FormatInt(int64(c.PriceMinor), 10) + ":" + strconv.FormatInt(c.MarketID, 10)
-		}
-		return result, nil
+		return marketPageView(page), nil
 	case marketPath:
-		m, err := api.markets.CurrentForPlayer(ctx, p, q.id)
+		card, err := markets.ForPlayer(ctx, p, q.id)
 		if err != nil {
 			return nil, err
 		}
-		summaries, err := api.ratings.Summaries(ctx, p, []int64{m.ID})
-		if err != nil {
-			return nil, err
-		}
-		view := marketView(m, api.now())
-		view.OwnQuantity = m.OwnQuantity
-		view.BuyoutReceiptID = m.BuyoutReceiptID
-		view.BuyoutPending = m.BuyoutPending
-		view.SellRate = m.SellRate
-		view.Votes = summaries[m.ID]
-		return view, nil
+		return playerMarketView(card), nil
 	case marketHistory:
-		series, err := api.markets.History(ctx, q.id, historyRanges[q.span])
+		series, err := markets.History(ctx, q.id, historyRanges[q.span])
 		if err != nil {
 			return nil, err
 		}
-		h := historyDTO{MarketID: q.id, Range: q.span, AsOf: series.AsOf, Points: make([]pointDTO, 0, len(series.Points))}
-		for _, point := range series.Points {
-			h.Points = append(h.Points, pointDTO(point))
-		}
-		return h, nil
+		return historyView(q.id, q.span, series), nil
 	case marketMetrics:
-		m, err := api.markets.Inspect(ctx, q.id)
+		metrics, err := markets.Inspect(ctx, p, q.id)
 		if err != nil {
 			return nil, err
 		}
-		v, err := metricsView(m, api.now())
-		if err != nil || m.Quote == nil {
-			return v, err
-		}
-		summaries, err := api.ratings.Summaries(ctx, p, []int64{m.ID})
-		if err != nil {
-			return nil, err
-		}
-		v.Votes = summaries[m.ID]
-		return v, nil
+		return metricsView(metrics), nil
 	case quoteSource:
-		s, err := api.source.Snapshot(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return sourceView(s), nil
+		return readSource(ctx, source)
 	}
 	return nil, pricing.ErrClosed
+}
+
+func readSource(ctx context.Context, source *pricing.Source) (sourceDTO, error) {
+	snapshot, err := source.Snapshot(ctx)
+	if err != nil {
+		return sourceDTO{}, err
+	}
+	return sourceView(snapshot), nil
+}
+
+func marketPageView(page marketquery.Page) any {
+	if page.Ranking != nil {
+		return *page.Ranking
+	}
+	result := marketPage{Items: make([]marketDTO, 0, len(page.Markets))}
+	for _, m := range page.Markets {
+		view := marketView(m, page.At)
+		view.Votes = page.Votes[m.ID]
+		result.Items = append(result.Items, view)
+	}
+	if c := page.Next; c != nil {
+		result.NextCursor = strconv.FormatInt(int64(c.PriceMinor), 10) + ":" + strconv.FormatInt(c.MarketID, 10)
+	}
+	return result
+}
+
+func playerMarketView(card marketquery.Card) marketDTO {
+	m := card.Market
+	view := marketView(m, card.At)
+	view.OwnQuantity = m.OwnQuantity
+	view.BuyoutReceiptID = m.BuyoutReceiptID
+	view.BuyoutPending = m.BuyoutPending
+	view.SellRate = m.SellRate
+	view.Votes = card.Votes
+	return view
+}
+
+func historyView(id int64, span string, series pricing.Series) historyDTO {
+	h := historyDTO{MarketID: id, Range: span, AsOf: series.AsOf, Points: make([]pointDTO, 0, len(series.Points))}
+	for _, point := range series.Points {
+		h.Points = append(h.Points, pointDTO(point))
+	}
+	return h
 }
 
 type marketPage struct {
@@ -369,13 +364,11 @@ type metricsDTO struct {
 	*diagnostics
 }
 
-func metricsView(m pricing.Market, at time.Time) (metricsDTO, error) {
-	cap, err := m.BaseCapitalizationMinor()
-	if err != nil {
-		return metricsDTO{}, err
-	}
-	result := metricsDTO{marketDTO: marketView(m, at), BasePriceMinor: m.BasePriceMinor,
-		BaseCapitalizationMinor: cap, ReserveQuantity: m.ReserveQuantity()}
+func metricsView(metrics marketquery.Metrics) metricsDTO {
+	m := metrics.Market
+	result := metricsDTO{marketDTO: marketView(m, metrics.At), BasePriceMinor: m.BasePriceMinor,
+		BaseCapitalizationMinor: metrics.BaseCapitalizationMinor, ReserveQuantity: m.ReserveQuantity()}
+	result.Votes = metrics.Votes
 	if q := m.Quote; q != nil {
 		result.diagnostics = &diagnostics{
 			Version: q.Version, PrecisionVersion: q.PrecisionVersion, SnapshotID: q.SnapshotID,
@@ -383,7 +376,7 @@ func metricsView(m pricing.Market, at time.Time) (metricsDTO, error) {
 			LWindow: component(q.Window.LWindow), WindowStart: q.Window.T0, LastGrowthAt: q.LastGrowthAt,
 		}
 	}
-	return result, nil
+	return result
 }
 
 type sourceDTO struct {
