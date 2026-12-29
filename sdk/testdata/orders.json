@@ -1,0 +1,196 @@
+{
+  "replies": {
+    "rates": {"body": {"transfer": "0.5", "reward": "0"}},
+    "newRates": {"body": {"transfer": "1", "reward": "0"}},
+    "wallet": {"body": {"botId": "7", "availableMinor": "50000", "lockedMinor": "0"}},
+    "purchase": {
+      "body": {
+        "requestId": "order_sword", "operationId": "11", "kind": "transfer", "status": "confirmed",
+        "quote": {
+          "sender": {"kind": "user", "id": "2"}, "recipient": {"kind": "bot", "id": "7"},
+          "amountMinor": "10000", "rate": "0.5", "feeMinor": "50", "totalMinor": "10050"
+        }
+      }
+    },
+    "sale": {
+      "body": {
+        "requestId": "order_sale", "operationId": "12", "kind": "transfer", "status": "confirmed",
+        "quote": {
+          "sender": {"kind": "bot", "id": "7"}, "recipient": {"kind": "user", "id": "2"},
+          "amountMinor": "10000", "rate": "0.5", "feeMinor": "50", "totalMinor": "10050"
+        }
+      }
+    },
+    "prize": {
+      "body": {
+        "requestId": "order_prize", "operationId": "13", "kind": "reward", "status": "confirmed",
+        "quote": {
+          "sender": {"kind": "bot", "id": "7"}, "recipient": {"kind": "user", "id": "2"},
+          "amountMinor": "1250", "rate": "0", "feeMinor": "0", "totalMinor": "1250"
+        }
+      }
+    },
+    "lost": null,
+    "missing": {"status": 404, "body": {"code": "not_found"}},
+    "conflict": {"status": 409, "body": {"code": "idempotency_conflict"}},
+    "rejection": {
+      "body": {
+        "requestId": "order_prize", "kind": "reward", "status": "rejected", "code": "insufficient_funds"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "покупка с кошелька игрока",
+      "action": "buy",
+      "input": {"telegramId": 300, "orderId": "sword", "amount": "100", "message": "Меч"},
+      "responses": {"GET /rates": ["rates"], "GET /wallet": ["wallet"], "POST /transfers": ["purchase"]},
+      "requests": [
+        ["GET", "/rates"],
+        ["GET", "/wallet"],
+        ["POST", "/transfers", {
+          "requestId": "order_sword", "userTelegramId": "300", "recipient": {"kind": "bot", "id": "7"},
+          "amountMinor": "10000", "expectedRate": "0.5", "message": "Меч"
+        }]
+      ],
+      "result": {"requestId": "order_sword", "operationId": "11", "status": "confirmed", "kind": "transfer"}
+    },
+    {
+      "name": "выкуп товара у игрока",
+      "action": "sell",
+      "input": {"telegramId": "300", "orderId": "sale", "amount": "100.00", "message": "Выкуп"},
+      "responses": {"GET /rates": ["rates"], "POST /transfers": ["sale"]},
+      "requests": [
+        ["GET", "/rates"],
+        ["POST", "/transfers", {
+          "requestId": "order_sale", "recipient": {"kind": "user", "telegramId": "300"},
+          "amountMinor": "10000", "expectedRate": "0.5", "message": "Выкуп"
+        }]
+      ],
+      "result": {"requestId": "order_sale", "operationId": "12", "status": "confirmed", "kind": "transfer"}
+    },
+    {
+      "name": "награда с нулевой ставкой",
+      "action": "reward",
+      "input": {"telegramId": 300, "orderId": "prize", "amount": "12.5", "reason": "Победа"},
+      "responses": {"GET /rates": ["rates"], "POST /rewards": ["prize"]},
+      "requests": [
+        ["GET", "/rates"],
+        ["POST", "/rewards", {
+          "requestId": "order_prize", "recipientTelegramId": "300", "confirmed": true,
+          "amountMinor": "1250", "expectedRate": "0", "reason": "Победа"
+        }]
+      ],
+      "result": {"requestId": "order_prize", "operationId": "13", "status": "confirmed", "kind": "reward"}
+    },
+    {
+      "name": "после обрыва подтверждение покупки использует ставку из сохранённого чека",
+      "action": "buy",
+      "input": {"telegramId": 300, "orderId": "sword", "amount": "100", "message": "Меч"},
+      "responses": {
+        "GET /rates": ["newRates"], "GET /wallet": ["wallet"],
+        "POST /transfers": ["lost", "purchase"], "GET /requests/order_sword": ["purchase"]
+      },
+      "requests": [
+        ["GET", "/rates"],
+        ["GET", "/wallet"],
+        ["POST", "/transfers", {
+          "requestId": "order_sword", "userTelegramId": "300", "recipient": {"kind": "bot", "id": "7"},
+          "amountMinor": "10000", "expectedRate": "1", "message": "Меч"
+        }],
+        ["GET", "/requests/order_sword"],
+        ["POST", "/transfers", {
+          "requestId": "order_sword", "userTelegramId": "300", "recipient": {"kind": "bot", "id": "7"},
+          "amountMinor": "10000", "expectedRate": "0.5", "message": "Меч"
+        }]
+      ],
+      "result": {"requestId": "order_sword", "operationId": "11", "status": "confirmed", "kind": "transfer"}
+    },
+    {
+      "name": "404 после обрыва оставляет исход неизвестным",
+      "action": "sell",
+      "input": {"telegramId": 300, "orderId": "sale", "amount": "100"},
+      "responses": {"GET /rates": ["rates"], "POST /transfers": ["lost"], "GET /requests/order_sale": ["missing"]},
+      "requests": [
+        ["GET", "/rates"],
+        ["POST", "/transfers", {
+          "requestId": "order_sale", "recipient": {"kind": "user", "telegramId": "300"},
+          "amountMinor": "10000", "expectedRate": "0.5"
+        }],
+        ["GET", "/requests/order_sale"]
+      ],
+      "error": {"code": "network_error", "requestId": "order_sale", "httpStatus": 0, "outcomeUnknown": true, "rejected": false}
+    },
+    {
+      "name": "сохранённый отказ по награде окончателен",
+      "action": "reward",
+      "input": {"telegramId": 300, "orderId": "prize", "amount": "12.50"},
+      "responses": {"GET /rates": ["rates"], "POST /rewards": ["lost"], "GET /requests/order_prize": ["rejection"]},
+      "requests": [
+        ["GET", "/rates"],
+        ["POST", "/rewards", {
+          "requestId": "order_prize", "recipientTelegramId": "300", "confirmed": true,
+          "amountMinor": "1250", "expectedRate": "0", "reason": "Награда"
+        }],
+        ["GET", "/requests/order_prize"]
+      ],
+      "error": {"code": "insufficient_funds", "requestId": "order_prize", "httpStatus": 200, "outcomeUnknown": false, "rejected": true}
+    },
+    {
+      "name": "чек о продаже не подтверждает покупку под тем же ключом",
+      "action": "buy",
+      "input": {"telegramId": 300, "orderId": "sale", "amount": "100"},
+      "responses": {
+        "GET /rates": ["rates"], "GET /wallet": ["wallet"],
+        "POST /transfers": ["lost"], "GET /requests/order_sale": ["sale"]
+      },
+      "requests": [
+        ["GET", "/rates"],
+        ["GET", "/wallet"],
+        ["POST", "/transfers", {
+          "requestId": "order_sale", "userTelegramId": "300", "recipient": {"kind": "bot", "id": "7"},
+          "amountMinor": "10000", "expectedRate": "0.5"
+        }],
+        ["GET", "/requests/order_sale"]
+      ],
+      "error": {"code": "idempotency_conflict", "requestId": "order_sale", "httpStatus": 200, "outcomeUnknown": false, "rejected": false}
+    },
+    {
+      "name": "повтор с изменённым Telegram ID получает конфликт от сервера",
+      "action": "sell",
+      "input": {"telegramId": 901, "orderId": "sale", "amount": "100", "message": "Выкуп"},
+      "responses": {
+        "GET /rates": ["rates"], "POST /transfers": ["lost", "conflict"], "GET /requests/order_sale": ["sale"]
+      },
+      "requests": [
+        ["GET", "/rates"],
+        ["POST", "/transfers", {
+          "requestId": "order_sale", "recipient": {"kind": "user", "telegramId": "901"},
+          "amountMinor": "10000", "expectedRate": "0.5", "message": "Выкуп"
+        }],
+        ["GET", "/requests/order_sale"],
+        ["POST", "/transfers", {
+          "requestId": "order_sale", "recipient": {"kind": "user", "telegramId": "901"},
+          "amountMinor": "10000", "expectedRate": "0.5", "message": "Выкуп"
+        }]
+      ],
+      "error": {"code": "idempotency_conflict", "requestId": "order_sale", "httpStatus": 409, "outcomeUnknown": false, "rejected": false}
+    },
+    {
+      "name": "явный debit при обрыве не запускает ни сверку, ни повтор",
+      "action": "debit",
+      "input": {
+        "requestId": "club_42", "userTelegramId": 300, "recipient": {"botId": 7},
+        "amountMinor": "10000", "expectedRate": "0.5"
+      },
+      "responses": {"POST /transfers": ["lost"]},
+      "requests": [
+        ["POST", "/transfers", {
+          "requestId": "club_42", "userTelegramId": "300", "recipient": {"kind": "bot", "id": "7"},
+          "amountMinor": "10000", "expectedRate": "0.5"
+        }]
+      ],
+      "error": {"code": "network_error", "requestId": "club_42", "httpStatus": 0, "outcomeUnknown": true, "rejected": false}
+    }
+  ]
+}

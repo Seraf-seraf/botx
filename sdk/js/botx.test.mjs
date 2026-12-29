@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHmac, webcrypto} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {BotxError, bc, createBotx, verifyPaymentWebhook} from './botx.mjs';
 
@@ -35,6 +36,10 @@ const outgoing = {
 };
 
 function mock(...responses) {
+  return mockApi(() => responses.shift());
+}
+
+function mockApi(replyFor) {
   const calls = [];
   const botx = createBotx({
     apiKey,
@@ -43,7 +48,7 @@ function mock(...responses) {
         url: String(url), method: init.method, redirect: init.redirect,
         headers: new Headers(init.headers), body: init.body && JSON.parse(init.body),
       });
-      const response = responses.shift();
+      const response = replyFor(init.method, String(url).slice(root.length));
       if (response instanceof Error) throw response;
       if (typeof response === 'function') return response(init);
       return response instanceof Response ? response : Response.json(response);
@@ -351,6 +356,44 @@ const prize = {
   ...outgoing, kind: 'reward', requestId: 'order_gift_44',
   quote: {...outgoing.quote, rate: '0', feeMinor: '0', totalMinor: '30000'},
 };
+
+test('запросы и результаты заказов совпадают с общими примерами SDK', async t => {
+  const file = new URL('../testdata/orders.json', import.meta.url);
+  const {cases, replies} = JSON.parse(await readFile(file, 'utf8'));
+  for (const example of cases) {
+    await t.test(example.name, async () => {
+      const {botx, calls} = mockApi((method, path) => {
+        const key = example.responses[method + ' ' + path]?.shift();
+        const reply = replies[key];
+        if (reply === null) return new Error('dropped');
+        return Response.json(reply.body, {status: reply.status});
+      });
+      try {
+        const order = botx[example.action](example.input);
+        if (example.error) {
+          await assert.rejects(order, {name: 'BotxError', ...example.error});
+        } else {
+          const {requestId, operationId, status, kind} = await order;
+          assert.deepEqual({requestId, operationId, status, kind}, example.result);
+        }
+      } finally {
+        await botx.close();
+      }
+
+      const requests = calls.map(({method, url, body}) => {
+        assert.ok(url.startsWith(root));
+        const path = url.slice(root.length);
+        return body === undefined ? [method, path] : [method, path, body];
+      });
+      // Only the two initial reads can run in either order.
+      if (requests[0]?.[1] === '/wallet' && requests[1]?.[1] === '/rates') {
+        [requests[0], requests[1]] = [requests[1], requests[0]];
+      }
+      assert.deepEqual(requests, example.requests);
+      assert.ok(Object.values(example.responses).every(queue => !queue.length));
+    });
+  }
+});
 
 test('buy, sell и reward выбирают кошельки и ставки по виду операции', async () => {
   const {botx, calls} = mock(rates, ownWallet, bought, rates, sold, rates, prize);

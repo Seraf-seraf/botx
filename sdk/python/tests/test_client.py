@@ -6,6 +6,8 @@ import collections
 import hashlib
 import hmac
 import json
+from pathlib import Path
+import re
 import unittest
 from unittest.mock import patch
 
@@ -47,6 +49,15 @@ def _receipt(action='buy', request_id='order_item_42', operation_id='11'):
 
 def _error(status, code):
     return web.json_response({'code': code}, status=status)
+
+
+def _order_arguments(params):
+    """Translate the shared examples to Python keyword arguments."""
+    result = {}
+    for key, value in params.items():
+        name = re.sub('[A-Z]', lambda m: '_' + m[0].lower(), key)
+        result[name] = _order_arguments(value) if isinstance(value, dict) else value
+    return result
 
 
 class InputTest(unittest.TestCase):
@@ -158,6 +169,57 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
     @property
     def posts(self):
         return [v for _, v in self.calls if v is not None]
+
+    async def test_order_examples(self):
+        """запросы и результаты заказов совпадают с общими примерами SDK"""
+        path = Path(__file__).resolve().parents[2] / 'testdata' / 'orders.json'
+        examples = json.loads(path.read_text(encoding='utf-8'))
+        for example in examples['cases']:
+            with self.subTest(example['name']):
+                await self._check_order(example, examples['replies'])
+
+    async def _check_order(self, example, replies):
+        requests = []
+
+        async def handler(request, body):
+            path = request.path_qs.removeprefix(_API)
+            entry = [request.method, path]
+            if body is not None:
+                entry.append(body)
+            requests.append(entry)
+            queue = example['responses'].get(f'{request.method} {path}')
+            if not queue:
+                return _error(500, 'unexpected_request')
+            reply = replies[queue.pop(0)]
+            if reply is None:
+                request.transport.close()
+                return web.Response()
+            return web.json_response(reply['body'], status=reply.get('status', 200))
+
+        self.handler = handler
+        async with BotxClient('private-key', origin=self.origin) as client:
+            action = getattr(client, example['action'])
+            order = action(**_order_arguments(example['input']))
+            if 'error' in example:
+                with self.assertRaises(BotxError) as failed:
+                    await order
+                error = failed.exception
+                self.assertEqual({
+                    'code': error.code, 'requestId': error.request_id,
+                    'httpStatus': error.http_status, 'outcomeUnknown': error.outcome_unknown,
+                    'rejected': error.rejected,
+                }, example['error'])
+            else:
+                result = await order
+                self.assertEqual({key: result[key] for key in (
+                    'requestId', 'operationId', 'status', 'kind'
+                )}, example['result'])
+
+        # Only the two initial reads can run in either order.
+        if requests[:2] == [['GET', '/wallet'], ['GET', '/rates']]:
+            requests[0], requests[1] = requests[1], requests[0]
+        self.assertEqual(requests, example['requests'])
+        self.assertFalse(any(example['responses'].values()))
 
     async def test_orders_and_request_bodies(self):
         """buy, sell и reward выбирают кошельки и ставки по виду операции"""
