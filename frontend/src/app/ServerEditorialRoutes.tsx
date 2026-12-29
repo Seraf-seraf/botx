@@ -13,7 +13,7 @@ import {ApiError} from '../shared/data/economy-client';
 import type {EditorialDecision} from '../shared/data/admin-contracts';
 import type {NewsReceipt} from '../shared/data/news-contracts';
 import type {RegisteredBot} from '../shared/data/owner-contracts';
-import {validMarketId as validId} from '../shared/data/pricing-client';
+import {positiveInt64 as validId} from '../shared/data/wire-values';
 import type {ServerSource} from '../shared/data/server-source';
 import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';

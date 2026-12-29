@@ -1,9 +1,10 @@
 import {ApiError} from './economy-client';
-import {count, tradingStatus} from './pricing-client';
 import type {EconomyClient, Session} from './economy-client';
 import {maxReasonCodePoints, ownerApplication, positiveId, validateOwnerDraft} from './listing-contracts';
 import type {AdminDecision, ListingFilter, ListingPage, ListingReceipt, ListingRecord, OwnerApplication, OwnerListingSource} from './listing-contracts';
 import type {ListingDraftInput} from './owner-contracts';
+import {tradingStatus} from './pricing-client';
+import {count} from './wire-values';
 
 type Scope = 'owner' | 'admin';
 type CommandKind = 'create' | 'update' | 'verification' | 'submit' | 'check' | 'decision';

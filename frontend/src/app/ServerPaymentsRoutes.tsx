@@ -7,7 +7,7 @@ import {ConnectedRewardForm} from '../features/wallet/RewardFormPage';
 import {ConnectedRewardHistory} from '../features/wallet/BotRewardHistoryPage';
 import {ConnectedRewardResult} from '../features/wallet/RewardResultPage';
 import {PendingDebitDetails, PendingWalletHistory, WalletScreen} from '../features/wallet/WalletPage';
-import {validMarketId as validId} from '../shared/data/pricing-client';
+import {positiveInt64 as validId} from '../shared/data/wire-values';
 import type {ServerSource} from '../shared/data/server-source';
 import type {PaymentOutcome} from '../shared/data/wallet-contracts';
 import {Button} from '../shared/ui/Button';

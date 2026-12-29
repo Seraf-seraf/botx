@@ -21,7 +21,8 @@ import type {
 } from './contracts';
 import {ApiError} from './economy-client';
 import type {EconomyClient, Session} from './economy-client';
-import {count, decimal, instant, record, tradingStatus, validMarketId as positive, weeklyPrices} from './pricing-client';
+import {tradingStatus, weeklyPrices} from './pricing-client';
+import {count, decimal, instant, positiveInt64 as positive, record} from './wire-values';
 
 const storageKey = 'botx.pending.trading';
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;

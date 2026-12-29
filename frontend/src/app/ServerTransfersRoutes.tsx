@@ -7,7 +7,7 @@ import {PermissionResult, TransferPermissionsPage} from '../features/wallet/Tran
 import {ConnectedTransferResult} from '../features/wallet/TransferResultPage';
 import {ConnectedHistory, ConnectedOperation} from '../features/wallet/WalletHistoryPage';
 import {ConnectedWallet, PendingDebitDetails, PendingWalletHistory, useWalletHome, WalletScreen} from '../features/wallet/WalletPage';
-import {validMarketId as validId} from '../shared/data/pricing-client';
+import {positiveInt64 as validId} from '../shared/data/wire-values';
 import type {ServerSource} from '../shared/data/server-source';
 import type {TransferOutcome} from '../shared/data/wallet-contracts';
 import {Button} from '../shared/ui/Button';

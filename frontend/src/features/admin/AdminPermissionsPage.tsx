@@ -5,7 +5,7 @@ import type {AppDataSource, AppSnapshot, WalletPageData} from '../../shared/data
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import type {BotConnection} from '../../shared/data/integrations-client';
-import {validMarketId as validId} from '../../shared/data/pricing-client';
+import {positiveInt64 as validId} from '../../shared/data/wire-values';
 import {apiFields} from '../integrations/ScopeFields';
 import integration from '../integrations/Integrations.module.css';
 import type {BotPermission, PermissionEvent} from '../../shared/data/wallet-contracts';

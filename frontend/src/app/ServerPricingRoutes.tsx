@@ -9,8 +9,8 @@ import {ConnectedMarketPage} from '../pages/MarketPage';
 import type {MarketDiagnostics, QuoteSourceInfo} from '../shared/data/admin-contracts';
 import type {MarketOrder, MarketPageData, MarketRange, PublishedMarket} from '../shared/data/contracts';
 import {ApiError} from '../shared/data/economy-client';
-import {validMarketId} from '../shared/data/pricing-client';
 import type {AssetData, PricingClient} from '../shared/data/pricing-client';
+import {positiveInt64} from '../shared/data/wire-values';
 import {useTelegram} from '../shared/telegram/useTelegram';
 import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';
@@ -116,7 +116,7 @@ function Markets({client, admin, balance}: MarketProps): ReactElement {
       {notice}
     </ConnectedMarketPage>
     {!admin && <Link to="/portfolio" state={{fromTrading: true}}>Мой портфель</Link>}
-    {admin && (validMarketId(search.trim()) ?
+    {admin && (positiveInt64(search.trim()) ?
       <Link to={'/admin/markets/' + search.trim() + '/metrics'} state={{fromPricing: true}}>Открыть рынок №{search.trim()}</Link> :
       <p className={styles.caption}>Чтобы проверить рынок до открытия, введите его ID в поиске.</p>)}
   </section>;

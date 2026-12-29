@@ -3,64 +3,44 @@ import {daysPerWeek} from './contracts';
 import type {MarketIdentity, MarketOrder, MarketPageData, MarketPoint, MarketRange, MarketSeries, PublishedMarket,
   PublishedRating, RankedMarket, SourceStatus, TradingStatus} from './contracts';
 import type {EconomyClient} from './economy-client';
+import {count, decimal, instant, positiveInt64, record} from './wire-values';
 
-const maxInt64 = 9_223_372_036_854_775_807n;
 const maxMarketItems = 25;
 const minimumRankedVotes = 3n;
 const maxHistoryPoints = 480;
 const maxSnapshotAttempts = 2;
-
-export function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function count(value: unknown): value is string {
-  return typeof value === 'string' && /^(0|[1-9]\d{0,18})$/.test(value) && BigInt(value) <= maxInt64;
-}
-
-export function validMarketId(value: unknown): value is string {
-  return count(value) && value !== '0';
-}
-
-export function decimal(value: unknown): value is string {
-  return typeof value === 'string' && /^-?(0|[1-9]\d*)(\.\d+)?$/.test(value);
-}
-
-export function instant(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
-}
 
 function sourceStatus(value: unknown): value is SourceStatus {
   return value === 'fresh' || value === 'stale' || value === 'unavailable';
 }
 
 function marketFields(v: Record<string, unknown>): boolean {
-  return validMarketId(v.marketId) && validMarketId(v.botId) &&
+  return positiveInt64(v.marketId) && positiveInt64(v.botId) &&
     typeof v.username === 'string' && /^[a-z0-9_]+$/.test(v.username) &&
     typeof v.ticker === 'string' && /^[A-Z][A-Z0-9]{0,15}$/.test(v.ticker);
 }
 
 function identity(v: unknown): v is MarketIdentity {
-  return record(v) && marketFields(v) && validMarketId(v.issuedQuantity);
+  return record(v) && marketFields(v) && positiveInt64(v.issuedQuantity);
 }
 
 function summary(v: unknown): v is PublishedRating {
   return record(v) && count(v.n) && instant(v.publishedAt) && typeof v.score === 'string' &&
     /^(?:[1-4]\.\d{2}|5\.00)$/.test(v.score) &&
-    (BigInt(v.n) < minimumRankedVotes ? v.rank === null : validMarketId(v.rank));
+    (BigInt(v.n) < minimumRankedVotes ? v.rank === null : positiveInt64(v.rank));
 }
 
 export function weeklyPrices(v: unknown): boolean {
-  return v === undefined || (Array.isArray(v) && v.length <= daysPerWeek && v.every(validMarketId));
+  return v === undefined || (Array.isArray(v) && v.length <= daysPerWeek && v.every(positiveInt64));
 }
 
 function leaderboard(v: unknown): v is RankedMarket {
-  return record(v) && marketFields(v) && validMarketId(v.priceMinor) && weeklyPrices(v.weekPricesMinor) &&
+  return record(v) && marketFields(v) && positiveInt64(v.priceMinor) && weeklyPrices(v.weekPricesMinor) &&
     count(v.T24h) && count(v.U24h) && summary(v.voteSummary);
 }
 
 function point(v: unknown): v is MarketPoint {
-  return record(v) && validMarketId(v.revision) && validMarketId(v.priceMinor) && instant(v.asOf);
+  return record(v) && positiveInt64(v.revision) && positiveInt64(v.priceMinor) && instant(v.asOf);
 }
 
 export function tradingStatus(v: unknown): v is TradingStatus {
@@ -72,12 +52,12 @@ function availability(v: Record<string, unknown>, issued: string, held: string):
   if ((v.ownQuantity !== undefined && (!count(v.ownQuantity) || BigInt(v.ownQuantity) > BigInt(held))) ||
       (v.buyoutPending !== undefined && typeof v.buyoutPending !== 'boolean') ||
       (v.buyoutPending && (v.tradingStatus !== 'sell_only' || v.sellEnabled)) ||
-      (v.buyoutReceiptId !== undefined && (!validMarketId(v.buyoutReceiptId) ||
+      (v.buyoutReceiptId !== undefined && (!positiveInt64(v.buyoutReceiptId) ||
         (v.tradingStatus !== 'settled' && v.tradingStatus !== 'delisted'))) ||
       (v.sellRate !== undefined && (typeof v.sellRate !== 'string' || !/^\d+(\.\d+)?$/.test(v.sellRate)))) return false;
   // A published pre-trading snapshot may have no administrative revision.
   if (v.tradingStatus === undefined) return v.tradingEnabled === false && !v.buyEnabled && !v.sellEnabled;
-  if (!tradingStatus(v.tradingStatus) || !validMarketId(v.marketRevision) || !instant(v.serverTime) ||
+  if (!tradingStatus(v.tradingStatus) || !positiveInt64(v.marketRevision) || !instant(v.serverTime) ||
       typeof v.buyEnabled !== 'boolean' || typeof v.sellEnabled !== 'boolean' || !count(v.availableToBuy) ||
       (v.deadline !== undefined && !instant(v.deadline))) return false;
   const listed = v.tradingStatus === 'listed';
@@ -89,7 +69,7 @@ function availability(v: Record<string, unknown>, issued: string, held: string):
 
 function published(v: unknown): v is PublishedMarket {
   return record(v) && identity(v) && point(v) && v.status === 'open' && typeof v.tradingEnabled === 'boolean' &&
-    validMarketId(v.capitalizationMinor) && count(v.turnoverMinor) && count(v.N) && count(v.Q) && count(v.T24h) &&
+    positiveInt64(v.capitalizationMinor) && count(v.turnoverMinor) && count(v.N) && count(v.Q) && count(v.T24h) &&
     count(v.U24h) && decimal(v.L) && typeof v.activityTrusted === 'boolean' && sourceStatus(v.sourceStatus) &&
     (v.activityTrusted ? sourceStatus(v.dataStatus) : v.dataStatus === 'untrusted') &&
     BigInt(v.priceMinor) * BigInt(v.issuedQuantity) === BigInt(v.capitalizationMinor) &&
@@ -99,13 +79,13 @@ function published(v: unknown): v is PublishedMarket {
 }
 
 function diagnostics(v: unknown): v is MarketDiagnostics {
-  if (!record(v) || !identity(v) || !validMarketId(v.basePriceMinor) || !validMarketId(v.baseCapitalizationMinor) ||
+  if (!record(v) || !identity(v) || !positiveInt64(v.basePriceMinor) || !positiveInt64(v.baseCapitalizationMinor) ||
       !count(v.reserveQuantity) || BigInt(v.basePriceMinor) * BigInt(v.issuedQuantity) !== BigInt(v.baseCapitalizationMinor)) return false;
   if (v.status === 'awaiting_open') return v.reserveQuantity === v.issuedQuantity;
   return published(v) && BigInt(v.reserveQuantity) + BigInt(v.Q) === BigInt(v.issuedQuantity) &&
     typeof v.version === 'string' && v.version !== '' && typeof v.precisionVersion === 'string' && v.precisionVersion !== '' &&
     [v.H, v.K, v.D, v.S, v.A, v.Lwindow].every(decimal) && instant(v.windowStart) &&
-    (v.sourceStatus === 'unavailable' ? v.snapshotId === undefined : validMarketId(v.snapshotId)) &&
+    (v.sourceStatus === 'unavailable' ? v.snapshotId === undefined : positiveInt64(v.snapshotId)) &&
     (v.lastGrowthAt === undefined || instant(v.lastGrowthAt));
 }
 
@@ -114,7 +94,7 @@ function sourceInfo(v: unknown): v is QuoteSourceInfo {
       (v.lastAttemptAt !== undefined && !instant(v.lastAttemptAt)) ||
       (v.lastError !== undefined && typeof v.lastError !== 'string')) return false;
   if (v.status === 'unavailable') return v.K === '1' && v.snapshotId === undefined;
-  return validMarketId(v.snapshotId) && instant(v.slot) && instant(v.btcAt) && instant(v.gramAt) &&
+  return positiveInt64(v.snapshotId) && instant(v.slot) && instant(v.btcAt) && instant(v.gramAt) &&
     instant(v.lastSuccessAt) && decimal(v.btcChangePercent) && decimal(v.gramChangePercent);
 }
 
@@ -174,14 +154,14 @@ export class PricingClient {
   }
 
   async market(id: string, signal: AbortSignal): Promise<PublishedMarket> {
-    if (!validMarketId(id)) invalid();
+    if (!positiveInt64(id)) invalid();
     const value = await this.get('/markets/' + id, signal);
     if (!published(value) || value.marketId !== id) invalid();
     return value;
   }
 
   async asset(id: string, range: MarketRange, signal: AbortSignal): Promise<AssetData> {
-    if (!validMarketId(id)) invalid();
+    if (!positiveInt64(id)) invalid();
     // A server tick can land between the two GETs. Never join two revisions.
     for (let attempt = 0; attempt < maxSnapshotAttempts; attempt++) {
       signal.throwIfAborted();
@@ -198,7 +178,7 @@ export class PricingClient {
   }
 
   async metrics(id: string, signal: AbortSignal): Promise<MarketDiagnostics> {
-    if (!validMarketId(id)) invalid();
+    if (!positiveInt64(id)) invalid();
     const value = await this.get('/admin/markets/' + id + '/metrics', signal);
     if (!diagnostics(value) || value.marketId !== id) invalid();
     return value;

@@ -1,6 +1,6 @@
 import {useNavigate} from 'react-router-dom';
 import {ApiError, bc} from '../../shared/data/economy-client';
-import {validMarketId} from '../../shared/data/pricing-client';
+import {positiveInt64} from '../../shared/data/wire-values';
 import type {ExecutionQuote} from '../../shared/data/contracts';
 import type {ServerSource} from '../../shared/data/server-source';
 import {Icon} from '../../shared/ui/Icon';
@@ -305,13 +305,13 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
   const [preview, setPreview] = useState<PreviewState>();
   const [now, setNow] = useState(0);
   const [busy, setBusy] = useState(false);
-  const valid = validMarketId(quantity);
+  const valid = positiveInt64(quantity);
   const q = preview?.quote;
   const availableShares = q?.code === 'insufficient_shares' && q.positionQuantity !== '0' &&
     q.positionQuantity !== quantity ? q.positionQuantity : undefined;
   const remaining = Math.ceil(((preview?.until ?? 0) - now) / 1000);
   useEffect((): (() => void) | undefined => {
-    if (!valid || !validMarketId(id)) return;
+    if (!valid || !positiveInt64(id)) return;
     const controller = new AbortController();
     const {signal} = controller;
     const timer = window.setTimeout((): void => {

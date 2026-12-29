@@ -8,7 +8,7 @@ import {AgentConsent, AgentResult, ConnectedAgentAccess} from '../features/integ
 import {agentLabel, integrationMessage, UnresolvedIntegration} from '../shared/data/integrations-client';
 import type {IntegrationKind, IntegrationResult, SubmitIntegration} from '../shared/data/integrations-client';
 import type {Session} from '../shared/data/economy-client';
-import {validMarketId as validId} from '../shared/data/pricing-client';
+import {positiveInt64 as validId} from '../shared/data/wire-values';
 import type {ServerSource} from '../shared/data/server-source';
 import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';

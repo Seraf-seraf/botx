@@ -14,7 +14,7 @@ import {RewardConfirmation} from './RewardConfirmation';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import {minorUnits, trimWalletText, walletFee} from '../../shared/data/transfers-client';
-import {validMarketId} from '../../shared/data/pricing-client';
+import {positiveInt64} from '../../shared/data/wire-values';
 import {AmountField, useWalletData, WalletChooser, walletError, walletName, WalletScreen} from './WalletPage';
 import {ConnectedRewardResult} from './RewardResultPage';
 import styles from './RewardEntry.module.css';
@@ -126,7 +126,7 @@ export function ConnectedRewardForm({source, botId}: {source: ServerSource; botI
   const total = BigInt(amountMinor ?? '0') + BigInt(fee);
   const after = BigInt(data.availableMinor) - total;
   const normalizedReason = trimWalletText(reason);
-  const valid = recipient && amountMinor && normalizedReason && validMarketId(String(total)) && after >= 0n;
+  const valid = recipient && amountMinor && normalizedReason && positiveInt64(String(total)) && after >= 0n;
   const submit = async (): Promise<void> => {
     if (!confirm || !valid || !recipient || !amountMinor || busy) return;
     try {

@@ -1,6 +1,6 @@
 import type {EconomyClient} from './economy-client';
 import type {PendingDebit} from './transfers-client';
-import {count, instant, record, validMarketId as id} from './pricing-client';
+import {count, instant, positiveInt64 as id, record} from './wire-values';
 import {
   botBalance, invalidWalletData, sameWallet, trimWalletText, WalletCommands, walletEntry, walletHeader, walletPage,
   walletFee, walletQuote, walletRate, walletReceipt, walletRef,

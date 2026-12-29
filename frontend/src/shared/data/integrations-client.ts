@@ -1,7 +1,7 @@
 import type {ApiScope, ExecutionQuote, TradeResult} from './contracts';
 import {ApiError} from './economy-client';
 import type {EconomyClient, Preview, Session} from './economy-client';
-import {count, instant, record, validMarketId as positive} from './pricing-client';
+import {count, instant, positiveInt64 as positive, record} from './wire-values';
 import {validQuote, validResult as validTradingResult} from './trading-client';
 
 const agentPath = '/me/agent-connections';

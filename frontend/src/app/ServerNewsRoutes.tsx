@@ -19,7 +19,7 @@ import type {ListingRecord} from '../shared/data/listing-contracts';
 import {newsMessage} from '../shared/data/news-client';
 import type {NewsAction, NewsClient} from '../shared/data/news-client';
 import type {NewsChannel, NewsPage, NewsReceipt, Subscription} from '../shared/data/news-contracts';
-import {validMarketId as validId} from '../shared/data/pricing-client';
+import {positiveInt64 as validId} from '../shared/data/wire-values';
 import type {ServerSource} from '../shared/data/server-source';
 import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';

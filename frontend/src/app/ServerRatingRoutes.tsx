@@ -7,7 +7,7 @@ import {MarketValue} from '../features/market/MarketMetricsPage';
 import type {VotePage} from '../shared/data/admin-contracts';
 import type {OwnVote, PublishedMarket} from '../shared/data/contracts';
 import {ApiError} from '../shared/data/economy-client';
-import {validMarketId} from '../shared/data/pricing-client';
+import {positiveInt64} from '../shared/data/wire-values';
 import type {RatingAction, RatingReceipt} from '../shared/data/rating-client';
 import type {ServerSource} from '../shared/data/server-source';
 import {AppShell} from '../shared/ui/AppShell';
@@ -154,8 +154,8 @@ export function ServerRatingRoutes({source, admin}: {source: ServerSource; admin
 
   if (denied) return <Navigate replace to="/balance" />;
   if (internal && !detail && pathname !== '/admin/votes') return <Navigate replace to="/admin/votes" />;
-  if (detail && !validMarketId(detail.params.id)) return <Navigate replace to="/admin/votes" />;
-  if (player && !validMarketId(player.params.id)) return <Navigate replace to={marketPath} />;
+  if (detail && !positiveInt64(detail.params.id)) return <Navigate replace to="/admin/votes" />;
+  if (player && !positiveInt64(player.params.id)) return <Navigate replace to={marketPath} />;
   const submit = (action: RatingAction): void => {
     if (!busy) void execute({action, requestId: crypto.randomUUID()});
   };

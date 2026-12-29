@@ -2,7 +2,7 @@ import type {AdminVote, VoteModerationResult, VotePage} from './admin-contracts'
 import type {OwnVote} from './contracts';
 import {ApiError} from './economy-client';
 import type {EconomyClient, Session} from './economy-client';
-import {count, instant, record, validMarketId as id} from './pricing-client';
+import {count, instant, positiveInt64 as id, record} from './wire-values';
 
 const storageKey = 'botx.pending.rating';
 const maxVotes = 20;

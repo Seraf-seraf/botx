@@ -1,5 +1,5 @@
 import {bc} from '../../shared/data/economy-client';
-import {validMarketId} from '../../shared/data/pricing-client';
+import {positiveInt64} from '../../shared/data/wire-values';
 import {parseSetting} from './EconomySettingsForm';
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
@@ -92,7 +92,7 @@ export function AdminMarketLimitsPage({snapshot, source, backRef, onPendingChang
 
 export function parseMarketLimit(value: string): string | undefined {
   const minor = parseSetting('bc', value);
-  return validMarketId(minor) ? minor : undefined;
+  return positiveInt64(minor) ? minor : undefined;
 }
 
 export function ConnectedLimitFields({value, clear, current, change, toggle}: {

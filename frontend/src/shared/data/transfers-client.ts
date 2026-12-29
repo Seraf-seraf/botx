@@ -1,7 +1,7 @@
 import type {WalletPageData, WalletRecipient, WalletRef, WalletResultHeader} from './contracts';
 import {ApiError} from './economy-client';
 import type {EconomyClient, Session} from './economy-client';
-import {count, instant, record, validMarketId as id} from './pricing-client';
+import {count, instant, positiveInt64 as id, record} from './wire-values';
 import type {
   BotBalance, BotPermission, BotPermissions, Invoice, PermissionEvent, PermissionReceipt,
   TransferAction, TransferOutcome, WalletEntry, WalletQuote, WalletReceipt, WalletTerms,

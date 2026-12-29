@@ -2,7 +2,7 @@ import {ApiError} from './economy-client';
 import type {EconomyClient, Session} from './economy-client';
 import type {NewsArticle, NewsChannel, NewsPage, NewsReceipt, PublicationDraft, PublicationRecord} from './news-contracts';
 import type {BotProfile, OwnedBot, RegisteredBot} from './owner-contracts';
-import {count, instant, record, validMarketId as validId} from './pricing-client';
+import {count, instant, positiveInt64 as validId, record} from './wire-values';
 
 const storageKey = 'botx.pending.news';
 const options = {keepSessionOnForbidden: true};

@@ -15,7 +15,7 @@ import {ConnectedPortfolio, ConnectedTrades} from '../pages/PortfolioPage';
 import type {Delisting, MarketAction, MarketEvent, MarketTrades, TradingMarket} from '../shared/data/admin-contracts';
 import type {PersonalReceipt, Portfolio, TradingPage} from '../shared/data/contracts';
 import {ApiError} from '../shared/data/economy-client';
-import {validMarketId} from '../shared/data/pricing-client';
+import {positiveInt64} from '../shared/data/wire-values';
 import type {ServerSource} from '../shared/data/server-source';
 import type {TradingOutcome} from '../shared/data/trading-client';
 import {AppShell} from '../shared/ui/AppShell';
@@ -328,8 +328,8 @@ export function ServerTradingRoutes({source, admin}: Screen & {admin: boolean}):
   const screen = adminPage?.params.screen ?? '';
   if (adminPage && !admin) return <Navigate to="/balance" replace />;
   if (
-    ((order || receipt || adminPage) && !validMarketId(id)) ||
-    [marketId, operation, cursor].some((value: string): boolean => value !== '' && !validMarketId(value))
+    ((order || receipt || adminPage) && !positiveInt64(id)) ||
+    [marketId, operation, cursor].some((value: string): boolean => value !== '' && !positiveInt64(value))
   ) {
     return <Navigate to="/balance" replace />;
   }
