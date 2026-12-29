@@ -91,6 +91,7 @@
 .trade > header::after { display: none; }
 .trade .body { padding-block-start: 24px; }
 .trade .caption { margin-block: 12px; }
+.trade .body > :is([role='alert'], [role='status']) { margin-block-start: var(--botx-space-12); }
 .trade .summary { padding: 16px; }
 .trade .summary > dt { color: var(--botx-text); font: var(--botx-font-caption-bold); }
 .trade .summary > div:nth-child(4) { border: 0; padding: 0; }

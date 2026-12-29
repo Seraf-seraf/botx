@@ -225,15 +225,37 @@ it('renders the complete 422 calculation, validates whole quantity and ignores s
 });
 
 it.each([
-  ['insufficient_shares', 'Недостаточно акций для продажи'],
+  ['insufficient_shares', 'У вас нет акций для продажи.'],
   ['insufficient_reserve', 'В системном резерве недостаточно BC'],
 ])('blocks an unsatisfied sale %s', async (code, message): Promise<void> => {
   start(
     '/asset/' + marketId + '/sell',
-    (): Response => Response.json({...quote('sell'), quoteId: undefined, expiresAt: undefined, code}, {status: 422}),
+    (): Response => Response.json({
+      ...quote('sell'), quoteId: undefined, expiresAt: undefined, code,
+      ...(code === 'insufficient_shares' ? {positionQuantity: '0', priceMinor: '0', grossMinor: '0',
+        feeMinor: '0', netMinor: '0', rate: ''} : {}),
+    }, {status: 422}),
   );
   expect(await screen.findByRole('alert')).toHaveTextContent(message!);
+  expect(screen.queryByRole('button', {name: /Указать/})).toBeNull();
   expect(screen.queryByRole('button', {name: 'Подтвердить продажу'})).toBeNull();
+});
+
+it('shows the remaining shares on rejection and recalculates without selling automatically', async (): Promise<void> => {
+  const calls = start('/asset/' + marketId + '/sell', ({body}: Call): Response => {
+    const q = {...quote('sell', body.quantity), positionQuantity: '2'};
+    if (q.quantity === '2') return Response.json(q);
+    return Response.json({
+      ...q, quoteId: undefined, expiresAt: undefined, code: 'insufficient_shares',
+      priceMinor: '0', grossMinor: '0', feeMinor: '0', netMinor: '0', rate: '',
+    }, {status: 422});
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Доступно для продажи: 2 шт.');
+  await click('Указать 2 шт.');
+  expect(await screen.findByRole('button', {name: 'Подтвердить продажу'})).toBeEnabled();
+  expect(screen.getByLabelText('Количество акций')).toHaveValue('2');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(calls.some(({path}: Call): boolean => path === '/trades')).toBe(false);
 });
 
 it('expires at the server TTL and requires a fresh calculation before confirming', async (): Promise<void> => {

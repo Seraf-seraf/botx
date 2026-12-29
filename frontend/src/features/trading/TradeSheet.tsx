@@ -228,7 +228,7 @@ export function TradeSheet({quote, side, balance, held, fees, unknownTradeId, un
 }
 
 const rejection: Record<string, string> = {
-  quote_changed: 'Условия изменились. Проверьте сумму и подтвердите сделку заново.',
+  quote_changed: 'Условия изменились. Проверьте новую сумму.',
   quote_expired: 'Срок истёк. Проверьте новый расчёт.',
   quote_used: 'Расчёт уже использован. Сверьте историю сделок.',
   insufficient_funds: 'Недостаточно BC для покупки.',
@@ -246,6 +246,9 @@ const rejection: Record<string, string> = {
 };
 
 function quoteMessage(q: ExecutionQuote): string {
+  if (q.code === 'insufficient_shares') {
+    return q.positionQuantity === '0' ? 'У вас нет акций для продажи.' : 'Доступно для продажи: ' + q.positionQuantity + ' шт.';
+  }
   if (q.code === 'insufficient_funds') {
     const shortage = BigInt(q.netMinor) - BigInt(q.availableMinor);
     if (shortage > 0n) return 'Не хватает ' + bc(String(shortage)) + '. Уменьшите количество акций.';
@@ -304,6 +307,8 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
   const [busy, setBusy] = useState(false);
   const valid = validMarketId(quantity);
   const q = preview?.quote;
+  const availableShares = q?.code === 'insufficient_shares' && q.positionQuantity !== '0' &&
+    q.positionQuantity !== quantity ? q.positionQuantity : undefined;
   const remaining = Math.ceil(((preview?.until ?? 0) - now) / 1000);
   useEffect((): (() => void) | undefined => {
     if (!valid || !validMarketId(id)) return;
@@ -369,7 +374,7 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
   return <section className={styles.trade} aria-labelledby="trade-title">
     <div className={styles.body} style={{paddingInline: 0}}>
       <h1 id="trade-title">{buying ? 'Покупка' : 'Продажа'} {q?.ticker ?? 'акций'}</h1>
-      <p className={styles.caption}>Расчёт на весь объём. Срок действия — 30 секунд.</p>
+      <p className={styles.caption}>Расчёт действует 30 секунд.</p>
       <div className={styles.quantity}>
         <label htmlFor={input}>Количество акций</label>
         <div className={ui.stepper} style={{inlineSize: '100%', gridTemplateColumns: '48px minmax(0, 1fr) 48px'}}>
@@ -389,9 +394,12 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
           {q?.code && <p className={styles.loss} role="alert">{quoteMessage(q)}</p>}
           {q?.quoteId && <p className={styles.caption}>{remaining > 0 ? 'Осталось ' + remaining + ' с' : 'Срок расчёта истёк.'}</p>}
           <div className={styles.action}>
+            {availableShares &&
+              <Button onClick={(): void => change(availableShares)}>Указать {availableShares} шт.</Button>}
             {q?.quoteId && (remaining > 0 || busy) ? <Button busy={busy} onClick={(): void => {void submit();}}>
               {buying ? 'Подтвердить покупку' : 'Подтвердить продажу'}
-            </Button> : <Button onClick={(): void => {setPreview(undefined); setAttempt(attempt + 1);}}>Обновить расчёт</Button>}
+            </Button> : <Button variant={availableShares ? 'secondary' : 'primary'}
+              onClick={(): void => {setPreview(undefined); setAttempt(attempt + 1);}}>Обновить расчёт</Button>}
             <Button disabled={busy} variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>В портфель</Button>
           </div>
         </>}

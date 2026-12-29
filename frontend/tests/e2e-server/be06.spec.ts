@@ -12,6 +12,7 @@ const checkpoint = process.env.BOTX_E2E_TRADING!;
 const dayMs = 24 * 60 * 60 * 1_000;
 const workerTimeoutMs = 12_000;
 const marketRefreshTimeoutMs = 20_000;
+const minWarningGapPx = 12;
 const adminId = 100;
 const ownerId = 200;
 const playerId = 300;
@@ -158,6 +159,22 @@ async function adjustReserve(page: Page, minor: string, replenish: boolean): Pro
   checkSupply();
 }
 
+async function checkOversell(page: Page): Promise<void> {
+  await click(page, 'Продать');
+  const input = page.getByLabel('Количество акций');
+  await input.fill('4');
+  const warning = page.getByRole('alert');
+  await expect(warning).toContainText('Доступно для продажи: 3 шт.');
+  await expect(page.getByRole('button', {name: 'Подтвердить продажу'})).toHaveCount(0);
+  await capture(page, 'sell-insufficient-shares');
+  const bottomPx = await input.evaluate((field: HTMLElement): number => field.parentElement!.getBoundingClientRect().bottom);
+  const topPx = await warning.evaluate((alert: HTMLElement): number => alert.getBoundingClientRect().top);
+  expect(topPx - bottomPx).toBeGreaterThanOrEqual(minWarningGapPx);
+  await click(page, 'Указать 3 шт.');
+  await expect(page.getByRole('button', {name: 'Подтвердить продажу'})).toBeEnabled();
+  await click(page, 'Назад');
+}
+
 async function execute(page: Page, side: TradeSide, quantity: string): Promise<Execution> {
   const buy = side === 'buy';
   const quoted = page.waitForResponse(
@@ -174,6 +191,7 @@ async function execute(page: Page, side: TradeSide, quantity: string): Promise<E
   const net = buy ? gross + fee : gross - fee;
   expect([q.grossMinor, q.feeMinor, q.netMinor]).toEqual([String(gross), String(fee), String(net)]);
   await expect(page.getByText(amount(q.netMinor), {exact: true})).toBeVisible();
+  await capture(page, side + '-quote-' + quantity);
   const sent = response(page, '/trades', 'POST');
   await click(page, buy ? 'Подтвердить покупку' : 'Подтвердить продажу');
   const reply = await sent;
@@ -228,6 +246,7 @@ test('be06 initial', async ({browser}): Promise<void> => {
   });
   await capture(player, 'holding');
   await player.getByRole('link', {name: /NAVI/}).click();
+  await checkOversell(player);
   const sold = await execute(player, 'sell', '3');
   expect(sold.receipt).toMatchObject({priceMinor: '10005', positionQuantity: '0', costMinor: '0'});
   expect(await portfolio(player)).toMatchObject({items: [], availableMinor: sold.receipt.balanceMinor});
