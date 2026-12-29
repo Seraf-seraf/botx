@@ -8,7 +8,7 @@ import type {BotBalance, Recipient, TransferPreviewResult, TransferResult, Walle
 import {parseTransferAmount} from '../../shared/data/wallet-operations';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
-import {minorUnits} from '../../shared/data/transfers-client';
+import {minorUnits} from '../../shared/data/wallet-values';
 import {AmountField, WalletChooser, WalletScreen, balanceLabel, useWalletData, useWalletHome, walletError, walletName} from './WalletPage';
 import {ConnectedTransferResult, QuoteDetails, TransferRefusal} from './TransferResultPage';
 import {Button} from '../../shared/ui/Button';

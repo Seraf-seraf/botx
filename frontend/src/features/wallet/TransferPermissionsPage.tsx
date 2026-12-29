@@ -4,7 +4,7 @@ import {useNavigate} from 'react-router-dom';
 import type {WalletRecipient} from '../../shared/data/contracts';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
-import {minorUnits, walletFee} from '../../shared/data/transfers-client';
+import {minorUnits, walletFee} from '../../shared/data/wallet-values';
 import type {BotPermission, BotPermissions, PermissionReceipt, TransferAction} from '../../shared/data/wallet-contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';

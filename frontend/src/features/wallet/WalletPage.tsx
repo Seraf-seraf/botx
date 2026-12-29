@@ -5,7 +5,7 @@ import type {AppDataSource, AppSnapshot, WalletPageData, WalletRecipient, Wallet
 import type {WalletHistoryItem} from '../../shared/data/wallet-contracts';
 import {ApiError, bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
-import type {PendingDebit} from '../../shared/data/transfers-client';
+import type {PendingDebit} from '../../shared/data/wallet-commands';
 import {AppShell} from '../../shared/ui/AppShell';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';

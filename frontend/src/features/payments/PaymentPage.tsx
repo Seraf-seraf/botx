@@ -5,7 +5,7 @@ import type {AppSnapshot, OperationResult, PaymentRequest, PaymentResult, Pendin
 import {useNavigate} from 'react-router-dom';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
-import {minorUnits, trimWalletText} from '../../shared/data/transfers-client';
+import {minorUnits, trimWalletText} from '../../shared/data/wallet-values';
 import {positiveInt64 as validId} from '../../shared/data/wire-values';
 import {AmountField, useWalletData, WalletChooser, walletError, walletName, WalletPair, WalletScreen} from '../wallet/WalletPage';
 import fields from '../wallet/TransferEntry.module.css';

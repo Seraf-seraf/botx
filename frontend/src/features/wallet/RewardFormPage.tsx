@@ -13,7 +13,7 @@ import {RewardPair} from './BotRewardsPage';
 import {RewardConfirmation} from './RewardConfirmation';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
-import {minorUnits, trimWalletText, walletFee} from '../../shared/data/transfers-client';
+import {minorUnits, trimWalletText, walletFee} from '../../shared/data/wallet-values';
 import {positiveInt64} from '../../shared/data/wire-values';
 import {AmountField, useWalletData, WalletChooser, walletError, walletName, WalletScreen} from './WalletPage';
 import {ConnectedRewardResult} from './RewardResultPage';

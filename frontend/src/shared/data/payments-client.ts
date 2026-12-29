@@ -1,11 +1,12 @@
 import type {EconomyClient} from './economy-client';
-import type {PendingDebit} from './transfers-client';
-import {count, instant, positiveInt64 as id, record} from './wire-values';
-import {
-  botBalance, invalidWalletData, sameWallet, trimWalletText, WalletCommands, walletEntry, walletHeader, walletPage,
-  walletFee, walletQuote, walletRate, walletReceipt, walletRef,
-} from './transfers-client';
+import {WalletCommands} from './wallet-commands';
+import type {PendingDebit} from './wallet-commands';
 import type {Invoice, PaymentAction, PaymentOutcome, RewardPage, WalletEntry, WalletQuote} from './wallet-contracts';
+import {
+  botBalance, invalidWalletData, walletEntry, walletHeader, walletPage, walletQuote, walletRate, walletReceipt, walletRef,
+} from './wallet-response';
+import {sameWallet, trimWalletText, walletFee} from './wallet-values';
+import {count, instant, positiveInt64 as id, record} from './wire-values';
 
 function paymentTerms(value: Invoice, quote: WalletQuote): boolean {
   return quote.paymentId === value.id && sameWallet(quote.sender, value.payer) &&
