@@ -43,44 +43,44 @@ type Result struct {
 	Quote     *Quote    `json:"quote,omitempty"`
 }
 
-// Lookup dispatches on the stored kind for the caller's key. Only hand
-// an existing financial result to economy, which checks its own permissions.
 func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) (any, error) {
 	if !identity.Can(p, identity.ReadWallet) {
 		return nil, identity.ErrForbidden
 	}
-	if !economy.ValidRequestID(key) {
-		return nil, economy.ErrInvalid
-	}
-	var kind string
-	var raw []byte
-	err := s.db.QueryRow(ctx, `SELECT result->>'kind',result FROM economy_requests WHERE actor_id=$1 AND request_id=$2`,
-		p.ID, key).Scan(&kind, &raw)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, economy.ErrMissing
-	}
+	raw, _, err := (economy.Actor{UserID: p.ID}).Request(ctx, s.db, key)
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case kind == "trade":
-		var r Result
-		if err = json.Unmarshal(raw, &r); err != nil {
-			return nil, err
-		}
-		return r, nil
-	case strings.HasPrefix(kind, "market_"):
-		if !identity.Can(p, identity.AdminAccess) {
-			return nil, identity.ErrForbidden
-		}
-		var r MarketResult
-		if err = json.Unmarshal(raw, &r); err != nil {
-			return nil, err
-		}
-		return r, nil
-	default:
-		return economy.NewService(s.db).Lookup(ctx, p, key)
+	kind, err := economy.RequestKind(raw)
+	if err != nil {
+		return nil, err
 	}
+	if !IsTradingResult(kind) {
+		return economy.DecodeResult(p, raw)
+	}
+	return DecodeResult(p, kind, raw)
+}
+
+func IsTradingResult(kind string) bool {
+	return kind == "trade" || strings.HasPrefix(kind, "market_")
+}
+
+func DecodeResult(p identity.Principal, kind string, raw json.RawMessage) (any, error) {
+	if kind == "trade" {
+		var r Result
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return nil, err
+		}
+		return r, nil
+	}
+	if !identity.Can(p, identity.AdminAccess) {
+		return nil, identity.ErrForbidden
+	}
+	var r MarketResult
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // Execute commits the quote claim, money, shares, fill and response together.

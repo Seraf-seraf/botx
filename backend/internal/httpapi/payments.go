@@ -202,16 +202,7 @@ func readPayment(r *http.Request, s *payments.Service, p identity.Principal, pat
 	case paymentPath:
 		return s.Payment(ctx, p, id)
 	case paymentAction:
-		key := r.PathValue("action")
-		result, err := s.LookupPermission(ctx, p, key)
-		if !errors.Is(err, payments.ErrOtherRequest) {
-			return result, err
-		}
-		payment, err := s.LookupPayment(ctx, p, key)
-		if errors.Is(err, payments.ErrOtherRequest) {
-			return nil, economy.ErrMissing
-		}
-		return payment, err
+		return s.LookupAction(ctx, p, r.PathValue("action"))
 	}
 	return nil, economy.ErrMissing
 }

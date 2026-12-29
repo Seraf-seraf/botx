@@ -13,6 +13,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/news"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
+	"github.com/Seraf-seraf/botx/backend/internal/requeststatus"
 	"github.com/Seraf-seraf/botx/backend/internal/trading"
 )
 
@@ -105,9 +106,5 @@ func (c *ClientTools) Operation(ctx context.Context, a AgentAccess, q OperationQ
 	if !errors.Is(err, economy.ErrMissing) {
 		return result, err
 	}
-	r, err := c.Money.Lookup(ctx, a.Principal, q.RequestID)
-	if errors.Is(err, payments.ErrOtherRequest) {
-		return c.Trades.Lookup(ctx, a.Principal, q.RequestID)
-	}
-	return r, err
+	return requeststatus.Lookup(ctx, c.Wallet.ReadRequest, a.Principal, q.RequestID)
 }

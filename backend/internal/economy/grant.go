@@ -86,8 +86,12 @@ func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) 
 	if !identity.Can(p, identity.ReadWallet) {
 		return Result{}, identity.ErrForbidden
 	}
-	r, err := s.lookup(ctx, p, key)
-	if err != nil {
+	return s.lookup(ctx, p, key)
+}
+
+func DecodeResult(p identity.Principal, raw json.RawMessage) (Result, error) {
+	var r Result
+	if err := json.Unmarshal(raw, &r); err != nil {
 		return Result{}, err
 	}
 	if r.Kind != "grant" && !identity.Can(p, identity.ReadEconomy) {

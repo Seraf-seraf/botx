@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
@@ -155,43 +156,40 @@ func readEntries(ctx context.Context, tx pgx.Tx, ref economy.WalletRef, f Histor
 	return page, rows.Err()
 }
 
-// ErrOtherRequest allows the existing BE03/BE06 status handler to decode
-// its own results. An access denial must never fall back to another reader.
+// ErrOtherRequest identifies a different command family, never an access denial.
 var ErrOtherRequest = errors.New("other financial request")
 
 func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) (TransferResult, error) {
-	if !identity.Can(p, identity.ReadWallet) {
-		return TransferResult{}, identity.ErrForbidden
-	}
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return TransferResult{}, err
-	}
-	defer tx.Rollback(ctx)
-	a := economy.Actor{UserID: p.ID}
-	raw, _, err := a.Request(ctx, tx, key)
-	if err != nil {
-		return TransferResult{}, err
-	}
-	var header struct {
-		Kind string `json:"kind"`
-	}
-	if err = json.Unmarshal(raw, &header); err != nil {
-		return TransferResult{}, err
-	}
-	switch header.Kind {
-	case "permission_grant", "permission_update", "permission_pause", "permission_resume", "permission_revoke", "permission_admin_revoke", "payment_create", "payment_cancel":
-		return TransferResult{}, economy.ErrMissing
-	case "transfer", "payment", "reward":
-	default:
-		return TransferResult{}, ErrOtherRequest
-	}
+	return economy.ReadUserRequest(ctx, s.db.Begin, p, key, func(raw json.RawMessage, authorizeBot func(int64) error) (TransferResult, error) {
+		kind, err := economy.RequestKind(raw)
+		if err != nil {
+			return TransferResult{}, err
+		}
+		if IsAction(kind) {
+			return TransferResult{}, economy.ErrMissing
+		}
+		if !IsTransferResult(kind) {
+			return TransferResult{}, ErrOtherRequest
+		}
+		return DecodeTransfer(raw, authorizeBot)
+	})
+}
+
+func IsAction(kind string) bool {
+	return strings.HasPrefix(kind, "permission_") || kind == "payment_create" || kind == "payment_cancel"
+}
+
+func IsTransferResult(kind string) bool {
+	return kind == "transfer" || kind == "payment" || kind == "reward"
+}
+
+func DecodeTransfer(raw json.RawMessage, authorizeBot func(int64) error) (TransferResult, error) {
 	var r TransferResult
-	if err = json.Unmarshal(raw, &r); err != nil {
+	if err := json.Unmarshal(raw, &r); err != nil {
 		return TransferResult{}, err
 	}
 	if r.Quote.Sender.Kind == "bot" {
-		if _, err := a.AuthorizeBotTx(ctx, tx, r.Quote.Sender.ID); err != nil {
+		if err := authorizeBot(r.Quote.Sender.ID); err != nil {
 			return TransferResult{}, err
 		}
 	}

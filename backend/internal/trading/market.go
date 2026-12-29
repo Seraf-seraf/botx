@@ -88,9 +88,8 @@ func replay(ctx context.Context, tx pgx.Tx, actor int64, key, kind string, input
 		return nil, false, err
 	}
 	hash := sha256.Sum256(append([]byte(kind+"\x00"), params...))
-	var prior, raw []byte
-	err = tx.QueryRow(ctx, `SELECT fingerprint,result FROM economy_requests WHERE actor_id=$1 AND request_id=$2`, actor, key).Scan(&prior, &raw)
-	if errors.Is(err, pgx.ErrNoRows) {
+	raw, prior, err := (economy.Actor{UserID: actor}).Request(ctx, tx, key)
+	if errors.Is(err, economy.ErrMissing) {
 		return hash[:], false, nil
 	}
 	if err != nil {
@@ -103,8 +102,7 @@ func replay(ctx context.Context, tx pgx.Tx, actor int64, key, kind string, input
 }
 
 func saveRequest(ctx context.Context, tx pgx.Tx, actor int64, key string, hash []byte, out any) error {
-	_, err := tx.Exec(ctx, `INSERT INTO economy_requests(actor_id,request_id,fingerprint,result) VALUES ($1,$2,$3,$4)`, actor, key, hash, out)
-	return err
+	return (economy.Actor{UserID: actor}).SaveRequestTx(ctx, tx, key, hash, out)
 }
 
 func (s *Service) changeMarket(ctx context.Context, p identity.Principal, kind string, change marketChange, apply transition) (MarketResult, error) {

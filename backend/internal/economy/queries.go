@@ -2,6 +2,7 @@ package economy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -16,10 +17,54 @@ func missing(err error) error {
 	return err
 }
 
+// ReadRequest keeps the user's request and the bot ownership check in one
+// transaction. The decoder must finish using authorizeBot before it returns.
+func (s *Service) ReadRequest(ctx context.Context, p identity.Principal, key string, decode RequestDecoder[any]) (any, error) {
+	return ReadUserRequest(ctx, s.beginCommand, p, key, decode)
+}
+
+type RequestDecoder[T any] func(raw json.RawMessage, authorizeBot func(int64) error) (T, error)
+
+func ReadUserRequest[T any](ctx context.Context, begin func(context.Context) (pgx.Tx, error), p identity.Principal, key string, decode RequestDecoder[T]) (T, error) {
+	var zero T
+	if !identity.Can(p, identity.ReadWallet) {
+		return zero, identity.ErrForbidden
+	}
+	tx, err := begin(ctx)
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback(ctx)
+	actor := Actor{UserID: p.ID}
+	raw, _, err := actor.Request(ctx, tx, key)
+	if err != nil {
+		return zero, err
+	}
+	return decode(raw, func(id int64) error {
+		_, err := actor.AuthorizeBotTx(ctx, tx, id)
+		return err
+	})
+}
+
+func RequestKind(raw json.RawMessage) (string, error) {
+	var header struct {
+		Kind *string `json:"kind"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return "", err
+	}
+	if header.Kind == nil {
+		return "", errors.New("missing financial request kind")
+	}
+	return *header.Kind, nil
+}
+
 func (s *Service) lookup(ctx context.Context, p identity.Principal, key string) (Result, error) {
-	var r Result
-	err := s.db.QueryRow(ctx, "SELECT result FROM economy_requests WHERE actor_id=$1 AND request_id=$2", p.ID, key).Scan(&r)
-	return r, missing(err)
+	raw, _, err := (Actor{UserID: p.ID}).Request(ctx, s.db, key)
+	if err != nil {
+		return Result{}, err
+	}
+	return DecodeResult(p, raw)
 }
 
 // A participant sees only their own leg of an operation.

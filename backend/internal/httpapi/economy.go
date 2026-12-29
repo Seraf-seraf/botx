@@ -14,12 +14,13 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
+	"github.com/Seraf-seraf/botx/backend/internal/requeststatus"
 	"github.com/Seraf-seraf/botx/backend/internal/trading"
 )
 
 const admin = "/api/v1/admin/economy"
 
-func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Service, trades *trading.Service, money *payments.Service) {
+func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Service, money *payments.Service) {
 	for path, methods := range map[string]string{
 		"/api/v1/wallet": "GET", "/api/v1/wallet/history": "GET", "/api/v1/wallet/initial-grant": "POST",
 		"/api/v1/operations/{id}": "GET", "/api/v1/requests/{key}": "GET",
@@ -45,7 +46,7 @@ func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Se
 			}
 			var v any
 			if r.Method == "GET" {
-				v, err = readEconomy(r, svc, trades, money, p, path)
+				v, err = readEconomy(r, svc, money, p, path)
 			} else {
 				media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 				if e != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
@@ -123,7 +124,7 @@ func commandStatus(v any) int {
 	}
 }
 
-func readEconomy(r *http.Request, s *economy.Service, trades *trading.Service, money *payments.Service, p identity.Principal, path string) (any, error) {
+func readEconomy(r *http.Request, s *economy.Service, money *payments.Service, p identity.Principal, path string) (any, error) {
 	ctx := r.Context()
 	var id, cursor int64
 	if raw := r.PathValue("id"); raw != "" {
@@ -149,12 +150,7 @@ func readEconomy(r *http.Request, s *economy.Service, trades *trading.Service, m
 		if r.URL.RawQuery != "" {
 			return nil, economy.ErrInvalid
 		}
-		key := r.PathValue("key")
-		result, err := money.Lookup(ctx, p, key)
-		if errors.Is(err, payments.ErrOtherRequest) {
-			return trades.Lookup(ctx, p, key)
-		}
-		return result, err
+		return requeststatus.Lookup(ctx, s.ReadRequest, p, r.PathValue("key"))
 	case admin:
 		return s.GetEconomy(ctx, p)
 	case admin + "/settings":
