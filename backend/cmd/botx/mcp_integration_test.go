@@ -64,7 +64,7 @@ func authorizeAgent(f *ratingFixture, audience, session string, status int) stri
 	verifier := oauth2.GenerateVerifier()
 	state := rand.Text()
 	resource := oauth2.SetAuthURLParam("resource", issuer+"/mcp/"+audience)
-	link := agent.AuthCodeURL(state, resource, oauth2.S256ChallengeOption(verifier))
+	link := agent.AuthCodeURL(state, resource, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("ui_locales", "en-US"))
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	reply, err := client.Get(link)
 	if err != nil {
@@ -227,7 +227,7 @@ func TestDynamicAgent(t *testing.T) {
 	resource := oauth2.SetAuthURLParam("resource", issuer+"/mcp/client")
 	begin := func(c oauth2.Config, status int) string {
 		t.Helper()
-		r, err := browser.Get(c.AuthCodeURL(state, resource, oauth2.S256ChallengeOption(verifier)))
+		r, err := browser.Get(c.AuthCodeURL(state, resource, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("ui_locales", "en-US")))
 		if err != nil {
 			t.Fatal("authorization failed")
 		}

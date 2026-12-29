@@ -477,6 +477,8 @@ GET /api/v1/admin/economy/settings возвращает revision, сохранё
 
 Для автоматической регистрации клиента нужны Dynamic Client Registration (DCR), PKCE S256 и параметр `resource`. Метаданные опубликованы в `/.well-known/oauth-authorization-server` и `/.well-known/oauth-protected-resource/mcp/{audience}`.
 
+В `GET /oauth/authorize` сервер игнорирует неизвестные параметры, в том числе `ui_locales=en-US`. Повторы известных параметров недопустимы. У подключений BOTX и BOTX Admin может быть один адрес возврата. Права каждого подключения зависят от клиента, ресурса и согласия пользователя.
+
 1. В `POST /oauth/register` передайте `redirect_uris` и `token_endpoint_auth_method=none`. Сервер вернёт публичный `client_id`. Регистрация не даёт прав и не требует перезапуска сервера.
 2. В `GET /oauth/authorize` укажите `response_type=code`, `client_id`, точный `redirect_uri`, случайный `state`, полный URL ресурса в `resource` и параметры PKCE S256. При DCR браузер получает HttpOnly cookie и запрашивает результат через `POST /oauth/complete`. После согласия в Mini App браузер перенаправит пользователя к агенту.
 3. Проверьте `state` и в течение минуты обменяйте код через `POST /oauth/token`. В форме `application/x-www-form-urlencoded` передайте `grant_type=authorization_code`, `code`, `code_verifier`, `client_id`, `redirect_uri` и `resource`.

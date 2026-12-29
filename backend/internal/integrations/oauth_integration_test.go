@@ -5,6 +5,7 @@ package integrations
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -149,6 +150,51 @@ func TestOAuthConsentAndPKCE(t *testing.T) {
 	}
 	if _, err = exchange(t, o, refresh, ""); err == nil {
 		t.Fatal("code replay did not revoke refresh")
+	}
+}
+
+func TestOAuthAuthorizationIgnoresExtensionsForBothAudiences(t *testing.T) {
+	s, ctx := fixture(t), t.Context()
+	o := testOAuth(t, s)
+	for _, target := range []struct{ client, audience string }{
+		{client: "agent", audience: "client"},
+		{client: "operator", audience: "admin"},
+	} {
+		form := authForm(target.client, target.audience, oauth2.GenerateVerifier())
+		form.Set("ui_locales", "en-US")
+		form["vendor_hint"] = []string{"first", "second"}
+		handle, proof, err := o.BeginBrowser(ctx, form)
+		if err != nil {
+			t.Fatalf("%s authorization rejected optional extensions: %v", target.audience, err)
+		}
+		if proof != "" {
+			t.Fatalf("%s static client unexpectedly returned a browser proof", target.audience)
+		}
+		page, err := o.AgentConnections(ctx, admin(30), 0, handle)
+		must(t, err)
+		if page.Authorization == nil || page.Authorization.ClientID != target.client || page.Authorization.Audience != target.audience {
+			t.Fatalf("%s authorization changed its client or audience", target.audience)
+		}
+
+		digest := sha256.Sum256([]byte(handle))
+		var encoded []byte
+		must(t, s.db.QueryRow(ctx, "SELECT session FROM oauth_grants WHERE kind='request' AND digest=$1", digest[:]).Scan(&encoded))
+		var stored url.Values
+		must(t, json.Unmarshal(encoded, &stored))
+		for _, key := range []string{"ui_locales", "vendor_hint"} {
+			if _, ok := stored[key]; ok {
+				t.Fatalf("%s forwarded optional parameter %q", target.audience, key)
+			}
+		}
+		if stored.Get("client_id") != target.client || stored.Get("resource") != testIssuer+"/mcp/"+target.audience {
+			t.Fatalf("%s stored authorization parameters changed", target.audience)
+		}
+
+		duplicate := authForm(target.client, target.audience, oauth2.GenerateVerifier())
+		duplicate["client_id"] = []string{target.client, target.client}
+		if _, _, err := o.BeginBrowser(ctx, duplicate); !errors.Is(err, fosite.ErrInvalidRequest) {
+			t.Errorf("%s accepted a duplicate known parameter: %v", target.audience, err)
+		}
 	}
 }
 

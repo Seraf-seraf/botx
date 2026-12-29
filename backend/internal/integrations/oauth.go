@@ -75,6 +75,20 @@ func allowedParams(form url.Values, allowed ...string) bool {
 	return true
 }
 
+func recognizedParams(form url.Values, allowed ...string) (url.Values, bool) {
+	filtered := make(url.Values, len(allowed))
+	for key, values := range form {
+		if !slices.Contains(allowed, key) {
+			continue
+		}
+		if len(values) != 1 {
+			return nil, false
+		}
+		filtered[key] = []string{values[0]}
+	}
+	return filtered, true
+}
+
 func (o *OAuth) store(tx pgx.Tx, form url.Values) *oauthStore {
 	return &oauthStore{oauth: o, tx: tx, audience: strings.TrimPrefix(form.Get("resource"), o.cfg.Issuer+"/mcp/")}
 }
@@ -111,7 +125,8 @@ func BrowserHandle(proof string) string {
 }
 
 func (o *OAuth) BeginBrowser(ctx context.Context, form url.Values) (string, string, error) {
-	if !allowedParams(form, "client_id", "redirect_uri", "response_type", "scope", "state", "resource", "code_challenge", "code_challenge_method") {
+	form, ok := recognizedParams(form, "client_id", "redirect_uri", "response_type", "scope", "state", "resource", "code_challenge", "code_challenge_method")
+	if !ok {
 		return "", "", fosite.ErrInvalidRequest
 	}
 	store := o.store(nil, form)

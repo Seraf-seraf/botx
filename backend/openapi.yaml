@@ -144,7 +144,10 @@ paths:
       servers: [{url: /}]
       security: []
       summary: Запросить согласие игрока или администратора через Mini App
-      description: Публичный клиент передаёт точный зарегистрированный redirect_uri и полный URL ресурса. На согласие даётся пять минут.
+      description: >
+        Публичный клиент передаёт точный зарегистрированный redirect_uri и полный URL ресурса.
+        Неизвестные параметры, включая ui_locales, игнорируются. Повторы известных параметров недопустимы.
+        На согласие даётся пять минут.
       parameters:
       - {in: query, name: client_id, required: true, schema: {type: string}}
       - {in: query, name: redirect_uri, required: true, schema: {type: string, format: uri}}

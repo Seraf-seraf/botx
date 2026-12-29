@@ -94,7 +94,7 @@ async function consent(page: Page, audience: 'client' | 'admin'): Promise<Agent>
     client = (await registration.json()).client_id;
   }
   const resource = issuer + '/mcp/' + audience;
-  const params = new URLSearchParams({response_type: 'code', client_id: client, redirect_uri: callback, resource, state,
+  const params = new URLSearchParams({response_type: 'code', client_id: client, redirect_uri: callback, resource, state, ui_locales: 'en-US',
     code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url')});
   await external.goto('/oauth/authorize?' + params);
   await expect(external.getByRole('heading', {name: 'Откройте BOTX в Telegram'})).toBeVisible();
