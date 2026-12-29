@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
+	"github.com/Seraf-seraf/botx/backend/internal/marketpolicy"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -39,19 +40,8 @@ func lockMarket(ctx context.Context, tx pgx.Tx, id int64) (Market, error) {
 }
 
 func (m Market) tradeCode(policy economy.TradePolicy, side string, gross economy.Amount, at time.Time) string {
-	switch m.Status {
-	case "listed":
-	case "suspended":
-		return "market_suspended"
-	case "sell_only":
-		if !at.Before(*m.Deadline) {
-			return "market_closed"
-		}
-		if side != "sell" {
-			return "sell_only"
-		}
-	default:
-		return "market_closed"
+	if code := marketpolicy.TradeCode(m.Status, side, m.Deadline, at); code != "" {
+		return code
 	}
 	switch {
 	case !policy.Configured:

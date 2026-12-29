@@ -8,6 +8,7 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/marketpolicy"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -26,6 +27,29 @@ type Market struct {
 	WeekPricesMinor  []string
 	TradingEnabled   bool
 	Quote            *Quote
+}
+
+func (m Market) BaseCapitalizationMinor() (economy.Amount, error) {
+	return m.BasePriceMinor.Mul(m.IssuedQuantity)
+}
+
+// ReserveQuantity uses the published holdings, not the locked reserve for an order.
+func (m Market) ReserveQuantity() int64 {
+	if m.Quote == nil {
+		return m.IssuedQuantity
+	}
+	return m.IssuedQuantity - m.Quote.Q
+}
+
+func (m Market) Availability(at time.Time) marketpolicy.Availability {
+	state := marketpolicy.Market{
+		TradingStatus: m.TradingStatus, Deadline: m.Deadline,
+		TradingEnabled: m.TradingEnabled, ReserveQuantity: m.ReserveQuantity(),
+	}
+	if q := m.Quote; q != nil {
+		state.Quote = &marketpolicy.Quote{AsOf: q.AsOf, SourceStatus: q.SourceStatus, ActivityTrusted: q.ActivityTrusted}
+	}
+	return state.Availability(at, quoteFreshFor, SourceInterval)
 }
 
 type Cursor struct {
@@ -50,6 +74,7 @@ type Series struct {
 }
 
 const (
+	quoteFreshFor   = 30 * time.Second
 	marketPageSize  = 25
 	maxSeriesPoints = 480
 	maxSeriesSpan   = 30 * 24 * time.Hour
@@ -113,8 +138,9 @@ const readMarket = `SELECT m.id,m.bot_id,b.username,m.ticker,m.base_price_minor,
  COALESCE(d.status='pending_reserve',false),
  CASE WHEN t.status='sell_only' THEN cfg.values_json->>'sellRate' ELSE '' END,
  ` + WeekPricesSQL + `,
- COALESCE(cfg.values_json->>'tradeEnabled'='true',false) AND COALESCE(cfg.values_json->>'tradeLimitMinor','')<>'0'
- AND EXISTS(SELECT 1 FROM operations WHERE kind='reserve' AND status='confirmed')
+ EXISTS(SELECT 1 FROM operations WHERE kind='reserve' AND status='confirmed'),
+ COALESCE(cfg.values_json->>'tradeEnabled'='true',false),
+ COALESCE(cfg.values_json->>'tradeLimitMinor','')<>'0'
  FROM markets m JOIN bots b ON b.id=m.bot_id
  CROSS JOIN economy_settings cfg
  LEFT JOIN trading_markets t ON t.market_id=m.id
@@ -126,15 +152,17 @@ const readMarket = `SELECT m.id,m.bot_id,b.username,m.ticker,m.base_price_minor,
 
 func scanMarket(row pgx.Row) (Market, error) {
 	var m Market
+	var reserveConfigured, enabled, limitAllowsTrading bool
 	err := row.Scan(&m.ID, &m.BotID, &m.Username, &m.Ticker, &m.BasePriceMinor, &m.IssuedQuantity, &m.Quote,
 		&m.TradingStatus, &m.MarketRevision, &m.Deadline, &m.OwnQuantity, &m.BuyoutReceiptID,
-		&m.BuyoutPending, &m.SellRate, &m.WeekPricesMinor, &m.TradingEnabled)
+		&m.BuyoutPending, &m.SellRate, &m.WeekPricesMinor, &reserveConfigured, &enabled, &limitAllowsTrading)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Market{}, ErrClosed
 	}
 	if err != nil {
 		return Market{}, err
 	}
+	m.TradingEnabled = marketpolicy.TradingEnabled(reserveConfigured, enabled, limitAllowsTrading)
 	if m.Deadline != nil {
 		*m.Deadline = m.Deadline.UTC()
 	}

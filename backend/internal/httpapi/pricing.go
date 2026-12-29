@@ -25,7 +25,6 @@ const (
 	quoteSource     = "/api/v1/admin/quote-source"
 	maxSearchRunes  = 65 // Telegram username with the optional @ prefix
 	componentDigits = 24
-	quoteFreshFor   = 30 * time.Second
 )
 
 var (
@@ -327,8 +326,9 @@ func finiteDecimal(x *big.Rat) string {
 }
 
 func marketView(m pricing.Market, at time.Time) marketDTO {
+	availability := m.Availability(at)
 	result := marketDTO{MarketID: m.ID, BotID: m.BotID, Username: m.Username, Ticker: m.Ticker,
-		Status: "awaiting_open", IssuedQuantity: m.IssuedQuantity,
+		Status: availability.Status, IssuedQuantity: m.IssuedQuantity,
 		TradingStatus: m.TradingStatus, MarketRevision: m.MarketRevision, Deadline: m.Deadline}
 	if m.TradingStatus != "" {
 		result.ServerTime = at.UTC()
@@ -337,29 +337,13 @@ func marketView(m pricing.Market, at time.Time) marketDTO {
 	if q == nil {
 		return result
 	}
-	status := q.SourceStatus
-	if !q.ActivityTrusted {
-		status = "untrusted"
-	} else if status == "fresh" && (at.Sub(q.AsOf) >= quoteFreshFor || q.AsOf.Before(at.Truncate(pricing.SourceInterval))) {
-		status = "stale"
-	}
-	result.Status = "open"
 	result.publishedQuote = &publishedQuote{Revision: q.Revision, AsOf: q.AsOf, PriceMinor: q.PriceMinor,
 		WeekPricesMinor:     m.WeekPricesMinor,
 		CapitalizationMinor: q.CapitalizationMinor, TurnoverMinor: q.TurnoverMinor,
-		N: q.N, Q: q.Q, T24h: q.T24h, U24h: q.U24h, L: component(q.L), DataStatus: status,
-		SourceStatus: q.SourceStatus, ActivityTrusted: q.ActivityTrusted}
-	if m.TradingEnabled && q.ActivityTrusted {
-		switch m.TradingStatus {
-		case "listed":
-			result.SellEnabled = true
-			result.AvailableToBuy = m.IssuedQuantity - q.Q
-			result.BuyEnabled = result.AvailableToBuy > 0
-		case "sell_only":
-			result.SellEnabled = m.Deadline != nil && at.Before(*m.Deadline)
-		}
-		result.TradingEnabled = result.BuyEnabled || result.SellEnabled
-	}
+		N: q.N, Q: q.Q, T24h: q.T24h, U24h: q.U24h, L: component(q.L), DataStatus: availability.DataStatus,
+		SourceStatus: q.SourceStatus, ActivityTrusted: q.ActivityTrusted,
+		TradingEnabled: availability.TradingEnabled(), AvailableToBuy: availability.AvailableToBuy,
+		BuyEnabled: availability.BuyEnabled, SellEnabled: availability.SellEnabled}
 	return result
 }
 
@@ -386,13 +370,13 @@ type metricsDTO struct {
 }
 
 func metricsView(m pricing.Market, at time.Time) (metricsDTO, error) {
-	cap, err := m.BasePriceMinor.Mul(m.IssuedQuantity)
+	cap, err := m.BaseCapitalizationMinor()
 	if err != nil {
 		return metricsDTO{}, err
 	}
-	result := metricsDTO{marketDTO: marketView(m, at), BasePriceMinor: m.BasePriceMinor, BaseCapitalizationMinor: cap, ReserveQuantity: m.IssuedQuantity}
+	result := metricsDTO{marketDTO: marketView(m, at), BasePriceMinor: m.BasePriceMinor,
+		BaseCapitalizationMinor: cap, ReserveQuantity: m.ReserveQuantity()}
 	if q := m.Quote; q != nil {
-		result.ReserveQuantity -= q.Q
 		result.diagnostics = &diagnostics{
 			Version: q.Version, PrecisionVersion: q.PrecisionVersion, SnapshotID: q.SnapshotID,
 			H: component(q.H), K: finiteDecimal(q.K), D: component(q.D), S: component(q.S), A: component(q.A),
