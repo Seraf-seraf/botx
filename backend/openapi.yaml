@@ -4865,7 +4865,7 @@ components:
             required: [version, precisionVersion, H, K, D, S, A, Lwindow, windowStart]
             properties:
               version: {type: string, example: PriceStrategyV1}
-              precisionVersion: {type: string, example: rat-decay-v1}
+              precisionVersion: {type: string, example: rat-decay-v2}
               snapshotId: {$ref: '#/components/schemas/ListingPositive'}
               H: {$ref: '#/components/schemas/MarketDecimal'}
               K: {$ref: '#/components/schemas/MarketDecimal'}

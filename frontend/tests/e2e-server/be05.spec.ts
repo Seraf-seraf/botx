@@ -161,7 +161,9 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
     points = refreshed.points;
     expect(points.slice(0, series.points.length)).toEqual(series.points);
     expect(points.length).toBeGreaterThan(series.points.length);
-    expect(points.at(-1)?.priceMinor).not.toBe(quote.priceMinor);
+    // The fixture opened two minutes ago. New ticks extend the chart,
+    // but the first five-minute demand step has not happened yet.
+    expect(points.at(-1)?.priceMinor).toBe(quote.priceMinor);
     await checkChart(player, refreshed);
   }
   const openedAt = query('SELECT opened_at FROM market_price_state');

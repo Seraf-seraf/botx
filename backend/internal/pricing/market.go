@@ -148,6 +148,14 @@ func marketFrame(ctx context.Context, tx pgx.Tx, prior Quote, order Order, at ti
 	if !previous.matches(prior) {
 		return frame{}, ErrActivity
 	}
+	// Preserve the last published demand at the cutover. Replaying a prior
+	// window with the new half-life would reprice it and count its fills twice.
+	if prior.PrecisionVersion == previousPrecision {
+		prior.Window = Window{
+			T0: prior.AsOf, N0: prior.N, Q0: prior.Q, S0: prior.S, LWindow: prior.L,
+			Anchor: prior.demand.anchor(prior.AsOf),
+		}
+	}
 	w, err := advanceWindow(ctx, tx, order.MarketID, prior.Input, at)
 	if err != nil {
 		return frame{}, err

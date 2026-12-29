@@ -58,8 +58,11 @@ const (
 // restore reconstructs the exact price expression, which is not part of
 // the stored JSON. Reject a version we cannot reproduce.
 func restore(q Quote) (Quote, error) {
-	p, err := (PriceStrategyV1{}).Evaluate(q.Input)
-	if err != nil || p.Version != q.Version || p.PrecisionVersion != q.PrecisionVersion ||
+	if q.PrecisionVersion != precisionVersion && q.PrecisionVersion != previousPrecision {
+		return Quote{}, ErrInvalid
+	}
+	p, err := evaluateInput(q.Input, q.PrecisionVersion)
+	if err != nil || p.Version != q.Version ||
 		p.PriceMinor != q.PriceMinor || p.CapitalizationMinor != q.CapitalizationMinor {
 		return Quote{}, ErrInvalid
 	}

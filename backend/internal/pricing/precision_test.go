@@ -13,22 +13,89 @@ func TestDecayAndRestartsAtMinuteBoundaries(t *testing.T) {
 	in.BasePriceMinor = 1002
 	in.Window.S0 = big.NewRat(1, 1)
 	idle := in
-	for minute := 1; minute <= 10; minute++ {
+	const halfLifeMinutes = 24 * 60
+	for minute := 1; minute <= 2*halfLifeMinutes; minute++ {
 		in.AsOf = in.AsOf.Add(time.Minute)
 		next, err := (PriceStrategyV1{}).Advance(in)
 		if err != nil {
 			t.Fatal(err)
 		}
 		in.Window = next
-		if minute%5 != 0 {
+		if minute%halfLifeMinutes != 0 {
 			continue
 		}
 		idle.AsOf = in.AsOf
 		continuous := evaluate(t, in)
 		recovered := evaluate(t, idle)
-		want := big.NewRat(1, 1<<(minute/5))
+		want := big.NewRat(1, 1<<(minute/halfLifeMinutes))
 		if recovered.S.Cmp(want) != 0 || continuous.S.Cmp(want) != 0 || continuous.ComparePrice(recovered) != 0 {
 			t.Fatalf("minute %d: S=%v, resumed S=%v, want %v", minute, continuous.S, recovered.S, want)
+		}
+	}
+}
+
+func TestDemandFallsOnlyAtFiveMinuteBoundaries(t *testing.T) {
+	in := opening()
+	in.Window.S0 = integer(1)
+	start := in.AsOf
+	for _, step := range []struct {
+		elapsed time.Duration
+		price   int64
+	}{
+		{0, 15000},
+		{15 * time.Second, 15000},
+		{5*time.Minute - time.Nanosecond, 15000},
+		{5 * time.Minute, 14988},
+		{10*time.Minute - time.Nanosecond, 14988},
+		{10 * time.Minute, 14976},
+		{time.Hour, 14858},
+		{6 * time.Hour, 14204},
+		{12 * time.Hour, 13536},
+		{14 * time.Hour, 13337},
+		{24*time.Hour - time.Nanosecond, 12506},
+		{24 * time.Hour, 12500},
+		{48 * time.Hour, 11250},
+	} {
+		in.AsOf = start.Add(step.elapsed)
+		p := evaluate(t, in)
+		if int64(p.PriceMinor) != step.price {
+			t.Errorf("at %v price = %d, want %d", step.elapsed, p.PriceMinor, step.price)
+		}
+	}
+}
+
+func TestDecayStepUsesDemandAfterTheLastFill(t *testing.T) {
+	for _, quantity := range []int64{9, 11} {
+		in := opening()
+		start := in.AsOf
+		in.N, in.Q = 1, quantity
+		in.Window = Window{
+			T0: start.Add(4 * time.Minute), N0: 1, Q0: 10, S0: integer(1), LWindow: integer(1),
+			Anchor: &DecayAnchor{At: start, Strength: integer(1)},
+		}
+		in.AsOf = start.Add(5*time.Minute - time.Second)
+		before := evaluate(t, in)
+		// Selling one share leaves S=0.8. Buying one keeps S at its ceiling.
+		want := integer(1)
+		if quantity == 9 {
+			want = big.NewRat(4, 5)
+		}
+		if before.S.Cmp(want) != 0 {
+			t.Fatalf("Q=%d: S before step = %v", quantity, before.S)
+		}
+		in.AsOf = start.Add(5 * time.Minute)
+		after := evaluate(t, in)
+		if after.D.Cmp(mul(before.D, big.NewRat(99919, 100000))) < 0 {
+			t.Errorf("Q=%d: time alone took more than 0.081%% off the price", quantity)
+		}
+		next, err := (PriceStrategyV1{}).Advance(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Window = next
+		in.AsOf = start.Add(24 * time.Hour)
+		if got := evaluate(t, in).S; got.Cmp(div(want, integer(2))) != 0 {
+			t.Errorf("Q=%d: S after 288 steps = %v, want half of %v", quantity, got, want)
 		}
 	}
 }
@@ -54,13 +121,13 @@ func TestRoundAndCompareBeforePublishing(t *testing.T) {
 
 func TestRefineDecayAcrossHalfMinor(t *testing.T) {
 	in := opening()
-	in.BasePriceMinor, in.SnapshotID = 860, 1
-	in.AsOf = in.AsOf.Add(time.Minute)
+	in.BasePriceMinor, in.SnapshotID = 826, 1
+	in.AsOf = in.AsOf.Add(5 * time.Minute)
 	in.Window.S0 = big.NewRat(1, 1)
-	// Adjacent decimals enclosing 1234.5 / (860 * (1 + 2^(-1/5)/2)).
-	in.K, _ = new(big.Rat).SetString("1.000132263568832397993189896687751404732783244455133721482176301103266895480167336564962806")
+	// Adjacent decimals enclosing 1234.5 / (826 * (1 + 2^(-1/288)/2)).
+	in.K, _ = new(big.Rat).SetString("0.99716705777416024361257324692316145466985159301638114726779793851904369862929762145054673260")
 	lo := evaluate(t, in)
-	in.K, _ = new(big.Rat).SetString("1.000132263568832397993189896687751404732783244455133721482176301103266895480167336564962807")
+	in.K, _ = new(big.Rat).SetString("0.99716705777416024361257324692316145466985159301638114726779793851904369862929762145054673261")
 	hi := evaluate(t, in)
 	in.K = big.NewRat(1, 1)
 	ordinary := evaluate(t, in)
@@ -88,19 +155,20 @@ func TestMoneyRange(t *testing.T) {
 	}
 }
 
-// The three minute impulses include the frozen L. With r = 2^(-1/5),
-// S(11) = 5/12*r^10 + 18/41*r^9 - 9/41*r^4 = 5/48 exactly.
+// The first two impulses share a step. After one day a sale removes
+// the second impulse exactly. At two days S = (5/12)/4 = 5/48.
 func TestActiveWindowCancellationAtHalfMinor(t *testing.T) {
 	in := opening()
 	in.BasePriceMinor, in.IssuedQuantity = 40560, 100
 	in.N, in.U24h = 1, 1
-	for minute := 1; minute <= 11; minute++ {
+	const dayMinutes = 24 * 60
+	for minute := 1; minute <= 2*dayMinutes; minute++ {
 		switch minute {
 		case 1:
 			in.Q = 2
 		case 2:
 			in.Q = 42
-		case 7:
+		case dayMinutes + 2:
 			in.Q = 40
 		}
 		in.AsOf = in.AsOf.Add(time.Minute)
@@ -123,11 +191,11 @@ func TestActiveWindowCancellationAtHalfMinor(t *testing.T) {
 	if p.ComparePrice(evaluate(t, direct)) != 0 {
 		t.Fatal("cancellation lost the exact tie")
 	}
-	for _, offset := range []time.Duration{time.Nanosecond, 15 * time.Second, time.Minute - time.Nanosecond} {
+	for _, offset := range []time.Duration{time.Nanosecond, 15 * time.Second, 5*time.Minute - time.Nanosecond} {
 		in.AsOf = in.Window.T0.Add(offset)
 		direct.AsOf = in.AsOf
 		after := evaluate(t, in)
-		if after.ComparePrice(evaluate(t, direct)) != 0 || after.ComparePrice(p) >= 0 || offset == time.Nanosecond && after.PriceMinor != 45399 {
+		if after.ComparePrice(evaluate(t, direct)) != 0 || after.ComparePrice(p) != 0 || after.PriceMinor != p.PriceMinor {
 			t.Fatalf("incorrect price immediately after half minor at %v: %d", offset, after.PriceMinor)
 		}
 	}
@@ -136,7 +204,7 @@ func TestActiveWindowCancellationAtHalfMinor(t *testing.T) {
 func TestSignedDemandSurvivesLongIdlePeriod(t *testing.T) {
 	in := opening()
 	in.N, in.U24h = 1, 1
-	for _, quantity := range []int64{2, 4, 3} {
+	for _, quantity := range []int64{2, 4, 4, 4, 4, 3} {
 		in.AsOf = in.AsOf.Add(time.Minute)
 		in.Q = quantity
 		next, err := (PriceStrategyV1{}).Advance(in)
@@ -145,8 +213,8 @@ func TestSignedDemandSurvivesLongIdlePeriod(t *testing.T) {
 		}
 		in.Window = next
 	}
-	// The last sale contributes a negative rational term, but the buys
-	// at the two preceding boundaries keep the total positive.
+	// Selling after the first step adds a negative rational term, while
+	// the decayed buys keep the total positive.
 	if in.Window.Anchor == nil || in.Window.Anchor.Strength.Sign() >= 0 || in.Window.S0.Sign() <= 0 {
 		t.Fatalf("lost signed demand: %+v", in.Window)
 	}

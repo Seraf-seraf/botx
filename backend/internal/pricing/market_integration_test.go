@@ -117,6 +117,39 @@ func TestOpeningPublicationAndHistory(t *testing.T) {
 	}
 }
 
+func TestFirstTickKeepsPublishedDemandAcrossPrecisionChange(t *testing.T) {
+	s, set := marketFixture(t)
+	ctx := t.Context()
+	start := s.now()
+	in := opening()
+	in.AsOf, in.IssuedQuantity = start, 100
+	in.Window.T0, in.Window.S0 = start.Add(-30*time.Second), integer(1)
+	old, err := evaluateInput(in, "rat-decay-v1")
+	must(t, err)
+	if old.PriceMinor != 14665 {
+		t.Fatalf("old quote at 30 seconds = %d", old.PriceMinor)
+	}
+	tx := begin(t, s)
+	q := Quote{Projection: old, Revision: 1, SourceStatus: "unavailable", ActivityTrusted: true}
+	must(t, saveQuote(ctx, tx, 1, "open", "open", nil, q))
+	must(t, tx.Commit(ctx))
+	if saved := current(t, s); saved.ComparePrice(old) != 0 {
+		t.Fatal("old quote could not be reproduced")
+	}
+	for _, elapsed := range []time.Duration{15 * time.Second, 4*time.Minute + 45*time.Second, 5 * time.Minute, 24 * time.Hour} {
+		set(start.Add(elapsed))
+		must(t, s.tick(ctx))
+		s = NewService(s.pool, s.now)
+		got := current(t, s)
+		if got.PrecisionVersion != "rat-decay-v2" ||
+			elapsed < 5*time.Minute && (got.ComparePrice(old) != 0 || got.S.Cmp(old.S) != 0) ||
+			elapsed == 5*time.Minute && got.PriceMinor >= old.PriceMinor ||
+			elapsed == 24*time.Hour && got.S.Cmp(div(old.S, integer(2))) != 0 {
+			t.Fatalf("at %v got %s S=%v, price=%d", elapsed, got.PrecisionVersion, got.S, got.PriceMinor)
+		}
+	}
+}
+
 func TestFillActivityReplayAndExpiry(t *testing.T) {
 	s, set := marketFixture(t)
 	ctx := t.Context()
@@ -230,18 +263,20 @@ func TestConcurrentTickAndRecovery(t *testing.T) {
 	}
 	s.pool.Reset()
 	s = NewService(s.pool, s.now)
-	set(start.Add(7 * time.Minute))
+	set(q.AsOf.Add(24 * time.Hour))
 	must(t, s.tick(ctx))
 	must(t, s.tick(ctx))
 	c := current(t, s)
-	// Close the second window once. Five idle minutes then halve that S.
+	// At the last fill's 24-hour boundary both fills expire from activity,
+	// but the demand they created must still have half its strength.
 	wantInput := q.Input
 	wantInput.AsOf = start.Add(2 * time.Minute)
 	want := evaluate(t, wantInput)
-	if c.S.Cmp(mul(want.S, big.NewRat(1, 2))) != 0 || c.Revision != 4 || c.Window.T0 != s.now() || c.Window.LWindow.Cmp(big.NewRat(9, 8)) != 0 {
+	if c.S.Cmp(mul(want.S, big.NewRat(1, 2))) != 0 || c.Revision != 4 || c.Window.T0 != s.now() ||
+		c.T24h != 0 || c.U24h != 0 || c.TurnoverMinor != 0 || c.Window.LWindow.Cmp(integer(1)) != 0 {
 		t.Fatal(c, want)
 	}
-	series, err := s.History(ctx, 1, time.Hour)
+	series, err := s.History(ctx, 1, 7*24*time.Hour)
 	must(t, err)
 	if len(series.Points) != 4 || series.Points[3].PriceMinor != c.PriceMinor {
 		t.Fatal(series)
@@ -389,6 +424,11 @@ func TestStoredActiveWindowCancellation(t *testing.T) {
 			nextTickAt := start.Add(tickInterval)
 			advance := func(seconds int) {
 				at := start.Add(time.Duration(seconds) * time.Second)
+				// Skip the middle of long idle stretches, retaining ticks on both
+				// sides of a step and around each fill.
+				if nextTickAt.Before(at.Add(-2 * decayStep)) {
+					nextTickAt = currentTick(at).Add(-2 * decayStep)
+				}
 				for running && nextTickAt.Before(at) {
 					set(nextTickAt)
 					must(t, s.tick(ctx))
@@ -399,16 +439,16 @@ func TestStoredActiveWindowCancellation(t *testing.T) {
 			for _, event := range []struct {
 				second int
 				delta  int64
-			}{{10, 2}, {70, 40}, {370, -2}} {
+			}{{10, 2}, {70, 40}, {24*60*60 + 70, -2}} {
 				advance(event.second)
 				executeFill(t, s, Fill{Order: Order{3, 1, event.delta}, EventID: strconv.Itoa(event.second), GrossMinor: 10000})
 				s = NewService(s.pool, s.now)
 			}
-			advance(660)
+			advance(48 * 60 * 60)
 			must(t, s.tick(ctx))
 			m, err := s.Current(ctx, 3)
 			must(t, err)
-			history, err := s.History(ctx, 3, time.Hour)
+			history, err := s.History(ctx, 3, 24*time.Hour)
 			must(t, err)
 			last := history.Points[len(history.Points)-1]
 			q := m.Quote

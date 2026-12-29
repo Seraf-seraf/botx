@@ -11,7 +11,8 @@ import (
 
 const (
 	windowDuration = time.Minute
-	halfLife       = 300 * time.Second
+	decayStep      = 5 * time.Minute
+	halfLife       = 24 * time.Hour
 	version        = "PriceStrategyV1"
 )
 
@@ -29,12 +30,13 @@ type Window struct {
 	Anchor      *DecayAnchor
 }
 
-// Strength is the rational term. Fractions are the signed coefficients
-// of r through r^4, with r = 2^(-1/5). An idle period keeps the same anchor.
+// Terms are the signed coefficients indexed by age within a half-life.
+// Fractions is only read when restoring a rat-decay-v1 quote.
 type DecayAnchor struct {
 	At        time.Time
 	Strength  *big.Rat
-	Fractions [powers - 1]*big.Rat `json:",omitzero"`
+	Terms     map[time.Duration]*big.Rat   `json:",omitempty"`
+	Fractions [previousPowers - 1]*big.Rat `json:",omitzero"`
 }
 
 func (w Window) anchor() DecayAnchor {
@@ -42,6 +44,18 @@ func (w Window) anchor() DecayAnchor {
 		return *w.Anchor
 	}
 	return DecayAnchor{At: w.T0, Strength: w.S0}
+}
+
+func (w Window) demandAt(at time.Time, delta *big.Rat, precision string) expression {
+	a := w.anchor()
+	// At a step boundary the closing minute's fills are already in the
+	// published price. Decay that net, capped demand, including any sale.
+	if precision == precisionVersion && delta.Sign() != 0 &&
+		at.Equal(w.T0.Add(windowDuration)) && at.Sub(a.At)%decayStep == 0 {
+		net, _, _, _ := a.decay(delta, w.T0, precision).resolveDemand()
+		return net.anchor(at.Add(-decayStep)).decay(integer(0), at, precision)
+	}
+	return a.decay(delta, at, precision)
 }
 
 // Input counts player holdings only. SnapshotID zero denotes the neutral
@@ -69,7 +83,7 @@ func validHoldings(n, q, issue int64) bool {
 	return n >= 0 && n <= q && q <= issue && (n == 0) == (q == 0)
 }
 
-func (in Input) valid() bool {
+func (in Input) valid(precision string) bool {
 	w := in.Window
 	if in.BasePriceMinor <= 0 || in.IssuedQuantity <= 0 || in.U24h < 0 ||
 		!validHoldings(in.N, in.Q, in.IssuedQuantity) || !validHoldings(w.N0, w.Q0, in.IssuedQuantity) ||
@@ -90,13 +104,22 @@ func (in Input) valid() bool {
 	if w.Anchor == nil {
 		return true
 	}
-	raw := a.decay(integer(0), a.At)
+	if precision == previousPrecision && len(a.Terms) != 0 ||
+		precision == precisionVersion && a.Fractions != [previousPowers - 1]*big.Rat{} {
+		return false
+	}
+	for age, term := range a.Terms {
+		if age <= 0 || age >= halfLife || term == nil || term.Sign() == 0 {
+			return false
+		}
+	}
+	raw := a.decay(integer(0), a.At, precision)
 	clamped, expected, _, _ := raw.resolveDemand()
 	if raw.offset.Cmp(clamped.offset) != 0 || !raw.sameTerms(clamped) {
 		return false
 	}
 	if !a.At.Equal(w.T0) {
-		_, expected, _, _ = a.decay(integer(0), w.T0).resolveDemand()
+		_, expected, _, _ = a.decay(integer(0), w.T0, precision).resolveDemand()
 	}
 	return expected.Cmp(w.S0) == 0
 }
@@ -119,8 +142,12 @@ func cryptoFactor(btc, gram *big.Rat) *big.Rat {
 // Evaluate prices the net change since T0, including the closing instant.
 // Past the first minute only idle decay can be projected without advancing.
 func (PriceStrategyV1) Evaluate(in Input) (Projection, error) {
+	return evaluateInput(in, precisionVersion)
+}
+
+func evaluateInput(in Input, precision string) (Projection, error) {
 	in.AsOf, in.Window.T0 = in.AsOf.UTC(), in.Window.T0.UTC()
-	if !in.valid() {
+	if !in.valid(precision) {
 		return Projection{}, ErrInvalid
 	}
 	in.K = new(big.Rat).Set(in.K)
@@ -128,6 +155,12 @@ func (PriceStrategyV1) Evaluate(in Input) (Projection, error) {
 	in.Window.LWindow = new(big.Rat).Set(in.Window.LWindow)
 	if a := in.Window.Anchor; a != nil {
 		snapshot := &DecayAnchor{At: a.At.UTC(), Strength: new(big.Rat).Set(a.Strength)}
+		if len(a.Terms) > 0 {
+			snapshot.Terms = make(map[time.Duration]*big.Rat, len(a.Terms))
+			for age, term := range a.Terms {
+				snapshot.Terms[age] = new(big.Rat).Set(term)
+			}
+		}
 		for i, term := range a.Fractions {
 			if term != nil {
 				snapshot.Fractions[i] = new(big.Rat).Set(term)
@@ -135,7 +168,7 @@ func (PriceStrategyV1) Evaluate(in Input) (Projection, error) {
 		}
 		in.Window.Anchor = snapshot
 	}
-	p := Projection{Input: in, Version: version, PrecisionVersion: precisionVersion}
+	p := Projection{Input: in, Version: version, PrecisionVersion: precision}
 	p.DeltaN, p.DeltaQ = in.N-in.Window.N0, in.Q-in.Window.Q0
 	p.QScale = big.NewRat(in.Window.Q0, 20)
 	if p.QScale.Cmp(integer(1)) < 0 {
@@ -146,8 +179,7 @@ func (PriceStrategyV1) Evaluate(in Input) (Projection, error) {
 	p.L = liquidity(in.U24h)
 	p.H = div(integer(in.N), add(integer(in.N), div(integer(20), p.L)))
 	base := mul(integer(int64(in.BasePriceMinor)), mul(add(integer(1), mul(big.NewRat(6, 5), p.H)), in.K))
-	a := p.Window.anchor()
-	demand := a.decay(mul(p.Window.LWindow, p.A), p.AsOf)
+	demand := p.Window.demandAt(p.AsOf, mul(p.Window.LWindow, p.A), precision)
 	if err := p.publish(base, demand); err != nil {
 		return Projection{}, err
 	}
@@ -168,10 +200,11 @@ func (s PriceStrategyV1) Advance(in Input) (Window, error) {
 	if p.A.Sign() == 0 && (p.Window.Anchor != nil || p.Window.S0.Sign() > 0) {
 		a := p.Window.anchor()
 		next.Anchor = &a
-	} else if p.demand.terms != [powers]*big.Rat{} || p.demand.offset.Cmp(p.S) != 0 {
-		a := &DecayAnchor{At: p.AsOf, Strength: p.demand.offset}
-		copy(a.Fractions[:], p.demand.terms[1:])
-		next.Anchor = a
+	} else if len(p.demand.terms) > 0 || p.demand.offset.Sign() > 0 {
+		// New trades change demand immediately without resetting the step clock.
+		start := p.Window.anchor().At
+		at := start.Add(p.AsOf.Sub(start).Truncate(decayStep))
+		next.Anchor = p.demand.anchor(at)
 	}
 	return next, nil
 }

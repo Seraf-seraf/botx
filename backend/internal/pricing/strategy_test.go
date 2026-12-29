@@ -36,9 +36,9 @@ func TestStrategyExamples(t *testing.T) {
 		l, h *big.Rat
 		want economy.Amount
 	}{
-		{0, big.NewRat(1, 1), big.NewRat(1, 2), 23172},
-		{3, big.NewRat(5, 4), big.NewRat(5, 9), 24554},
-		{50, big.NewRat(78, 53), big.NewRat(78, 131), 25639},
+		{0, big.NewRat(1, 1), big.NewRat(1, 2), 24000},
+		{3, big.NewRat(5, 4), big.NewRat(5, 9), 25000},
+		{50, big.NewRat(78, 53), big.NewRat(78, 131), 25718},
 	} {
 		in := opening()
 		in.Window = Window{T0: in.AsOf, N0: 20, Q0: 100, S0: big.NewRat(4, 5), LWindow: tc.l}

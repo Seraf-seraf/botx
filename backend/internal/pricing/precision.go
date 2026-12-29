@@ -3,16 +3,20 @@ package pricing
 import (
 	"math/big"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 )
 
 const (
-	precisionVersion     = "rat-decay-v1"
+	precisionVersion     = "rat-decay-v2"
+	previousPrecision    = "rat-decay-v1"
+	previousHalfLife     = 5 * time.Minute
 	diagnosticBits       = 192
 	initialPrecisionBits = diagnosticBits + 16
-	powers               = int(halfLife / windowDuration)
+	powers               = int(halfLife / decayStep)
+	previousPowers       = int(previousHalfLife / windowDuration)
 )
 
 func integer(n int64) *big.Rat   { return big.NewRat(n, 1) }
@@ -30,38 +34,55 @@ func clamp(x, low, high *big.Rat) *big.Rat {
 	return x
 }
 
-// Let r = 2^(-1/5). An expression is offset + 2^(-remainder/halfLife)
-// times a polynomial in r. At each minute r^5 = 1/2 reduces the result
-// back to five rational coefficients, even across many active windows.
-// The constant term is always folded into offset, and nil represents zero.
+// Each term is coefficient * 2^(-age/halfLife). Whole half-lives
+// reduce the rational coefficient exactly. Only nonzero ages need roots.
 type expression struct {
-	offset    *big.Rat
-	terms     [powers]*big.Rat
-	remainder time.Duration
+	offset *big.Rat
+	terms  map[time.Duration]*big.Rat
 }
 
-func (a DecayAnchor) decay(offset *big.Rat, at time.Time) expression {
+func (a DecayAnchor) decay(offset *big.Rat, at time.Time, precision string) expression {
 	elapsed := at.Sub(a.At)
-	e := expression{offset: offset, remainder: elapsed % windowDuration}
-	for i := range powers {
-		coefficient := a.Strength
-		if i > 0 {
-			coefficient = a.Fractions[i-1]
+	e := expression{offset: offset}
+	if precision == previousPrecision {
+		// Old quotes used continuous decay and one coefficient per minute.
+		e.addDecayed(a.Strength, 0, elapsed, previousHalfLife)
+		for i, term := range a.Fractions {
+			e.addDecayed(term, time.Duration(i+1)*windowDuration, elapsed, previousHalfLife)
 		}
-		if coefficient == nil || coefficient.Sign() == 0 {
-			continue
-		}
-		degree := i + int(elapsed/windowDuration)
-		den := new(big.Int).Lsh(big.NewInt(1), uint(degree/powers))
-		scale := div(coefficient, new(big.Rat).SetInt(den))
-		index := degree % powers
-		if index == 0 && e.remainder == 0 {
-			e.offset = add(e.offset, scale)
-		} else {
-			e.terms[index] = scale
-		}
+		return e
+	}
+	elapsed = elapsed.Truncate(decayStep)
+	e.addDecayed(a.Strength, 0, elapsed, halfLife)
+	for age, term := range a.Terms {
+		e.addDecayed(term, age, elapsed, halfLife)
 	}
 	return e
+}
+
+func (e *expression) addDecayed(term *big.Rat, age, elapsed, period time.Duration) {
+	if term == nil || term.Sign() == 0 {
+		return
+	}
+	age += elapsed % period
+	halvings := elapsed/period + age/period
+	den := new(big.Int).Lsh(big.NewInt(1), uint(halvings))
+	scale := div(term, new(big.Rat).SetInt(den))
+	// A historical power can fall between steps. Keep its exact exponent
+	// on the new clock instead of resetting demand to the displayed S.
+	remainder := (age % period) * (halfLife / period)
+	if remainder == 0 {
+		e.offset = add(e.offset, scale)
+		return
+	}
+	if e.terms == nil {
+		e.terms = make(map[time.Duration]*big.Rat)
+	}
+	e.terms[remainder] = scale
+}
+
+func (e expression) anchor(at time.Time) *DecayAnchor {
+	return &DecayAnchor{At: at, Strength: e.offset, Terms: e.terms}
 }
 
 // For a binary digit b, prefixing it maps x=2^-f to sqrt(x/2^b). Start
@@ -81,13 +102,27 @@ func decayBounds(remainder time.Duration, bits uint) (*big.Rat, *big.Rat) {
 	return new(big.Rat).SetFrac(lo, unit), new(big.Rat).SetFrac(hi, unit)
 }
 
+// The same fractional powers recur across markets. Cache only the
+// standard precision. Refinement near a rounding boundary stays local.
+var stepBounds = func() [powers]func() (*big.Rat, *big.Rat) {
+	var values [powers]func() (*big.Rat, *big.Rat)
+	for i := range powers {
+		values[i] = sync.OnceValues(func() (*big.Rat, *big.Rat) {
+			return decayBounds(time.Duration(i)*decayStep, initialPrecisionBits)
+		})
+	}
+	return values
+}()
+
 func (e expression) bounds(bits uint) (*big.Rat, *big.Rat) {
 	lo, hi := e.offset, e.offset
-	for i, coefficient := range e.terms {
-		if coefficient == nil {
-			continue
+	for age, coefficient := range e.terms {
+		var left, right *big.Rat
+		if bits == initialPrecisionBits && age%decayStep == 0 {
+			left, right = stepBounds[age/decayStep]()
+		} else {
+			left, right = decayBounds(age, bits)
 		}
-		left, right := decayBounds(time.Duration(i)*windowDuration+e.remainder, bits)
 		if coefficient.Sign() < 0 {
 			left, right = right, left
 		}
@@ -155,11 +190,12 @@ func (p *Projection) publish(base *big.Rat, demand expression) error {
 		p.S = strength
 		p.D = demandFactor(p.S)
 		p.demand = demand
-		p.price = expression{offset: mul(base, demandFactor(demand.offset)), remainder: demand.remainder}
-		halfBase := mul(base, big.NewRat(1, 2))
-		for i, c := range demand.terms {
-			if c != nil {
-				p.price.terms[i] = mul(halfBase, c)
+		p.price = expression{offset: mul(base, demandFactor(demand.offset))}
+		if len(demand.terms) > 0 {
+			p.price.terms = make(map[time.Duration]*big.Rat, len(demand.terms))
+			halfBase := mul(base, big.NewRat(1, 2))
+			for age, term := range demand.terms {
+				p.price.terms[age] = mul(halfBase, term)
 			}
 		}
 		return nil
@@ -167,12 +203,12 @@ func (p *Projection) publish(base *big.Rat, demand expression) error {
 }
 
 func (e expression) sameTerms(other expression) bool {
+	if len(e.terms) != len(other.terms) {
+		return false
+	}
 	for i, c := range e.terms {
 		d := other.terms[i]
-		if c == nil && d == nil {
-			continue
-		}
-		if c == nil || d == nil || e.remainder != other.remainder || c.Cmp(d) != 0 {
+		if d == nil || c.Cmp(d) != 0 {
 			return false
 		}
 	}

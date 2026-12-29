@@ -87,7 +87,7 @@ func advanceWindow(ctx context.Context, tx pgx.Tx, marketID int64, prior Input, 
 	}
 	anchor := next.anchor()
 	if next.Anchor != nil || next.S0.Sign() > 0 {
-		_, next.S0, _, _ = anchor.decay(integer(0), last).resolveDemand()
+		_, next.S0, _, _ = anchor.decay(integer(0), last, precisionVersion).resolveDemand()
 		next.Anchor = &anchor
 	}
 	next.T0, next.LWindow = last, liquidity(a.players)

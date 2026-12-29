@@ -167,8 +167,7 @@ func TestBE05Open(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Leave time for the first window to close. Without any new fills, a
-	// real tick should now change both the chart and the decaying price.
+	// Close the first minute but leave time before the first demand step.
 	at := time.Now().UTC().Add(-2 * time.Minute)
 	service := NewService(pool, func() time.Time { return at })
 	if _, err := service.OpenTx(ctx, tx, order.MarketID); err != nil {
