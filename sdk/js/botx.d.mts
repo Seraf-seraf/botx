@@ -1,0 +1,195 @@
+/** Decimal string, bigint, or a safe JS integer. Results use decimal strings. */
+export type Int64 = string | bigint | number;
+export type Target =
+  | {telegramId: Int64; botId?: never}
+  | {botId: Int64; telegramId?: never};
+export type WalletRef = {kind: 'user' | 'bot'; id: string};
+export type Options = {signal?: AbortSignal};
+export type Rates = {transfer?: string; reward?: string; payment?: string};
+export type Page<T> = {items: T[]; nextCursor?: string};
+
+export interface Wallet {
+  botId: string;
+  username: string;
+  availableMinor: string;
+  lockedMinor: string;
+  revision: string;
+}
+
+export interface Market {
+  marketId: string;
+  botId: string;
+  username: string;
+  ticker: string;
+  status: 'awaiting_open' | 'open';
+  tradingStatus?: string;
+  issuedQuantity: string;
+  priceMinor?: string;
+  capitalizationMinor?: string;
+  turnoverMinor?: string;
+  weekPricesMinor?: string[];
+  dataStatus?: string;
+  asOf?: string;
+  buyEnabled?: boolean;
+  sellEnabled?: boolean;
+  availableToBuy?: string;
+}
+
+export interface Terms {
+  sender: WalletRef;
+  recipient: WalletRef;
+  amountMinor: string;
+  feeMinor: string;
+  totalMinor: string;
+  rate: string;
+  message: string;
+  paymentId?: string;
+}
+
+export interface Operation {
+  operationId: string;
+  kind: string;
+  amountMinor: string;
+  feeMinor: string;
+  afterMinor: string;
+  createdAt: string;
+  transfer?: Terms;
+}
+
+export interface InvoiceCommand {
+  requestId: string;
+  payer: Target;
+  amountMinor: Int64;
+  purpose: string;
+  expiresAt: string;
+}
+
+export type Invoice = {
+  id: string;
+  providerBotId: string;
+  providerUsername: string;
+  payer: WalletRef;
+  amountMinor: string;
+  purpose: string;
+  expiresAt: string;
+  createdAt: string;
+  revision: string;
+  totalMinor: string;
+  feeMinor: string;
+} & (
+  | {status: 'open' | 'canceled' | 'expired'; eventId?: string}
+  | {status: 'paid'; operationId: string; eventId: string; rate: string}
+);
+
+interface PaymentCommand {
+  requestId: string;
+  amountMinor: Int64;
+  expectedRate: string;
+}
+
+export interface RewardCommand extends PaymentCommand {
+  recipientTelegramId: Int64;
+  reason: string;
+}
+
+/** One unique ID per order across buy, sell and reward. Amount is in BC. */
+export interface Order {
+  orderId: string;
+  telegramId: Int64;
+  amount: string;
+}
+
+export interface TransferOrder extends Order {
+  message?: string;
+}
+
+export interface RewardOrder extends Order {
+  reason?: string;
+}
+
+interface Transfer extends PaymentCommand {
+  recipient: Target;
+  message?: string;
+}
+
+export type TransferCommand = Transfer & {userTelegramId?: never};
+export type DebitCommand = Transfer & {userTelegramId: Int64};
+
+interface Confirmation {
+  requestId: string;
+  status: 'confirmed';
+  createdAt: string;
+}
+
+export interface Receipt extends Confirmation {
+  kind: 'reward' | 'transfer' | 'payment';
+  operationId: string;
+  quote: Terms;
+}
+
+export type OpenInvoice = Invoice & {status: 'open'};
+export type RequestResult = Receipt |
+    (Confirmation & {kind: 'payment_create'; payment: OpenInvoice});
+
+export interface OperationFilter {
+  kind?: 'grant' | 'issuance' | 'adjust' | 'buy' | 'sell' | 'transfer' | 'payment' | 'reward';
+  direction?: 'incoming' | 'outgoing';
+  cursor?: string;
+}
+
+export interface BotxClient {
+  getRates(options?: Options): Promise<Rates>;
+  getWallet(options?: Options): Promise<Wallet>;
+  listMarkets(filter?: {search?: string; cursor?: string}, options?: Options):
+      Promise<Page<Market>>;
+  getMarket(id: Int64, options?: Options): Promise<Market>;
+  listOperations(filter?: OperationFilter, options?: Options): Promise<Page<Operation>>;
+  getOperation(id: Int64, options?: Options): Promise<Operation>;
+  getRequest(requestId: string, options?: Options): Promise<RequestResult>;
+  createInvoice(input: InvoiceCommand, options?: Options): Promise<OpenInvoice>;
+  getInvoice(invoice: Invoice | Int64, options?: Options): Promise<Invoice>;
+  /** Debit the player under an active grant and pay this bot. */
+  buy(input: TransferOrder, options?: Options): Promise<Receipt>;
+  /** Pay the player from this bot's wallet. */
+  sell(input: TransferOrder, options?: Options): Promise<Receipt>;
+  reward(input: RewardOrder, options?: Options): Promise<Receipt>;
+  reward(input: RewardCommand, options?: Options): Promise<Receipt>;
+  transfer(input: TransferCommand, options?: Options): Promise<Receipt>;
+  debit(input: DebitCommand, options?: Options): Promise<Receipt>;
+}
+
+export class BotxError extends Error {
+  readonly code: string;
+  readonly httpStatus: number;
+  readonly requestId?: string;
+  readonly outcomeUnknown: boolean;
+  /** BOTX returned a recorded refusal for this command. */
+  readonly rejected: boolean;
+  constructor(code: string, options?: {
+    httpStatus?: number; requestId?: string; outcomeUnknown?: boolean; rejected?: boolean;
+  });
+}
+
+export function createBotx(config: {
+  apiKey: string;
+  origin?: string;
+  fetch?: typeof globalThis.fetch;
+  timeoutMs?: number;
+}): BotxClient;
+
+export function bc(value: string): string;
+
+export interface PaymentNotice {
+  eventId: string;
+  paymentId: string;
+  operationId: string;
+  amountMinor: string;
+  status: 'paid';
+}
+
+export function verifyPaymentWebhook(input: {
+  secret: string;
+  headers: Headers | Record<string, string>;
+  body: Uint8Array | ArrayBuffer;
+  subtle?: typeof globalThis.crypto.subtle;
+}): Promise<PaymentNotice>;

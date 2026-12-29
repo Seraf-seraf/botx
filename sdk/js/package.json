@@ -1,0 +1,48 @@
+{
+  "name": "botx-client",
+  "version": "0.2.0",
+  "description": "Клиент BOTX для JavaScript и TypeScript. Оплата товаров, выкуп и награды в BC по Telegram ID.",
+  "keywords": [
+    "botx",
+    "telegram",
+    "telegram-bot",
+    "payments",
+    "rewards",
+    "typescript"
+  ],
+  "author": {
+    "name": "Seraf-seraf",
+    "url": "https://github.com/Seraf-seraf"
+  },
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://github.com/Seraf-seraf/botx/tree/main/sdk/js#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Seraf-seraf/botx.git",
+    "directory": "sdk/js"
+  },
+  "bugs": {
+    "url": "https://github.com/Seraf-seraf/botx/issues"
+  },
+  "type": "module",
+  "main": "./botx.mjs",
+  "types": "./botx.d.mts",
+  "exports": {
+    ".": {
+      "types": "./botx.d.mts",
+      "default": "./botx.mjs"
+    }
+  },
+  "sideEffects": false,
+  "files": ["botx.mjs", "botx.d.mts"],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test botx.test.mjs"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}
