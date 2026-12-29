@@ -11,6 +11,7 @@ import type {Invoice, InvoiceResult, WalletReceipt} from '../../src/shared/data/
 import {mobileScreens} from './mobile-layout';
 
 const capture = mobileScreens('be10-');
+const playerTelegramId = 300;
 
 const checkpoint = process.env.BOTX_E2E_INTEGRATIONS!;
 const issuer = 'http://127.0.0.1:4176';
@@ -283,11 +284,11 @@ async function adjust(admin: Account, playerId: string): Promise<Proposal> {
 async function charge(owner: Account, player: Account, botId: string): Promise<Pick<Checkpoint, 'paymentId' | 'paymentOperation'>> {
   const agent = await merchant(owner.page);
   const before = operations();
-  const payer = {kind: 'user', id: player.session.user.id};
+  const payer = {kind: 'user', telegramId: String(playerTelegramId)};
   const command = {payer, amountMinor: '10000', purpose: 'Занятие по произношению', requestId: randomUUID(),
     expiresAt: new Date(Date.now() + 600000).toISOString()};
   const {payment} = tool<InvoiceResult>(agent, 'create_payment_request', command);
-  expect(payment).toMatchObject({providerBotId: botId, status: 'open', payer});
+  expect(payment).toMatchObject({providerBotId: botId, status: 'open', payer: {kind: 'user', id: player.session.user.id}});
   const page = player.page;
   const path = '/payments/' + payment.id;
   await page.goto('/#' + path);
@@ -306,7 +307,7 @@ async function charge(owner: Account, player: Account, botId: string): Promise<P
 
 test('be10 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   const owner = await open(browser, 200);
-  const player = await open(browser, 300);
+  const player = await open(browser, playerTelegramId);
   const admin = await open(browser, 100);
   const bots = await api<{items: RegisteredBot[]}>(owner, '/owner/bots');
   const bot = bots.items.find((b: RegisteredBot): boolean => b.username === 'study_be09_bot')!;
@@ -331,7 +332,7 @@ test('be10 initial', async ({browser}: {browser: Browser}): Promise<void> => {
 
 test('be10 restart', async ({browser}: {browser: Browser}): Promise<void> => {
   const state: Checkpoint = JSON.parse(readFileSync(checkpoint, 'utf8'));
-  const player = await open(browser, 300);
+  const player = await open(browser, playerTelegramId);
   const admin = await open(browser, 100);
   const owner = await open(browser, 200);
   await player.page.goto(mcp);

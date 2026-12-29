@@ -112,6 +112,7 @@ func TestBotHTTPAuth(t *testing.T) {
 	call(key, "POST", "wallet", "", 405)
 	call(key, "GET", "markets", "", 403)
 	call(key, "POST", "transfers", "{}", 403)
+	call(key, "POST", "rewards", "{}", 403)
 	f.call(f.player, "PATCH", owner1+"connections/1", `{"requestId":"edit","expectedRevision":"1","scopes":["quotes"]}`, 200)
 	call(key, "GET", "wallet", "", 403)
 	call(key, "GET", "markets", "", 200)
@@ -122,6 +123,44 @@ func TestBotHTTPAuth(t *testing.T) {
 	call(next, "GET", "markets", "", 200)
 	f.call(f.player, "POST", owner1+"connections/1/revoke", `{"requestId":"revoke","expectedRevision":"3"}`, 200)
 	call(next, "GET", "markets", "", 401)
+}
+
+func TestBotTelegramReward(t *testing.T) {
+	f := paymentFixture(t)
+	key := issueTestKey(f, f.player, owner1, `["rewards"]`)
+	call := botHTTP(f)
+	const fields = `"recipientTelegramId":"300"`
+	const reward = `{"requestId":"lesson",` + fields + `,"amountMinor":"100","reason":"lesson","confirmed":true,"expectedRate":"0"}`
+	for _, invalid := range []string{
+		`"recipientId":"2"`, fields + `,"recipientId":"2"`, `"recipientTelegramId":"0300"`,
+		`"recipientTelegramId":300`, `"recipientTelegramId":null`, `"recipientTelegramId":"0"`,
+		`"recipientTelegramId":"9223372036854775808"`,
+	} {
+		call(key, "POST", "rewards", strings.Replace(reward, fields, invalid, 1), 400)
+	}
+	// Telegram ID 1 does not refer to the owner (internal ID 1).
+	unknown := strings.Replace(reward, `"300"`, `"1"`, 1)
+	denied := call(key, "POST", "rewards", unknown, 422)
+	if denied["code"] != "user_not_registered" || len(denied) != 5 {
+		t.Fatal(denied)
+	}
+	var id string
+	if err := f.db.QueryRow(t.Context(), `INSERT INTO users(telegram_id,created_at) VALUES(1,now()) RETURNING id::text`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(denied, call(key, "POST", "rewards", unknown, 422)) ||
+		!reflect.DeepEqual(denied, call(key, "GET", "requests/lesson", "", 200)) {
+		t.Fatal("registration changed a saved rejection")
+	}
+	call(key, "POST", "rewards", reward, 409)
+	paid := call(key, "POST", "rewards", strings.Replace(unknown, "lesson", "retry", 1), 200)
+	if paid["quote"].(map[string]any)["recipient"].(map[string]any)["id"] != id {
+		t.Fatal("credited the wrong player")
+	}
+	var count int
+	if err := f.db.QueryRow(t.Context(), `SELECT count(*) FROM operations WHERE actor_bot_id=1 AND kind='reward'`).Scan(&count); err != nil || count != 1 {
+		t.Fatal("expected one reward", count, err)
+	}
 }
 
 func TestBotHTTPMoney(t *testing.T) {
@@ -137,7 +176,7 @@ func TestBotHTTPMoney(t *testing.T) {
 		t.Fatal("unexpected listing")
 	}
 	call(first, "GET", "markets/1", "", 404)
-	const transfer = `{"requestId":"send","recipient":{"kind":"user","id":"2"},"amountMinor":"10000","expectedRate":"0.5","message":"service"}`
+	const transfer = `{"requestId":"send","recipient":{"kind":"user","telegramId":"300"},"amountMinor":"10000","expectedRate":"0.5","message":"service"}`
 	for _, bad := range []string{strings.Replace(transfer, "{", `{"botId":"2",`, 1), strings.Replace(transfer, "{", `{"userId":"0",`, 1),
 		strings.Replace(transfer, `"10000"`, "10000", 1), strings.Replace(transfer, `"amountMinor":"10000",`, "", 1), strings.Replace(transfer, "{", `{"expectedRevision":"1",`, 1)} {
 		call(first, "POST", "transfers", bad, 400)
@@ -158,7 +197,7 @@ func TestBotHTTPMoney(t *testing.T) {
 	}
 	call(second, "GET", op, "", 404)
 	call(second, "GET", "operations?botId=1", "", 400)
-	const reward = `{"requestId":"reward","recipientId":"2","amountMinor":"1000000","reason":"service","confirmed":true,"expectedRate":"0"}`
+	const reward = `{"requestId":"reward","recipientTelegramId":"300","amountMinor":"1000000","reason":"service","confirmed":true,"expectedRate":"0"}`
 	r := call(first, "POST", "rewards", reward, 200)
 	if !reflect.DeepEqual(r, call(first, "GET", "requests/reward", "", 200)) {
 		t.Fatal("missing reward receipt")
@@ -166,7 +205,7 @@ func TestBotHTTPMoney(t *testing.T) {
 	if b := call(second, "POST", "rewards", reward, 422); b["code"] != "insufficient_funds" {
 		t.Fatal("reward ignored own balance")
 	}
-	bill := fmt.Sprintf(`{"requestId":"bill","payer":{"kind":"user","id":"2"},"amountMinor":"10000","purpose":"lesson","expiresAt":"%s"}`, f.now.Add(time.Hour).Format(time.RFC3339))
+	bill := fmt.Sprintf(`{"requestId":"bill","payer":{"kind":"user","telegramId":"300"},"amountMinor":"10000","purpose":"lesson","expiresAt":"%s"}`, f.now.Add(time.Hour).Format(time.RFC3339))
 	created := call(first, "POST", "payment-requests", bill, 200)
 	if !reflect.DeepEqual(created, call(first, "GET", "requests/bill", "", 200)) {
 		t.Fatal("lost payment request")
@@ -196,7 +235,7 @@ func TestBotHTTPDelegation(t *testing.T) {
 		t.Fatal("expected only the transfer rate", rates)
 	}
 	call(key, "GET", "rates?userId=1", "", 400)
-	const cmd = `{"requestId":"first","userId":"2","expectedRevision":"1","expectedRate":"0.5","recipient":{"kind":"user","id":"1"},"amountMinor":"1000"}`
+	const cmd = `{"requestId":"first","userTelegramId":"300","expectedRate":"0.5","recipient":{"kind":"user","telegramId":"200"},"amountMinor":"1000"}`
 	denied := call(key, "POST", "transfers", cmd, 422)
 	if denied["code"] != "permission_denied" {
 		t.Fatal("access to wallet without grant")
@@ -211,8 +250,7 @@ func TestBotHTTPDelegation(t *testing.T) {
 	if !reflect.DeepEqual(denied, call(key, "POST", "transfers", cmd, 422)) {
 		t.Fatal("replayed rejection changed")
 	}
-	pass := fmt.Sprintf(`{"requestId":"next","userId":%q,"expectedRevision":%q,"expectedRate":%q,"recipient":{"kind":"user","id":"1"},"amountMinor":"1000"}`,
-		permission["userId"], permission["revision"], rates["transfer"])
+	pass := strings.Replace(cmd, "first", "next", 1)
 	quote := call(key, "POST", "transfers", pass, 200)["quote"].(map[string]any)
 	if quote["totalMinor"] != "1005" || quote["availableMinor"] != "0" || quote["afterMinor"] != "0" {
 		t.Fatal("invalid delegated receipt")
@@ -264,7 +302,7 @@ func TestBotHTTPRevocationAndDebit(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := a.Principal()
-	cmd := payments.RewardCommand{RequestID: "racing", RecipientID: 2, Amount: 100, Reason: "reward", Confirmed: true, ExpectedRate: "0"}
+	cmd := payments.BotRewardCommand{RequestID: "racing", RecipientTelegramID: 300, Amount: 100, Reason: "reward", Confirmed: true, ExpectedRate: "0"}
 	type outcome struct {
 		r   payments.TransferResult
 		err error
@@ -292,4 +330,81 @@ func TestBotHTTPRevocationAndDebit(t *testing.T) {
 	if err := f.db.QueryRow(ctx, "SELECT count(*) FROM operations WHERE actor_bot_id=1").Scan(&posted); err != nil || posted != want {
 		t.Fatalf("posted %d, want %d: %v", posted, want, err)
 	}
+}
+
+func TestBotTelegramInvoice(t *testing.T) {
+	f := paymentFixture(t)
+	key := issueTestKey(f, f.player, owner1, `["payments"]`)
+	call := botHTTP(f)
+	bill := func(id, payer string, status int) map[string]any {
+		body := fmt.Sprintf(`{"requestId":"%s","payer":{%s},"amountMinor":"10000","purpose":"lesson","expiresAt":"%s"}`, id, payer, f.now.Add(time.Hour).Format(time.RFC3339))
+		return call(key, "POST", "payment-requests", body, status)
+	}
+	const player = `"kind":"user","telegramId":"300"`
+	for _, invalid := range []string{
+		`"kind":"user","id":"2"`, player + `,"id":"2"`, player + `,"id":null`, player + `,"id":"0"`,
+		`"kind":"bot","telegramId":"300"`, `"kind":"bot","id":"1","telegramId":"300"`,
+		`"kind":"user","telegramId":"0300"`, `"kind":"user","telegramId":300`, `"kind":"user","telegramId":null`,
+		`"kind":"user"`, `"kind":"bot","id":"0"`, `"kind":"user","telegramId":"9223372036854775808"`,
+	} {
+		bill("invoice", invalid, 400)
+	}
+	denied := bill("absent", `"kind":"user","telegramId":"2"`, 422)
+	if len(denied) != 5 || denied["code"] != "user_not_registered" ||
+		!reflect.DeepEqual(denied, call(key, "GET", "requests/absent", "", 200)) {
+		t.Fatal(denied)
+	}
+	bill("absent", player, 409)
+	created := bill("invoice", player, 200)
+	if !reflect.DeepEqual(created, bill("invoice", player, 200)) ||
+		created["payment"].(map[string]any)["payer"].(map[string]any)["id"] != "2" {
+		t.Fatal(created)
+	}
+	bill("invoice", `"kind":"bot","id":"300"`, 409)
+	if f.get(f.player, "payments/1", 200)["quote"] != nil {
+		t.Fatal("provider received private quote")
+	}
+	f.call(f.player, "POST", "payments/1/pay", `{"requestId":"other","expectedRevision":"1","confirmation":"no","confirmed":true}`, 404)
+	if f.get(f.other, "payments/1", 200)["status"] != "open" {
+		t.Fatal("invoice not open for the intended payer")
+	}
+}
+
+func TestBotTelegramTransfer(t *testing.T) {
+	f := paymentFixture(t)
+	key := issueTestKey(f, f.player, owner1, allScopes)
+	call := botHTTP(f)
+	const cmd = `{"requestId":"debit","userTelegramId":"300","expectedRate":"0.5","recipient":{"kind":"bot","id":"1"},"amountMinor":"1000"}`
+	before := call(key, "GET", "wallet", "", 200)
+	for _, field := range []string{
+		`"userTelegramId":null`, `"userTelegramId":300`, `"userTelegramId":"0"`, `"userTelegramId":""`,
+		`"userTelegramId":"0300"`, `"userTelegramId":"+300"`, `"userTelegramId":"-300"`,
+		`"userTelegramId":" 300"`, `"userTelegramId":"300.0"`, `"userTelegramId":"9223372036854775808"`,
+		`"userId":"2","expectedRevision":"1"`, `"userTelegramId":"300","userId":"2"`,
+		`"userTelegramId":"300","expectedRevision":"1"`,
+	} {
+		call(key, "POST", "transfers", strings.Replace(cmd, `"userTelegramId":"300"`, field, 1), 400)
+	}
+	for _, recipient := range []string{`"kind":"user","id":"2"`, `"kind":"user","telegramId":"300","id":"2"`, `"kind":"bot","id":"1","telegramId":null`} {
+		call(key, "POST", "transfers", strings.Replace(cmd, `"kind":"bot","id":"1"`, recipient, 1), 400)
+	}
+	if !reflect.DeepEqual(before, call(key, "GET", "wallet", "", 200)) {
+		t.Fatal("invalid source debited bot")
+	}
+	missing := `{"requestId":"absent","userTelegramId":"2","expectedRate":"0.5","recipient":{"kind":"user","telegramId":"1"},"amountMinor":"1000"}`
+	denied := call(key, "POST", "transfers", missing, 422)
+	if len(denied) != 5 || denied["code"] != "permission_denied" || !reflect.DeepEqual(denied, call(key, "GET", "requests/absent", "", 200)) {
+		t.Fatal(denied)
+	}
+	unknown := strings.Replace(missing, `"requestId":"absent","userTelegramId":"2",`, `"requestId":"unknown",`, 1)
+	if r := call(key, "POST", "transfers", unknown, 422); r["code"] != "user_not_registered" || len(r) != 5 {
+		t.Fatal(r)
+	}
+	f.call(f.other, "PUT", "me/transfer-permissions/1", `{"requestId":"grant","action":"grant","expectedRevision":"0","budgetMinor":"1005","perTransferMinor":"1000"}`, 200)
+	paid := call(key, "POST", "transfers", cmd, 200)
+	if paid["quote"].(map[string]any)["sender"].(map[string]any)["id"] != "2" {
+		t.Fatal(paid)
+	}
+	call(key, "POST", "transfers", strings.Replace(cmd, `"userTelegramId":"300",`, "", 1), 409)
+	call(key, "POST", "transfers", strings.Replace(cmd, `"300"`, `"200"`, 1), 409)
 }

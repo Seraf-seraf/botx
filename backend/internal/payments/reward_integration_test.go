@@ -114,10 +114,11 @@ func TestRewardRights(t *testing.T) {
 	if _, err := s.Rewards(ctx, admin(), 1, 0); err != economy.ErrMissing {
 		t.Fatal(err)
 	}
-	if _, err := s.BotReward(ctx, caller(1), cmd); err != identity.ErrForbidden {
+	auto := BotRewardCommand{RequestID: cmd.RequestID, RecipientTelegramID: 30, Reason: cmd.Reason, Amount: cmd.Amount, ExpectedRate: "0", Confirmed: true}
+	if _, err := s.BotReward(ctx, caller(1), auto); err != identity.ErrForbidden {
 		t.Fatal(err)
 	}
-	if _, err := s.BotReward(ctx, BotPrincipal{ID: 99, Scopes: []string{"rewards"}}, cmd); err != economy.ErrMissing {
+	if _, err := s.BotReward(ctx, BotPrincipal{ID: 99, Scopes: []string{"rewards"}}, auto); err != economy.ErrMissing {
 		t.Fatal(err)
 	}
 	for _, change := range []func(*RewardCommand){
@@ -132,7 +133,7 @@ func TestRewardRights(t *testing.T) {
 	manual, err := s.Reward(ctx, owner, 1, cmd)
 	must(t, err)
 	agent := BotPrincipal{ID: 1, Scopes: []string{"rewards"}}
-	automatic, err := s.BotReward(ctx, agent, cmd)
+	automatic, err := s.BotReward(ctx, agent, auto)
 	must(t, err)
 	if manual.Status != "confirmed" || automatic.Status != "confirmed" || automatic.Quote.Initiator != "bot" || automatic.Quote.InitiatorID != 1 || manual.OperationID == automatic.OperationID {
 		t.Fatal(manual, automatic)
@@ -142,8 +143,8 @@ func TestRewardRights(t *testing.T) {
 	if got != automatic {
 		t.Fatal(got)
 	}
-	cmd.Reason = "another reason"
-	if _, err = s.BotReward(ctx, agent, cmd); err != economy.ErrConflict {
+	auto.Reason = "another reason"
+	if _, err = s.BotReward(ctx, agent, auto); err != economy.ErrConflict {
 		t.Fatal(err)
 	}
 	checkBalance(t, s, bot(1), 10000)

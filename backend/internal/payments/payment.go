@@ -21,6 +21,20 @@ type CreatePaymentCommand struct {
 	ExpiresAt time.Time         `json:"expiresAt"`
 }
 
+type BotCreatePaymentCommand struct {
+	RequestID string          `json:"requestId"`
+	Payer     BotWalletTarget `json:"payer"`
+	Purpose   string          `json:"purpose"`
+	Amount    economy.Amount  `json:"amountMinor,string"`
+	ExpiresAt time.Time       `json:"expiresAt"`
+}
+
+type paymentInput struct {
+	CreatePaymentCommand
+	ProviderBotID   int64 `json:"providerBotId,string"`
+	PayerTelegramID int64 `json:"payerTelegramId,string,omitempty"`
+}
+
 type PayCommand struct {
 	RequestID        string `json:"requestId"`
 	ExpectedRevision int64  `json:"expectedRevision,string"`
@@ -59,36 +73,48 @@ type PaymentResult struct {
 	Status    string    `json:"status"`
 	Code      string    `json:"code,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
-	Payment   Payment   `json:"payment"`
+	Payment   Payment   `json:"payment,omitzero"`
 }
 
 func (s *Service) CreatePaymentRequest(ctx context.Context, p identity.Principal, botID int64, cmd CreatePaymentCommand) (PaymentResult, error) {
 	if !identity.Can(p, identity.ReadWallet) {
 		return PaymentResult{}, identity.ErrForbidden
 	}
-	return s.createPayment(ctx, economy.Actor{UserID: p.ID}, botID, cmd, nil)
+	if !cmd.Payer.Valid() {
+		return PaymentResult{}, economy.ErrInvalid
+	}
+	return s.createPayment(ctx, economy.Actor{UserID: p.ID}, paymentInput{CreatePaymentCommand: cmd, ProviderBotID: botID}, nil)
 }
 
-func (s *Service) BotCreatePaymentRequest(ctx context.Context, p BotPrincipal, cmd CreatePaymentCommand) (PaymentResult, error) {
+func (s *Service) BotCreatePaymentRequest(ctx context.Context, p BotPrincipal, cmd BotCreatePaymentCommand) (PaymentResult, error) {
 	a, err := p.actor("payments")
 	if err != nil {
 		return PaymentResult{}, err
 	}
-	return s.createPayment(ctx, a, p.ID, cmd, p.CheckTx)
-}
-
-func (s *Service) createPayment(ctx context.Context, a economy.Actor, botID int64, cmd CreatePaymentCommand, check BotAccessCheck) (PaymentResult, error) {
-	cmd.Purpose = strings.TrimSpace(cmd.Purpose)
-	cmd.ExpiresAt = cmd.ExpiresAt.UTC().Truncate(time.Microsecond)
-	if botID <= 0 || !cmd.Payer.Valid() || cmd.Purpose == "" || !validText(cmd.Purpose) || cmd.ExpiresAt.IsZero() {
+	if !cmd.Payer.valid() {
 		return PaymentResult{}, economy.ErrInvalid
 	}
-	input := struct {
-		CreatePaymentCommand
-		ProviderBotID int64 `json:"providerBotId,string"`
-	}{cmd, botID}
+	input := paymentInput{ProviderBotID: p.ID, CreatePaymentCommand: CreatePaymentCommand{
+		RequestID: cmd.RequestID, Payer: economy.WalletRef{Kind: cmd.Payer.Kind},
+		Purpose: cmd.Purpose, Amount: cmd.Amount, ExpiresAt: cmd.ExpiresAt,
+	}}
+	if cmd.Payer.Kind == "user" {
+		input.PayerTelegramID = *cmd.Payer.TelegramID
+	} else {
+		input.Payer.ID = *cmd.Payer.ID
+	}
+	return s.createPayment(ctx, a, input, p.CheckTx)
+}
+
+func (s *Service) createPayment(ctx context.Context, a economy.Actor, cmd paymentInput, check BotAccessCheck) (PaymentResult, error) {
+	botID := cmd.ProviderBotID
+	cmd.Purpose = strings.TrimSpace(cmd.Purpose)
+	cmd.ExpiresAt = cmd.ExpiresAt.UTC().Truncate(time.Microsecond)
+	if botID <= 0 || cmd.Purpose == "" || !validText(cmd.Purpose) || cmd.ExpiresAt.IsZero() {
+		return PaymentResult{}, economy.ErrInvalid
+	}
 	var name string
-	return execute(ctx, s, a, cmd.RequestID, "payment_create", input, func(c commandTx) error {
+	return execute(ctx, s, a, cmd.RequestID, "payment_create", cmd, func(c commandTx) error {
 		var err error
 		name, err = a.AuthorizeBotTx(ctx, c.tx, botID)
 		if err != nil {
@@ -96,9 +122,21 @@ func (s *Service) createPayment(ctx context.Context, a economy.Actor, botID int6
 		}
 		return check.authorize(c, "payments")
 	}, func(c commandTx) (PaymentResult, error) {
+		r := PaymentResult{RequestID: c.key, Kind: "payment_create", Status: "rejected", CreatedAt: c.at}
+		if cmd.PayerTelegramID != 0 {
+			id, err := c.userByTelegramID(cmd.PayerTelegramID)
+			if err != nil {
+				return PaymentResult{}, err
+			}
+			if id == 0 {
+				r.Code = "user_not_registered"
+				return r, nil
+			}
+			cmd.Payer.ID = id
+		}
 		p := Payment{ProviderBotID: botID, ProviderUsername: name, Payer: cmd.Payer, Purpose: cmd.Purpose,
 			Amount: cmd.Amount, CreatedAt: c.at, ExpiresAt: cmd.ExpiresAt}
-		r := PaymentResult{RequestID: c.key, Kind: "payment_create", Status: "rejected", CreatedAt: c.at, Payment: p}
+		r.Payment = p
 		var payerUser, payerBot int64
 		if cmd.Payer.Kind == "user" {
 			payerUser = cmd.Payer.ID

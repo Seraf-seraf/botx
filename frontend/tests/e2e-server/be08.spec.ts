@@ -286,7 +286,7 @@ async function manageGrant(player: Account, owner: Account, botId: string): Prom
   const effective = await rates.json();
   expect(effective).toEqual({transfer: grants.transferRate});
   const transfer = {
-    userId: grant.userId, expectedRevision: grant.revision, expectedRate: effective.transfer,
+    userTelegramId: String(playerTelegramId), expectedRate: effective.transfer,
     recipient: {kind: 'bot', id: botId}, amountMinor: '30000', message: 'Разговорный клуб',
   };
   const delegate = (requestId: string): Promise<APIResponse> =>

@@ -313,8 +313,10 @@ func TestPaymentBotWallet(t *testing.T) {
 		if !asBot {
 			in.RequestID = "from-owner"
 		}
-		in.Payer = bot(1)
-		r, err := s.BotCreatePaymentRequest(ctx, vendor, in)
+		r, err := s.BotCreatePaymentRequest(ctx, vendor, BotCreatePaymentCommand{
+			RequestID: in.RequestID, Payer: BotWalletTarget{Kind: "bot", ID: &buyer.ID},
+			Amount: in.Amount, Purpose: in.Purpose, ExpiresAt: in.ExpiresAt,
+		})
 		must(t, err)
 		id := r.Payment.ID
 		if _, err = s.Payment(ctx, player(4), id); err != economy.ErrMissing {

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"os"
+	"slices"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
@@ -17,6 +18,58 @@ type integrationSpec struct {
 	Paths      map[string]struct{ Get, Post, Patch integrationOperation }
 	Components struct {
 		SecuritySchemes map[string]struct{ Scheme string } `yaml:"securitySchemes"`
+		Schemas         map[string]struct {
+			Required   []string
+			Properties map[string]any
+			OneOf      []map[string]any `yaml:"oneOf"`
+			Additional *bool            `yaml:"additionalProperties"`
+		}
+	}
+}
+
+func TestBotHTTPCommandSchemas(t *testing.T) {
+	doc := readIntegrationSpec(t)
+	for path, schema := range map[string]string{
+		"/api/bot/v1/payment-requests":         "BotCreatePaymentCommand",
+		"/owner/bots/{botId}/payment-requests": "CreatePaymentCommand",
+		"/api/bot/v1/transfers":                "BotTransferCommand",
+		"/api/bot/v1/rewards":                  "BotRewardCommand",
+		"/owner/bots/{botId}/rewards":          "RewardCommand",
+	} {
+		content := doc.Paths[path].Post.Body["content"].(map[string]any)
+		media := content["application/json"].(map[string]any)
+		if media["schema"].(map[string]any)["$ref"] != "#/components/schemas/"+schema {
+			t.Errorf("%s must use %s", path, schema)
+		}
+	}
+	transfer := doc.Components.Schemas["BotTransferCommand"]
+	if transfer.Additional == nil || *transfer.Additional || transfer.Properties["userTelegramId"] == nil ||
+		transfer.Properties["userId"] != nil || transfer.Properties["expectedRevision"] != nil ||
+		transfer.Properties["recipient"].(map[string]any)["$ref"] != "#/components/schemas/BotWalletTarget" {
+		t.Error("bot transfer contract must use Telegram users and no permission revision")
+	}
+	targets := doc.Components.Schemas["BotWalletTarget"].OneOf
+	if len(targets) != 2 {
+		t.Fatal("bot wallet must have two exclusive shapes")
+	}
+	for i, field := range []string{"telegramId", "id"} {
+		props := targets[i]["properties"].(map[string]any)
+		if targets[i]["additionalProperties"] != false || len(props) != 2 || props[field] == nil || props["kind"] == nil {
+			t.Errorf("unexpected wallet shape %v", targets[i])
+		}
+	}
+	reward := doc.Components.Schemas["BotRewardCommand"]
+	if reward.Additional == nil || *reward.Additional || !slices.Contains(reward.Required, "recipientTelegramId") ||
+		reward.Properties["recipientTelegramId"] == nil || reward.Properties["recipientId"] != nil {
+		t.Error("bot rewards must accept only a Telegram user ID")
+	}
+	if !slices.Contains(doc.Components.Schemas["RewardCommand"].Required, "recipientId") {
+		t.Error("owner reward contract changed")
+	}
+	if !slices.ContainsFunc(doc.Components.Schemas["BotRequestResult"].OneOf, func(s map[string]any) bool {
+		return s["$ref"] == "#/components/schemas/BotTargetRefusal"
+	}) {
+		t.Error("bot recovery must describe a rejection before quoting")
 	}
 }
 

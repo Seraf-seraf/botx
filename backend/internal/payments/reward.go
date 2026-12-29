@@ -18,6 +18,22 @@ type RewardCommand struct {
 	Confirmed    bool           `json:"confirmed"`
 }
 
+type BotRewardCommand struct {
+	RequestID           string         `json:"requestId"`
+	RecipientTelegramID int64          `json:"recipientTelegramId,string"`
+	Amount              economy.Amount `json:"amountMinor,string"`
+	Reason              string         `json:"reason"`
+	ExpectedRate        string         `json:"expectedRate"`
+	Confirmed           bool           `json:"confirmed"`
+}
+
+// Keep the owner's existing request fingerprint, including field order.
+type rewardInput struct {
+	RewardCommand
+	BotID               int64 `json:"botId,string"`
+	RecipientTelegramID int64 `json:"recipientTelegramId,string,omitempty"`
+}
+
 type RewardPage struct {
 	economy.BotWallet
 	HistoryPage
@@ -30,35 +46,52 @@ func (s *Service) Reward(ctx context.Context, p identity.Principal, botID int64,
 	if !identity.Can(p, identity.ReadWallet) {
 		return TransferResult{}, identity.ErrForbidden
 	}
-	return s.reward(ctx, economy.Actor{UserID: p.ID}, botID, cmd, nil)
+	if cmd.RecipientID <= 0 {
+		return TransferResult{}, economy.ErrInvalid
+	}
+	return s.reward(ctx, economy.Actor{UserID: p.ID}, rewardInput{RewardCommand: cmd, BotID: botID}, nil)
 }
 
-func (s *Service) BotReward(ctx context.Context, p BotPrincipal, cmd RewardCommand) (TransferResult, error) {
+func (s *Service) BotReward(ctx context.Context, p BotPrincipal, cmd BotRewardCommand) (TransferResult, error) {
 	a, err := p.actor("rewards")
 	if err != nil {
 		return TransferResult{}, err
 	}
-	return s.reward(ctx, a, p.ID, cmd, p.CheckTx)
+	if cmd.RecipientTelegramID <= 0 {
+		return TransferResult{}, economy.ErrInvalid
+	}
+	return s.reward(ctx, a, rewardInput{
+		BotID: p.ID, RecipientTelegramID: cmd.RecipientTelegramID,
+		RewardCommand: RewardCommand{RequestID: cmd.RequestID, Amount: cmd.Amount, Reason: cmd.Reason,
+			ExpectedRate: cmd.ExpectedRate, Confirmed: cmd.Confirmed},
+	}, p.CheckTx)
 }
 
-func (s *Service) reward(ctx context.Context, a economy.Actor, botID int64, cmd RewardCommand, check BotAccessCheck) (TransferResult, error) {
+func (s *Service) reward(ctx context.Context, a economy.Actor, cmd rewardInput, check BotAccessCheck) (TransferResult, error) {
 	cmd.Reason = strings.TrimSpace(cmd.Reason)
-	if botID <= 0 || cmd.RecipientID <= 0 || cmd.Reason == "" || !validText(cmd.Reason) || !cmd.Confirmed ||
+	if cmd.BotID <= 0 || cmd.Reason == "" || !validText(cmd.Reason) || !cmd.Confirmed ||
 		cmd.ExpectedRate == "" || !validText(cmd.ExpectedRate) {
 		return TransferResult{}, economy.ErrInvalid
 	}
-	input := struct {
-		RewardCommand
-		BotID int64 `json:"botId,string"`
-	}{cmd, botID}
-	return execute(ctx, s, a, cmd.RequestID, "reward", input, func(c commandTx) error {
-		if _, err := a.AuthorizeBotTx(ctx, c.tx, botID); err != nil {
+	return execute(ctx, s, a, cmd.RequestID, "reward", cmd, func(c commandTx) error {
+		if _, err := a.AuthorizeBotTx(ctx, c.tx, cmd.BotID); err != nil {
 			return err
 		}
 		return check.authorize(c, "rewards")
 	}, func(c commandTx) (TransferResult, error) {
-		q, err := c.quote("reward", Terms{Sender: economy.WalletRef{Kind: "bot", ID: botID},
-			Recipient: economy.WalletRef{Kind: "user", ID: cmd.RecipientID}, Amount: cmd.Amount, Message: cmd.Reason})
+		recipient := cmd.RecipientID
+		if a.BotID != 0 {
+			id, err := c.userByTelegramID(cmd.RecipientTelegramID)
+			if err != nil {
+				return TransferResult{}, err
+			}
+			if id == 0 {
+				return c.rejectTransfer("reward", "user_not_registered"), nil
+			}
+			recipient = id
+		}
+		q, err := c.quote("reward", Terms{Sender: economy.WalletRef{Kind: "bot", ID: cmd.BotID},
+			Recipient: economy.WalletRef{Kind: "user", ID: recipient}, Amount: cmd.Amount, Message: cmd.Reason})
 		if err != nil {
 			return TransferResult{}, err
 		}

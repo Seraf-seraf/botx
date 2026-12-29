@@ -71,7 +71,11 @@ type TransferResult struct {
 	Status      string    `json:"status"`
 	Code        string    `json:"code,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
-	Quote       Quote     `json:"quote"`
+	Quote       Quote     `json:"quote,omitzero"`
+}
+
+func (c commandTx) rejectTransfer(kind, code string) TransferResult {
+	return TransferResult{RequestID: c.key, Kind: kind, Status: "rejected", Code: code, CreatedAt: c.at}
 }
 
 const pageSize = 20
@@ -425,13 +429,8 @@ func (check BotAccessCheck) authorize(c commandTx, scope string) error {
 }
 
 type DelegatedCommand struct {
-	RequestID        string            `json:"requestId"`
-	UserID           int64             `json:"userId,string"`
-	ExpectedRevision int64             `json:"expectedRevision,string"`
-	ExpectedRate     string            `json:"expectedRate"`
-	Recipient        economy.WalletRef `json:"recipient"`
-	Amount           economy.Amount    `json:"amountMinor,string"`
-	Message          string            `json:"message"`
+	BotTransferCommand
+	UserTelegramID int64 `json:"userTelegramId,string"`
 }
 
 func (p BotPrincipal) actor(scope string) (economy.Actor, error) {
@@ -449,11 +448,23 @@ func (p BotPrincipal) authorizeTransfer(c commandTx) error {
 }
 
 type BotTransferCommand struct {
-	RequestID    string            `json:"requestId"`
-	ExpectedRate string            `json:"expectedRate"`
-	Recipient    economy.WalletRef `json:"recipient"`
-	Amount       economy.Amount    `json:"amountMinor,string"`
-	Message      string            `json:"message"`
+	RequestID    string          `json:"requestId"`
+	ExpectedRate string          `json:"expectedRate"`
+	Recipient    BotWalletTarget `json:"recipient"`
+	Amount       economy.Amount  `json:"amountMinor,string"`
+	Message      string          `json:"message"`
+}
+
+func (cmd BotTransferCommand) valid() bool {
+	return cmd.ExpectedRate != "" && validText(cmd.ExpectedRate) && cmd.Recipient.valid() && validText(cmd.Message)
+}
+
+func (c commandTx) transferTarget(target BotWalletTarget) (economy.WalletRef, error) {
+	if target.Kind == "bot" {
+		return economy.WalletRef{Kind: "bot", ID: *target.ID}, nil
+	}
+	id, err := c.userByTelegramID(*target.TelegramID)
+	return economy.WalletRef{Kind: "user", ID: id}, err
 }
 
 // BotTransfer spends only the authenticated bot's funds. The bot accepts
@@ -464,11 +475,18 @@ func (s *Service) BotTransfer(ctx context.Context, p BotPrincipal, cmd BotTransf
 		return TransferResult{}, err
 	}
 	cmd.Message = strings.TrimSpace(cmd.Message)
-	if cmd.ExpectedRate == "" || !validText(cmd.ExpectedRate) || !cmd.Recipient.Valid() || !validText(cmd.Message) {
+	if !cmd.valid() {
 		return TransferResult{}, economy.ErrInvalid
 	}
 	return execute(ctx, s, actor, cmd.RequestID, "transfer", cmd, p.authorizeTransfer, func(c commandTx) (TransferResult, error) {
-		q, err := c.quote("transfer", Terms{Sender: economy.WalletRef{Kind: "bot", ID: p.ID}, Recipient: cmd.Recipient, Amount: cmd.Amount, Message: cmd.Message})
+		recipient, err := c.transferTarget(cmd.Recipient)
+		if err != nil {
+			return TransferResult{}, err
+		}
+		if recipient.ID == 0 {
+			return c.rejectTransfer("transfer", "user_not_registered"), nil
+		}
+		q, err := c.quote("transfer", Terms{Sender: economy.WalletRef{Kind: "bot", ID: p.ID}, Recipient: recipient, Amount: cmd.Amount, Message: cmd.Message})
 		if err != nil {
 			return TransferResult{}, err
 		}
@@ -487,36 +505,44 @@ func (s *Service) DelegatedTransfer(ctx context.Context, p BotPrincipal, cmd Del
 		return TransferResult{}, err
 	}
 	cmd.Message = strings.TrimSpace(cmd.Message)
-	if cmd.UserID <= 0 || cmd.ExpectedRevision <= 0 || cmd.ExpectedRate == "" || !validText(cmd.ExpectedRate) ||
-		!cmd.Recipient.Valid() || !validText(cmd.Message) {
+	if cmd.UserTelegramID <= 0 || !cmd.valid() {
 		return TransferResult{}, economy.ErrInvalid
 	}
 	return execute(ctx, s, actor, cmd.RequestID, "transfer", cmd, p.authorizeTransfer, func(c commandTx) (TransferResult, error) {
-		grant, err := c.lockPermission(cmd.UserID, p.ID, 0)
+		userID, err := c.userByTelegramID(cmd.UserTelegramID)
+		if err != nil {
+			return TransferResult{}, err
+		}
+		if userID == 0 {
+			return c.rejectTransfer("transfer", "permission_denied"), nil
+		}
+		grant, err := c.lockPermission(userID, p.ID, 0)
 		if err != nil && !errors.Is(err, economy.ErrMissing) {
 			return TransferResult{}, err
 		}
-		terms := Terms{Sender: economy.WalletRef{Kind: "user", ID: cmd.UserID}, Recipient: cmd.Recipient,
-			Message: cmd.Message, Amount: cmd.Amount, Initiator: "bot", InitiatorID: p.ID}
-		q := Quote{Terms: terms}
+		if grant.Status != "active" {
+			return c.rejectTransfer("transfer", "permission_denied"), nil
+		}
+		if cmd.Amount > grant.PerTransfer {
+			return c.rejectTransfer("transfer", "permission_limit"), nil
+		}
+		recipient, err := c.transferTarget(cmd.Recipient)
+		if err != nil {
+			return TransferResult{}, err
+		}
+		if recipient.ID == 0 {
+			return c.rejectTransfer("transfer", "user_not_registered"), nil
+		}
+		q, err := c.quote("transfer", Terms{Sender: economy.WalletRef{Kind: "user", ID: userID},
+			Recipient: recipient, Message: cmd.Message, Amount: cmd.Amount})
+		if err != nil {
+			return TransferResult{}, err
+		}
 		switch {
-		case grant.Status != "active":
-			q.Code = "permission_denied"
-		case grant.Revision != cmd.ExpectedRevision:
-			q.Code = "stale"
-		case cmd.Amount > grant.PerTransfer:
-			q.Code = "permission_limit"
-		default:
-			q, err = c.quote("transfer", terms)
-			if err != nil {
-				return TransferResult{}, err
-			}
-			switch {
-			case q.Rate != "" && cmd.ExpectedRate != q.Rate:
-				q.Code = "quote_changed"
-			case q.Total > grant.Remaining:
-				q.Code = "permission_budget"
-			}
+		case q.Rate != "" && cmd.ExpectedRate != q.Rate:
+			q.Code = "quote_changed"
+		case q.Total > grant.Remaining:
+			q.Code = "permission_budget"
 		}
 		r, err := c.post("transfer", q, q.Confirmation, grant.ID)
 		if err != nil {

@@ -24,7 +24,10 @@ func grant(t *testing.T, s *Service, budget economy.Amount) Permission {
 }
 
 func delegated(key string, amount economy.Amount) DelegatedCommand {
-	return DelegatedCommand{RequestID: key, UserID: 2, ExpectedRevision: 1, ExpectedRate: "0.5", Recipient: user(3), Amount: amount, Message: "service"}
+	return DelegatedCommand{UserTelegramID: 20, BotTransferCommand: BotTransferCommand{
+		RequestID: key, ExpectedRate: "0.5", Recipient: BotWalletTarget{Kind: "user", TelegramID: new(int64(30))},
+		Amount: amount, Message: "service",
+	}}
 }
 
 func TestPermissionRatesBeforeAndAfterGrant(t *testing.T) {
@@ -112,7 +115,7 @@ func TestDelegatedTransfer(t *testing.T) {
 	if replay != r {
 		t.Fatal(replay)
 	}
-	cmd.Recipient = user(4)
+	cmd.Recipient = BotWalletTarget{Kind: "user", TelegramID: new(int64(40))}
 	if _, err = s.DelegatedTransfer(ctx, bot, cmd); err != economy.ErrConflict {
 		t.Fatal(err)
 	}
@@ -211,6 +214,11 @@ func TestPermissionAccess(t *testing.T) {
 	if _, err = s.Grant(ctx, player(2), 1, c); err != economy.ErrConflict {
 		t.Fatal(err)
 	}
+	denied, err := s.DelegatedTransfer(ctx, caller(1), delegated("denied", 100))
+	must(t, err)
+	if denied.Code != "permission_denied" {
+		t.Fatal(denied)
+	}
 	c.RequestID = "new-grant"
 	resumed, err := s.Grant(ctx, player(2), 1, c)
 	must(t, err)
@@ -219,8 +227,18 @@ func TestPermissionAccess(t *testing.T) {
 	}
 	previous, err := s.DelegatedTransfer(ctx, caller(1), delegated("previous", 100))
 	must(t, err)
-	if previous.Code != "stale" {
+	if previous.Status != "confirmed" {
 		t.Fatal(previous)
+	}
+	replay, err := s.DelegatedTransfer(ctx, caller(1), delegated("denied", 100))
+	must(t, err)
+	if replay != denied {
+		t.Fatal(replay)
+	}
+	over, err := s.DelegatedTransfer(ctx, caller(1), delegated("over", 101))
+	must(t, err)
+	if over.Code != "permission_limit" {
+		t.Fatal(over)
 	}
 }
 
@@ -360,4 +378,89 @@ func TestDelegatedRateAndIdentity(t *testing.T) {
 	if !valid {
 		t.Fatal("bot identity, sender and grant do not match")
 	}
+}
+
+func TestDelegatedRequestKeys(t *testing.T) {
+	s := fixture(t)
+	ctx := t.Context()
+	v := grant(t, s, 60300)
+	start := make(chan struct{})
+	out := make(chan TransferResult, 2)
+	for range 2 {
+		go func() {
+			<-start
+			r, err := s.DelegatedTransfer(ctx, caller(1), delegated("same", 30000))
+			if err != nil {
+				t.Error(err)
+			}
+			out <- r
+		}()
+	}
+	close(start)
+	a, b := <-out, <-out
+	if a != b || a.Status != "confirmed" {
+		t.Fatal(a, b)
+	}
+	if _, err := s.DelegatedTransfer(ctx, caller(1), delegated("same", 29999)); err != economy.ErrConflict {
+		t.Fatal(err)
+	}
+	check := func(n int) {
+		t.Helper()
+		var valid bool
+		must(t, s.db.QueryRow(ctx, `SELECT
+ (SELECT count(*) FROM bot_requests)=$1 AND (SELECT count(*) FROM operations)=$1
+ AND (SELECT count(*) FROM postings)=3*$1 AND (SELECT sum(delta_minor) FROM postings)=0
+ AND (SELECT count(*) FROM transfer_receipts WHERE permission_id=$2)=$1
+ AND (SELECT spent_minor FROM transfer_permissions WHERE id=$2)=30150*$1`, n, v.ID).Scan(&valid))
+		if !valid {
+			t.Fatalf("journal does not match %d debits", n)
+		}
+	}
+	check(1)
+	second, err := s.DelegatedTransfer(ctx, caller(1), delegated("separate", 30000))
+	must(t, err)
+	if second.Status != "confirmed" || second.OperationID == a.OperationID {
+		t.Fatal(second)
+	}
+	check(2)
+	checkBalance(t, s, user(2), 267700)
+}
+
+func TestDelegatedRefusals(t *testing.T) {
+	s := fixture(t)
+	ctx := t.Context()
+	v, err := s.Grant(ctx, player(2), 1, PermissionCommand{RequestID: "allow", PerTransfer: 400000, Budget: 500000})
+	must(t, err)
+	if v.Status != "confirmed" {
+		t.Fatal(v)
+	}
+	for _, test := range []struct {
+		code       string
+		telegramID int64
+		amount     economy.Amount
+	}{
+		{"permission_limit", 2, 400001},
+		{"user_not_registered", 2, 100},
+		{"self_transfer", 20, 100},
+		{"insufficient_funds", 30, 328000},
+		{"transfer_disabled", 30, 100},
+	} {
+		if test.code == "transfer_disabled" {
+			settings(t, s, map[string]string{"transferEnabled": "false"})
+		}
+		cmd := delegated(test.code, test.amount)
+		cmd.Recipient.TelegramID = &test.telegramID
+		r, err := s.DelegatedTransfer(ctx, caller(1), cmd)
+		must(t, err)
+		if r.Code != test.code || r.Quote.Available != 0 || r.Quote.After != 0 || r.Quote.Shortfall != 0 || r.Quote.Confirmation != "" {
+			t.Fatal(r)
+		}
+	}
+	var untouched bool
+	must(t, s.db.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM operations) AND NOT EXISTS(SELECT 1 FROM postings)
+ AND NOT EXISTS(SELECT 1 FROM transfer_receipts) AND (SELECT spent_minor FROM transfer_permissions)=0`).Scan(&untouched))
+	if !untouched {
+		t.Fatal("refusal moved money")
+	}
+	checkBalance(t, s, user(2), 328000)
 }

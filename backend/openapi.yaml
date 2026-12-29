@@ -766,7 +766,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/RewardCommand'}
+            schema: {$ref: '#/components/schemas/BotRewardCommand'}
       responses:
         '200':
           description: Команда подтверждена.
@@ -781,7 +781,7 @@ paths:
         '409': {$ref: '#/components/responses/TransferConflict'}
         '413': {$ref: '#/components/responses/ListingTooLarge'}
         '415': {$ref: '#/components/responses/ListingUnsupported'}
-        '422': {$ref: '#/components/responses/TransferRefusal'}
+        '422': {$ref: '#/components/responses/BotTransferRefusal'}
         '429': {$ref: '#/components/responses/BotBusy'}
         '503': {$ref: '#/components/responses/IntegrationUnavailable'}
   /api/bot/v1/payment-requests:
@@ -794,7 +794,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/CreatePaymentCommand'}
+            schema: {$ref: '#/components/schemas/BotCreatePaymentCommand'}
       responses:
         '200':
           description: Команда подтверждена.
@@ -809,7 +809,7 @@ paths:
         '409': {$ref: '#/components/responses/PaymentConflict'}
         '413': {$ref: '#/components/responses/ListingTooLarge'}
         '415': {$ref: '#/components/responses/ListingUnsupported'}
-        '422': {$ref: '#/components/responses/PaymentRefusal'}
+        '422': {$ref: '#/components/responses/BotPaymentRefusal'}
         '429': {$ref: '#/components/responses/BotBusy'}
         '503': {$ref: '#/components/responses/IntegrationUnavailable'}
   /api/bot/v1/payment-requests/{id}:
@@ -835,7 +835,7 @@ paths:
   /api/bot/v1/transfers:
     post:
       summary: Перевести BC
-      description: Нужно явно выданное право transfers. Без userId перевод выполняется из кошелька бота. Для личного кошелька нужны userId и expectedRevision действующего разрешения. В бюджет входит комиссия. Личный баланс в ответе скрыт.
+      description: Нужно явно выданное право transfers. Без userTelegramId платит бот. При наличии userTelegramId сервер проверяет текущее разрешение игрока для этого бота при первом исполнении. В бюджет входит комиссия. Личный баланс в ответе скрыт.
       servers: [{url: /}]
       security: [{botKey: []}]
       requestBody:
@@ -857,7 +857,7 @@ paths:
         '409': {$ref: '#/components/responses/TransferConflict'}
         '413': {$ref: '#/components/responses/ListingTooLarge'}
         '415': {$ref: '#/components/responses/ListingUnsupported'}
-        '422': {$ref: '#/components/responses/TransferRefusal'}
+        '422': {$ref: '#/components/responses/BotTransferRefusal'}
         '429': {$ref: '#/components/responses/BotBusy'}
         '503': {$ref: '#/components/responses/IntegrationUnavailable'}
   /owner/bots:
@@ -3408,6 +3408,22 @@ components:
                 afterMinor: "0"
                 shortfallMinor: "1050"
                 code: "insufficient_funds"
+    BotPaymentRefusal:
+      description: Счёт не создан. Списание не выполнялось.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/BotTargetRefusal'
+            - $ref: '#/components/schemas/PaymentResult'
+    BotTransferRefusal:
+      description: Отказ до расчёта или по его результату. Списание не выполнено.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/BotTargetRefusal'
+            - $ref: '#/components/schemas/TransferResult'
     TransferRefusal:
       description: Списание отклонено. При нехватке средств см. quote.shortfallMinor.
       content:
@@ -3633,22 +3649,65 @@ components:
       oneOf:
       - $ref: '#/components/schemas/PaymentResult'
       - $ref: '#/components/schemas/TransferResult'
+      - $ref: '#/components/schemas/BotTargetRefusal'
+    BotTargetRefusal:
+      type: object
+      additionalProperties: false
+      description: Сохранённый отказ до расчёта. Неизвестный отправитель и отсутствие активного разрешения дают permission_denied.
+      required: [requestId, kind, status, code, createdAt]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        kind: {type: string, enum: [reward, payment_create, transfer]}
+        status: {type: string, enum: [rejected]}
+        code: {type: string, enum: [user_not_registered, permission_denied, permission_limit]}
+        createdAt: {type: string, format: date-time}
+    BotWalletTarget:
+      description: Для игрока нужен Telegram ID, для бота — его ID в BOTX.
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind, telegramId]
+        properties:
+          kind: {type: string, enum: [user]}
+          telegramId: {$ref: '#/components/schemas/ListingPositive'}
+      - type: object
+        additionalProperties: false
+        required: [kind, id]
+        properties:
+          kind: {type: string, enum: [bot]}
+          id: {$ref: '#/components/schemas/ListingPositive'}
+    BotCreatePaymentCommand:
+      type: object
+      additionalProperties: false
+      description: Создание счёта не списывает средства. Для оплаты нужен отдельный ключ.
+      required: [requestId, payer, purpose, amountMinor, expiresAt]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        payer: {$ref: '#/components/schemas/BotWalletTarget'}
+        purpose: {type: string, minLength: 1}
+        amountMinor: {$ref: '#/components/schemas/TradeInteger'}
+        expiresAt: {type: string, format: date-time}
+    BotRewardCommand:
+      type: object
+      additionalProperties: false
+      description: Telegram ID игрока, ранее вошедшего в BOTX. Ставку reward получите через GET /api/bot/v1/rates.
+      required: [requestId, recipientTelegramId, amountMinor, reason, expectedRate, confirmed]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        recipientTelegramId: {$ref: '#/components/schemas/ListingPositive'}
+        amountMinor: {$ref: '#/components/schemas/TradeInteger'}
+        reason: {type: string, minLength: 1}
+        expectedRate: {$ref: '#/components/schemas/MarketDecimal'}
+        confirmed: {type: boolean, enum: [true]}
     BotTransferCommand:
       type: object
       additionalProperties: false
       required: [requestId, recipient, amountMinor, expectedRate]
-      oneOf:
-      - required: [userId, expectedRevision]
-      - not:
-          anyOf:
-          - required: [userId]
-          - required: [expectedRevision]
       properties:
         requestId: {$ref: '#/components/schemas/TradeKey'}
-        userId: {$ref: '#/components/schemas/ListingPositive'}
-        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        userTelegramId: {$ref: '#/components/schemas/ListingPositive'}
         expectedRate: {$ref: '#/components/schemas/MarketDecimal'}
-        recipient: {$ref: '#/components/schemas/WalletRef'}
+        recipient: {$ref: '#/components/schemas/BotWalletTarget'}
         amountMinor: {$ref: '#/components/schemas/TradeInteger'}
         message: {type: string}
     NewsKey:

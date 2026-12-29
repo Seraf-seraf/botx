@@ -87,6 +87,17 @@ func toolInputErrors(next mcp.MethodHandler) mcp.MethodHandler {
 	}
 }
 
+func botWalletSchema(kind, field string) *jsonschema.Schema {
+	return &jsonschema.Schema{
+		Type: "object", Required: []string{"kind", field},
+		Properties: map[string]*jsonschema.Schema{
+			"kind": {Type: "string", Enum: []any{kind}},
+			field:  {Type: "string", Pattern: "^[1-9][0-9]*$"},
+		},
+		AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
+	}
+}
+
 // Preserve the decimal strings used by the shared command types. Without
 // this override the inferred schema expects JSON numbers for Go int64 fields.
 func addTool[In any](srv *mcp.Server, name, description string, call func(context.Context, integrations.AgentAccess, In) (any, error)) {
@@ -98,6 +109,9 @@ func addTool[In any](srv *mcp.Server, name, description string, call func(contex
 	schema, err := jsonschema.For[In](&jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
 		reflect.TypeFor[int64](): decimal, reflect.TypeFor[economy.Amount](): amount,
 		reflect.TypeFor[optionalPositive](): {Type: "string", Pattern: "^[1-9][0-9]*$"},
+		reflect.TypeFor[payments.BotWalletTarget](): {OneOf: []*jsonschema.Schema{
+			botWalletSchema("user", "telegramId"), botWalletSchema("bot", "id"),
+		}},
 	}})
 	if err != nil {
 		panic(err)
@@ -566,8 +580,7 @@ func registerAdminEconomy(srv *mcp.Server, c *integrations.AdminTools) {
 	})
 }
 
-// A pointer would make the SDK accept explicit null as absence. Only omission
-// of both grant fields authorizes a debit from the bot's own wallet.
+// A pointer would let the SDK treat explicit null as an omitted source.
 type optionalPositive int64
 
 func (v optionalPositive) pointer() *int64 {
@@ -590,31 +603,32 @@ func registerBotTools(srv *mcp.Server, c *integrations.BotTools) {
 	addTool(srv, "get_bot_balance", "Баланс текущего бота в сотых BC.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.Money.OwnBotWallet(ctx, a.BotPrincipal())
 	})
-	addTool(srv, "reward_user", "Отправить награду игроку со счёта бота по ставке rates.reward из list_capabilities.", func(ctx context.Context, a integrations.AgentAccess, in struct {
-		RequestID    string         `json:"requestId"`
-		RecipientID  int64          `json:"recipientId,string"`
-		Amount       economy.Amount `json:"amountMinor,string"`
-		Reason       string         `json:"reason"`
-		ExpectedRate string         `json:"expectedRate"`
+	addTool(srv, "reward_user", "Наградить игрока по Telegram ID со счёта бота по ставке rates.reward из list_capabilities.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		RequestID           string           `json:"requestId"`
+		RecipientTelegramID optionalPositive `json:"recipientTelegramId,string"`
+		Amount              economy.Amount   `json:"amountMinor,string"`
+		Reason              string           `json:"reason"`
+		ExpectedRate        string           `json:"expectedRate"`
 	}) (any, error) {
-		return c.Money.BotReward(ctx, a.BotPrincipal(), payments.RewardCommand{RequestID: in.RequestID, RecipientID: in.RecipientID, Amount: in.Amount, Reason: in.Reason, ExpectedRate: in.ExpectedRate, Confirmed: true})
+		return c.Money.BotReward(ctx, a.BotPrincipal(), payments.BotRewardCommand{RequestID: in.RequestID, RecipientTelegramID: int64(in.RecipientTelegramID), Amount: in.Amount, Reason: in.Reason, ExpectedRate: in.ExpectedRate, Confirmed: true})
 	})
-	addTool(srv, "create_payment_request", "Выставить счёт пользователю или боту. Плательщик оплачивает его отдельно.", func(ctx context.Context, a integrations.AgentAccess, in payments.CreatePaymentCommand) (any, error) {
+	addTool(srv, "create_payment_request", "Выставить счёт игроку по Telegram ID или боту по ID BOTX. Плательщик оплачивает его отдельно.", func(ctx context.Context, a integrations.AgentAccess, in payments.BotCreatePaymentCommand) (any, error) {
 		return c.Money.BotCreatePaymentRequest(ctx, a.BotPrincipal(), in)
 	})
 	addTool(srv, "pay_request", "Оплатить счёт, выставленный этому боту. Используйте revision и quote.confirmation из get_operation с paymentId.", func(ctx context.Context, a integrations.AgentAccess, in payInput) (any, error) {
 		return c.Money.BotPay(ctx, a.BotPrincipal(), in.PaymentID, payments.PayCommand{RequestID: in.RequestID, ExpectedRevision: in.ExpectedRevision, Confirmation: in.Confirmation, Confirmed: true})
 	})
-	addTool(srv, "transfer_bc", "Перевести BC по ставке rates.transfer из list_capabilities. Для списания с кошелька игрока укажите userId и expectedRevision его разрешения. Если оба поля пропущены, платит бот.", func(ctx context.Context, a integrations.AgentAccess, in struct {
-		TransferFields
-		RequestID        string           `json:"requestId"`
-		ExpectedRate     string           `json:"expectedRate"`
-		UserID           optionalPositive `json:"userId,string,omitempty"`
-		ExpectedRevision optionalPositive `json:"expectedRevision,string,omitempty"`
+	addTool(srv, "transfer_bc", "Перевести BC по ставке rates.transfer из list_capabilities. Для автоматического списания укажите userTelegramId игрока с активным разрешением. Если поле пропущено, платит бот.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		Recipient      payments.BotWalletTarget `json:"recipient"`
+		Amount         economy.Amount           `json:"amountMinor,string"`
+		Message        string                   `json:"message,omitempty"`
+		RequestID      string                   `json:"requestId"`
+		ExpectedRate   string                   `json:"expectedRate"`
+		UserTelegramID optionalPositive         `json:"userTelegramId,string,omitempty"`
 	}) (any, error) {
 		cmd := integrations.TransferCommand{
 			BotTransferCommand: payments.BotTransferCommand{RequestID: in.RequestID, ExpectedRate: in.ExpectedRate, Recipient: in.Recipient, Amount: in.Amount, Message: in.Message},
-			UserID:             in.UserID.pointer(), ExpectedRevision: in.ExpectedRevision.pointer(),
+			UserTelegramID:     in.UserTelegramID.pointer(),
 		}
 		return cmd.Execute(ctx, c.Money, a.BotPrincipal())
 	})

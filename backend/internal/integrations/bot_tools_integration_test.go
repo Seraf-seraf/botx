@@ -211,6 +211,14 @@ func TestBotMCPScopesAndRewards(t *testing.T) {
 	var names []string
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
+		if tool.Name == "transfer_bc" {
+			schema := tool.InputSchema.(object)
+			fields := schema["properties"].(object)
+			if fields["userTelegramId"] == nil || fields["userId"] != nil || fields["expectedRevision"] != nil ||
+				len(fields["recipient"].(object)["oneOf"].([]any)) != 2 {
+				t.Fatal("bot transfer schema", schema)
+			}
+		}
 	}
 	for _, name := range []string{"issue_bc", "adjust_bc", "set_vote", "buy_shares", "approve_listing", "grant_permission", "get_balance"} {
 		if slices.Contains(names, name) {
@@ -231,7 +239,21 @@ func TestBotMCPScopesAndRewards(t *testing.T) {
 	if caps["botId"] != "4" || rates["reward"] != "0.5" || rates["transfer"] != "2" {
 		t.Fatal("rates unavailable")
 	}
-	reward := object{"requestId": "win", "recipientId": "2", "amountMinor": "150000", "expectedRate": rates["reward"], "reason": "contest"}
+	reward := object{"requestId": "win", "recipientTelegramId": "20", "amountMinor": "150000", "expectedRate": rates["reward"], "reason": "contest"}
+	for _, invalid := range []any{nil, 20, "0", "020", " 20", "2.0", "9223372036854775808"} {
+		reward["recipientTelegramId"] = invalid
+		payer.rejected(t, "reward_user", reward)
+	}
+	reward["recipientTelegramId"] = "20"
+	reward["recipientId"] = "2"
+	payer.rejected(t, "reward_user", reward)
+	delete(reward, "recipientId")
+	missing := object{"requestId": "missing", "recipientTelegramId": "2", "amountMinor": "100", "expectedRate": rates["reward"], "reason": "contest"}
+	denied := payer.call(t, "reward_user", missing)
+	if denied["code"] != "user_not_registered" || len(denied) != 5 ||
+		!reflect.DeepEqual(denied, payer.request(t, "GET", "/api/bot/v1/requests/missing", payer.key, nil, 200)) {
+		t.Fatal("missing user must produce the same short receipt on both transports", denied)
+	}
 	r := payer.call(t, "reward_user", reward)
 	if r["status"] != "confirmed" || r["quote"].(object)["totalMinor"] != "150750" {
 		t.Fatal("wrong reward")
@@ -297,7 +319,7 @@ func TestBotMCPScopesAndRewards(t *testing.T) {
 }
 
 func delegated(key, amount string) object {
-	return object{"userId": "2", "expectedRevision": "1", "requestId": key, "expectedRate": "0.5", "recipient": object{"kind": "user", "id": "3"}, "amountMinor": amount}
+	return object{"userTelegramId": "20", "requestId": key, "expectedRate": "0.5", "recipient": object{"kind": "user", "telegramId": "30"}, "amountMinor": amount}
 }
 
 func allowShop(t *testing.T, e *clientEnv) {
@@ -325,16 +347,24 @@ func TestBotMCPDelegation(t *testing.T) {
 	}
 	for _, key := range []string{"userId", "expectedRevision"} {
 		bad := delegated("partial", "1000")
-		delete(bad, key)
+		bad[key] = "1"
 		shop.rejected(t, "transfer_bc", bad)
 	}
-	bad := delegated("null", "1000")
-	bad["userId"], bad["expectedRevision"] = nil, nil
+	for _, value := range []any{nil, "0", 20, "-1", "", "020", " 20", "9223372036854775808"} {
+		bad := delegated("malformed", "1000")
+		bad["userTelegramId"] = value
+		shop.rejected(t, "transfer_bc", bad)
+	}
+	bad := delegated("legacy", "1000")
+	delete(bad, "userTelegramId")
+	bad["userId"], bad["expectedRevision"] = "2", "1"
 	shop.rejected(t, "transfer_bc", bad)
-	bad["userId"], bad["expectedRevision"] = "0", "0"
+	delete(bad, "userId")
+	delete(bad, "expectedRevision")
+	bad["recipient"] = object{"kind": "user", "id": "3"}
 	shop.rejected(t, "transfer_bc", bad)
 	// A wallet transfer grant does not authorize payment of a personal invoice.
-	bill := other.call(t, "create_payment_request", object{"requestId": "personal", "payer": object{"kind": "user", "id": "2"}, "purpose": "service", "amountMinor": "100", "expiresAt": e.now().Add(time.Hour).Format(time.RFC3339)})
+	bill := other.call(t, "create_payment_request", object{"requestId": "personal", "payer": object{"kind": "user", "telegramId": "20"}, "purpose": "service", "amountMinor": "100", "expiresAt": e.now().Add(time.Hour).Format(time.RFC3339)})
 	id := bill["payment"].(object)["id"].(string)
 	personal := e.http(t, "GET", "/payments/"+id, nil, 200)
 	shop.rejected(t, "get_operation", object{"paymentId": id})
@@ -406,4 +436,30 @@ func TestBotMCPRevocationRace(t *testing.T) {
 	if !reflect.DeepEqual(debit, shop.call(t, "transfer_bc", in)) || shop.call(t, "transfer_bc", delegated("after", "1000"))["code"] != "permission_denied" {
 		t.Fatal("post-revocation result")
 	}
+}
+
+func TestBotTelegramInvoice(t *testing.T) {
+	e, shop, _, _ := partners(t)
+	in := object{"requestId": "bill", "purpose": "service", "amountMinor": "10000", "expiresAt": e.now().Add(time.Hour).Format(time.RFC3339)}
+	for _, invalid := range []object{
+		{"kind": "user", "id": "2"}, {"kind": "user", "telegramId": "20", "id": "2"},
+		{"kind": "bot", "telegramId": "20"}, {"kind": "user", "telegramId": "20", "id": nil},
+		{"kind": "user", "telegramId": "020"}, {"kind": "user", "telegramId": 20}, {"kind": "bot", "id": "0"},
+	} {
+		in["payer"] = invalid
+		shop.rejected(t, "create_payment_request", in)
+	}
+	in["payer"] = object{"kind": "user", "telegramId": "2"}
+	denied := shop.call(t, "create_payment_request", in)
+	if len(denied) != 5 || denied["code"] != "user_not_registered" ||
+		!reflect.DeepEqual(denied, shop.call(t, "get_operation", object{"requestId": "bill"})) {
+		t.Fatal(denied)
+	}
+	in["requestId"], in["payer"] = "invoice", object{"kind": "user", "telegramId": "20"}
+	created := shop.call(t, "create_payment_request", in)
+	if !reflect.DeepEqual(created, shop.request(t, "POST", "/api/bot/v1/payment-requests", shop.key, in, 200)) ||
+		created["payment"].(object)["payer"].(object)["id"] != "2" {
+		t.Fatal(created)
+	}
+	e.count(t, "payment", 0)
 }

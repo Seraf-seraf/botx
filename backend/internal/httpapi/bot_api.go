@@ -155,18 +155,18 @@ func writeBot(r *http.Request, path string, s *payments.Service, p payments.BotP
 	ctx := r.Context()
 	switch path {
 	case botRewards:
-		var cmd payments.RewardCommand
+		var cmd payments.BotRewardCommand
 		if decodeIntegration(raw, &cmd, "amountMinor") {
 			return s.BotReward(ctx, p, cmd)
 		}
 	case botPayments:
-		var cmd payments.CreatePaymentCommand
+		var cmd payments.BotCreatePaymentCommand
 		if decodeIntegration(raw, &cmd, "amountMinor") {
 			return s.BotCreatePaymentRequest(ctx, p, cmd)
 		}
 	case botTransfers:
 		var cmd integrations.TransferCommand
-		if decodeIntegration(raw, &cmd, "amountMinor") {
+		if decodeIntegration(raw, &cmd, "recipient", "amountMinor", "expectedRate") {
 			return cmd.Execute(ctx, s, p)
 		}
 	}
