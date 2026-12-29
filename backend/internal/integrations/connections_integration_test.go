@@ -17,7 +17,12 @@ import (
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/Seraf-seraf/botx/backend/internal/listing"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
+	"github.com/Seraf-seraf/botx/backend/internal/news"
+	"github.com/Seraf-seraf/botx/backend/internal/payments"
+	"github.com/Seraf-seraf/botx/backend/internal/pricing"
+	"github.com/Seraf-seraf/botx/backend/internal/trading"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -36,6 +41,18 @@ func admin(id int64) identity.Principal {
 	p := player(id)
 	p.Roles = append(p.Roles, "admin")
 	return p
+}
+
+func NewTestServices(db *pgxpool.Pool, now func() time.Time) Services {
+	return Services{
+		Wallet:   economy.NewService(db),
+		Money:    payments.NewService(db, now),
+		Trades:   trading.NewService(db, now),
+		Markets:  pricing.NewService(db, now),
+		Source:   pricing.NewSource(db, now),
+		Listings: listing.NewService(db),
+		News:     news.NewService(db, now),
+	}
 }
 
 func fixture(t *testing.T) *Service {
@@ -68,7 +85,8 @@ func fixture(t *testing.T) *Service {
  INSERT INTO bots(telegram_id,owner_user_id,username) VALUES(101,2,'first_bot'),(102,1,'second_bot'),(103,2,'third_bot');
  INSERT INTO listing_applications(owner_user_id,draft) SELECT 2,'{}' FROM generate_series(1,4)`)
 	must(t, err)
-	return NewService(db, func() time.Time { return time.Date(2026, 12, 27, 10, 15, 0, 0, time.UTC) })
+	now := func() time.Time { return time.Date(2026, 12, 27, 10, 15, 0, 0, time.UTC) }
+	return NewService(db, now, NewTestServices(db, now))
 }
 
 func issue(t *testing.T, s *Service, p identity.Principal, botID int64, cmd KeyCommand) (Connection, string) {
@@ -194,7 +212,7 @@ func TestKeyLifecycle(t *testing.T) {
 	if reconnected.ID == first.ID || lastKey == nextKey {
 		t.Fatal("old connection reactivated")
 	}
-	later := NewService(s.db, s.now)
+	later := NewService(s.db, s.now, NewTestServices(s.db, s.now))
 	assertRevoked(t, later, nextKey, active)
 	if _, err := later.AuthenticateKey(ctx, lastKey); err != nil {
 		t.Fatal(err)

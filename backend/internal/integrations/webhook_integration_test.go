@@ -136,7 +136,7 @@ func TestWebhookReceipt(t *testing.T) {
 	}
 	s.db.Reset()
 	now = now.Add(time.Hour)
-	again := NewService(s.db, s.now)
+	again := NewService(s.db, s.now, NewTestServices(s.db, s.now))
 	localWebhook(t, again, srv)
 	must(t, again.deliverWebhooks(ctx))
 	must(t, again.deliverWebhooks(ctx))
@@ -301,7 +301,7 @@ func TestWebhookInterruptedAttempt(t *testing.T) {
 	if err := s.deliverWebhooks(ctx); err == nil {
 		t.Fatal("canceled worker unexpectedly finished delivery")
 	}
-	again := NewService(s.db, s.now)
+	again := NewService(s.db, s.now, NewTestServices(s.db, s.now))
 	localWebhook(t, again, srv)
 	now = now.Add(webhookLease - time.Microsecond)
 	must(t, again.deliverWebhooks(t.Context()))

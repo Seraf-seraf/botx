@@ -79,19 +79,16 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, token str
 	}
 	workers, cancelWorkers := context.WithCancel(ctx)
 	var running sync.WaitGroup
-	source := pricing.NewSource(pool, time.Now)
-	markets := pricing.NewService(pool, time.Now)
-	settlements := trading.NewService(pool, time.Now)
+	services := newServices(pool, time.Now)
 	ratings := rating.NewService(pool, time.Now)
-	invoices := payments.NewService(pool, time.Now)
-	connections := integrationService(pool, time.Now)
-	running.Go(func() { source.Run(workers) })
-	running.Go(func() { markets.Run(workers) })
-	running.Go(func() { settlements.Run(workers) })
+	connections := integrationService(pool, time.Now, services)
+	running.Go(func() { services.Source.Run(workers) })
+	running.Go(func() { services.Markets.Run(workers) })
+	running.Go(func() { services.Trades.Run(workers) })
 	running.Go(func() { ratings.Run(workers) })
-	running.Go(func() { invoices.Run(workers) })
+	running.Go(func() { services.Money.Run(workers) })
 	running.Go(func() { connections.RunWebhooks(workers) })
-	err = serveHTTP(ctx, ln, cfg, appRoutes(cfg, pool, token, time.Now, connections, ratings))
+	err = serveHTTP(ctx, ln, cfg, appRoutes(cfg, pool, token, time.Now, services, connections, ratings))
 	cancelWorkers()
 	running.Wait()
 	return err
@@ -102,11 +99,25 @@ func appHandler(cfg config.Config, pool *pgxpool.Pool, token string) http.Handle
 }
 
 func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, now func() time.Time) http.Handler {
-	return appRoutes(cfg, pool, token, now, integrationService(pool, now), rating.NewService(pool, now))
+	services := newServices(pool, now)
+	connections := integrationService(pool, now, services)
+	return appRoutes(cfg, pool, token, now, services, connections, rating.NewService(pool, now))
 }
 
-func integrationService(pool *pgxpool.Pool, now func() time.Time) *integrations.Service {
-	s := integrations.NewService(pool, now)
+func newServices(pool *pgxpool.Pool, now func() time.Time) integrations.Services {
+	return integrations.Services{
+		Wallet:   economy.NewService(pool),
+		Money:    payments.NewService(pool, now),
+		Trades:   trading.NewService(pool, now),
+		Markets:  pricing.NewService(pool, now),
+		Source:   pricing.NewSource(pool, now),
+		Listings: listing.NewService(pool),
+		News:     news.NewService(pool, now),
+	}
+}
+
+func integrationService(pool *pgxpool.Pool, now func() time.Time, services integrations.Services) *integrations.Service {
+	s := integrations.NewService(pool, now, services)
 	if key := os.Getenv("BOTX_WEBHOOK_KEY"); key != "" {
 		if err := s.EnableWebhooks(key); err != nil {
 			slog.Warn("webhooks disabled: invalid wrapping key")
@@ -115,26 +126,23 @@ func integrationService(pool *pgxpool.Pool, now func() time.Time) *integrations.
 	return s
 }
 
-func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() time.Time, keys *integrations.Service, ratings *rating.Service) http.Handler {
+func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() time.Time, services integrations.Services, keys *integrations.Service, ratings *rating.Service) http.Handler {
 	policy := identity.NewPolicy(cfg.Auth.AdminTelegramIDs)
 	svc := identity.NewService(pool, identity.Options{
 		BotToken: token, MaxAge: cfg.Auth.InitDataMaxAge, TTL: cfg.Auth.SessionTTL, RefreshTTL: cfg.Auth.RefreshTTL,
 		Policy: policy, Now: now,
 	})
 	mux := http.NewServeMux()
-	trades := trading.NewService(pool, now)
-	money := payments.NewService(pool, now)
-	markets := pricing.NewService(pool, now)
 	httpapi.RegisterConnections(mux, svc, keys)
-	httpapi.RegisterBotAPI(mux, keys, money, markets, now)
-	httpapi.RegisterEconomy(mux, svc, economy.NewService(pool), money)
-	httpapi.RegisterPayments(mux, svc, money)
-	httpapi.RegisterTrading(mux, svc, trades)
-	httpapi.RegisterListing(mux, svc, listing.NewService(pool))
-	httpapi.RegisterNews(mux, svc, news.NewService(pool, now))
+	httpapi.RegisterBotAPI(mux, keys, services.Money, services.Markets, now)
+	httpapi.RegisterEconomy(mux, svc, services.Wallet, services.Money)
+	httpapi.RegisterPayments(mux, svc, services.Money)
+	httpapi.RegisterTrading(mux, svc, services.Trades)
+	httpapi.RegisterListing(mux, svc, services.Listings)
+	httpapi.RegisterNews(mux, svc, services.News)
 	httpapi.RegisterRating(mux, svc, ratings)
 	httpapi.RegisterMCP(mux, svc, keys, cfg.Integrations, policy, ratings, now)
-	httpapi.RegisterPricing(mux, svc, markets, pricing.NewSource(pool, now), ratings, now)
+	httpapi.RegisterPricing(mux, svc, services.Markets, services.Source, ratings, now)
 	mux.Handle("/api/v1/", httpapi.NewAuthHandler(svc))
 	mux.Handle("/", healthHandler(cfg, pool))
 	return mux

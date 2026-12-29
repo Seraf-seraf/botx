@@ -18,13 +18,14 @@ import (
 )
 
 type Service struct {
+	services Services
 	webhooks *webhookSender
 	db       *pgxpool.Pool
 	now      func() time.Time
 }
 
-func NewService(db *pgxpool.Pool, now func() time.Time) *Service {
-	return &Service{db: db, now: now}
+func NewService(db *pgxpool.Pool, now func() time.Time, services Services) *Service {
+	return &Service{db: db, now: now, services: services}
 }
 
 type Connection struct {

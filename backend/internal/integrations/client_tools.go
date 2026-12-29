@@ -35,9 +35,15 @@ type ClientTools struct {
 }
 
 func (s *Service) ClientTools() *ClientTools {
-	return &ClientTools{Service: s, Wallet: economy.NewService(s.db), Markets: pricing.NewService(s.db, s.now),
-		Trades: trading.NewService(s.db, s.now), Money: payments.NewService(s.db, s.now),
-		News: news.NewService(s.db, s.now), Listings: listing.NewService(s.db)}
+	return &ClientTools{
+		Service:  s,
+		Wallet:   s.services.Wallet,
+		Markets:  s.services.Markets,
+		Trades:   s.services.Trades,
+		Money:    s.services.Money,
+		News:     s.services.News,
+		Listings: s.services.Listings,
+	}
 }
 
 type AgentAction struct {

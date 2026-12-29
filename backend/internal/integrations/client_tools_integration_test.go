@@ -29,9 +29,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/integrations"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
-	"github.com/Seraf-seraf/botx/backend/internal/news"
 	"github.com/Seraf-seraf/botx/backend/internal/payments"
-	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"github.com/Seraf-seraf/botx/backend/internal/rating"
 	"github.com/Seraf-seraf/botx/backend/internal/trading"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -114,12 +112,13 @@ func newAgentEnv(t *testing.T, audience string) *clientEnv {
 	player := func(id int64) identity.Principal { return policy.Player(identity.User{ID: id, TelegramID: id * 10}) }
 	e := &clientEnv{db: db, admin: player(1), player: player(2), owner: player(3)}
 	e.clock.Store(time.Now().UTC().Truncate(time.Second).UnixMicro())
-	e.svc = integrations.NewService(db, e.now)
-	e.trade = trading.NewService(db, e.now)
-	e.money = payments.NewService(db, e.now)
+	services := integrations.NewTestServices(db, e.now)
+	e.svc = integrations.NewService(db, e.now, services)
+	e.trade = services.Trades
+	e.money = services.Money
 	e.ratings = rating.NewService(db, e.now)
 	e.settings(t, map[string]string{"tradeEnabled": "true", "startMinor": "328000"})
-	wallet := economy.NewService(db)
+	wallet := services.Wallet
 	order := economy.Order{Kind: "reserve", Target: "system", Amount: 1000000}
 	quote, err := wallet.Preview(ctx, e.admin, order)
 	check(t, err)
@@ -137,7 +136,7 @@ func newAgentEnv(t *testing.T, audience string) *clientEnv {
 	}
 	for ix, ticker := range []string{"QST", "OTH"} {
 		id := int64(ix + 1)
-		approved, err := listing.NewService(db).Decide(ctx, e.admin, id, listing.Command{RequestID: fmt.Sprintf("00000000-0000-0000-0000-%012d", id), ExpectedRevision: 1},
+		approved, err := services.Listings.Decide(ctx, e.admin, id, listing.Command{RequestID: fmt.Sprintf("00000000-0000-0000-0000-%012d", id), ExpectedRevision: 1},
 			listing.ModerationDecision{Decision: "approve", Ticker: ticker, BasePriceMinor: economy.Amount(24000 / id), IssuedQuantity: 42})
 		check(t, err)
 		if approved.Status != "confirmed" {
@@ -170,8 +169,8 @@ func newAgentEnv(t *testing.T, audience string) *clientEnv {
 	_, err = db.Exec(ctx, `INSERT INTO auth_sessions(token_hash,init_hash,user_id,created_at,expires_at,replay_until) VALUES($1,$1,$2,$3,$4,$3)`, digest[:], actor.ID, e.now(), e.now().Add(time.Hour))
 	check(t, err)
 	httpapi.RegisterPayments(mux, sessions, e.money)
-	httpapi.RegisterNews(mux, sessions, news.NewService(db, e.now))
-	httpapi.RegisterPricing(mux, sessions, pricing.NewService(db, e.now), pricing.NewSource(db, e.now), e.ratings, e.now)
+	httpapi.RegisterNews(mux, sessions, services.News)
+	httpapi.RegisterPricing(mux, sessions, services.Markets, services.Source, e.ratings, e.now)
 	httpapi.RegisterRating(mux, sessions, e.ratings)
 	httpapi.RegisterMCP(mux, sessions, e.svc, settings, policy, e.ratings, e.now)
 	oauth := integrations.NewOAuth(e.svc, settings, policy)
@@ -515,5 +514,35 @@ func TestClientTransferPayAndVote(t *testing.T) {
 	e.http(t, "PUT", "/markets/1/vote", object{"requestId": "vote", "expectedRevision": "0", "value": 5}, 200)
 	if !reflect.DeepEqual(first, e.call(t, "set_vote", vote)) {
 		t.Fatal("replay blocked after burst")
+	}
+}
+
+func TestAgentListingDecisionRollback(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	e.pendingListings(t)
+	ctx := t.Context()
+	const key = "10000000-0000-0000-0000-000000000003"
+	pending := e.pending(t, "approve_listing", object{
+		"id": "3", "requestId": key, "expectedRevision": "1", "reason": "reviewed",
+		"ticker": "APL", "issuedQuantity": "50", "basePriceMinor": "10000",
+	})
+	_, err := e.db.Exec(ctx, "ALTER TABLE integration_events ADD CONSTRAINT fail_confirmation CHECK (kind<>'intent_confirm')")
+	check(t, err)
+	e.decide(t, pending, "confirm", 503)
+	if got := e.call(t, "get_listing", object{"id": "3"}); got["status"] != "pending" || got["market"] != nil {
+		t.Fatal("listing survived rollback", got)
+	}
+	if got := e.call(t, "get_operation", object{"requestId": key}); got["status"] != "pending_confirmation" {
+		t.Fatal("lost pending listing decision", got)
+	}
+	_, err = e.db.Exec(ctx, "ALTER TABLE integration_events DROP CONSTRAINT fail_confirmation")
+	check(t, err)
+	if got := e.decide(t, pending, "confirm", 200); got["status"] != "confirmed" {
+		t.Fatal("listing retry failed", got)
+	}
+	var reserve int64
+	check(t, e.db.QueryRow(ctx, "SELECT t.reserve_quantity FROM markets m JOIN trading_markets t ON t.market_id=m.id WHERE m.application_id=3").Scan(&reserve))
+	if reserve != 50 {
+		t.Fatal("wrong reserve after retry", reserve)
 	}
 }

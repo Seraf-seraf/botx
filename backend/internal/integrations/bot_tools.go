@@ -18,7 +18,7 @@ type BotTools struct {
 }
 
 func (s *Service) BotTools() *BotTools {
-	return &BotTools{Service: s, Money: payments.NewService(s.db, s.now)}
+	return &BotTools{Service: s, Money: s.services.Money}
 }
 
 // BotPrincipal carries the key or OAuth grant check into the payment transaction.

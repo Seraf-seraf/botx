@@ -22,7 +22,7 @@ type AdminTools struct {
 }
 
 func (s *Service) AdminTools() *AdminTools {
-	return &AdminTools{ClientTools: s.ClientTools(), Source: pricing.NewSource(s.db, s.now)}
+	return &AdminTools{ClientTools: s.ClientTools(), Source: s.services.Source}
 }
 
 type AdminCommand struct {
@@ -234,7 +234,7 @@ func (s *Service) applyAdminTx(ctx context.Context, tx pgx.Tx, p identity.Princi
 			// signed-in administrator's decision, separate from a moderation refusal.
 			decision = in.approval()
 		}
-		r, err := listing.NewService(s.db).WithCommandTx(tx).Decide(ctx, p, in.ID, listing.Command(in.Command), decision)
+		r, err := s.services.Listings.WithCommandTx(tx).Decide(ctx, p, in.ID, listing.Command(in.Command), decision)
 		if err != nil {
 			return "", nil, err
 		}
@@ -250,7 +250,7 @@ func (s *Service) applyAdminTx(ctx context.Context, tx pgx.Tx, p identity.Princi
 		if err := json.Unmarshal(i.Terms, &in); err != nil {
 			return "", nil, err
 		}
-		markets := trading.NewService(s.db, s.now).WithMarketTx(tx)
+		markets := s.services.Trades.WithMarketTx(tx)
 		r, err := in.apply(ctx, markets, p, i.Kind)
 		return r.Status, r, err
 	case "set_fee_rules", "set_platform_settings":
@@ -258,7 +258,7 @@ func (s *Service) applyAdminTx(ctx context.Context, tx pgx.Tx, p identity.Princi
 		if err := json.Unmarshal(i.Terms, &in); err != nil {
 			return "", nil, err
 		}
-		r, err := economy.NewService(s.db).WithCommandTx(tx).ChangeSettings(ctx, p, economy.Change{RequestID: i.RequestID, Revision: in.ExpectedRevision, Reason: in.Reason, Confirmed: true, Values: in.Values, Clear: in.Clear})
+		r, err := s.services.Wallet.WithCommandTx(tx).ChangeSettings(ctx, p, economy.Change{RequestID: i.RequestID, Revision: in.ExpectedRevision, Reason: in.Reason, Confirmed: true, Values: in.Values, Clear: in.Clear})
 		return r.Status, r, err
 	case "issue_bc", "adjust_bc":
 		var in treasuryTerms
@@ -268,7 +268,7 @@ func (s *Service) applyAdminTx(ctx context.Context, tx pgx.Tx, p identity.Princi
 		if in.ExpectedRevision != in.Preview.Revision {
 			return "rejected", map[string]string{"code": "stale"}, nil
 		}
-		r, err := economy.NewService(s.db).WithCommandTx(tx).Submit(ctx, p, economy.TreasuryCommand{Order: in.Preview.Order, RequestID: i.RequestID, Reason: in.Reason, Confirmation: in.Preview.Confirmation, Confirmed: true})
+		r, err := s.services.Wallet.WithCommandTx(tx).Submit(ctx, p, economy.TreasuryCommand{Order: in.Preview.Order, RequestID: i.RequestID, Reason: in.Reason, Confirmation: in.Preview.Confirmation, Confirmed: true})
 		return r.Status, r, err
 	}
 	return "", nil, identity.ErrForbidden

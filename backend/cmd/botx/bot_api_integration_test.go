@@ -302,8 +302,9 @@ func TestBotHTTPMarketPause(t *testing.T) {
 func TestBotHTTPRevocationAndDebit(t *testing.T) {
 	f := paymentFixture(t)
 	ctx := t.Context()
-	keys := integrations.NewService(f.db, f.clock)
-	money := payments.NewService(f.db, f.clock)
+	services := newServices(f.db, f.clock)
+	keys := integrations.NewService(f.db, f.clock, services)
+	money := services.Money
 	owner := identity.Principal{Kind: "player", Roles: []string{"player"}, User: identity.User{ID: 1, TelegramID: 200}}
 	c, key, err := keys.IssueKey(ctx, owner, 1, integrations.KeyCommand{Command: integrations.Command{RequestID: "issue"}, Scopes: []string{"rewards"}})
 	if err != nil {

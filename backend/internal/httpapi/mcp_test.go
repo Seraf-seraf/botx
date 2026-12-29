@@ -20,10 +20,16 @@ import (
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/config"
+	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/integrations"
+	"github.com/Seraf-seraf/botx/backend/internal/listing"
 	"github.com/Seraf-seraf/botx/backend/internal/migrate"
+	"github.com/Seraf-seraf/botx/backend/internal/news"
+	"github.com/Seraf-seraf/botx/backend/internal/payments"
+	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"github.com/Seraf-seraf/botx/backend/internal/rating"
+	"github.com/Seraf-seraf/botx/backend/internal/trading"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -48,9 +54,21 @@ func TestMCPContract(t *testing.T) {
 	}
 }
 
+func mcpServices(db *pgxpool.Pool, now func() time.Time) integrations.Services {
+	return integrations.Services{
+		Wallet:   economy.NewService(db),
+		Money:    payments.NewService(db, now),
+		Trades:   trading.NewService(db, now),
+		Markets:  pricing.NewService(db, now),
+		Source:   pricing.NewSource(db, now),
+		Listings: listing.NewService(db),
+		News:     news.NewService(db, now),
+	}
+}
+
 func TestMCPDisabled(t *testing.T) {
 	mux := http.NewServeMux()
-	RegisterMCP(mux, nil, integrations.NewService(nil, time.Now), config.Integrations{}, identity.Policy{}, nil, time.Now)
+	RegisterMCP(mux, nil, integrations.NewService(nil, time.Now, mcpServices(nil, time.Now)), config.Integrations{}, identity.Policy{}, nil, time.Now)
 	for _, path := range []string{"/mcp/client", "/oauth/authorize", "/oauth/register", "/oauth/complete", "/api/v1/me/agent-intents"} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
@@ -100,7 +118,7 @@ func TestMCPAuthorization(t *testing.T) {
 	issuer := server.URL
 	const callback = "https://app.example/callback"
 	settings := config.Integrations{Issuer: issuer, Origins: []string{issuer}, Secret: make([]byte, 32), Clients: []config.OAuthClient{{ID: "agent", Audience: "client", RedirectURI: callback}}}
-	svc := integrations.NewService(db, time.Now)
+	svc := integrations.NewService(db, time.Now, mcpServices(db, time.Now))
 	sessions := identity.NewService(db, identity.Options{Now: time.Now})
 	votes := rating.NewService(db, time.Now)
 	RegisterRating(mux, sessions, votes)
