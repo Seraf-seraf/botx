@@ -117,7 +117,7 @@ export interface BotPermission {
   spentMinor: string;
   remainingMinor: string;
   revision: string;
-  status: 'active' | 'revoked' | '';
+  status: 'active' | 'paused' | 'revoked' | '';
   updatedAt: string;
 }
 export interface BotPermissions extends WalletPageData<BotPermission> {
@@ -127,7 +127,7 @@ export interface BotPermissions extends WalletPageData<BotPermission> {
   transferEnabled: boolean;
 }
 export interface PermissionReceipt extends WalletResultHeader {
-  kind: 'permission_grant' | 'permission_update' | 'permission_revoke' | 'permission_admin_revoke';
+  kind: 'permission_grant' | 'permission_update' | 'permission_pause' | 'permission_resume' | 'permission_revoke' | 'permission_admin_revoke';
   permission: BotPermission;
 }
 export interface PermissionEvent {
@@ -143,6 +143,7 @@ export type TransferOutcome = WalletReceipt | PermissionReceipt;
 export type TransferAction =
   | {kind: 'transfer'; quote: WalletQuote}
   | {kind: 'permission_grant' | 'permission_update'; botId: string; expectedRevision: string; perTransferMinor: string; budgetMinor: string}
+  | {kind: 'permission_pause' | 'permission_resume'; botId: string; expectedRevision: string}
   | {kind: 'permission_revoke'; botId: string; expectedRevision: string}
   | {kind: 'permission_admin_revoke'; id: string; expectedRevision: string; reason: string};
 

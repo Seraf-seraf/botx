@@ -18,6 +18,7 @@ const permission = {
   id: '7', userId: '1', botId: bot.id, username: recipient.username, perTransferMinor: '30000', budgetMinor: '100000',
   spentMinor: '30150', remainingMinor: '69850', revision: '2', updatedAt: createdAt, status: 'active',
 };
+const automatic = 'Разрешить автоматические списания';
 const restoredId = '00000000-0000-4000-8000-000000000001';
 const storageKey = 'botx.pending.transfers';
 interface Call {
@@ -254,8 +255,8 @@ it.each([['0', '0,00', '300,00'], ['1.25', '3,75', '303,75']])(
       items: [permission], active: '1', total: '1', transferRate, transferEnabled: true,
     }));
     await click(/@service_bot/);
-    expect(screen.getByText('Версия разрешения')).toBeVisible();
-    expect(screen.getByText('2')).toBeVisible();
+    expect(screen.queryByText('Версия разрешения')).toBeNull();
+    expect(screen.getByRole('checkbox', {name: automatic})).toBeChecked();
     expect(screen.getByText(transferRate.replace('.', ',') + '%')).toBeVisible();
     await click('Изменить лимиты');
     await enter(/Общий бюджет/, '302');
@@ -293,6 +294,13 @@ it('grants one bot, preserves spend on edit, handles stale state and confirms re
   await click('Продолжить');
   expect(screen.getByText(/Оплату услуг вы подтверждаете отдельно/)).toBeVisible();
   expect(calls.some((c: Call): boolean => c.method === 'PUT')).toBe(false);
+  expect(screen.getByRole('checkbox', {name: automatic})).not.toBeChecked();
+  expect(screen.getByRole('button', {name: 'Подтвердить выдачу'})).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(automatic));
+  await click('Отменить');
+  await click('Продолжить');
+  expect(screen.getByLabelText(automatic)).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText(automatic));
   await click('Подтвердить выдачу');
   expect(await screen.findByText('Разрешение выдано')).toBeInTheDocument();
   expect(screen.getByText('698,50 BC')).toBeInTheDocument();
@@ -325,6 +333,13 @@ it('grants one bot, preserves spend on edit, handles stale state and confirms re
     ['PUT', route + '/' + bot.id, '3', 'update', '30000', '90000'],
     ['DELETE', route + '/' + bot.id, '4', undefined, undefined, undefined],
   ]);
+  await click('К разрешениям');
+  await click(/@service_bot/);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  await click('Выдать заново');
+  await click('Продолжить');
+  expect(screen.getByLabelText(automatic)).not.toBeChecked();
+  expect(screen.getByRole('button', {name: 'Подтвердить выдачу'})).toBeDisabled();
 });
 
 it('limits the admin to actual totals, the audit and revocation with a reason', async (): Promise<void> => {
@@ -342,6 +357,7 @@ it('limits the admin to actual totals, the audit and revocation with a reason', 
   expect(screen.queryByText('Выдать разрешение')).toBeNull();
   await click(/@service_bot/);
   expect(await screen.findByText('Журнал разрешения')).toBeInTheDocument();
+  expect(screen.queryByRole('checkbox', {name: automatic})).toBeNull();
   expect(screen.queryByText('Изменить лимиты')).toBeNull();
   await click('Отозвать');
   expect(screen.getByRole('button', {name: 'Подтвердить отзыв'})).toBeDisabled();
@@ -734,5 +750,99 @@ it.each(['Урок\u0085школы', '\ufeffУрок\ufeff', ''])('uses the serv
   expect(calls.filter((c: Call): boolean => c.method === 'POST')).toMatchObject([
     {path: '/transfers/quote', body: {message}}, {path: '/transfers', body: {message}},
   ]);
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
+});
+
+it('uses the saved status for pause, resume and stale state without a second grant', async (): Promise<void> => {
+  let actual = permission;
+  let finish: (() => void) | undefined;
+  const calls = start('/wallet/permissions', async ({method, body}: Call): Promise<Response> => {
+    if (method === 'GET') return Response.json({items: [actual], active: actual.status === 'active' ? '1' : '0',
+      total: '1', transferRate: '0.5', transferEnabled: true});
+    if (body.expectedRevision === '2') await new Promise<void>((resolve) => { finish = resolve; });
+    const stale = body.expectedRevision === '4';
+    actual = {...permission, status: body.action === 'pause' ? 'paused' : 'active',
+      revision: String(Number(body.expectedRevision) + 1)};
+    return Response.json({kind: 'permission_' + String(body.action), requestId: body.requestId, createdAt, permission: actual,
+      status: stale ? 'rejected' : 'confirmed', ...(stale ? {code: 'stale'} : {})}, {status: stale ? 409 : 200});
+  });
+  await click(/@service_bot/);
+  const control = screen.getByRole('checkbox', {name: automatic});
+  fireEvent.click(control);
+  await waitFor((): void => expect(control).toBeDisabled());
+  expect(control).toBeChecked();
+  expect(screen.queryByText('Приостановлено')).toBeNull();
+  await act(async (): Promise<void> => { finish?.(); });
+  expect(await screen.findByText('Приостановлено')).toBeVisible();
+  expect(screen.getByLabelText(automatic)).not.toBeChecked();
+  expect(screen.getByRole('button', {name: 'Отозвать'})).toBeEnabled();
+  expect(screen.queryByText('Выдать заново')).toBeNull();
+  await click('Изменить лимиты');
+  await enter(/Общий бюджет/, '300');
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeDisabled();
+  await click('Назад');
+  fireEvent.click(screen.getByLabelText(automatic));
+  expect(await screen.findByText('Действует')).toBeVisible();
+  expect(screen.getByLabelText(automatic)).toBeChecked();
+  expect(screen.getByText('698,50 BC')).toBeVisible();
+  fireEvent.click(screen.getByLabelText(automatic));
+  expect(await screen.findByText(/Разрешение изменилось/)).toBeVisible();
+  expect(screen.getByLabelText(automatic)).not.toBeChecked();
+  expect(calls.filter(({method}) => method === 'PUT').map(({body}) => body)).toEqual([
+    {requestId: expect.any(String), action: 'pause', expectedRevision: '2'},
+    {requestId: expect.any(String), action: 'resume', expectedRevision: '3'},
+    {requestId: expect.any(String), action: 'pause', expectedRevision: '4'},
+  ]);
+});
+
+it('restores a lost pause for its bot while preserving the original debit and blocking resume', async (): Promise<void> => {
+  const marker = JSON.stringify({userId: '1', requestId: restoredId, kind: 'transfer'});
+  sessionStorage.setItem(storageKey, marker);
+  let hold = '';
+  const calls = start('/wallet/permissions', ({path, method, body}: Call): Response => {
+    if (path === '/me/transfer-permissions') return Response.json({items: [permission], active: '1',
+      total: '1', transferRate: '0.5', transferEnabled: true});
+    if (method === 'PUT') {
+      hold = String(body.requestId);
+      throw Error('lost');
+    }
+    return Response.json({code: 'unavailable'}, {status: 503});
+  });
+  await click(/@service_bot/);
+  fireEvent.click(screen.getByLabelText(automatic));
+  await screen.findByText('Результат пока неизвестен');
+  expect(screen.queryByText('Списания приостановлены')).toBeNull();
+  expect(calls.filter(({method}) => method === 'PUT')).toHaveLength(1);
+  expect(sessionStorage.getItem(storageKey)).toBe(marker);
+  expect(sessionStorage.length).toBe(2);
+  cleanup();
+  const paused = {...permission, status: 'paused', revision: '3'};
+  let target = '4';
+  const restored = start('/balance', ({path}: Call): Response => {
+    if (path === '/me/transfer-permissions') return Response.json({items: [paused], active: '0',
+      total: '1', transferRate: '0.5', transferEnabled: true});
+    if (path === '/payments/requests/' + hold) return Response.json({requestId: hold, createdAt, kind: 'permission_pause',
+      status: 'confirmed', permission: {...paused, botId: target}});
+    return missing();
+  });
+  await screen.findByText('Результат пока неизвестен');
+  expect(sessionStorage.length).toBe(2);
+  target = bot.id;
+  await click(/Проверить изменение разрешения/);
+  expect(await screen.findByText('Списания приостановлены')).toBeVisible();
+  expect(sessionStorage.getItem(storageKey)).toBe(marker);
+  expect(sessionStorage.length).toBe(1);
+  await click('К разрешениям');
+  await click(/@service_bot/);
+  expect(screen.getByLabelText(automatic)).toBeDisabled();
+  expect(screen.getByRole('button', {name: 'Отозвать'})).toBeEnabled();
+  expect(restored.every(({method}) => method === 'GET')).toBe(true);
+});
+
+it('drops an unresolved resume when the Telegram account changes', async (): Promise<void> => {
+  sessionStorage.setItem(storageKey, JSON.stringify({userId: '1', botId: bot.id, requestId: restoredId, kind: 'permission_resume'}));
+  const calls = start('/balance', missing, {userId: '2'});
+  await screen.findByText('Разрешения ботам');
+  expect(calls.some(({path}) => path.includes(restoredId))).toBe(false);
   expect(sessionStorage.getItem(storageKey)).toBeNull();
 });

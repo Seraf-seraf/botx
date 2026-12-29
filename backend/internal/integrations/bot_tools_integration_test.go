@@ -339,6 +339,16 @@ func TestBotMCPDelegation(t *testing.T) {
 		t.Fatal("no wallet permission")
 	}
 	allowShop(t, e)
+	e.http(t, "PUT", "/me/transfer-permissions/3", object{"action": "pause", "requestId": "hold", "expectedRevision": "1"}, 200)
+	paused := delegated("paused", "100")
+	denied := shop.call(t, "transfer_bc", paused)
+	if denied["code"] != "permission_denied" || len(denied) != 5 {
+		t.Fatal(denied)
+	}
+	e.http(t, "PUT", "/me/transfer-permissions/3", object{"action": "resume", "requestId": "resume", "expectedRevision": "2"}, 200)
+	if !reflect.DeepEqual(denied, shop.call(t, "transfer_bc", paused)) {
+		t.Fatal("pause rejection changed after resume")
+	}
 	if !reflect.DeepEqual(deny, shop.call(t, "transfer_bc", in)) {
 		t.Fatal("earlier refusal changed")
 	}
@@ -385,7 +395,7 @@ func TestBotMCPDelegation(t *testing.T) {
 	if shop.call(t, "transfer_bc", delegated("extra", "1"))["code"] != "permission_budget" {
 		t.Fatal("overspent permission")
 	}
-	revoked, err := e.money.Revoke(t.Context(), e.player, 3, payments.RevokeCommand{RequestID: "stop", ExpectedRevision: 1})
+	revoked, err := e.money.Revoke(t.Context(), e.player, 3, payments.RevokeCommand{RequestID: "stop", ExpectedRevision: 3})
 	check(t, err)
 	if revoked.Permission.Spent != 1005 || revoked.Permission.Remaining != 0 {
 		t.Fatal("fee not charged against budget")

@@ -181,3 +181,43 @@ func TestPaymentsUpgrade(t *testing.T) {
 		})
 	}
 }
+
+func TestPaymentsUpgradePause(t *testing.T) {
+	ctx := t.Context()
+	db := testPool(t)
+	installPriorSchema(t, db, 11)
+	_, err := db.Exec(ctx, `INSERT INTO users(telegram_id,created_at) VALUES(10,now()),(20,now());
+ INSERT INTO bots(telegram_id,owner_user_id,username) VALUES(101,1,'live_bot'),(102,1,'stopped_bot');
+ INSERT INTO transfer_permissions(user_id,bot_id,per_transfer_minor,budget_minor,spent_minor,revision,updated_at,revoked_at)
+ VALUES(2,1,100,1000,101,2,now(),NULL),(2,2,300,3000,151,7,now(),now());
+ INSERT INTO economy_requests(actor_id,request_id,fingerprint,result) VALUES (2,'old','old',
+ '{"requestId":"old","status":"confirmed","kind":"permission_update","permission":{"id":"1","userId":"2","botId":"1","revision":"2","status":"active","spentMinor":"101","remainingMinor":"899"}}');
+ INSERT INTO transfer_permission_events(permission_id,actor_id,request_id,kind,reason,parameters,previous,result,created_at)
+ SELECT 1,actor_id,request_id,'permission_update','','{}','{}',result,now() FROM economy_requests WHERE request_id='old'`)
+	must(t, err)
+	must(t, migrate.Apply(ctx, db))
+	must(t, migrate.Check(ctx, db))
+	must(t, migrate.Apply(ctx, db))
+	var valid bool
+	must(t, db.QueryRow(ctx, `SELECT (SELECT count(*) FROM transfer_permissions WHERE NOT paused)=2
+ AND (SELECT count(*) FROM transfer_permission_events)=1 AND (SELECT count(*) FROM schema_migrations WHERE version=12)=1`).Scan(&valid))
+	if !valid {
+		t.Fatal("upgrade changed prior permission history")
+	}
+	s := NewService(db, time.Now)
+	page, err := s.Permissions(ctx, player(2), 0)
+	must(t, err)
+	if page.Total != 2 || page.Active != 1 || len(page.Items) != 2 {
+		t.Fatal(page)
+	}
+	a, b := page.Items[1], page.Items[0]
+	if a.Status != "active" || a.Spent != 101 || a.Revision != 2 || a.Remaining != 899 ||
+		b.Status != "revoked" || b.Spent != 151 || b.Revision != 7 || b.Remaining != 2849 {
+		t.Fatal(page)
+	}
+	old, err := s.LookupPermission(ctx, player(2), "old")
+	must(t, err)
+	if old.Permission.Revision != 2 || old.Permission.Spent != 101 || old.Permission.Status != "active" {
+		t.Fatal(old)
+	}
+}

@@ -255,6 +255,18 @@ func TestBotHTTPDelegation(t *testing.T) {
 	if quote["totalMinor"] != "1005" || quote["availableMinor"] != "0" || quote["afterMinor"] != "0" {
 		t.Fatal("invalid delegated receipt")
 	}
+	f.call(f.other, "PUT", "me/transfer-permissions/1", `{"requestId":"hold","action":"pause","expectedRevision":"2"}`, 200)
+	paused := strings.Replace(pass, "next", "paused", 1)
+	refusal := call(key, "POST", "transfers", paused, 422)
+	if refusal["code"] != "permission_denied" || len(refusal) != 5 ||
+		call(key, "POST", "transfers", pass, 200)["status"] != "confirmed" {
+		t.Fatal("pause changed a receipt or allowed a new debit")
+	}
+	resumed := f.call(f.other, "PUT", "me/transfer-permissions/1", `{"requestId":"resume","action":"resume","expectedRevision":"3"}`, 200)
+	permission = resumed["permission"].(map[string]any)
+	if permission["remainingMinor"] != "95" || !reflect.DeepEqual(refusal, call(key, "POST", "transfers", paused, 422)) {
+		t.Fatal(permission)
+	}
 	if call(key, "POST", "transfers", strings.Replace(pass, "next", "third", 1), 422)["code"] != "permission_budget" {
 		t.Fatal("fee not charged against budget")
 	}

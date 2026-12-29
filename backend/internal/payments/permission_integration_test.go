@@ -464,3 +464,191 @@ func TestDelegatedRefusals(t *testing.T) {
 	}
 	checkBalance(t, s, user(2), 328000)
 }
+
+func TestPermissionPauseBudget(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	grant(t, s, 100000)
+	result, err := s.DelegatedTransfer(ctx, caller(1), delegated("debit", 30000))
+	must(t, err)
+	if result.Status != "confirmed" {
+		t.Fatal(result)
+	}
+	change := func(key, action string, revision int64) PermissionResult {
+		t.Helper()
+		r, err := s.SetPermissionState(ctx, player(2), 1, PermissionStateCommand{RequestID: key, Action: action, ExpectedRevision: revision})
+		must(t, err)
+		return r
+	}
+	held := change("hold", "pause", 1)
+	if held.Permission.Status != "paused" || held.Permission.Spent != 30150 || held.Permission.Remaining != 69850 || held.Permission.Revision != 2 {
+		t.Fatal(held)
+	}
+	s.db.Reset()
+	s = NewService(s.db, s.now)
+	page, err := s.Permissions(ctx, player(2), 0)
+	must(t, err)
+	if page.Active != 0 || page.Items[0] != held.Permission {
+		t.Fatal(page)
+	}
+	denied, err := s.DelegatedTransfer(ctx, caller(1), delegated("blocked", 100))
+	must(t, err)
+	if denied.Code != "permission_denied" || denied.Quote != (Quote{}) {
+		t.Fatal(denied)
+	}
+	if _, err := s.SetPermissionState(ctx, identity.Principal{}, 1, PermissionStateCommand{Action: "resume", RequestID: "wrong", ExpectedRevision: 2}); err != identity.ErrForbidden {
+		t.Fatal(err)
+	}
+	cmd := PermissionCommand{RequestID: "reset", ExpectedRevision: 2, Budget: 100000, PerTransfer: 20000}
+	reset, err := s.Grant(ctx, player(2), 1, cmd)
+	must(t, err)
+	if reset.Code != "permission_exists" || reset.Permission != held.Permission {
+		t.Fatal(reset)
+	}
+	cmd.RequestID, cmd.Budget = "too-small", 30149
+	small, err := s.Update(ctx, player(2), 1, cmd)
+	must(t, err)
+	if small.Code != "budget_below_spent" || small.Permission != held.Permission {
+		t.Fatal(small)
+	}
+	cmd.RequestID, cmd.Budget = "edit", 30150
+	edit, err := s.Update(ctx, player(2), 1, cmd)
+	must(t, err)
+	if edit.Permission.Status != "paused" || edit.Permission.Spent != 30150 || edit.Permission.Remaining != 0 || edit.Permission.PerTransfer != 20000 {
+		t.Fatal(edit)
+	}
+	if stale := change("stale", "resume", 2); stale.Code != "stale" {
+		t.Fatal(stale)
+	}
+	resume := change("start", "resume", 3)
+	if resume.Permission.Status != "active" || resume.Permission.Spent != 30150 || resume.Permission.Remaining != 0 || resume.Permission.Budget != 30150 {
+		t.Fatal(resume)
+	}
+	if same := change("again", "resume", 4); same.Code != "permission_unchanged" {
+		t.Fatal(same)
+	}
+	if repeat := change("hold", "pause", 1); repeat != held {
+		t.Fatal(repeat)
+	}
+	replay, err := s.DelegatedTransfer(ctx, caller(1), delegated("blocked", 100))
+	must(t, err)
+	if replay != denied {
+		t.Fatal(replay)
+	}
+	exhausted, err := s.DelegatedTransfer(ctx, caller(1), delegated("exhausted", 1))
+	must(t, err)
+	if exhausted.Code != "permission_budget" {
+		t.Fatal(exhausted)
+	}
+	if again := change("empty", "pause", 4); again.Permission.Remaining != 0 || again.Permission.Status != "paused" {
+		t.Fatal(again)
+	}
+	if after := change("back", "resume", 5); after.Permission.Remaining != 0 || after.Permission.Status != "active" {
+		t.Fatal(after)
+	}
+	checkBalance(t, s, user(2), 297850)
+}
+
+func TestPermissionPausedRevocation(t *testing.T) {
+	ctx := t.Context()
+	for _, byAdmin := range []bool{false, true} {
+		s := fixture(t)
+		v := grant(t, s, 100000)
+		held, err := s.SetPermissionState(ctx, player(2), 1, PermissionStateCommand{RequestID: "hold", Action: "pause", ExpectedRevision: 1})
+		must(t, err)
+		if held.Permission.Status != "paused" {
+			t.Fatal(held)
+		}
+		cmd := RevokeCommand{RequestID: "stop", ExpectedRevision: 2, Reason: "reported"}
+		var revoked PermissionResult
+		if byAdmin {
+			revoked, err = s.AdminRevoke(ctx, admin(), v.ID, cmd)
+		} else {
+			revoked, err = s.Revoke(ctx, player(2), 1, cmd)
+		}
+		must(t, err)
+		if revoked.Permission.Status != "revoked" || revoked.Permission.Revision != 3 {
+			t.Fatal(revoked)
+		}
+		var paused bool
+		must(t, s.db.QueryRow(ctx, `SELECT paused FROM transfer_permissions WHERE id=$1`, v.ID).Scan(&paused))
+		if paused {
+			t.Fatal("revocation retained pause")
+		}
+		for _, action := range []string{"pause", "resume"} {
+			r, err := s.SetPermissionState(ctx, player(2), 1, PermissionStateCommand{RequestID: action, Action: action, ExpectedRevision: 3})
+			must(t, err)
+			if r.Code != "permission_revoked" {
+				t.Fatal(r)
+			}
+		}
+		r, err := s.Grant(ctx, player(2), 1, PermissionCommand{RequestID: "new", ExpectedRevision: 3, PerTransfer: 100, Budget: 500})
+		must(t, err)
+		if r.Permission.Status != "active" || r.Permission.Spent != 0 || r.Permission.Remaining != 500 {
+			t.Fatal(r)
+		}
+	}
+}
+
+func TestPermissionPauseScope(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	grant(t, s, 100000)
+	sent, err := s.DelegatedTransfer(ctx, caller(1), delegated("fund", 1000))
+	must(t, err)
+	if sent.Status != "confirmed" {
+		t.Fatal(sent)
+	}
+	held, err := s.SetPermissionState(ctx, player(2), 1, PermissionStateCommand{RequestID: "hold", Action: "pause", ExpectedRevision: 1})
+	must(t, err)
+	incoming := command(t, s, player(3), "incoming", TransferInput{Recipient: user(2), Amount: 100})
+	received, err := s.Transfer(ctx, player(3), incoming)
+	must(t, err)
+	invoice, cmd := openPayment(t, s, "lesson")
+	paid, err := s.Pay(ctx, player(2), invoice.ID, cmd)
+	must(t, err)
+	if paid.Status != "confirmed" || received.Status != "confirmed" {
+		t.Fatal(received, paid)
+	}
+	page, err := s.Permissions(ctx, player(2), 0)
+	must(t, err)
+	if page.Items[0] != held.Permission || page.Items[0].Spent != 1005 || page.Active != 0 {
+		t.Fatal(page)
+	}
+}
+
+func TestPermissionPauseRace(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	grant(t, s, 100000)
+	start := make(chan struct{})
+	done := make(chan TransferResult, 1)
+	go func() {
+		<-start
+		r, err := s.DelegatedTransfer(ctx, caller(1), delegated("race", 100))
+		if err != nil {
+			t.Error(err)
+		}
+		done <- r
+	}()
+	close(start)
+	held, err := s.SetPermissionState(ctx, player(2), 1, PermissionStateCommand{RequestID: "hold", Action: "pause", ExpectedRevision: 1})
+	must(t, err)
+	r := <-done
+	if held.Permission.Status != "paused" || (r.Status != "confirmed" && r.Code != "permission_denied") {
+		t.Fatal(held, r)
+	}
+	want := economy.Amount(0)
+	if r.Status == "confirmed" {
+		want = 101
+	}
+	if held.Permission.Spent != want {
+		t.Fatal(held)
+	}
+	after, err := s.DelegatedTransfer(ctx, caller(1), delegated("after", 100))
+	must(t, err)
+	if after.Code != "permission_denied" {
+		t.Fatal(after)
+	}
+	checkBalance(t, s, user(2), 328000-want)
+}

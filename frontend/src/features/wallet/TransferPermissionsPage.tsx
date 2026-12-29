@@ -16,25 +16,41 @@ import adminStyles from '../admin/AdminPermissionsPage.module.css';
 export const permissionLabels: Record<PermissionReceipt['kind'], string> = {
   permission_grant: 'Разрешение выдано',
   permission_update: 'Лимиты изменены',
+  permission_pause: 'Списания приостановлены',
+  permission_resume: 'Списания возобновлены',
   permission_revoke: 'Разрешение отозвано',
   permission_admin_revoke: 'Разрешение отозвано',
 };
 
 const failures: Record<string, string> = {
   stale: 'Разрешение изменилось. Проверьте текущие условия.',
-  permission_exists: 'Разрешение уже действует.',
+  permission_exists: 'Разрешение уже выдано. Проверьте его состояние.',
+  permission_unchanged: 'Это состояние уже установлено. Проверьте текущие условия.',
   permission_revoked: 'Доступ уже отозван.',
   invalid_limits: 'Лимиты должны быть больше нуля.',
   budget_below_spent: 'Новый бюджет меньше уже потраченной суммы.',
 };
 
-function PermissionDetails({permission: p, policy}: {permission: BotPermission; policy?: BotPermissions | undefined}): ReactElement {
+const statuses = {active: 'Действует', paused: 'Приостановлено', revoked: 'Отозвано'};
+
+function AutomaticDebits({checked, disabled, change}: {
+  checked: boolean; disabled: boolean; change: (checked: boolean) => void;
+}): ReactElement {
+  return <label className={styles.automatic}>
+    <input type="checkbox" checked={checked} disabled={disabled} onChange={(event): void => change(event.target.checked)} />
+    <span>Разрешить автоматические списания</span>
+  </label>;
+}
+
+function PermissionDetails({permission: p, policy, admin}: {
+  permission: BotPermission; policy?: BotPermissions | undefined; admin?: boolean;
+}): ReactElement {
   return <Card className={styles.card ?? ''}>
     <strong>@{p.username} · Бот №{p.botId}</strong>
-    <WalletPair label="Владелец средств" value={'Игрок №' + p.userId} />
+    {admin && <WalletPair label="Владелец средств" value={'Игрок №' + p.userId} />}
     {p.status && <>
-      <WalletPair label="Статус" value={p.status === 'active' ? 'Действует' : 'Отозвано'} />
-      <WalletPair label="Версия разрешения" value={p.revision} />
+      <div aria-live="polite"><WalletPair label="Статус" value={statuses[p.status]} /></div>
+      {admin && <WalletPair label="Версия разрешения" value={p.revision} />}
       {policy && <WalletPair label="Комиссия за перевод"
         value={policy.transferEnabled ? policy.transferRate.replace('.', ',') + '%' : 'Переводы отключены'} />}
       <WalletPair label="За один перевод" value={bc(p.perTransferMinor)} />
@@ -69,7 +85,7 @@ export function PermissionResult({receipt, done}: {receipt: PermissionReceipt; d
       <h1>Изменения не внесены</h1>
       <p role="alert">{failures[receipt.code ?? ''] ?? 'Обновите список разрешений.'}</p>
     </>}
-    <PermissionDetails permission={receipt.permission} />
+    <PermissionDetails permission={receipt.permission} admin={receipt.kind === 'permission_admin_revoke'} />
     <Button onClick={done}>К разрешениям</Button>
   </>;
 }
@@ -97,12 +113,13 @@ export function TransferPermissionsPage({source, audit}: {
   const [budget, setBudget] = useState('');
   const [limit, setLimit] = useState('');
   const [reason, setReason] = useState('');
+  const [consent, setConsent] = useState(false);
   const [result, setResult] = useState<PermissionReceipt>();
   const [error, setError] = useState('');
   const read = useCallback((signal: AbortSignal): Promise<BotPermissions> =>
     source.transfers.permissions(admin, cursor, signal), [source, admin, cursor]);
   const {data, notice, refresh} = useWalletData(read);
-  const granting = current?.status !== 'active';
+  const granting = !current || current.status === 'revoked';
   const perTransferMinor = minorUnits(limit);
   const budgetMinor = minorUnits(budget);
   const belowSpent = !granting && !!budgetMinor && BigInt(budgetMinor) < BigInt(current.spentMinor);
@@ -128,11 +145,15 @@ export function TransferPermissionsPage({source, audit}: {
     setError('');
     if (result) list();
     else if (step === 'list') void navigate(admin ? '/admin' : walletHome);
-    else if (step === 'confirm') setStep('edit');
+    else if (step === 'confirm') {
+      setConsent(false);
+      setStep('edit');
+    }
     else if (step === 'edit' || step === 'revoke') setStep(current ? 'details' : 'choose');
     else list();
   };
   const edit = (p?: BotPermission): void => {
+    setConsent(false);
     setLimit(p ? amountText(p.perTransferMinor) : '');
     setBudget(p ? amountText(p.budgetMinor) : '');
     setStep('edit');
@@ -147,7 +168,14 @@ export function TransferPermissionsPage({source, audit}: {
     setError('');
     try {
       const completed = await source.transfer(action);
-      if ('permission' in completed) setResult(completed);
+      if (!('permission' in completed)) return;
+      if (completed.kind === 'permission_pause' || completed.kind === 'permission_resume') {
+        setCurrent(completed.permission);
+        if (completed.status === 'rejected') {
+          setError(failures[completed.code ?? ''] ?? 'Проверьте текущее состояние разрешения.');
+          refresh();
+        }
+      } else setResult(completed);
     } catch (failure: unknown) {
       setError(walletError(failure));
     }
@@ -157,7 +185,7 @@ export function TransferPermissionsPage({source, audit}: {
   if (result) content = <PermissionResult receipt={result} done={list} />;
   else if (step === 'revoke' && current) content = <>
     <h1>Отозвать разрешение</h1>
-    <PermissionDetails permission={current} />
+    <PermissionDetails permission={current} admin={admin} />
     <div className={styles.notice}>После отзыва бот больше не сможет переводить BC с этого кошелька.</div>
     {admin && <label className={adminStyles.label}>Причина
       <textarea value={reason} onChange={(event): void => setReason(event.target.value)} />
@@ -170,11 +198,19 @@ export function TransferPermissionsPage({source, audit}: {
   </>;
   else if (step === 'details' && current) content = <>
     <h1>Разрешение на переводы</h1>
-    <PermissionDetails permission={current} policy={data} />
-    {!admin && !pending && <Button onClick={(): void => edit(current)}>
+    <PermissionDetails permission={current} policy={data} admin={admin} />
+    {!admin && !granting && <>
+      <p className={styles.caption}>Бот может переводить ваши BC себе, другим ботам и игрокам. Пауза сохраняет остаток бюджета.</p>
+      <AutomaticDebits checked={current.status === 'active'} disabled={busy || pending && current.status === 'paused'}
+        change={(enabled): void => {void submit({kind: enabled ? 'permission_resume' : 'permission_pause',
+          botId: current.botId, expectedRevision: current.revision});}} />
+      {busy && <p role="status">Сохраняем изменение…</p>}
+      {pending && <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить статус</Button>}
+    </>}
+    {!admin && !pending && <Button disabled={busy} onClick={(): void => edit(current)}>
       {granting ? 'Выдать заново' : 'Изменить лимиты'}
     </Button>}
-    {!granting && <Button variant="secondary" onClick={(): void => setStep('revoke')}>Отозвать</Button>}
+    {!granting && <Button disabled={busy} variant="secondary" onClick={(): void => setStep('revoke')}>Отозвать</Button>}
     {audit?.(current)}
   </>;
   else if (!admin && step === 'choose') content = <>
@@ -212,10 +248,12 @@ export function TransferPermissionsPage({source, audit}: {
       {!granting && remaining !== undefined && <WalletPair label="Останется в бюджете" value={bc(String(remaining))} />}
     </Card>
     {restrictions}
-    <p className={styles.notice}>Переводы бота в пределах лимитов не требуют вашего подтверждения.
-      Комиссия рассчитывается по ставке на момент перевода.</p>
+    <p className={styles.notice}>Получателями могут быть сам бот, другие боты и игроки. Для переводов в пределах лимитов
+      отдельное подтверждение не требуется. Комиссия рассчитывается на момент перевода.</p>
+    {current?.status === 'paused' && <p>После изменения лимитов списания останутся на паузе.</p>}
     <p className={styles.caption}>Оплату услуг вы подтверждаете отдельно.</p>
-    <Button busy={busy} onClick={(): void => {
+    {granting && <AutomaticDebits checked={consent} disabled={busy} change={setConsent} />}
+    <Button busy={busy} disabled={granting && !consent} onClick={(): void => {
       void submit({kind: granting ? 'permission_grant' : 'permission_update', botId: bot.id,
         expectedRevision: current?.revision ?? '0', budgetMinor, perTransferMinor});
     }}>{granting ? 'Подтвердить выдачу' : 'Подтвердить изменение'}</Button>
@@ -230,13 +268,14 @@ export function TransferPermissionsPage({source, audit}: {
         <button type="button" className={styles.row} key={p.id} onClick={(): void => open(p)}>
           <span>@{p.username} · Бот №{p.botId}<Icon name="chevron-right" /></span>
           {admin && <span>Игрок №{p.userId}</span>}
-          <span className={styles.caption}>{p.status === 'active' ? 'Остаток · ' + bc(p.remainingMinor) : 'Отозвано'}</span>
+          <span className={styles.caption}>{p.status === 'revoked' ? statuses.revoked :
+            (p.status === 'paused' ? 'Приостановлено · ' : '') + 'Остаток · ' + bc(p.remainingMinor)}</span>
         </button>)}
       {data.nextCursor && <Button variant="secondary" onClick={(): void => setCursor(data.nextCursor ?? '')}>Следующая страница</Button>}
       {cursor && <Button variant="secondary" onClick={(): void => setCursor('')}>В начало списка</Button>}
       {!admin && !pending && <Button onClick={(): void => setStep('choose')}>Выдать разрешение</Button>}
       {pending && <>
-        <p>Пока результат предыдущей команды неизвестен, разрешения можно просматривать и отзывать.</p>
+        <p>Пока результат предыдущей команды неизвестен, можно приостановить списания или отозвать разрешение.</p>
         <Button onClick={(): void => source.showTransferRecovery(true)}>Проверить статус</Button>
       </>}
       <Button variant="secondary" onClick={refresh}>Обновить</Button>

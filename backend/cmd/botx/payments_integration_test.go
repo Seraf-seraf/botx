@@ -216,3 +216,52 @@ func TestPaymentAPIServiceAndRewards(t *testing.T) {
 	}
 	f.call(f.admin, "PATCH", "admin/economy/settings", `{"requestId":"old","expectedRevision":"1","confirmed":true,"reason":"old","values":{"rewardLimitMinor":"1"}}`, 400)
 }
+
+func TestPaymentAPIPause(t *testing.T) {
+	f := paymentFixture(t)
+	const path = "me/transfer-permissions/1"
+	const pause = `{"requestId":"hold","action":"pause","expectedRevision":"1"}`
+	const resume = `{"requestId":"resume","action":"resume","expectedRevision":"2"}`
+	f.call(f.other, "PUT", path, pause, 404)
+	f.call(f.other, "PUT", path, `{"requestId":"start","action":"grant","expectedRevision":"0","budgetMinor":"100000","perTransferMinor":"30000"}`, 200)
+	f.call(f.player, "PUT", path, pause, 404)
+	f.call(f.admin, "PUT", path, pause, 404)
+	for _, extra := range []string{`"budgetMinor":"0"`, `"perTransferMinor":"1"`, `"userId":"2"`, `"reason":"test"`, `"paused":true`} {
+		f.call(f.other, "PUT", path, strings.Replace(pause, "{", "{"+extra+",", 1), 400)
+		f.call(f.other, "PUT", path, strings.Replace(resume, "{", "{"+extra+",", 1), 400)
+	}
+	for _, bad := range []string{
+		`{"requestId":"pause","action":"pause"}`, `{"requestId":"pause","action":"pause","expectedRevision":"0"}`,
+		`{"requestId":"pause","action":"resume","expectedRevision":null}`, `{"requestId":"pause","action":"update","expectedRevision":"1"}`,
+	} {
+		f.call(f.other, "PUT", path, bad, 400)
+	}
+	held := f.call(f.other, "PUT", path, pause, 200)
+	if held["kind"] != "permission_pause" || held["permission"].(map[string]any)["status"] != "paused" ||
+		!reflect.DeepEqual(held, f.get(f.other, "payments/requests/hold", 200)) {
+		t.Fatal(held)
+	}
+	f.get(f.other, "requests/hold", 404)
+	f.get(f.player, "payments/requests/hold", 404)
+	f.call(f.other, "PUT", path, strings.Replace(pause, "pause", "resume", 1), 409)
+	f.call(f.other, "PUT", path, strings.Replace(pause, "hold", "stale", 1), 409)
+	if page := f.get(f.admin, "admin/transfer-permissions", 200); page["active"] != "0" || page["total"] != "1" {
+		t.Fatal(page)
+	}
+	same := f.call(f.other, "PUT", path, strings.ReplaceAll(resume, "resume", "pause"), 422)
+	if same["code"] != "permission_unchanged" {
+		t.Fatal(same)
+	}
+	resumed := f.call(f.other, "PUT", path, resume, 200)
+	if resumed["kind"] != "permission_resume" || resumed["permission"].(map[string]any)["revision"] != "3" ||
+		!reflect.DeepEqual(resumed, f.get(f.other, "payments/requests/resume", 200)) ||
+		!reflect.DeepEqual(held, f.call(f.other, "PUT", path, pause, 200)) {
+		t.Fatal(resumed)
+	}
+	audit := f.get(f.admin, "admin/economy/audit?scope=permissions&permissionId=1", 200)["items"].([]any)
+	recent := audit[0].(map[string]any)
+	if len(audit) != 5 || recent["kind"] != "permission_resume" || recent["previous"].(map[string]any)["status"] != "paused" ||
+		!reflect.DeepEqual(resumed, recent["result"]) {
+		t.Fatal(audit)
+	}
+}

@@ -260,6 +260,12 @@ async function manageGrant(player: Account, owner: Account, botId: string): Prom
   await page.getByLabel(/За один перевод/).fill('250');
   await page.getByLabel(/Общий бюджет/).fill('800');
   await click(page, 'Продолжить');
+  const automatic = page.getByRole('checkbox', {name: 'Разрешить автоматические списания'});
+  await expect(automatic).not.toBeChecked();
+  await expect(page.getByRole('button', {name: 'Подтвердить выдачу'})).toBeDisabled();
+  await capture(page, 'grant-consent');
+  await automatic.press('Space');
+  await expect(automatic).toBeChecked();
   await click(page, 'Подтвердить выдачу');
   await heading(page, 'Разрешение выдано');
   await click(page, 'К разрешениям');
@@ -274,9 +280,8 @@ async function manageGrant(player: Account, owner: Account, botId: string): Prom
   await heading(page, 'Лимиты изменены');
   const permissionsPath = '/me/transfer-permissions';
   const grants = await api<BotPermissions>(player, permissionsPath);
-  const grant = grants.items.find((item) => item.botId === botId)!;
-  await expect(page.getByText('Игрок №' + grant.userId, {exact: true})).toBeVisible();
-  await expect(page.getByText(grant.revision, {exact: true})).toBeVisible();
+  expect(grants.items.find((item) => item.botId === botId)).toMatchObject({status: 'active', revision: '2'});
+  await expect(page.getByText('Версия разрешения')).toHaveCount(0);
   const issued = await api<{key: string}>(owner, botPath + botId + '/keys', {
     requestId: randomUUID(), expectedRevision: '0', scopes: ['transfers'],
   });
@@ -298,6 +303,28 @@ async function manageGrant(player: Account, owner: Account, botId: string): Prom
   await page.getByRole('button', {name: '@' + username}).click();
   await expect(page.getByText('698,50 BC', {exact: true})).toBeVisible();
   await capture(page, 'grant-spent');
+  await expect(automatic).toBeChecked();
+  await automatic.press('Space');
+  await expect(page.getByText('Приостановлено', {exact: true})).toBeVisible();
+  await expect(automatic).not.toBeChecked();
+  await expect(page.getByText('698,50 BC', {exact: true})).toBeVisible();
+  await capture(page, 'grant-paused');
+  const held = ledger();
+  const pauseResponse = await delegate('be08-paused');
+  expect(pauseResponse.status()).toBe(422);
+  const refusal = await pauseResponse.json();
+  expect(refusal).toMatchObject({status: 'rejected', code: 'permission_denied', requestId: 'be08-paused'});
+  expect(refusal.quote).toBeUndefined();
+  expect(ledger()).toBe(held);
+  await page.getByText('Разрешить автоматические списания', {exact: true}).click();
+  await expect(page.getByText('Действует', {exact: true})).toBeVisible();
+  await expect(automatic).toBeChecked();
+  await expect(page.getByText('698,50 BC', {exact: true})).toBeVisible();
+  const resumed = ledger();
+  const replay = await delegate('be08-paused');
+  expect(replay.status()).toBe(422);
+  expect(await replay.json()).toEqual(refusal);
+  expect(ledger()).toBe(resumed);
   await click(page, 'Изменить лимиты');
   await page.getByLabel(/Общий бюджет/).fill('301,50');
   await expect(page.getByText(/Бюджет исчерпан/)).toBeVisible();
@@ -316,7 +343,7 @@ async function manageGrant(player: Account, owner: Account, botId: string): Prom
   expect(rejected.operationId).toBeUndefined();
   expect(ledger()).toBe(before);
   const permissions = await api<BotPermissions>(player, permissionsPath);
-  expect(permissions).toMatchObject({active: '0', total: '1', items: [{botId, revision: '3', status: 'revoked',
+  expect(permissions).toMatchObject({active: '0', total: '1', items: [{botId, revision: '5', status: 'revoked',
     perTransferMinor: '30000', budgetMinor: '100000', spentMinor: '30150', remainingMinor: '69850'}]});
   await capture(page, 'grant-revoked');
   await click(page, 'К разрешениям');
@@ -543,9 +570,10 @@ async function checkBalances(owner: Account, player: Account, state: Checkpoint)
   ].join('\n'));
   expect(query("SELECT string_agg(status,',' ORDER BY id) FROM payment_events")).toBe('open,paid');
   expect(query('SELECT count(*) FROM transfer_receipts WHERE permission_id IS NOT NULL')).toBe('1');
-  expect(query('SELECT count(*) FROM transfer_permission_events')).toBe('3');
+  expect(query("SELECT string_agg(kind,',' ORDER BY id) FROM transfer_permission_events"))
+    .toBe('permission_grant,permission_update,permission_pause,permission_resume,permission_revoke');
   expect(await api(player, '/me/transfer-permissions')).toMatchObject({active: '0', total: '1',
-    items: [{status: 'revoked', remainingMinor: '69850', spentMinor: '30150'}]});
+    items: [{status: 'revoked', revision: '5', remainingMinor: '69850', spentMinor: '30150'}]});
   expect(marketState()).toEqual(state.market);
   expect(ledger()).toEqual(state.journal);
 }

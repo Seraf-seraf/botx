@@ -266,6 +266,19 @@ func writePayment(r *http.Request, s *payments.Service, p identity.Principal, pa
 			}
 			return s.Revoke(ctx, p, id, cmd)
 		}
+		var selector struct {
+			Action string `json:"action"`
+		}
+		if json.Unmarshal(raw, &selector) != nil {
+			return nil, economy.ErrInvalid
+		}
+		if selector.Action == "pause" || selector.Action == "resume" {
+			var state payments.PermissionStateCommand
+			if decode(&state, "requestId", "action", "expectedRevision") != nil {
+				return nil, economy.ErrInvalid
+			}
+			return s.SetPermissionState(ctx, p, id, state)
+		}
 		var cmd struct {
 			payments.PermissionCommand
 			Action string `json:"action"`

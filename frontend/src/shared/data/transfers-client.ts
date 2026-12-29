@@ -97,7 +97,7 @@ function permission(v: unknown): v is BotPermission {
     count(v.budgetMinor) && count(v.perTransferMinor) && count(v.spentMinor) && count(v.remainingMinor) &&
     BigInt(v.budgetMinor) === BigInt(v.spentMinor) + BigInt(v.remainingMinor) &&
     (v.status === '' ? v.id === '0' && v.revision === '0' :
-      (v.status === 'active' || v.status === 'revoked') && id(v.id) && id(v.revision));
+      (v.status === 'active' || v.status === 'paused' || v.status === 'revoked') && id(v.id) && id(v.revision));
 }
 
 export function walletHeader(v: unknown): v is WalletResultHeader {
@@ -111,13 +111,15 @@ export function walletReceipt(v: unknown): v is WalletReceipt {
 }
 
 function permissionReceipt(v: unknown): v is PermissionReceipt {
-  return record(v) && walletHeader(v) && permission(v.permission) &&
-    (v.kind === 'permission_grant' || v.kind === 'permission_update' || v.kind === 'permission_revoke' ||
-      v.kind === 'permission_admin_revoke') && (v.status === 'rejected' || !!v.permission.status);
+  if (!record(v) || !walletHeader(v) || !permission(v.permission)) return false;
+  if (v.kind === 'permission_pause') return v.status === 'rejected' || v.permission.status === 'paused';
+  if (v.kind === 'permission_resume') return v.status === 'rejected' || v.permission.status === 'active';
+  return (v.kind === 'permission_grant' || v.kind === 'permission_update' || v.kind === 'permission_revoke' ||
+    v.kind === 'permission_admin_revoke') && (v.status === 'rejected' || !!v.permission.status);
 }
 
-function isRevocation(kind: string): boolean {
-  return kind === 'permission_revoke' || kind === 'permission_admin_revoke';
+function restrictsAccess(kind: string): boolean {
+  return kind === 'permission_pause' || kind === 'permission_revoke' || kind === 'permission_admin_revoke';
 }
 
 export type PendingDebit = Pick<WalletTerms, 'sender' | 'recipient' | 'amountMinor'> & {
@@ -135,8 +137,8 @@ interface Pending<R> {
   matches?: (result: R) => boolean;
 }
 
-// Only the account, command type and UUID survive a reload. The immutable
-// request body for a 404 replay lives in the active session only.
+// Pause and resume also retain the bot ID for receipt validation. The
+// immutable request body for a 404 replay lives in the active session only.
 export class WalletCommands<R extends WalletResultHeader> {
   private pending: Pending<R>[] = [];
   protected userId = '';
@@ -186,9 +188,19 @@ export class WalletCommands<R extends WalletResultHeader> {
     }
     if (record(marker) && marker.userId === this.userId && typeof marker.requestId === 'string' &&
         uuid.test(marker.requestId) && typeof marker.kind === 'string' && this.kinds.includes(marker.kind) &&
-        (storageKey === this.storageKey || isRevocation(marker.kind) &&
+        (storageKey === this.storageKey || restrictsAccess(marker.kind) &&
           storageKey === this.storageKey + '.revoke.' + marker.requestId)) {
-      this.pending.unshift({storageKey, reference, kind: marker.kind, requestId: marker.requestId});
+      const command: Pending<R> = {storageKey, reference, kind: marker.kind, requestId: marker.requestId};
+      if (marker.kind === 'permission_pause' || marker.kind === 'permission_resume') {
+        const {botId} = marker;
+        if (!id(botId)) {
+          sessionStorage.removeItem(storageKey);
+          return;
+        }
+        command.matches = (value: R): boolean => permissionReceipt(value) &&
+          value.permission.userId === this.userId && value.permission.botId === botId;
+      }
+      this.pending.unshift(command);
     } else sessionStorage.removeItem(storageKey);
   }
 
@@ -211,20 +223,20 @@ export class WalletCommands<R extends WalletResultHeader> {
 
   protected async execute(
     kind: R['kind'], method: string, path: string, input: object, matches: (result: R) => boolean,
-    debit?: PendingDebit,
+    details?: PendingDebit | {botId: string},
   ): Promise<R> {
-    if (!this.userId || this.unresolved && !isRevocation(kind)) invalidWalletData();
+    if (!this.userId || this.unresolved && !restrictsAccess(kind)) invalidWalletData();
     const requestId = crypto.randomUUID();
-    const reference = JSON.stringify({userId: this.userId, requestId, kind});
+    const botId = details && 'botId' in details ? details.botId : undefined;
+    const reference = JSON.stringify({userId: this.userId, requestId, kind, botId});
     const body = structuredClone({...input, requestId});
-    // Revoking access must stay possible while a debit is unresolved.
-    // Keep an independent reference so a lost revocation is recoverable too.
+    // Pausing and revoking must not replace the unresolved debit's key.
     const storageKey = this.unresolved ? this.storageKey + '.revoke.' + requestId : this.storageKey;
     sessionStorage.setItem(storageKey, reference);
     const send = (): Promise<unknown> => this.api.request(path, method, body, {keepSessionOnForbidden: true});
     const command: Pending<R> = {storageKey, requestId, reference, kind, send, matches};
     // Display details belong to the live session, never to the stored marker.
-    if (debit) command.debit = structuredClone(debit);
+    if (details && 'sender' in details) command.debit = structuredClone(details);
     this.pending.unshift(command);
     try {
       return this.finish(await send(), command);
@@ -270,7 +282,8 @@ export class WalletCommands<R extends WalletResultHeader> {
 export class TransfersClient extends WalletCommands<TransferOutcome> {
   constructor(api: EconomyClient) {
     super(api, 'botx.pending.transfers',
-      ['transfer', 'permission_grant', 'permission_update', 'permission_revoke', 'permission_admin_revoke'],
+      ['transfer', 'permission_grant', 'permission_update', 'permission_pause', 'permission_resume',
+        'permission_revoke', 'permission_admin_revoke'],
       (v: unknown): v is TransferOutcome => permissionReceipt(v) || walletReceipt(v) && v.kind === 'transfer');
   }
 
@@ -340,10 +353,15 @@ export class TransfersClient extends WalletCommands<TransferOutcome> {
     const matches = (r: TransferOutcome): boolean => 'permission' in r && r.permission.botId === action.botId &&
       r.permission.userId === this.userId;
     if (kind === 'permission_revoke') return this.execute(kind, 'DELETE', path, {expectedRevision}, matches);
+    if ('perTransferMinor' in action) {
+      return this.execute(kind, 'PUT', path, {
+        action: kind === 'permission_grant' ? 'grant' : 'update',
+        expectedRevision, perTransferMinor: action.perTransferMinor, budgetMinor: action.budgetMinor,
+      }, matches);
+    }
     return this.execute(kind, 'PUT', path, {
-      action: kind === 'permission_grant' ? 'grant' : 'update',
-      expectedRevision, perTransferMinor: action.perTransferMinor, budgetMinor: action.budgetMinor,
-    }, matches);
+      action: kind === 'permission_pause' ? 'pause' : 'resume', expectedRevision,
+    }, matches, {botId: action.botId});
   }
 
   async permissions(admin: boolean, cursor: string, signal: AbortSignal): Promise<BotPermissions> {

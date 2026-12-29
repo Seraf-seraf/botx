@@ -42,6 +42,12 @@ type PermissionCommand struct {
 	Budget           economy.Amount `json:"budgetMinor,string"`
 }
 
+type PermissionStateCommand struct {
+	RequestID        string `json:"requestId"`
+	Action           string `json:"action"`
+	ExpectedRevision int64  `json:"expectedRevision,string"`
+}
+
 type RevokeCommand struct {
 	RequestID        string `json:"requestId"`
 	ExpectedRevision int64  `json:"expectedRevision,string"`
@@ -59,7 +65,7 @@ type PermissionResult struct {
 
 const permissionColumns = `p.id,p.user_id,p.bot_id,b.username,p.per_transfer_minor,p.budget_minor,
  p.spent_minor,p.budget_minor-p.spent_minor,p.revision,
- CASE WHEN p.revoked_at IS NULL THEN 'active' ELSE 'revoked' END,p.updated_at`
+ CASE WHEN p.revoked_at IS NOT NULL THEN 'revoked' WHEN p.paused THEN 'paused' ELSE 'active' END,p.updated_at`
 
 func scanPermission(row pgx.Row, extra ...any) (Permission, error) {
 	var p Permission
@@ -100,7 +106,7 @@ func (s *Service) permissions(ctx context.Context, userID, cursor int64) (Permis
 		return PermissionPage{}, err
 	}
 	rows, err := s.db.Query(ctx, `SELECT * FROM (
- SELECT `+permissionColumns+`,count(*) OVER (),count(*) FILTER(WHERE p.revoked_at IS NULL) OVER ()
+ SELECT `+permissionColumns+`,count(*) OVER (),count(*) FILTER(WHERE p.revoked_at IS NULL AND NOT p.paused) OVER ()
  FROM transfer_permissions p JOIN bots b ON b.id=p.bot_id WHERE ($1::bigint=0 OR p.user_id=$1)
  ) list WHERE ($2::bigint=0 OR list.id<$2) ORDER BY list.id DESC LIMIT $3`, userID, cursor, pageSize+1)
 	if err != nil {
@@ -139,6 +145,18 @@ func (s *Service) Grant(ctx context.Context, p identity.Principal, botID int64, 
 
 func (s *Service) Update(ctx context.Context, p identity.Principal, botID int64, cmd PermissionCommand) (PermissionResult, error) {
 	return s.changePermission(ctx, p, "permission_update", permissionChange{PermissionCommand: cmd, BotID: botID})
+}
+
+func (s *Service) SetPermissionState(ctx context.Context, p identity.Principal, botID int64, cmd PermissionStateCommand) (PermissionResult, error) {
+	if !identity.Can(p, identity.ManageTransferPermissions) {
+		return PermissionResult{}, identity.ErrForbidden
+	}
+	if cmd.Action != "pause" && cmd.Action != "resume" {
+		return PermissionResult{}, economy.ErrInvalid
+	}
+	return s.changePermission(ctx, p, "permission_"+cmd.Action, permissionChange{
+		BotID: botID, PermissionCommand: PermissionCommand{RequestID: cmd.RequestID, ExpectedRevision: cmd.ExpectedRevision},
+	})
 }
 
 func revokeChange(cmd RevokeCommand) permissionChange {
@@ -192,10 +210,12 @@ func (s *Service) changePermission(ctx context.Context, p identity.Principal, ki
 		switch {
 		case cmd.ExpectedRevision != previous.Revision:
 			r.Code = "stale"
-		case kind == "permission_grant" && previous.Status == "active":
+		case kind == "permission_grant" && (previous.Status == "active" || previous.Status == "paused"):
 			r.Code = "permission_exists"
 		case kind != "permission_grant" && previous.Status == "revoked":
 			r.Code = "permission_revoked"
+		case kind == "permission_pause" && previous.Status == "paused", kind == "permission_resume" && previous.Status == "active":
+			r.Code = "permission_unchanged"
 		case (kind == "permission_grant" || kind == "permission_update") && (cmd.PerTransfer <= 0 || cmd.Budget <= 0):
 			r.Code = "invalid_limits"
 		case kind == "permission_update" && cmd.Budget < previous.Spent:
@@ -225,8 +245,11 @@ func (c commandTx) applyPermission(kind string, cmd permissionChange, previous P
 	case id == 0:
 		err = c.tx.QueryRow(c.ctx, `INSERT INTO transfer_permissions(user_id,bot_id,per_transfer_minor,budget_minor,updated_at)
  VALUES($1,$2,$3,$4,$5) RETURNING id`, previous.UserID, previous.BotID, cmd.PerTransfer, cmd.Budget, c.at).Scan(&id)
+	case kind == "permission_pause" || kind == "permission_resume":
+		_, err = c.tx.Exec(c.ctx, `UPDATE transfer_permissions SET paused=$2,updated_at=$3,revision=revision+1 WHERE id=$1`,
+			id, kind == "permission_pause", c.at)
 	case kind == "permission_revoke" || kind == "permission_admin_revoke":
-		_, err = c.tx.Exec(c.ctx, `UPDATE transfer_permissions SET revoked_at=$2,updated_at=$2,revision=revision+1 WHERE id=$1`, id, c.at)
+		_, err = c.tx.Exec(c.ctx, `UPDATE transfer_permissions SET paused=false,revoked_at=$2,updated_at=$2,revision=revision+1 WHERE id=$1`, id, c.at)
 	default:
 		_, err = c.tx.Exec(c.ctx, `UPDATE transfer_permissions SET per_transfer_minor=$2,budget_minor=$3,updated_at=$4,
  spent_minor=CASE WHEN revoked_at IS NULL THEN spent_minor ELSE 0 END,revoked_at=NULL,revision=revision+1 WHERE id=$1`,
@@ -255,7 +278,7 @@ func (s *Service) LookupPermission(ctx context.Context, p identity.Principal, ke
 		if !identity.Can(p, identity.AdminAccess) {
 			return PermissionResult{}, identity.ErrForbidden
 		}
-	case "permission_grant", "permission_update", "permission_revoke":
+	case "permission_grant", "permission_update", "permission_pause", "permission_resume", "permission_revoke":
 		if r.Permission.UserID != p.ID {
 			return PermissionResult{}, economy.ErrMissing
 		}

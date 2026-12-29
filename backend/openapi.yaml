@@ -2060,8 +2060,8 @@ paths:
         '503': {$ref: '#/components/responses/PaymentsUnavailable'}
   /me/transfer-permissions/{botId}:
     put:
-      summary: Выдать разрешение или изменить лимиты
-      description: Требуется transfer-permissions.manage.self.
+      summary: Выдать разрешение, изменить лимиты, приостановить или возобновить списания
+      description: Требуется transfer-permissions.manage.self. Пауза и возобновление сохраняют лимиты и расход. Смена состояния требует текущей версии. Сверяйте результат через GET /payments/requests/{key}.
       parameters:
       - $ref: '#/components/parameters/PaymentBotID'
       requestBody:
@@ -3439,7 +3439,7 @@ components:
                 code: "insufficient_funds"
                 quote: {"sender":{"kind":"user","id":"1"},"recipient":{"kind":"bot","id":"7"},"amountMinor":"10000","message":"","feeMinor":"50","totalMinor":"10050","rate":"0.5","initiator":"user","initiatorId":"1","availableMinor":"9000","afterMinor":"0","shortfallMinor":"1050","code":"insufficient_funds"}
     PermissionRefusal:
-      description: Изменение не разрешено, например новый бюджет меньше уже потраченного.
+      description: Повторное задание текущего состояния даёт permission_unchanged, изменение отозванного доступа — permission_revoked, новая выдача при активном или приостановленном доступе — permission_exists. Бюджет ниже расхода даёт budget_below_spent.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/PermissionResult'}
@@ -4065,6 +4065,18 @@ components:
         operationId: {$ref: '#/components/schemas/ListingPositive'}
         quote: {$ref: '#/components/schemas/TransferQuote'}
     PermissionCommand:
+      oneOf:
+      - $ref: '#/components/schemas/PermissionLimitsCommand'
+      - $ref: '#/components/schemas/PermissionStateCommand'
+    PermissionStateCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, action, expectedRevision]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        action: {type: string, enum: [pause, resume]}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+    PermissionLimitsCommand:
       type: object
       additionalProperties: false
       description: Для первой выдачи передайте ревизию 0. Лимит относится к сумме перевода, из бюджета вычитается вся сумма с комиссией.
@@ -4106,7 +4118,7 @@ components:
         spentMinor: {$ref: '#/components/schemas/MarketCount'}
         remainingMinor: {$ref: '#/components/schemas/MarketCount'}
         revision: {$ref: '#/components/schemas/MarketCount'}
-        status: {type: string, enum: [active, revoked, '']}
+        status: {type: string, enum: [active, paused, revoked, '']}
         updatedAt: {type: string, format: date-time}
     PermissionPage:
       type: object
@@ -4128,7 +4140,7 @@ components:
         status: {type: string, enum: [confirmed, rejected]}
         code: {type: string}
         createdAt: {type: string, format: date-time}
-        kind: {type: string, enum: [permission_grant, permission_update, permission_revoke, permission_admin_revoke]}
+        kind: {type: string, enum: [permission_grant, permission_update, permission_pause, permission_resume, permission_revoke, permission_admin_revoke]}
         permission: {$ref: '#/components/schemas/Permission'}
     PermissionEvent:
       type: object
@@ -4139,7 +4151,7 @@ components:
         permissionId: {$ref: '#/components/schemas/ListingPositive'}
         actorId: {$ref: '#/components/schemas/ListingPositive'}
         requestId: {$ref: '#/components/schemas/TradeKey'}
-        kind: {type: string, enum: [permission_grant, permission_update, permission_revoke, permission_admin_revoke]}
+        kind: {type: string, enum: [permission_grant, permission_update, permission_pause, permission_resume, permission_revoke, permission_admin_revoke]}
         reason: {type: string}
         parameters: {type: object}
         previous: {$ref: '#/components/schemas/Permission'}

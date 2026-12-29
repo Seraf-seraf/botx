@@ -27,6 +27,15 @@ func TestPaymentOpenAPI(t *testing.T) {
 	if err = yaml.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
+	spec := readIntegrationSpec(t)
+	if len(spec.Components.Schemas["PermissionCommand"].OneOf) != 2 {
+		t.Error("permission changes need separate limit and pause commands")
+	}
+	state := spec.Components.Schemas["PermissionStateCommand"]
+	if state.Additional == nil || *state.Additional || len(state.Properties) != 3 || len(state.Required) != 3 ||
+		state.Properties["requestId"] == nil || state.Properties["action"] == nil || state.Properties["expectedRevision"] == nil {
+		t.Error("pause and resume accept only the key, action and expected revision")
+	}
 	for _, tc := range []struct{ method, path, right string }{
 		{"GET", "/recipients", "recipients.read"},
 		{"POST", "/transfers", "transfers.write.self"},

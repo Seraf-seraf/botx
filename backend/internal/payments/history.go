@@ -180,7 +180,7 @@ func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) 
 		return TransferResult{}, err
 	}
 	switch header.Kind {
-	case "permission_grant", "permission_update", "permission_revoke", "permission_admin_revoke", "payment_create", "payment_cancel":
+	case "permission_grant", "permission_update", "permission_pause", "permission_resume", "permission_revoke", "permission_admin_revoke", "payment_create", "payment_cancel":
 		return TransferResult{}, economy.ErrMissing
 	case "transfer", "payment", "reward":
 	default:
