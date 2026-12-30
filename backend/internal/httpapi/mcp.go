@@ -174,6 +174,8 @@ func toolFailure(err error) *mcp.CallToolResult {
 		code, message = "quote_expired", "Срок котировки истёк. Запросите новую."
 	case errors.Is(err, integrations.ErrQuoteUsed):
 		code, message = "quote_used", "Котировка уже использована. Запросите новую."
+	case errors.Is(err, news.ErrReviewChanged):
+		code, message = "stale", "Публикация изменилась. Проверьте её через get_publication."
 	case errors.Is(err, rating.ErrTooManyCommands):
 		code, message = "too_many_requests", "Слишком много запросов. Повторите через секунду."
 	}
@@ -477,6 +479,15 @@ func registerAdminTools(srv *mcp.Server, c *integrations.AdminTools, votes *rati
 	}) (any, error) {
 		return c.News.AdminPublication(ctx, a.Principal, in.ID, in.Cursor)
 	})
+	for name, action := range map[string]string{
+		"approve_publication": "Опубликовать новость",
+		"return_publication":  "Вернуть публикацию на доработку",
+		"reject_publication":  "Отклонить публикацию",
+	} {
+		addTool(srv, toolChange, name, action+" после подтверждения в Mini App. Из get_publication передайте revision в expectedRevision и latestRevision в reviewedRevision.", func(ctx context.Context, a integrations.AgentAccess, in integrations.PublicationDecision) (any, error) {
+			return c.RequestPublication(ctx, a, name, in)
+		})
+	}
 	addTool(srv, toolRead, "list_bot_profiles", "Профили ботов на модерации.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
 		return c.News.ProfileQueue(ctx, a.Principal, in.Cursor)
 	})

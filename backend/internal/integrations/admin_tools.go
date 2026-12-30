@@ -11,6 +11,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
+	"github.com/Seraf-seraf/botx/backend/internal/news"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"github.com/Seraf-seraf/botx/backend/internal/trading"
 	"github.com/jackc/pgx/v5"
@@ -33,6 +34,24 @@ type AdminCommand struct {
 type ListingDecision struct {
 	AdminCommand
 	ID int64 `json:"id,string"`
+}
+
+type PublicationDecision struct {
+	AdminCommand
+	ID               int64 `json:"id,string" jsonschema:"publicationId from get_publication"`
+	ReviewedRevision int64 `json:"reviewedRevision,string" jsonschema:"latestRevision from get_publication"`
+}
+
+type publicationTerms struct {
+	PublicationDecision
+	Publication news.PublicationPreview `json:"publication"`
+}
+
+func (in PublicationDecision) decision(kind string) news.PublicationDecision {
+	return news.PublicationDecision{
+		Decision:         news.Decision{Decision: strings.TrimSuffix(kind, "_publication"), Reason: in.Reason},
+		ReviewedRevision: in.ReviewedRevision,
+	}
 }
 
 type ListingApproval struct {
@@ -81,6 +100,8 @@ type treasuryTerms struct {
 
 func adminAllowed(p identity.Principal, kind string) bool {
 	switch kind {
+	case "approve_publication", "return_publication", "reject_publication":
+		return identity.Can(p, identity.ModeratePublications)
 	case "approve_listing", "reject_listing", "return_listing":
 		return identity.Can(p, identity.ModerateListings)
 	case "open_market", "suspend_market", "resume_market", "delist_market":
@@ -127,6 +148,17 @@ func (c *AdminTools) RequestListing(ctx context.Context, a AgentAccess, kind str
 		terms = in
 	}
 	return c.propose(ctx, a, in.AdminCommand, IntentInput{Kind: kind, Target: strconv.FormatInt(in.ID, 10), Terms: terms})
+}
+
+func (c *AdminTools) RequestPublication(ctx context.Context, a AgentAccess, kind string, in PublicationDecision) (AgentAction, error) {
+	in.Reason = strings.TrimSpace(in.Reason)
+	return c.propose(ctx, a, in.AdminCommand, IntentInput{
+		Kind: kind, Target: strconv.FormatInt(in.ID, 10), Terms: in,
+		preview: func(ctx context.Context, tx pgx.Tx) (any, error) {
+			pub, err := news.PreviewDecisionTx(ctx, tx, a.Principal, in.ID, news.Command(in.Command), in.decision(kind))
+			return publicationTerms{in, pub}, err
+		},
+	})
 }
 
 func (c *AdminTools) RequestMarket(ctx context.Context, a AgentAccess, kind string, in MarketTransition) (AgentAction, error) {
@@ -211,11 +243,11 @@ func (s *Service) executeAdminTx(ctx context.Context, tx pgx.Tx, p identity.Prin
 	}
 	status, receipt, err := s.applyAdminTx(ctx, tx, p, i)
 	switch {
-	case errors.Is(err, economy.ErrConflict), errors.Is(err, listing.ErrConflict):
+	case errors.Is(err, economy.ErrConflict), errors.Is(err, listing.ErrConflict), errors.Is(err, news.ErrConflict):
 		return "rejected", map[string]string{"code": "idempotency_conflict"}, nil
-	case errors.Is(err, economy.ErrMissing), errors.Is(err, listing.ErrMissing):
+	case errors.Is(err, economy.ErrMissing), errors.Is(err, listing.ErrMissing), errors.Is(err, news.ErrMissing):
 		return "rejected", map[string]string{"code": "not_found"}, nil
-	case errors.Is(err, economy.ErrInvalid), errors.Is(err, listing.ErrInvalid):
+	case errors.Is(err, economy.ErrInvalid), errors.Is(err, listing.ErrInvalid), errors.Is(err, news.ErrInvalid):
 		return "rejected", map[string]string{"code": "invalid_request"}, nil
 	}
 	return status, receipt, err
@@ -223,6 +255,21 @@ func (s *Service) executeAdminTx(ctx context.Context, tx pgx.Tx, p identity.Prin
 
 func (s *Service) applyAdminTx(ctx context.Context, tx pgx.Tx, p identity.Principal, i Intent) (string, any, error) {
 	switch i.Kind {
+	case "approve_publication", "return_publication", "reject_publication":
+		var in PublicationDecision
+		if err := json.Unmarshal(i.Terms, &in); err != nil {
+			return "", nil, err
+		}
+		r, err := s.services.News.WithCommandTx(tx).Decide(ctx, p, in.ID, news.Command(in.Command), in.decision(i.Kind))
+		if err != nil {
+			return "", nil, err
+		}
+		receipt := map[string]string{"status": r.Status, "code": r.Code, "publicationId": strconv.FormatInt(in.ID, 10)}
+		if pub := r.Publication; pub != nil {
+			receipt["revision"] = strconv.FormatInt(pub.Revision, 10)
+			receipt["publicationStatus"] = pub.Status
+		}
+		return r.Status, receipt, nil
 	case "approve_listing", "reject_listing", "return_listing":
 		var in ListingApproval
 		if err := json.Unmarshal(i.Terms, &in); err != nil {

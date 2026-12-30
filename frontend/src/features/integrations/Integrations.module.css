@@ -7,6 +7,8 @@
 .page h2 { font: var(--botx-font-section); }
 .page p { color: var(--botx-muted); font: var(--botx-font-caption); }
 .page header { display: grid; gap: 4px; }
+.publication { display: grid; gap: var(--botx-space-12); }
+.publication p { color: var(--botx-text); font: var(--botx-font-body); }
 .card { display: grid; gap: 8px; min-width: 0; padding: 13px; border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); background: var(--botx-surface); font: var(--botx-font-caption); }
 .card strong { font: var(--botx-font-caption-bold); }
 .card small { color: var(--botx-muted); font: var(--botx-font-tiny); }

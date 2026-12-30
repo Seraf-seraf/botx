@@ -27,12 +27,21 @@ var (
 const pageSize = 20
 
 type Service struct {
-	db  *pgxpool.Pool
-	now func() time.Time
+	db           *pgxpool.Pool
+	now          func() time.Time
+	beginCommand func(context.Context) (pgx.Tx, error)
 }
 
 func NewService(db *pgxpool.Pool, now func() time.Time) *Service {
-	return &Service{db: db, now: now}
+	return &Service{db: db, now: now, beginCommand: func(ctx context.Context) (pgx.Tx, error) {
+		return db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	}}
+}
+
+// WithCommandTx keeps the moderator's decision and the agent receipt in the same transaction.
+func (s Service) WithCommandTx(tx pgx.Tx) *Service {
+	s.beginCommand = tx.Begin
+	return &s
 }
 
 type Command struct {
@@ -246,7 +255,7 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key string,
 	if !economy.ValidRequestID(key) {
 		return Result{}, ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	tx, err := s.beginCommand(ctx)
 	if err != nil {
 		return Result{}, err
 	}

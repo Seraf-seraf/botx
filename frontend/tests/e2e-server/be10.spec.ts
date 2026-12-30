@@ -200,7 +200,7 @@ async function connectBot(owner: Account, botId: string): Promise<{mask: string;
   return {mask: result.connection.mask, key: result.key};
 }
 
-async function publishBotNews(owner: Account, reader: Account, admin: Account, botId: string, key: string): Promise<void> {
+async function publishBotNews(owner: Account, reader: Account, admin: Account, moderator: Agent, botId: string, key: string): Promise<void> {
   const title = 'Публикация бота ' + randomUUID().slice(0, 8);
   const agent: Agent = {audience: 'bot', token: key};
   const path = '/owner/bots/' + botId + '/publications';
@@ -250,12 +250,25 @@ async function publishBotNews(owner: Account, reader: Account, admin: Account, b
   await expect(owner.page.getByRole('button', {name: new RegExp(title)})).toContainText('На проверке');
   await api(reader, '/news/' + publicationId, undefined, 404);
 
-  await admin.page.goto('/#/admin/publications/' + publicationId);
+  const review = tool<PublicationRecord>(moderator, 'get_publication', {id: publicationId});
+  const decision = tool<Proposal>(moderator, 'approve_publication', {
+    id: publicationId, requestId: randomUUID(), reason: 'Проверил текст',
+    expectedRevision: review.revision, reviewedRevision: review.latestRevision,
+  });
+  expect(decision.status).toBe('pending_confirmation');
+  await api(reader, '/news/' + publicationId, undefined, 404);
+  await admin.page.goto(mcp);
+  await admin.page.getByRole('link', {name: new RegExp('Опубликовать.*' + title)}).click();
   await expect(admin.page.getByRole('heading', {name: title})).toBeVisible();
-  await click(admin.page, 'Одобрить');
-  await admin.page.getByLabel('Причина').fill('Публикация проверена');
-  await click(admin.page, 'Одобрить публикацию');
-  await expect(admin.page.getByRole('heading', {name: 'Публикация одобрена'})).toBeVisible();
+  await expect(admin.page.getByText('@study_be09_bot', {exact: true})).toBeVisible();
+  await expect(admin.page.getByText(editedText, {exact: true})).toBeVisible();
+  await expect(admin.page.getByText('Проверил текст', {exact: true})).toBeVisible();
+  await capture(admin.page, 'approve-publication');
+  await click(admin.page, 'Опубликовать');
+  await expect(admin.page.getByRole('heading', {name: 'Новость опубликована'})).toBeVisible();
+  expect(tool<Proposal>(moderator, 'get_operation', {requestId: decision.requestId})).toMatchObject({
+    intentId: decision.intentId, status: 'confirmed', result: {publicationId, publicationStatus: 'published'},
+  });
 
   const article = await api<NewsArticle>(reader, '/news/' + publicationId);
   expect(article).toMatchObject({publicationId, source: 'bot', botId, botName: 'StudyBot',
@@ -332,9 +345,8 @@ async function tradeOnce(player: Account, agent: Agent, marketId: string): Promi
   return {playerConnection: access.connectionId, trade, decisionId, receiptId: receipt.id, pendingId: pending.intentId};
 }
 
-async function adjust(admin: Account, playerId: string): Promise<Proposal> {
+async function adjust(admin: Account, agent: Agent, playerId: string): Promise<Proposal> {
   const page = admin.page;
-  const agent = await consent(page, 'admin');
   const before = operations();
   const {revision} = tool<{revision: string}>(agent, 'get_economy');
   const proposed = tool<Proposal>(agent, 'adjust_bc', {requestId: randomUUID(), expectedRevision: revision, reason,
@@ -388,11 +400,12 @@ test('be10 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   // that fill cannot change the approved terms during UI navigation.
   const market = bots.items.find((b: RegisteredBot): boolean => b.issue?.symbol === 'ALTO')!.issue!;
   const botConnection = await connectBot(owner, bot.botId);
-  await publishBotNews(owner, player, admin, bot.botId, botConnection.key);
+  const moderator = await consent(admin.page, 'admin');
+  await publishBotNews(owner, player, admin, moderator, bot.botId, botConnection.key);
   const agent = await consent(player.page, 'client');
   const before = operations().split('|').map(Number);
   const trade = await tradeOnce(player, agent, market.marketId);
-  const adjustment = await adjust(admin, player.session.user.id);
+  const adjustment = await adjust(admin, moderator, player.session.user.id);
   const payment = await charge(owner, player, bot.botId);
   const after = operations();
   const [confirmed, , fills, payments] = after.split('|').map(Number);

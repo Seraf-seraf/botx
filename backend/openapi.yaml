@@ -3807,13 +3807,22 @@ components:
         kind: {type: string}
         target: {type: string}
         quoteId: {type: string, format: uuid}
-        terms: {type: object, description: Неизменные условия команды. При сбросе настроек resetValues содержит действующие после сброса флаги и ставки. Снятые лимиты в это поле не входят.}
+        terms:
+          type: object
+          description: >-
+            Неизменные условия команды. При модерации новости id и expectedRevision относятся к публикации,
+            reviewedRevision указывает на проверяемую редакцию, а publication содержит её текст и подпись автора.
+            При сбросе настроек resetValues содержит действующие после сброса флаги и ставки. Снятые лимиты в это поле не входят.
         createdAt: {type: string, format: date-time}
         expiresAt: {type: string, format: date-time}
         revision: {$ref: '#/components/schemas/ListingPositive'}
         status: {type: string, enum: [pending, declined, expired, confirmed, rejected]}
         decidedAt: {type: string, format: date-time}
-        result: {type: object, description: Квитанция операции или код отказа.}
+        result:
+          type: object
+          description: >-
+            Квитанция операции или код отказа. Для выполненного решения модератора publicationStatus содержит
+            новый статус публикации. При отклонении новости статус поручения равен confirmed, а publicationStatus равен rejected.
     BotScopes:
       type: array
       items: {type: string, enum: [quotes, history, rewards, payments, refunds, transfers, publications]}

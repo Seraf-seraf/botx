@@ -1,6 +1,7 @@
 import type {ApiScope, ExecutionQuote, TradeResult} from './contracts';
 import {ApiError} from './economy-client';
 import type {EconomyClient, Preview, Session} from './economy-client';
+import type {PublicationRecord} from './news-contracts';
 import {count, instant, positiveInt64 as positive, record} from './wire-values';
 import {validQuote, validResult as validTradingResult} from './trading-client';
 
@@ -87,6 +88,8 @@ export interface BotConnections extends Page<BotConnection> {webhooksAvailable: 
 interface AdminTerms {
   reason: string;
   expectedRevision: string;
+  reviewedRevision?: string;
+  publication?: Pick<PublicationRecord, 'botName' | 'username' | 'authorName' | 'draft'>;
   ticker?: string;
   basePriceMinor?: string;
   issuedQuantity?: string;
@@ -191,6 +194,14 @@ function page<T extends {id: string}>(value: Page<T>, cursor: string, valid: (it
 function adminTerms(kind: string, target: string, v: Record<string, unknown>): boolean {
   if (!positive(v.expectedRevision) || !text(v.reason)) return false;
   switch (kind) {
+    case 'approve_publication': case 'return_publication': case 'reject_publication': {
+      const post = v.publication;
+      if (!positive(target) || v.id !== target || !positive(v.reviewedRevision) ||
+        !record(post) || !text(post.authorName) || typeof post.botName !== 'string' || typeof post.username !== 'string') return false;
+      const draft = post.draft;
+      return record(draft) && text(draft.title) && text(draft.body) && text(draft.category) &&
+        [draft.version, draft.details, draft.link].every((field: unknown): boolean => field === undefined || typeof field === 'string');
+    }
     case 'approve_listing':
       return v.id === target && text(v.ticker) && count(v.basePriceMinor) && count(v.issuedQuantity);
     case 'reject_listing': case 'return_listing':

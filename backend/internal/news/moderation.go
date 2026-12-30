@@ -2,14 +2,46 @@ package news
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
+	"github.com/jackc/pgx/v5"
 )
+
+var ErrReviewChanged = errors.New("publication under review has changed")
 
 type PublicationDecision struct {
 	Decision
 	ReviewedRevision int64 `json:"reviewedRevision,string"`
+}
+
+// PublicationPreview contains only the submitted text and its byline.
+type PublicationPreview struct {
+	BotName    string  `json:"botName"`
+	Username   string  `json:"username"`
+	AuthorName string  `json:"authorName"`
+	Draft      Content `json:"draft"`
+}
+
+func PreviewDecisionTx(ctx context.Context, tx pgx.Tx, p identity.Principal, id int64, c Command, d PublicationDecision) (PublicationPreview, error) {
+	if !identity.Can(p, identity.ModeratePublications) {
+		return PublicationPreview{}, identity.ErrForbidden
+	}
+	if _, code := d.status("published"); code != "" || id <= 0 || c.ExpectedRevision <= 0 || d.ReviewedRevision <= 0 {
+		return PublicationPreview{}, ErrInvalid
+	}
+	pub, err := scanPublication(tx.QueryRow(ctx, publicationSelect+`
+ WHERE p.id=$1 AND p.source='bot' AND p.status<>'draft' FOR SHARE OF p`, id))
+	if err != nil {
+		return PublicationPreview{}, err
+	}
+	if pub.Status != "in_review" || pub.Revision != c.ExpectedRevision || pub.LatestRevision != d.ReviewedRevision {
+		return PublicationPreview{}, ErrReviewChanged
+	}
+	return PublicationPreview{
+		BotName: pub.BotName, Username: pub.Username, AuthorName: pub.AuthorName, Draft: pub.Draft,
+	}, nil
 }
 
 func (s *Service) Decide(ctx context.Context, p identity.Principal, id int64, c Command, d PublicationDecision) (Result, error) {

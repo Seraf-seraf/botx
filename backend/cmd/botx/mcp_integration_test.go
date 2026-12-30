@@ -71,7 +71,7 @@ func checkToolCatalog(t *testing.T, issuer, audience, token string, status int) 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]int{"client": 39, "admin": 29, "bot": 16}
+	expected := map[string]int{"client": 39, "admin": 32, "bot": 16}
 	if len(result.Result.Tools) != expected[audience] || result.Result.NextCursor != "" {
 		t.Fatalf("unexpected %s catalog size: %d", audience, len(result.Result.Tools))
 	}
@@ -92,6 +92,7 @@ func checkToolCatalog(t *testing.T, issuer, audience, token string, status int) 
 			read = false
 		case "buy_shares", "sell_shares", "set_vote", "transfer_bc", "pay_request", "get_payment_request", "reward_user", "refund",
 			"update_publication", "submit_publication",
+			"approve_publication", "return_publication", "reject_publication",
 			"approve_listing", "reject_listing", "return_listing", "open_market", "suspend_market", "resume_market",
 			"delist_market", "set_fee_rules", "set_platform_settings", "issue_bc", "adjust_bc":
 			read, destructive = false, true
@@ -207,7 +208,12 @@ func TestMCPAudiences(t *testing.T) {
 	}
 	access := token.AccessToken
 	checkToolCatalog(t, issuer, "client", player, 200)
-	checkToolCatalog(t, issuer, "admin", admin, 200)
+	adminTools := checkToolCatalog(t, issuer, "admin", admin, 200)
+	for _, name := range []string{"approve_publication", "return_publication", "reject_publication"} {
+		if !slices.Contains(adminTools, name) {
+			t.Fatalf("missing admin tool %s", name)
+		}
+	}
 	checkToolCatalog(t, issuer, "bot", access, 200)
 	seed := botHTTP(f)(key, "POST", "publications", `{"requestId":"oauth_publication","content":{"category":"update","title":"OAuth list","body":"OAuth body"}}`, 200)
 	oauthList := callAgent(t, issuer, "bot", access, "list_publications", map[string]any{}, false)

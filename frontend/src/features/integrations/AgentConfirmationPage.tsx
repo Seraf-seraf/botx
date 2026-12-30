@@ -6,6 +6,7 @@ import {agentLabel} from '../../shared/data/integrations-client';
 import type {AgentIntent, IntegrationsClient, SubmitIntegration} from '../../shared/data/integrations-client';
 import {Button} from '../../shared/ui/Button';
 import {groups} from '../admin/EconomySettingsForm';
+import {ArticleByline, ArticleText} from '../news/PublicationPage';
 import {ConnectedTradeReceipt} from '../trading/TradeReceipt';
 import {Calculation} from '../trading/TradeSheet';
 import styles from './Integrations.module.css';
@@ -17,11 +18,19 @@ const adminActions: Record<string, string> = {
   set_platform_settings: 'Изменить настройки', issue_bc: 'Выпустить BC', adjust_bc: 'Скорректировать баланс',
 };
 
+const publicationActions: Record<string, {button: string; result: string}> = {
+  approve_publication: {button: 'Опубликовать', result: 'Новость опубликована'},
+  return_publication: {button: 'Вернуть на доработку', result: 'Публикация возвращена на доработку'},
+  reject_publication: {button: 'Отклонить публикацию', result: 'Публикация отклонена'},
+};
+
 export function intentName(item: AgentIntent): string {
   if (item.audience === 'client') {
     const q = item.terms;
     return (q.side === 'buy' ? 'Покупка' : 'Продажа') + ' · ' + q.ticker + ' · ' + q.quantity + ' шт.';
   }
+  const post = item.terms.publication;
+  if (post) return publicationActions[item.kind]!.button + ' «' + post.draft.title + '»';
   const [target, owner] = item.target.split('/');
   if (target === 'economy_settings') return adminActions[item.kind]!;
   const subject = target === 'system' ? 'Резерв' : target === 'user' ? 'Игрок №' + owner :
@@ -55,6 +64,15 @@ function Setting({name, value}: {name: string; value: string | undefined}): Reac
 
 function AdminTerms({item}: {item: Extract<AgentIntent, {audience: 'admin'}>}): ReactElement {
   const t = item.terms;
+  const post = t.publication;
+  if (post) return <>
+    <article className={styles.publication}>
+      <ArticleByline post={{source: 'bot', ...post}} />
+      <h2>{post.draft.title}</h2>
+      <ArticleText content={post.draft} />
+    </article>
+    <div><strong>Причина решения</strong><p>{t.reason}</p></div>
+  </>;
   const p = t.preview;
   return <div className={styles.card}>
     <strong>Причина</strong><p>{t.reason}</p>
@@ -88,23 +106,30 @@ export function AgentConfirmationPage({item, decision}: {item: AgentIntent; deci
   const navigate = useNavigate();
   const expired = useExpired(item.expiresAt);
   const trade = item.audience === 'client';
+  const review = !trade && item.terms.publication ? publicationActions[item.kind] : undefined;
   const unavailable = item.status === 'pending' && !decision?.active;
   const pending = item.status === 'pending' && !expired && !unavailable;
   const title = unavailable ? 'Подключение отозвано' :
     item.status === 'expired' || item.status === 'pending' && expired ? 'Срок поручения истёк' :
-      {pending: 'Проверьте поручение', confirmed: 'Поручение выполнено',
-        declined: 'Поручение отклонено', rejected: 'Операция не выполнена'}[item.status];
+      {pending: review ? 'Публикация №' + item.target : 'Проверьте поручение',
+        confirmed: review?.result ?? 'Поручение выполнено',
+        declined: review ? 'Поручение отменено' : 'Поручение отклонено', rejected: 'Операция не выполнена'}[item.status];
   return <section className={`${styles.page} ${styles.confirm}`}>
     <header>
       <h1>{title}</h1>
-      <p>{agentLabel(item.clientId)} · {trade ? 'Client MCP' : 'Administrative MCP'} · BOTX №{item.userId}</p>
-      <p>Поручение №{item.id} · Подключение №{item.connectionId}</p>
+      {!trade && review ? <>
+        <p>Поручение №{item.id} от {agentLabel(item.clientId)}</p>
+        <p>Редакция {item.terms.reviewedRevision}</p>
+      </> : <>
+        <p>{agentLabel(item.clientId)} · {trade ? 'Client MCP' : 'Administrative MCP'} · BOTX №{item.userId}</p>
+        <p>Поручение №{item.id} · Подключение №{item.connectionId}</p>
+      </>}
       {item.decidedAt && <p>Решение · {new Date(item.decidedAt).toLocaleString('ru-RU')}</p>}
     </header>
     {trade && item.status === 'confirmed' && item.result?.receipt
       ? <ConnectedTradeReceipt receipt={item.result.receipt} />
       : <>
-        <h2>{intentName(item)}</h2>
+        {!review && <h2>{intentName(item)}</h2>}
         {trade ? <div className={styles.card}>
           <p>Рынок №{item.terms.marketId}</p>
           <Calculation quote={item.terms} />
@@ -114,16 +139,18 @@ export function AgentConfirmationPage({item, decision}: {item: AgentIntent; deci
     {pending && decision ? <>
       <strong className={styles.warning}>Действует до {new Date(item.expiresAt).toLocaleString('ru-RU')}</strong>
       {(trade || !item.terms.preview?.code) && <Button onClick={(): void => decision.submit(() => decision.client.decide(item, 'confirm'))}>
-        {trade ? 'Подтвердить сделку' : 'Подтвердить действие'}
+        {trade ? 'Подтвердить сделку' : review?.button ?? 'Подтвердить действие'}
       </Button>}
       <Button variant="secondary" onClick={(): void => decision.submit(() => decision.client.decide(item, 'decline'))}>
-        Отклонить
+        {review ? 'Отменить поручение' : 'Отклонить'}
       </Button>
     </> : <>
       {(item.status === 'rejected' || expired && item.status === 'pending' || item.status === 'expired') && <div role="status" className={styles.card}>
-        {item.result?.code && <p>Код отказа · {item.result.code}</p>}
-        {item.result?.code === 'quote_changed' && <strong>Условия сделки изменились.</strong>}
-        <p>Нужно новое поручение. Проверьте его условия перед подтверждением.</p>
+        {review ? <p>{item.result?.code === 'stale' ? 'Публикация изменилась.' : 'Запросите новое поручение.'}</p> : <>
+          {item.result?.code && <p>Код отказа · {item.result.code}</p>}
+          {item.result?.code === 'quote_changed' && <strong>Условия сделки изменились.</strong>}
+          <p>Нужно новое поручение. Проверьте его условия перед подтверждением.</p>
+        </>}
       </div>}
       {trade && item.result?.quote?.quoteId && <div className={styles.card}>
         <h2>Новые условия</h2>

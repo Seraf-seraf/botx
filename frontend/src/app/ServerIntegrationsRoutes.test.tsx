@@ -359,6 +359,47 @@ it('inspects another bot’s masked API connection separately from wallet permis
   expect(calls).toEqual(['GET /admin/connections/22']);
 });
 
+function publicationProposal(kind: string) {
+  const publication = {botName: 'StudyBot', username: 'study_bot', authorName: 'StudyBot',
+    draft: {category: 'update', title: 'Расписание', body: 'Занятия по средам.', link: 'https://example.org/lessons'}};
+  return {id: '21', connectionId: '10', clientId: 'Portfolio', userId: '7', audience: 'admin', kind,
+    target: '42', requestId: 'review', status: 'pending', revision: '1', createdAt: date,
+    expiresAt: new Date(Date.now() + 300000).toISOString(),
+    terms: {requestId: 'review', id: '42', expectedRevision: '4', reviewedRevision: '2', reason: 'Уточните время', publication}};
+}
+
+it('distinguishes canceling the agent request from rejecting the publication', async (): Promise<void> => {
+  const item = publicationProposal('reject_publication');
+  const sent: string[] = [];
+  start(card, (path, method): Response => {
+    if (path === agents) return Response.json({items: [{...agent, audience: 'admin'}]});
+    if (method === 'GET') return Response.json(item);
+    sent.push(path);
+    return Response.json({...item, revision: '2', status: 'declined'});
+  }, '7', true);
+  expect(await screen.findByText('Расписание')).toBeInTheDocument();
+  expect(screen.getByText('Занятия по средам.')).toBeInTheDocument();
+  expect(screen.getByText('@study_bot')).toBeInTheDocument();
+  expect(screen.getByText('Уточните время')).toBeInTheDocument();
+  expect(screen.getByRole('link', {name: 'https://example.org/lessons'})).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Отклонить публикацию'})).toBeEnabled();
+  await click('Отменить поручение');
+  expect(await screen.findByText('Поручение отменено')).toBeInTheDocument();
+  expect(sent).toEqual([intents + '/21/decline']);
+});
+
+it('shows a stale review when another moderator already decided', async (): Promise<void> => {
+  const item = publicationProposal('return_publication');
+  start(card, (path, method): Response => {
+    if (path === agents) return Response.json({items: [{...agent, audience: 'admin'}]});
+    if (method === 'GET') return Response.json(item);
+    return Response.json({...item, revision: '2', status: 'rejected', result: {code: 'stale'}}, {status: 422});
+  }, '7', true);
+  await click('Вернуть на доработку');
+  expect(await screen.findByText('Публикация изменилась.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: 'Вернуть на доработку'})).toBeNull();
+});
+
 it('shows the signed-in administrator the exact economic proposal and receipt', async (): Promise<void> => {
   const admin = {...agent, audience: 'admin', scopes: ['admin']};
   const item = financialProposal();
