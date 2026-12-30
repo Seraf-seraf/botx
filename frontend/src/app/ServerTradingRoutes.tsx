@@ -28,44 +28,17 @@ interface Screen {
   source: ServerSource;
 }
 
-function Pagination({next}: {next: string | undefined}): ReactElement {
-  const [params, setParams] = useSearchParams();
-  const {state} = useLocation();
-  const go = (cursor: string): void => {
-    const query = new URLSearchParams(params);
-    if (cursor) query.set('cursor', cursor);
-    else query.delete('cursor');
-    void setParams(query, {replace: true, state});
-  };
-  return (
-    <>
-      {next && <Button onClick={(): void => go(next)}>Следующая страница</Button>}
-      {params.has('cursor') && (
-        <Button variant="secondary" onClick={(): void => go('')}>
-          В начало списка
-        </Button>
-      )}
-    </>
-  );
-}
-
 function PortfolioScreen({source, cursor}: Screen & {cursor: string}): ReactElement {
   const read = useCallback(
     (signal: AbortSignal): Promise<Portfolio> => source.trading.portfolio(cursor, signal),
     [source, cursor],
   );
-  const {data, notice} = useLiveData(read);
-  return (
-    <>
-      {notice}
-      {data && (
-        <>
-          <ConnectedPortfolio portfolio={data} />
-          <Pagination next={data.nextCursor} />
-        </>
-      )}
-    </>
-  );
+  const {data, pendingPage, notice} = useLiveData(read);
+  const page = data ?? pendingPage;
+  return <>
+    {!pendingPage && notice}
+    {page && <ConnectedPortfolio portfolio={page} loading={!!pendingPage} />}
+  </>;
 }
 
 function TradesScreen({source, cursor, marketId}: Screen & {cursor: string; marketId: string}): ReactElement {
@@ -73,18 +46,12 @@ function TradesScreen({source, cursor, marketId}: Screen & {cursor: string; mark
     (signal: AbortSignal): Promise<TradingPage<PersonalReceipt>> => source.trading.trades(cursor, marketId, signal),
     [source, cursor, marketId],
   );
-  const {data, notice} = useLiveData(read);
-  return (
-    <>
-      {notice}
-      {data && (
-        <>
-          <ConnectedTrades page={data} />
-          <Pagination next={data.nextCursor} />
-        </>
-      )}
-    </>
-  );
+  const {data, pendingPage, notice} = useLiveData(read);
+  const page = data ?? pendingPage;
+  return <>
+    {!pendingPage && notice}
+    {page && <ConnectedTrades page={page} loading={!!pendingPage} />}
+  </>;
 }
 
 function ReceiptScreen({source, id, operation}: Screen & {id: string; operation: string}): ReactElement {
@@ -126,18 +93,12 @@ function MarketOperations({source, id, cursor}: AdminPage): ReactElement {
     (signal: AbortSignal): Promise<MarketTrades> => source.trading.adminTrades(id, cursor, signal),
     [source, id, cursor],
   );
-  const {data, notice} = useLiveData(read);
-  return (
-    <>
-      {notice}
-      {data && (
-        <>
-          <ConnectedMarketTrades page={data} />
-          <Pagination next={data.nextCursor} />
-        </>
-      )}
-    </>
-  );
+  const {data, pendingPage, notice} = useLiveData(read);
+  const page = data ?? pendingPage;
+  return <>
+    {!pendingPage && notice}
+    {page && <ConnectedMarketTrades page={page} loading={!!pendingPage} />}
+  </>;
 }
 
 function MarketEvents({source, id, cursor}: AdminPage): ReactElement {
@@ -145,18 +106,12 @@ function MarketEvents({source, id, cursor}: AdminPage): ReactElement {
     (signal: AbortSignal): Promise<TradingPage<MarketEvent>> => source.trading.events(id, cursor, signal),
     [source, id, cursor],
   );
-  const {data, notice} = useLiveData(read);
-  return (
-    <>
-      {notice}
-      {data && (
-        <>
-          <ConnectedMarketEvents page={data} />
-          <Pagination next={data.nextCursor} />
-        </>
-      )}
-    </>
-  );
+  const {data, pendingPage, notice} = useLiveData(read);
+  const page = data ?? pendingPage;
+  return <>
+    {!pendingPage && notice}
+    {page && <ConnectedMarketEvents page={page} loading={!!pendingPage} />}
+  </>;
 }
 
 function Management({
@@ -202,10 +157,7 @@ function Management({
     <>
       {notice}
       {screen === 'delisting' ? (
-        <>
-          <ConnectedDelisting data={data} select={select} />
-          <Pagination next={data.nextCursor} />
-        </>
+        <ConnectedDelisting data={data} select={select} />
       ) : (
         <ConnectedMarketManagement market={data.market} select={select} />
       )}
@@ -333,6 +285,8 @@ export function ServerTradingRoutes({source, admin}: Screen & {admin: boolean}):
   ) {
     return <Navigate to="/balance" replace />;
   }
+  // Keep the list header and disabled controls in place while changing pages.
+  const list = !operation && (pathname === '/trades' || pathname === '/portfolio' || screen === 'trades' || screen === 'events');
   const back = (): void => {
     if (state?.fromTrading || pathname === '/portfolio' && state?.fromTab) {
       void navigate(-1);
@@ -354,7 +308,7 @@ export function ServerTradingRoutes({source, admin}: Screen & {admin: boolean}):
   return (
     <AppShell onBack={back} backDisabled={Boolean(snapshot.tradeBusy)} navigation={pathname === '/portfolio' ? 'server' : null}>
       <section
-        key={pathname + search}
+        key={list ? pathname + '?' + marketId : pathname + search}
         className={styles.section}
         style={{overflowWrap: 'anywhere', gridTemplateColumns: 'minmax(0, 1fr)'}}
       >

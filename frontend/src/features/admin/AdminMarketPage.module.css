@@ -23,3 +23,29 @@
 @media (prefers-reduced-motion: reduce) { .forward, .back { animation: none; } }
 
 .delistActions { display: grid; gap: 8px; }
+
+.trades { display: grid; gap: var(--botx-space-16); font: var(--botx-font-caption); }
+.trades header p { margin-top: var(--botx-space-4); font: var(--botx-font-body); color: var(--botx-muted); }
+.trades summary {
+  display: flex;
+  align-items: center;
+  gap: var(--botx-space-8);
+  justify-content: space-between;
+  cursor: pointer;
+  list-style: none;
+}
+.trades summary::-webkit-details-marker { display: none; }
+.trades summary [data-icon] { transform: rotate(90deg); }
+.trades details[open] summary [data-icon] { transform: rotate(-90deg); }
+.totals { border-bottom: 1px solid var(--botx-border); }
+.totals summary { min-height: var(--botx-space-48); }
+.tradeList { display: grid; gap: var(--botx-space-8); }
+.trade { background: var(--botx-surface); border-radius: var(--botx-radius-8); }
+.trade summary { min-height: 64px; padding: var(--botx-space-8) var(--botx-space-12); }
+.trade summary > span:not([data-icon]) { display: grid; gap: var(--botx-space-4); }
+.trade summary > span:first-child { font: var(--botx-font-body-bold); }
+.trade summary > span:nth-child(2) { margin-left: auto; text-align: right; font: var(--botx-font-caption-bold); }
+.trade summary strong { font-weight: inherit; }
+.trade small, .trade time { color: var(--botx-muted); font: var(--botx-font-tiny); }
+.trade > div { border-top: 1px solid var(--botx-border); padding: var(--botx-space-4) var(--botx-space-12); }
+.trade .pair { border: 0; padding-block: var(--botx-space-8); }

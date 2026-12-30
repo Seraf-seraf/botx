@@ -10,6 +10,7 @@ import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import type {RewardPage, WalletEntry} from '../../shared/data/wallet-contracts';
 import {Button} from '../../shared/ui/Button';
+import {Pagination} from '../../shared/ui/Pagination';
 import {PendingDebitNotice, useWalletData, walletName, WalletScreen} from './WalletPage';
 import styles from './RewardExecution.module.css';
 
@@ -29,24 +30,23 @@ export function BotRewardHistoryPage({snapshot, botId, backRef}: {snapshot: AppS
 export function ConnectedRewardHistory({source, botId}: {source: ServerSource; botId: string}): ReactElement {
   const navigate = useNavigate();
   const pending = source.payments.pendingReward(botId);
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const cursor = params.get('cursor') ?? '';
-  const setCursor = (value: string): void => {void setParams(value ? {cursor: value} : {}, {replace: true});};
   const read = useCallback((signal: AbortSignal): Promise<RewardPage> =>
     source.payments.rewards(botId, cursor, signal), [source, botId, cursor]);
-  const {data, notice, refresh} = useWalletData(read);
+  const {data, loading, notice, refresh} = useWalletData(read);
   return <WalletScreen back={(): void => {void navigate('/owner/bots/' + botId + '/rewards');}}>
     <h1>История наград</h1>
     {notice}
-    {data && <>
-      <Card className={styles.card ?? ''}>
+    {data && <Card className={styles.card ?? ''}>
         <strong>@{data.username}</strong>
         <RewardPair label="Выдано сегодня (UTC)" value={bc(data.todayMinor)} />
         <RewardPair label="Доступно" value={bc(data.availableMinor)} />
-      </Card>
-      {pending && !cursor && <PendingDebitNotice source={source} debit={pending} kind="reward" />}
-      {!pending && data.items.length === 0 && <p>Пока нет наград</p>}
-      {data.items.map((row: WalletEntry): ReactElement =>
+    </Card>}
+    {pending && !cursor && <PendingDebitNotice source={source} debit={pending} kind="reward" />}
+    {data && !pending && data.items.length === 0 && <p>Пока нет наград</p>}
+    <Pagination cursor={cursor} next={data?.nextCursor} scope={botId} loading={loading} />
+    {data?.items.map((row: WalletEntry): ReactElement =>
         <button type="button" className={styles.row} key={row.operationId} onClick={(): void => {
           void navigate('/operations/' + row.operationId + '?botId=' + botId, {state: {fromWallet: true}});
         }}>
@@ -54,10 +54,6 @@ export function ConnectedRewardHistory({source, botId}: {source: ServerSource; b
           <span>{row.transfer!.message}</span>
           <span className={styles.caption}>№{row.operationId} · {new Date(row.createdAt).toLocaleString('ru-RU')}</span>
         </button>)}
-      {data.nextCursor && <Button onClick={(): void => setCursor(data.nextCursor ?? '')}>Следующая страница</Button>}
-      <Button variant="secondary" onClick={cursor ? (): void => setCursor('') : refresh}>
-        {cursor ? 'Сначала' : 'Обновить'}
-      </Button>
-    </>}
+    {data && <Button variant="secondary" onClick={refresh}>Обновить</Button>}
   </WalletScreen>;
 }

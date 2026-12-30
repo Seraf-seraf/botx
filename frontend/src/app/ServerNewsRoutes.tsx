@@ -23,6 +23,7 @@ import {positiveInt64 as validId} from '../shared/data/wire-values';
 import type {ServerSource} from '../shared/data/server-source';
 import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';
+import {Pagination} from '../shared/ui/Pagination';
 import {EmptyState} from '../shared/ui/EmptyState';
 import {Icon} from '../shared/ui/Icon';
 import feedStyles from '../features/news/NewsFeed.module.css';
@@ -67,19 +68,33 @@ export function NewsList<T>({load, children, errorTitle, loading}: {
   loading?: ReactElement;
 }): ReactElement {
   const [cursor, setCursor] = useState('');
-  const [previous, setPrevious] = useState<T[]>([]);
-  return <NewsResource errorTitle={errorTitle} loading={loading} key={cursor} load={(signal) => load(cursor, signal)}>
-    {({items, nextCursor}): ReactElement => {
-      const shown = [...previous, ...items];
-      return <>
-        {children(shown)}
-        {nextCursor && <Button variant="secondary" onClick={(): void => {
-          setPrevious(shown);
-          setCursor(nextCursor);
-        }}>Показать ещё</Button>}
-      </>;
-    }}
-  </NewsResource>;
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{cursor: string; attempt: number; page: NewsPage<T>} |
+    {cursor: string; attempt: number; error: string}>();
+  const read = useEffectEvent(load);
+  useEffect((): (() => void) => {
+    const controller = new AbortController();
+    const {signal} = controller;
+    void read(cursor, signal).then((page: NewsPage<T>): void => {
+      if (!signal.aborted) setResult({cursor, attempt, page});
+    }).catch((failure: unknown): void => {
+      if (!signal.aborted) setResult({cursor, attempt, error: newsMessage(failure)});
+    });
+    return (): void => controller.abort();
+  }, [cursor, attempt]);
+  const current = result && result.cursor === cursor && result.attempt === attempt ? result : undefined;
+  const page = current && 'page' in current ? current.page : undefined;
+  const error = current && 'error' in current ? current.error : undefined;
+  const retry = <Button onClick={(): void => setAttempt((value: number): number => value + 1)}>Повторить</Button>;
+  return <>
+    <Pagination local cursor={cursor} next={page?.nextCursor} onChange={(value: string): void => {
+      setCursor(value);
+      setAttempt((currentAttempt: number): number => currentAttempt + 1);
+    }} loading={!page && !error} />
+    {page ? children(page.items) : error && errorTitle ? <div className={feedStyles.feedback} role="alert">
+      <EmptyState icon="x" tone="negative" title={errorTitle} description={error}>{retry}</EmptyState>
+    </div> : error ? <><p role="alert">{error}</p>{retry}</> : loading ?? <p role="status">Загрузка…</p>}
+  </>;
 }
 
 export function useNewsAction(client: NewsClient): {action: NewsAction; feedback: ReactElement | null; error?: unknown} {
@@ -196,7 +211,7 @@ function OwnerScreen({id, section, action, author}: {
         if (section === 'listing') return <ConnectedListingParameters bot={bot} />;
         if (section === 'publications/new') return <ConnectedEditor botId={id} name={bot.name}
           username={bot.username} action={action} author={author} />;
-        if (section === 'publications') return <NewsList load={(cursor, signal) => client.posts(id, cursor, signal)}>
+        if (section === 'publications') return <NewsList key={id} load={(cursor, signal) => client.posts(id, cursor, signal)}>
           {(posts) => <ConnectedOwnerPublications bot={bot} posts={posts} />}
         </NewsList>;
         return <ConnectedOwnerBot bot={bot} />;
@@ -204,7 +219,7 @@ function OwnerScreen({id, section, action, author}: {
     </NewsResource>;
   }
   if (!validId(postId) || extra) return <Navigate replace to={'/owner/bots/' + id} />;
-  if (view === 'history') return <NewsList load={async (cursor, signal) => {
+  if (view === 'history') return <NewsList key={id + ':' + postId} load={async (cursor, signal) => {
     const post = await client.post(id, postId, cursor, signal);
     return post.history ?? {items: []};
   }}>{(items) => <ConnectedPublicationHistory items={items} />}</NewsList>;
@@ -286,7 +301,7 @@ function ReaderScreen({action}: {action: NewsAction}): ReactElement {
     const botId = params.get('botId');
     if (category) filters.set('category', category);
     if (!system && botId) filters.set('botId', botId);
-    const list = <NewsList errorTitle="Не удалось загрузить новости" loading={<NewsSkeletons />}
+    const list = <NewsList key={filters.toString()} errorTitle="Не удалось загрузить новости" loading={<NewsSkeletons />}
       load={(cursor, signal) => client.articles('/news', filters.toString(), cursor, signal)}>
       {(items) => system ? <ConnectedSystemNews items={items} /> : !botId ? <ConnectedFeed items={items} /> :
         <NewsResource load={(signal) => client.channel(botId, signal)}>
@@ -299,7 +314,7 @@ function ReaderScreen({action}: {action: NewsAction}): ReactElement {
     return <section className={feedStyles.page}><ConnectedFeedHeader />{list}</section>;
   }
   if (!validId(id)) return <Navigate replace to="/news" />;
-  if (match?.params['*'] === 'history') return <NewsList
+  if (match?.params['*'] === 'history') return <NewsList key={id}
     load={(cursor, signal) => client.articles('/news/' + id + '/history', '', cursor, signal)}>
     {(items) => <ConnectedPublicationHistory items={items} />}
   </NewsList>;

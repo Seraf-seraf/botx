@@ -1,3 +1,4 @@
+import {Pagination} from '../../shared/ui/Pagination';
 import {MenuLink} from '../../shared/ui/MenuLink';
 import type {MarketAction, MarketCommand, MarketEvent, MarketTrades, TradingMarket} from '../../shared/data/admin-contracts';
 import type {TradingPage} from '../../shared/data/contracts';
@@ -204,35 +205,56 @@ export function ConnectedMarketManagement({market: m, select}: {
   </section>;
 }
 
-export function ConnectedMarketTrades({page}: {page: MarketTrades}): ReactElement {
-  return <section className={styles.page}>
-    <h1>Сделки рынка</h1>
-    <div className={styles.card}>
+export function ConnectedMarketTrades({page, loading}: {page: MarketTrades; loading: boolean}): ReactElement {
+  const ticker = page.items[0]?.ticker;
+  return <section className={styles.trades}>
+    <header>
+      <h1>Сделки рынка</h1>
+      {ticker && <p>{ticker}</p>}
+    </header>
+    <details className={styles.totals}>
+      <summary>Итоги по рынку<Icon name="chevron-right" size={18} /></summary>
       <Pair label="Операции" value={page.count} />
       <Pair label="Игроки" value={page.players} />
       <Pair label="Оборот" value={bc(page.grossMinor)} />
       <Pair label="Комиссии" value={bc(page.feeMinor)} />
       <Pair label="Списано за покупки" value={bc(page.buyMinor)} />
       <Pair label="Зачислено за продажи" value={bc(page.sellMinor)} />
-    </div>
+    </details>
+    <Pagination next={page.nextCursor} loading={loading} />
     {!page.items.length && <p>Сделок пока нет.</p>}
-    {page.items.map((op): ReactElement => <article key={op.operationId} className={styles.card}>
-      <strong>{op.runId ? 'Выкуп' : op.side === 'buy' ? 'Покупка' : 'Продажа'} №{op.operationId} {op.ticker}</strong>
-      <p>{op.priceBasis === 'average' ? `${op.quantity} шт. · средняя цена ${bc(op.priceMinor)}` : `${op.quantity} шт. × ${bc(op.priceMinor)}`} · {new Date(op.executedAt).toLocaleString('ru-RU')}</p>
-      <Pair label="Стоимость" value={bc(op.grossMinor)} />
-      <Pair label={'Комиссия ' + op.rate.replace('.', ',') + '%'} value={bc(op.feeMinor)} />
-      <Pair label={op.side === 'buy' ? 'Списано' : 'Зачислено'} value={bc(op.netMinor)} />
-      <p>{op.playerId ? 'Игрок №' + op.playerId : 'Участников · ' + op.players} · {op.initiator === 'agent' ? 'Агент' :
-        op.initiator === 'admin' ? 'Администратор' : 'Игрок'}</p>
-    </article>)}
+    <div className={styles.tradeList}>
+      {!loading && page.items.map((op): ReactElement => <details key={op.operationId} className={styles.trade}>
+        <summary>
+          <span>
+            <strong>{op.runId ? 'Выкуп' : op.side === 'buy' ? 'Покупка' : 'Продажа'} №{op.operationId}</strong>
+            <time dateTime={op.executedAt}>{new Date(op.executedAt).toLocaleString('ru-RU')}</time>
+          </span>
+          <span>
+            <strong>{bc(op.netMinor)}</strong>
+            <small>{op.side === 'buy' ? 'Списано' : 'Зачислено'}</small>
+          </span>
+          <Icon name="chevron-right" size={18} />
+        </summary>
+        <div>
+          <Pair label="Количество" value={op.quantity + ' шт.'} />
+          <Pair label={op.priceBasis === 'average' ? 'Средняя цена' : 'Цена за акцию'} value={bc(op.priceMinor)} />
+          <Pair label="Стоимость" value={bc(op.grossMinor)} />
+          <Pair label={'Комиссия ' + op.rate.replace('.', ',') + '%'} value={bc(op.feeMinor)} />
+          {op.playerId ? <Pair label="Игрок" value={'№' + op.playerId} /> : <Pair label="Участников" value={op.players} />}
+          {op.initiator !== 'user' && <Pair label="Инициатор" value={op.initiator === 'agent' ? 'Агент' : 'Администратор'} />}
+        </div>
+      </details>)}
+    </div>
   </section>;
 }
 
-export function ConnectedMarketEvents({page}: {page: TradingPage<MarketEvent>}): ReactElement {
+export function ConnectedMarketEvents({page, loading}: {page: TradingPage<MarketEvent>; loading: boolean}): ReactElement {
   return <section className={styles.page}>
     <h1>История изменений</h1>
+    <Pagination next={page.nextCursor} loading={loading} />
     {!page.items.length && <p>Изменений пока нет.</p>}
-    {page.items.map((e: MarketEvent): ReactElement => <article key={e.id} className={styles.card}>
+    {!loading && page.items.map((e: MarketEvent): ReactElement => <article key={e.id} className={styles.card}>
       <strong>№{e.id} · {new Date(e.createdAt).toLocaleString('ru-RU')}</strong>
       <p>Администратор №{e.actorId} · {e.reason}</p>
       <p>{tradingLabels[e.previous.status]} → {tradingLabels[e.result.status]}</p>

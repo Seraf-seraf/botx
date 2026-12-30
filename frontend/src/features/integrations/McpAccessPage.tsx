@@ -1,3 +1,4 @@
+import {Pagination} from '../../shared/ui/Pagination';
 import {useEffect, useRef, useState} from 'react';
 import type {ChangeEvent, FormEvent, ReactElement, RefObject} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
@@ -309,12 +310,14 @@ export function ConnectedAgentAccess({userId, admin, client, submit, agents, int
       <Button variant="secondary" onClick={(): void => void navigate('/integrations/mcp', {replace: true})}>Повторить</Button>
     </div>}
     {intents && <>
+      <Pagination label="Страницы поручений" next={intents.nextCursor} />
       {pending.length ? <>
         <h2>Ожидают подтверждения</h2>
         {pending.map(link)}
       </> : <p>Нет ожидающих поручений на этой странице.</p>}
       <Button variant="secondary" onClick={(): void => void navigate('/integrations/mcp', {replace: true})}>Обновить поручения</Button>
     </>}
+    <Pagination param="connections" label="Страницы подключений" next={agents.nextCursor} />
     {active.map((a: AgentConnection): ReactElement => <div className={styles.group} key={a.id}>
       <Identity agent={a} userId={userId} />
       {a.audience === 'admin' && !admin ? <p>Права администратора недоступны.</p> : <AgentRights admin={a.audience === 'admin'} />}
@@ -324,7 +327,6 @@ export function ConnectedAgentAccess({userId, admin, client, submit, agents, int
       <strong>{agents.items.length ? 'Разрешения отозваны' : 'Нет подключённых агентов'}</strong>
       <p>Агент не может читать данные или действовать от вашего имени.</p>
     </div>}
-    {agents.nextCursor && <Link className={styles.intent} to={'/integrations/mcp?connections=' + agents.nextCursor}>Другие подключения</Link>}
     {guide ? <form className={styles.card} onSubmit={(event: FormEvent<HTMLFormElement>): void => {
       event.preventDefault();
       if (validAgentCode(code)) void navigate('/integrations/mcp?authorization=' + code);
@@ -346,7 +348,6 @@ export function ConnectedAgentAccess({userId, admin, client, submit, agents, int
       {!active.length && agents.items.length ? 'Выдать доступ заново' : 'Подключить агента'}
     </Button>}
     {!!history.length && <><h2>Решения</h2>{history.map(link)}</>}
-    {intents?.nextCursor && <Link className={styles.intent} to={'/integrations/mcp?cursor=' + intents.nextCursor}>Другие поручения</Link>}
     {!intents && !unavailable && <Link className={styles.intent} to="/integrations/mcp">Все поручения</Link>}
     <Button variant="secondary" onClick={(): void => void navigate('/profile')}>К профилю</Button>
   </section>;

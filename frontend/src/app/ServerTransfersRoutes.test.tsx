@@ -445,6 +445,24 @@ it('guards admin navigation for players', async (): Promise<void> => {
   expect(calls.some((c: Call): boolean => c.path.startsWith('/admin'))).toBe(false);
 });
 
+it('pages through recipient search results in both directions', async (): Promise<void> => {
+  const first = {...recipient, username: 'student_bot'};
+  const second = {...user, username: 'school_bot'};
+  const calls = start('/transfers/new', ({path}: Call): Response => {
+    if (path === '/recipients?q=%40service_bott') return Response.json({items: [first], nextCursor: '9007199254740993:bot'});
+    if (path === '/recipients?q=%40service_bott&cursor=9007199254740993%3Abot') return Response.json({items: [second]});
+    return missing();
+  });
+  await enter(/Username или ID/, '@service_bott');
+  await click('Найти');
+  expect(await screen.findByText(/@student_bot/)).toBeVisible();
+  await click('Следующая страница');
+  expect(await screen.findByText(/@school_bot/)).toBeVisible();
+  await click('Предыдущая страница');
+  expect(await screen.findByText(/@student_bot/)).toBeVisible();
+  expect(calls.some((call: Call): boolean => call.path === '/recipients?q=%40service_bott&cursor=9007199254740993%3Abot')).toBe(true);
+});
+
 it('preserves the wallet deep link and returns to it from filtered history', async (): Promise<void> => {
   start('/wallet', ({path}: Call): Response => path.startsWith('/wallet/history') ? Response.json({items: []}) : missing());
   await screen.findByRole('heading', {name: 'Баланс'});
@@ -477,7 +495,11 @@ it('loads both kinds of transfers, follows cursors and keeps private fields out 
   expect(await screen.findByText('Операций пока нет')).toBeInTheDocument();
   await click('Переводы');
   await click('Входящие');
-  await click('Показать ещё');
+  await click('Следующая страница');
+  expect(await screen.findByText(/Перевод.*№38/)).toBeInTheDocument();
+  await click('Предыдущая страница');
+  expect(await screen.findByText(/Перевод.*№51/)).toBeInTheDocument();
+  await click('Следующая страница');
   await click(/Перевод.*№38/);
   expect(await screen.findByText('Чек №38')).toBeInTheDocument();
   expect(screen.getByText('Урок')).toBeInTheDocument();

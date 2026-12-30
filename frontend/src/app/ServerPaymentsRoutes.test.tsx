@@ -168,7 +168,7 @@ it('returns from a financial audit item to its recorded receipt, then to the eve
   expect(calls.every(({method}: Call): boolean => method === 'GET')).toBe(true);
 });
 
-it('allows retrying just the failed audit page while keeping earlier rows', async (): Promise<void> => {
+it('retries a failed audit page and returns to the first page', async (): Promise<void> => {
   const event = (id: number): object => ({
     id: String(id), actorId: '1', createdAt, kind: 'settings', reason: 'Настройка ' + id,
     result: {status: 'confirmed'}, parameters: {},
@@ -181,19 +181,22 @@ it('allows retrying just the failed audit page while keeping earlier rows', asyn
     page++;
     return page === 1 ? Response.json({}, {status: 503}) : Response.json({items: [event(1)]});
   }, true);
-  await click('Показать ещё');
+  await click('Следующая страница');
   expect(await screen.findByRole('alert')).toBeVisible();
-  expect(screen.getAllByRole('link')).toHaveLength(20);
-  expect(screen.queryByRole('button', {name: 'Показать ещё'})).toBeNull();
+  expect(screen.queryAllByRole('link')).toHaveLength(0);
+  expect(screen.getByRole('button', {name: 'Следующая страница'})).toBeDisabled();
   await click('Повторить');
   expect((await screen.findByText('Настройка 1')).closest('a')).toHaveAttribute('href', '#/admin/audit/1');
-  expect(screen.getAllByRole('link')).toHaveLength(21);
+  expect(screen.getAllByRole('link')).toHaveLength(1);
   fireEvent.click(screen.getByText('Настройка 1'));
   expect((await screen.findByText('Причина')).nextElementSibling).toHaveTextContent('Настройка 1');
   await click('Назад');
   await screen.findByRole('heading', {name: 'Журнал аудита'});
   expect((await screen.findByText('Настройка 1')).closest('a')).toHaveAttribute('href', '#/admin/audit/1');
-  expect(screen.getAllByRole('link')).toHaveLength(21);
+  expect(screen.getAllByRole('link')).toHaveLength(1);
+  await click('В начало списка');
+  expect((await screen.findByText('Настройка 21')).closest('a')).toHaveAttribute('href', '#/admin/audit/21');
+  expect(screen.getAllByRole('link')).toHaveLength(20);
   expect(calls.filter(({path}) => path.includes('cursor=2'))).toHaveLength(2);
 });
 
@@ -598,7 +601,7 @@ it('returns from the reward journal entry to the same page of the bot’s reward
   await click('Назад');
   await screen.findByRole('heading', {name: 'История наград'});
   expect(await screen.findByText('За урок')).toBeVisible();
-  await click('Сначала');
+  await click('Предыдущая страница');
   expect(await screen.findByText('За практику')).toBeVisible();
 });
 

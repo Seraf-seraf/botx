@@ -1,3 +1,4 @@
+import {Pagination} from '../shared/ui/Pagination';
 import type {PersonalReceipt, Portfolio, PortfolioPosition, TradingPage} from '../shared/data/contracts';
 import {bc} from '../shared/data/economy-client';
 import {useState} from 'react';
@@ -111,7 +112,7 @@ function WeeklyChange({position}: {position: PortfolioPosition}): ReactElement |
   return trend ? <small>Цена акции за 7 дней · {trend.label}</small> : null;
 }
 
-export function ConnectedPortfolio({portfolio: pf}: {portfolio: Portfolio}): ReactElement {
+export function ConnectedPortfolio({portfolio: pf, loading}: {portfolio: Portfolio; loading: boolean}): ReactElement {
   const marketPath = useMarketPath();
   return <section className={styles.page}>
     <div className={styles.heading}>
@@ -127,11 +128,12 @@ export function ConnectedPortfolio({portfolio: pf}: {portfolio: Portfolio}): Rea
       </dd></div>
       <div><dt>Результат продаж</dt><dd>{bc(pf.realizedMinor)}</dd></div>
     </dl>
+    <Pagination next={pf.nextCursor} loading={loading} />
     {!pf.items.length ? <EmptyState icon="briefcase" title="Пока нет акций" description="Выберите первого бота на бирже">
       <Link to={marketPath} className={styles.emptyAction}>На биржу</Link>
     </EmptyState> : <>
       <h2>Мои акции</h2>
-      <ul className={styles.connectedPositions}>{pf.items.map((p: PortfolioPosition): ReactElement => <li key={p.marketId}>
+      <ul className={styles.connectedPositions}>{!loading && pf.items.map((p: PortfolioPosition): ReactElement => <li key={p.marketId}>
         <Link className={styles.connectedPosition}
         to={'/asset/' + p.marketId} state={{fromPricing: true}}>
         <span className={styles.positionHeading}><strong>{p.ticker}</strong><strong className={styles.positionValue}>{bc(p.valueMinor)}</strong></span>
@@ -153,11 +155,12 @@ export function ConnectedPortfolio({portfolio: pf}: {portfolio: Portfolio}): Rea
   </section>;
 }
 
-export function ConnectedTrades({page}: {page: TradingPage<PersonalReceipt>}): ReactElement {
+export function ConnectedTrades({page, loading}: {page: TradingPage<PersonalReceipt>; loading: boolean}): ReactElement {
   return <section className={styles.section}>
     <h1>История сделок</h1>
+    <Pagination next={page.nextCursor} loading={loading} />
     {!page.items.length && <p>Сделок пока нет.</p>}
-    <ul className={styles.tradeHistory}>{page.items.map((r: PersonalReceipt): ReactElement => <li key={r.id}>
+    <ul className={styles.tradeHistory}>{!loading && page.items.map((r: PersonalReceipt): ReactElement => <li key={r.id}>
       <Link to={'/trades/' + r.id} state={{fromTrading: true}} className={styles.tradeHistoryRow}>
         <span className={styles.positionHeading}>
           <strong>{r.runId ? 'Выкуп' : r.side === 'buy' ? 'Покупка' : 'Продажа'} {r.ticker}</strong>

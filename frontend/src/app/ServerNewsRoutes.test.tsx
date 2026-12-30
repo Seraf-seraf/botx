@@ -1,6 +1,8 @@
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
+import {MemoryRouter} from 'react-router-dom';
 import {App} from './App';
+import {NewsList} from './ServerNewsRoutes';
 import type {TelegramApp} from '../shared/telegram/bridge';
 
 const scroll = HTMLElement.prototype.scrollTo;
@@ -44,6 +46,34 @@ afterEach((): void => {
   window.location.hash = '';
 });
 
+it('shows one news page at a time and returns to a visited page', async (): Promise<void> => {
+  const load = vi.fn(async (cursor: string): Promise<{items: string[]; nextCursor?: string}> => cursor
+    ? {items: ['Вторая страница']}
+    : {items: ['Первая страница'], nextCursor: 'page-2'});
+  render(<MemoryRouter><NewsList load={load}>{(items) => <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul>}</NewsList></MemoryRouter>);
+  expect(await screen.findByText('Первая страница')).toBeVisible();
+  expect(screen.queryByText('Вторая страница')).toBeNull();
+  await click('Следующая страница');
+  expect(await screen.findByText('Вторая страница')).toBeVisible();
+  expect(screen.queryByText('Первая страница')).toBeNull();
+  await click('Предыдущая страница');
+  expect(await screen.findByText('Первая страница')).toBeVisible();
+  expect(screen.queryByText('Вторая страница')).toBeNull();
+  expect(load.mock.calls.map(([cursor]) => cursor)).toEqual(['', 'page-2', '']);
+});
+it('keeps visited news pages reachable after a page load fails', async (): Promise<void> => {
+  const load = vi.fn(async (cursor: string): Promise<{items: string[]; nextCursor?: string}> => {
+    if (cursor) throw new Error('network');
+    return {items: ['Первая страница'], nextCursor: 'page-2'};
+  });
+  render(<MemoryRouter><NewsList load={load}>{(items) => <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul>}</NewsList></MemoryRouter>);
+  expect(await screen.findByText('Первая страница')).toBeVisible();
+  await click('Следующая страница');
+  expect(await screen.findByRole('alert')).toBeVisible();
+  await click('Предыдущая страница');
+  expect(await screen.findByText('Первая страница')).toBeVisible();
+  expect(load).toHaveBeenCalledTimes(3);
+});
 it('opens an unlisted verified bot without an application and keeps its wallet, profile and editor available', async (): Promise<void> => {
   start('/owner/bots', (path: string): Response => {
     if (path === '/owner/bots') return Response.json({items: [bot]});

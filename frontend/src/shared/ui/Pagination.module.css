@@ -1,0 +1,27 @@
+.pagination {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--botx-space-8);
+}
+
+.pagination button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--botx-space-4);
+  min-height: 44px;
+  padding: 0 var(--botx-space-8);
+  border: 1px solid var(--botx-border);
+  border-radius: var(--botx-radius-8);
+  background: var(--botx-surface);
+  color: var(--botx-text);
+  font: var(--botx-font-caption-bold);
+}
+
+.pagination button:disabled {
+  background: transparent;
+  border-color: transparent;
+  color: var(--botx-muted);
+}
+
+.pagination button:first-child [data-icon] { transform: rotate(180deg); }

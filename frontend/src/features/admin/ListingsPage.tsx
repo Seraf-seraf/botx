@@ -11,6 +11,7 @@ import type {ListingFilter, ListingRecord} from '../../shared/data/listing-contr
 import {Button} from '../../shared/ui/Button';
 import {FilterChips} from '../../shared/ui/FilterChips';
 import {Icon} from '../../shared/ui/Icon';
+import {Pagination} from '../../shared/ui/Pagination';
 import styles from './Admin.module.css';
 
 export function ListingsPage(props: {listings: readonly ListingApplication[]} | {client: AdminListingClient}): ReactElement {
@@ -68,8 +69,9 @@ function QueueItems({client, filter}: {client: AdminListingClient; filter: Listi
     const controller = new AbortController();
     void client.list(cursor, controller.signal, filter).then((page) => {
       if (controller.signal.aborted) return;
-      setItems((previous) => cursor ? [...previous, ...page.items] : page.items);
+      setItems(page.items);
       setNext(page.nextCursor ?? '');
+      setError(undefined);
       setBusy(false);
     }).catch((failure) => {
       if (controller.signal.aborted) return;
@@ -78,15 +80,19 @@ function QueueItems({client, filter}: {client: AdminListingClient; filter: Listi
     });
     return () => controller.abort();
   }, [client, cursor, filter, attempt]);
-  if (error) return (
-    <div className={styles.card}>
-      {error instanceof ApiError && error.status === 403 && <strong>Нет доступа</strong>}
-      <p role="alert">{listingMessage(error)}</p>
-      <Button onClick={() => { setError(undefined); setBusy(true); setAttempt((value) => value + 1); }}>Повторить</Button>
-    </div>
-  );
   return (
     <>
+      <Pagination local cursor={cursor} next={error ? undefined : next} onChange={(value) => {
+        setBusy(true);
+        setItems([]);
+        setError(undefined);
+        setCursor(value);
+      }} loading={busy} scope={filter} />
+      {error && <div className={styles.card}>
+        {error instanceof ApiError && error.status === 403 && <strong>Нет доступа</strong>}
+        <p role="alert">{listingMessage(error)}</p>
+        <Button onClick={() => { setError(undefined); setBusy(true); setAttempt((value) => value + 1); }}>Повторить</Button>
+      </div>}
       {items.map((item) => {
         const {id, draft, status, verification} = item;
         const label = verification.status === 'pending' || status === 'draft'
@@ -108,8 +114,7 @@ function QueueItems({client, filter}: {client: AdminListingClient; filter: Listi
         );
       })}
       {busy && <p role="status">Загрузка заявок…</p>}
-      {!busy && !items.length && <p role="status">Нет заявок</p>}
-      {!busy && next && <Button variant="secondary" onClick={() => { setBusy(true); setCursor(next); }}>Показать ещё</Button>}
+      {!busy && !error && !items.length && <p role="status">Нет заявок</p>}
       {!busy && <Button variant="secondary" onClick={() => {
         setBusy(true);
         setCursor('');

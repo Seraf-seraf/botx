@@ -14,6 +14,7 @@ import {permissionLabels, TransferPermissionsPage} from '../wallet/TransferPermi
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
+import {Pagination} from '../../shared/ui/Pagination';
 import {formatBc} from '../../shared/ui/market';
 import {AdminResource} from './AdminHomePage';
 import styles from './AdminPermissionsPage.module.css';
@@ -84,10 +85,12 @@ function PermissionAudit({source, id}: {source: ServerSource; id: string}): Reac
   const [cursor, setCursor] = useState('');
   const read = useCallback((signal: AbortSignal): Promise<WalletPageData<PermissionEvent>> =>
     source.transfers.audit(id, cursor, signal), [source, id, cursor]);
-  const {data, notice} = useWalletData(read);
+  const {data, loading, notice} = useWalletData(read);
   return <>
     <h2>Журнал разрешения</h2>
     {notice}
+    <Pagination local cursor={cursor} next={data?.nextCursor} onChange={setCursor}
+      loading={loading} scope={id} />
     {data && !data.items.length && <p>Событий пока нет</p>}
     {data?.items.map((event: PermissionEvent): ReactElement => {
       const {previous, result} = event;
@@ -100,14 +103,12 @@ function PermissionAudit({source, id}: {source: ServerSource; id: string}): Reac
         <Pair label="Бюджет после" value={bc(result.permission.budgetMinor)} />
       </Card>;
     })}
-    {data?.nextCursor && <Button onClick={(): void => setCursor(data.nextCursor ?? '')}>Следующая страница</Button>}
-    {cursor && <Button variant="secondary" onClick={(): void => setCursor('')}>В начало журнала</Button>}
   </>;
 }
 
 export function ConnectedAdminPermissions({source}: {source: ServerSource}): ReactElement {
   return <TransferPermissionsPage source={source} audit={(permission: BotPermission): ReactElement =>
-    <PermissionAudit source={source} id={permission.id} />} />;
+    <PermissionAudit key={permission.id} source={source} id={permission.id} />} />;
 }
 
 export function AdminConnection({connection}: {connection?: BotConnection}): ReactElement {

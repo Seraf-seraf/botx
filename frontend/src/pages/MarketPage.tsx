@@ -1,3 +1,4 @@
+import {Pagination} from '../shared/ui/Pagination';
 import {marketNotice, priceTime, quoteTime} from '../features/market/MarketMetricsPage';
 import {PriceChart} from '../features/market/PriceChart';
 import {bc} from '../shared/data/economy-client';
@@ -123,19 +124,8 @@ function QuoteDetail({quote, top, viewedAt}: {
 }
 
 export function ConnectedMarketPage({admin, balance, search, searchError, cursor, onSearch, order, onOrder, data, viewedAt, children}: ConnectedMarketProps): ReactElement {
-  const base = admin ? '/admin/markets' : '/markets';
   const top = order?.top ?? 'price';
   const ascending = order?.direction === 'asc';
-  const page = (next: string): string => {
-    const params = new URLSearchParams();
-    if (order) {
-      params.set('top', top);
-      params.set('direction', order.direction);
-    }
-    if (search) params.set('q', search);
-    if (next) params.set('cursor', next);
-    return base + (params.size ? '?' + params : '');
-  };
   return <div className={styles.market}>
     <div className={styles.heading}>
       <h1>{admin ? 'Рынки' : 'Биржа'}</h1>
@@ -158,6 +148,7 @@ export function ConnectedMarketPage({admin, balance, search, searchError, cursor
       Срез на {quoteTime(data.publishedAt, viewedAt)}
     </time>}
     {children}
+    <Pagination cursor={cursor} next={data?.nextCursor} loading={!data && !searchError} />
     {data && (data.publishedAt === null ?
       <EmptyState icon="search" title="Топ ещё не опубликован" description="Топ обновляется каждые 15 минут.">
         <Button variant="secondary" onClick={(): void => onOrder(undefined)}>К текущим ценам</Button>
@@ -184,8 +175,6 @@ export function ConnectedMarketPage({admin, balance, search, searchError, cursor
       description={search ? 'Проверьте имя бота или тикер' : 'Здесь появятся котировки открытых рынков.'}>
       {search && <Button variant="secondary" onClick={(): void => onSearch('')}>Сбросить поиск</Button>}
     </EmptyState>)}
-    {data?.nextCursor && <Link className={styles.marketPageLink} to={page(data.nextCursor)}>Следующая страница</Link>}
-    {cursor && <Link className={styles.marketPageLink} to={page('')}>В начало списка</Link>}
     {order && data?.publishedAt !== null && <Button variant="secondary" onClick={(): void => onOrder(undefined)}>К текущим ценам</Button>}
   </div>;
 }

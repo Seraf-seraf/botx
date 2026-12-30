@@ -196,9 +196,9 @@ it('paginates without per-card reads, retries list errors and loads the selected
   });
   await screen.findByText('Не удалось загрузить ботов');
   await click('Повторить');
-  await click('Показать ещё');
+  await click('Следующая страница');
   const second = await screen.findByRole('link', {name: /Второй/});
-  expect(screen.getByText(draft.name)).toBeInTheDocument();
+  expect(screen.queryByText(draft.name)).toBeNull();
   expect(fetch.mock.calls.filter(([path]) => path.startsWith(botsPath + '/'))).toHaveLength(0);
   expect(fetch.mock.calls.filter(([path]) => path.startsWith(root + '/'))).toHaveLength(0);
   fireEvent.click(second);

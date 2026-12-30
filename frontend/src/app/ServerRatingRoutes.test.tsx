@@ -157,10 +157,10 @@ it('keeps published ordering and search across all six sorts', async (): Promise
 it('keeps the ranking, search and direction across paging and a round trip through the asset', async (): Promise<void> => {
   const calls = startRankedMarket('/markets?q=real&top=votes&direction=asc');
   expect(await screen.findByRole('link', {name: /REAL/})).toHaveTextContent('#1');
-  fireEvent.click(screen.getByRole('link', {name: 'Следующая страница'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Следующая страница'}));
   await screen.findByRole('link', {name: /NEXT/});
   expect(calls.at(-1)?.url.searchParams.get('cursor')).toBe('opaque_cursor');
-  fireEvent.click(screen.getByRole('link', {name: 'В начало списка'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Предыдущая страница'}));
   fireEvent.click(await screen.findByRole('link', {name: /REAL/}));
   fireEvent.click(await screen.findByRole('link', {name: /Оценить бота/}));
   await screen.findByRole('button', {name: 'Оценить'});

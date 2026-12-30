@@ -8,6 +8,7 @@ import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {SearchField} from '../../shared/ui/SearchField';
+import {Pagination} from '../../shared/ui/Pagination';
 import styles from './AdminMarketActions.module.css';
 
 function voteTime(time: number | undefined): string {
@@ -99,6 +100,8 @@ export function ConnectedVoteList({filters, page, change, notice}: VoteListProps
           <option key={key} value={key}>{label}</option>)}
       </select>
     </label>
+    <Pagination next={page?.nextCursor} loading={!page}
+      scope={[...filters].filter(([key]) => key !== 'cursor').map(([key, value]) => key + '=' + value).join('&')} />
     {notice}
     {page && (page.items.length ? page.items.map((vote: AdminVote): ReactElement =>
       <Link key={vote.id} className={styles.row} to={'/admin/votes/' + vote.id} state={{fromRating: true}}>
@@ -106,10 +109,6 @@ export function ConnectedVoteList({filters, page, change, notice}: VoteListProps
         <small>{vote.username ? '@' + vote.username : 'Игрок №' + vote.userId} · {voteStatuses[vote.status]}</small>
         <small>{voteTime(Date.parse(vote.updatedAt))} · Голос №{vote.id}</small>
       </Link>) : <p className={styles.empty}>Нет оценок для модерации.</p>)}
-    {page?.nextCursor && <Button variant="secondary" onClick={(): void => update('cursor', page.nextCursor ?? '')}>
-      Следующая страница
-    </Button>}
-    {filters.has('cursor') && <Button variant="secondary" onClick={(): void => update('cursor', '')}>В начало списка</Button>}
   </section>;
 }
 

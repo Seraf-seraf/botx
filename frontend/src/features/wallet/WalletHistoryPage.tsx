@@ -10,6 +10,7 @@ import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom'
 import type {AppSnapshot, WalletPageData} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
 import {Icon} from '../../shared/ui/Icon';
+import {Pagination} from '../../shared/ui/Pagination';
 import {formatTransferBc as formatBc} from './TransferConfirmation';
 import styles from './TransferHistoryWallet.module.css';
 
@@ -46,17 +47,17 @@ function WalletEntries({source, botId, kind, direction}: {
   const navigate = useNavigate();
   const {search} = useLocation();
   const [cursor, setCursor] = useState('');
-  const [previous, setPrevious] = useState<WalletEntry[]>([]);
   const read = useCallback((signal: AbortSignal): Promise<WalletPageData<WalletEntry>> =>
     source.transfers.history(botId, kind, direction, cursor, signal), [source, botId, kind, direction, cursor]);
-  const {data, notice} = useWalletData(read);
-  const items = data ? [...previous, ...data.items] : previous;
+  const {data, loading, notice} = useWalletData(read);
   const pending = (!kind || kind === 'transfer') && (!direction || direction === 'outgoing')
     ? source.transfers.pendingTransfer(botId) : undefined;
   return <>
     {pending && <PendingDebitNotice source={source} debit={pending} kind="transfer" />}
-    {data && !items.length && !pending && <p>Операций пока нет</p>}
-    {items.map((item: WalletEntry): ReactElement => {
+    <Pagination local cursor={cursor} next={data?.nextCursor} scope={botId + '/' + kind + '/' + direction}
+      loading={loading} onChange={setCursor} />
+    {data && !data.items.length && !pending && <p>Операций пока нет</p>}
+    {data?.items.map((item: WalletEntry): ReactElement => {
       const title = (historyLabels[item.kind] ?? 'Операция') + ' · №' + item.operationId;
       const incoming = !item.amountMinor.startsWith('-');
       const amount = (incoming ? '+' : '') + bc(item.amountMinor);
@@ -77,10 +78,6 @@ function WalletEntries({source, botId, kind, direction}: {
       </div>;
     })}
     {notice}
-    {data?.nextCursor && <Button onClick={(): void => {
-      setPrevious(items);
-      setCursor(data.nextCursor ?? '');
-    }}>Показать ещё</Button>}
   </>;
 }
 

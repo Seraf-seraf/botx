@@ -10,6 +10,7 @@ import {AppShell} from '../../shared/ui/AppShell';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
+import {Pagination} from '../../shared/ui/Pagination';
 import {formatTransferBc as formatBc} from './TransferConfirmation';
 import styles from './TransferEntry.module.css';
 import historyStyles from './TransferHistoryWallet.module.css';
@@ -172,6 +173,7 @@ export function walletError(error: unknown): string {
 // Never expose the previous request's data while the search, wallet or cursor changes.
 export function useWalletData<T>(read: Read<T> | undefined): {
   data: T | undefined;
+  loading: boolean;
   notice: ReactElement | null;
   refresh: () => void;
 } {
@@ -194,7 +196,7 @@ export function useWalletData<T>(read: Read<T> | undefined): {
     <p role="alert">{current.error}</p>
     <Button variant="secondary" onClick={refresh}>Повторить</Button>
   </> : null;
-  return {data: current?.data, notice, refresh};
+  return {data: current?.data, loading: !!read && !current, notice, refresh};
 }
 
 export function walletName(ref: WalletRef): string {
@@ -231,7 +233,7 @@ export function WalletChooser({source, kind, select}: {
   const [lookup, setLookup] = useState({query: '', cursor: ''});
   const read = useCallback((signal: AbortSignal): Promise<WalletPageData<WalletRecipient>> =>
     source.transfers.recipients(lookup.query, lookup.cursor, signal), [source, lookup]);
-  const {data, notice} = useWalletData(lookup.query ? read : undefined);
+  const {data, loading, notice} = useWalletData(lookup.query ? read : undefined);
   const matches = data?.items.filter((r: WalletRecipient): boolean => !kind || r.kind === kind);
   return <>
     <form className={styles.page} onSubmit={(event): void => {
@@ -249,13 +251,13 @@ export function WalletChooser({source, kind, select}: {
       <Button type="submit" disabled={!query.trim()}>Найти</Button>
     </form>
     {notice}
+    <Pagination local cursor={lookup.cursor} next={data?.nextCursor} scope={lookup.query + '/' + (kind ?? '')}
+      loading={loading}
+      onChange={(cursor: string): void => setLookup({query: lookup.query, cursor})} />
     {matches?.length === 0 && <p role="status">Никого не нашли</p>}
     {matches?.map((r: WalletRecipient): ReactElement =>
       <button key={r.kind + r.id} className={styles.row} type="button" onClick={(): void => select(r)}>
         <span>{r.username ? '@' + r.username : 'Без username'} · {walletName(r)}<Icon name="chevron-right" /></span>
       </button>)}
-    {data?.nextCursor && <Button variant="secondary" onClick={(): void => {
-      setLookup({query: lookup.query, cursor: data.nextCursor ?? ''});
-    }}>Следующая страница</Button>}
   </>;
 }

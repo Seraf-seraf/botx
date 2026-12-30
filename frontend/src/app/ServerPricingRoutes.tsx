@@ -29,7 +29,7 @@ interface Result<T> {
 }
 
 export function useLiveData<T>(request: Request<T> | undefined): {
-  data: T | undefined; requestedAt: number; viewedAt: number; notice: ReactElement | null; refresh: () => void;
+  pendingPage: T | undefined; data: T | undefined; requestedAt: number; viewedAt: number; notice: ReactElement | null; refresh: () => void;
 } {
   const {state: {active}} = useTelegram();
   const [result, setResult] = useState<Result<T>>();
@@ -82,7 +82,7 @@ export function useLiveData<T>(request: Request<T> | undefined): {
     <p role="alert">{current.error}{current.data ? ' Показаны последние полученные значения.' : ''}</p>
     <Button variant="secondary" onClick={refresh}>Повторить</Button>
   </div> : null;
-  return {data: current?.data, requestedAt: current?.requestedAt ?? 0, viewedAt: current?.viewedAt ?? 0, notice, refresh};
+  return {pendingPage: !current && request ? result?.data : undefined, data: current?.data, requestedAt: current?.requestedAt ?? 0, viewedAt: current?.viewedAt ?? 0, notice, refresh};
 }
 
 interface ScreenProps {

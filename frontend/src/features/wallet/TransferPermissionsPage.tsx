@@ -9,6 +9,7 @@ import type {BotPermission, BotPermissions, PermissionReceipt, TransferAction} f
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
+import {Pagination} from '../../shared/ui/Pagination';
 import {AmountField, WalletChooser, WalletPair, WalletScreen, useWalletData, useWalletHome, walletError} from './WalletPage';
 import styles from './TransferEntry.module.css';
 import adminStyles from '../admin/AdminPermissionsPage.module.css';
@@ -128,7 +129,7 @@ export function TransferPermissionsPage({source, audit}: {
   const [error, setError] = useState('');
   const read = useCallback((signal: AbortSignal): Promise<BotPermissions> =>
     source.transfers.permissions(admin, cursor, signal), [source, admin, cursor]);
-  const {data, notice, refresh} = useWalletData(read);
+  const {data, loading, notice, refresh} = useWalletData(read);
   const granting = !current || current.status === 'revoked';
   const perTransferMinor = permissionAmountMinor(limit);
   const budgetMinor = permissionAmountMinor(budget);
@@ -276,6 +277,8 @@ export function TransferPermissionsPage({source, audit}: {
   else content = <>
     <h1>Разрешения ботам</h1>
     {notice}
+    <Pagination local cursor={cursor} next={data?.nextCursor} scope={admin ? 'admin' : 'player'}
+      loading={loading} onChange={setCursor} />
     {data && <>
       <p className={styles.caption}>Действуют · {data.active} · Всего · {data.total}</p>
       {!data.items.length && <p>Разрешений пока нет</p>}
@@ -286,8 +289,6 @@ export function TransferPermissionsPage({source, audit}: {
           <span className={styles.caption}>{p.status === 'revoked' ? statuses.revoked :
             (p.status === 'paused' ? 'Приостановлено · ' : '') + 'Остаток · ' + bc(p.remainingMinor)}</span>
         </button>)}
-      {data.nextCursor && <Button variant="secondary" onClick={(): void => setCursor(data.nextCursor ?? '')}>Следующая страница</Button>}
-      {cursor && <Button variant="secondary" onClick={(): void => setCursor('')}>В начало списка</Button>}
       {!admin && !pending && <Button onClick={(): void => setStep('choose')}>Выдать разрешение</Button>}
       {pending && <>
         <p>Пока результат предыдущей команды неизвестен, можно приостановить списания или отозвать разрешение.</p>

@@ -757,6 +757,42 @@ it.each(['', '5.', '-1', '+05'])('rejects invalid trading rate "%s"', async (rat
   expect(screen.queryByRole('button', {name: 'Подтвердить покупку'})).toBeNull();
 });
 
+it('keeps both paging buttons disabled until the next trade page arrives', async (): Promise<void> => {
+  let complete!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve): void => {complete = resolve;});
+  start('/trades', ({path}: Call): Response | Promise<Response> => path === '/trades'
+    ? Response.json({items: [receipt('buy')], nextCursor: '84'}) : pending);
+  const next = await screen.findByRole('button', {name: 'Следующая страница'});
+  fireEvent.click(next);
+  await waitFor((): void => expect(next).toBeDisabled());
+  expect(screen.getByRole('button', {name: 'Предыдущая страница'})).toBeDisabled();
+  expect(screen.queryByText('Операция №155')).toBeNull();
+  complete(Response.json({items: [{...receipt('sell'), id: '83', operationId: '154'}]}));
+  expect(await screen.findByText('Операция №154')).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Предыдущая страница'})).toBeEnabled();
+});
+it('pages through filtered trades in both directions using only the requested cursor', async (): Promise<void> => {
+  const calls = start('/trades?marketId=' + marketId, ({path}: Call): Response => {
+    const params = new URL(path, 'https://botx.test').searchParams;
+    expect(params.get('marketId')).toBe(marketId);
+    const cursor = params.get('cursor');
+    const id = cursor === '90' ? '89' : cursor === '91' ? '90' : '91';
+    return Response.json({items: [{...receipt('buy'), id, operationId: id}], nextCursor: id === '89' ? undefined : id});
+  });
+  expect(await screen.findByText('Операция №91')).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Предыдущая страница'})).toBeDisabled();
+  await click('Следующая страница');
+  expect(await screen.findByText('Операция №90')).toBeInTheDocument();
+  expect(screen.queryByText('Операция №91')).toBeNull();
+  await click('Следующая страница');
+  expect(await screen.findByText('Операция №89')).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'Следующая страница'})).toBeDisabled();
+  await click('Предыдущая страница');
+  expect(await screen.findByText('Операция №90')).toBeInTheDocument();
+  await click('Предыдущая страница');
+  expect(await screen.findByText('Операция №91')).toBeInTheDocument();
+  expect(calls.filter(({path}: Call): boolean => path.startsWith('/trades?'))).toHaveLength(5);
+});
 it('renders market trades with a leading zero in the saved rate', async (): Promise<void> => {
   const sale = {
     ...receipt('sell', '24000'),
@@ -781,7 +817,17 @@ it('renders market trades with a leading zero in the saved rate', async (): Prom
       }),
     true,
   );
-  expect(await screen.findByText('Продажа №155 REAL')).toBeInTheDocument();
+  expect(await screen.findByText('REAL')).toBeInTheDocument();
+  const saleTitle = screen.getByText('Продажа №155');
+  expect(saleTitle.closest('details')).not.toHaveAttribute('open');
+  expect(screen.queryByRole('button', {name: 'Следующая страница'})).toBeNull();
+  fireEvent.click(saleTitle);
+  expect(saleTitle.closest('details')).toHaveAttribute('open');
+  expect(screen.getByText('Комиссия 05,0%')).toBeInTheDocument();
+  expect(screen.getAllByText('36,00 BC')).toHaveLength(2);
+  const totals = screen.getByText('Итоги по рынку');
+  fireEvent.click(totals);
+  expect(totals.closest('details')).toHaveAttribute('open');
   expect(screen.getAllByText('684,00 BC')).toHaveLength(2);
 });
 

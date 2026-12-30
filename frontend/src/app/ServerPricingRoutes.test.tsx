@@ -185,7 +185,7 @@ it('paginates, ignores late search responses, and stops polling after leaving th
     if (uri.searchParams.get('cursor')) return Response.json({items: [{...quote, ticker: 'NEXT', marketId: '88'}]});
     return Response.json({items: [quote], nextCursor: price + ':' + marketId});
   });
-  fireEvent.click(await screen.findByRole('link', {name: 'Следующая страница'}));
+  fireEvent.click(await screen.findByRole('button', {name: 'Следующая страница'}));
   expect(await screen.findByRole('link', {name: /NEXT/})).toBeInTheDocument();
   const search = screen.getByRole('searchbox');
   fireEvent.change(search, {target: {value: 'old'}});

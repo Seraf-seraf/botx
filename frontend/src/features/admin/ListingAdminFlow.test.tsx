@@ -159,9 +159,9 @@ it('filters and paginates server queue, showing empty, error, retry and denied s
     return Response.json({items: [record], nextCursor: '36'});
   });
   await click('Повторить');
-  await click('Показать ещё');
+  await click('Следующая страница');
   await screen.findByText('Второй');
-  expect(screen.getByText('Реальный бот')).toBeInTheDocument();
+  expect(screen.queryByText('Реальный бот')).toBeNull();
   await click('Проверка управления');
   await screen.findByText('Нет заявок');
   await click('Модерация');

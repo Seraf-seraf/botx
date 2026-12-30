@@ -4,6 +4,7 @@ import type {ServerSource} from '../../shared/data/server-source';
 import {useCallback, useState} from 'react';
 import {useWalletData} from '../wallet/WalletPage';
 import {Button} from '../../shared/ui/Button';
+import {Pagination} from '../../shared/ui/Pagination';
 import {groups} from './EconomySettingsForm';
 import type {ReactElement} from 'react';
 import {Link, useLocation, useNavigate, useParams, useSearchParams} from 'react-router-dom';
@@ -162,23 +163,27 @@ export function AuditDetail({source, eventId, operationId, fromReceipt}: {
   </section>;
 }
 
+const auditPageSize = 20;
+
 export function ConnectedAudit({source}: {source: ServerSource}): ReactElement {
   const {eventId, operationId} = useParams();
   const {state} = useLocation();
-  const [previous, setPrevious] = useState<EconomyEvent[]>([]);
-  const cursor = previous.at(-1)?.id;
+  const [cursor, setCursor] = useState('');
   const read = useCallback(async (signal: AbortSignal): Promise<EconomyEvent[]> => {
     const query = cursor ? '?cursor=' + cursor : '';
     const page = await source.api.request<{items: EconomyEvent[]}>('/admin/economy/audit' + query, 'GET', undefined, {signal});
     return page.items;
   }, [source, cursor]);
-  const {data, notice} = useWalletData(!operationId && (!eventId || state?.fromAuditList) ? read : undefined);
+  const {data, loading, notice} = useWalletData(!operationId && (!eventId || state?.fromAuditList) ? read : undefined);
   if (eventId) return <AuditDetail source={source} eventId={eventId} />;
   if (operationId) return <AuditDetail source={source} operationId={operationId} />;
-  const items = data ? [...previous, ...data] : previous;
+  const items = data ?? [];
+  const next = data?.length === auditPageSize ? data.at(-1)?.id : undefined;
   return (
     <div className={styles.page}>
       <h1>Журнал аудита</h1>
+      <Pagination local cursor={cursor} next={next} onChange={setCursor}
+        loading={loading} scope="audit" />
       {data && !items.length && <p>Нет записей</p>}
       {items.map((e) => (
         <Link className={styles.row} key={e.id} to={'/admin/audit/' + e.id} state={{fromAuditList: true}}>
@@ -191,7 +196,6 @@ export function ConnectedAudit({source}: {source: ServerSource}): ReactElement {
         </Link>
       ))}
       {notice}
-      {data?.length === 20 && <Button onClick={() => setPrevious(items)}>Показать ещё</Button>}
     </div>
   );
 }

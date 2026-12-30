@@ -1,3 +1,4 @@
+import {Pagination} from '../../shared/ui/Pagination';
 import type {Delisting, MarketAction, Payout} from '../../shared/data/admin-contracts';
 import {bc} from '../../shared/data/economy-client';
 import {useEffect, useState} from 'react';
@@ -93,6 +94,7 @@ export function ConnectedDelisting({data: d, select}: {data: Delisting; select: 
       <p role="alert" className={styles.error}>Не хватает {bc(d.deficitMinor)}. До пополнения выплат не будет.</p>
       <Link to="/admin/economy" className={styles.action}>Открыть системный резерв</Link>
     </>}
+    <Pagination next={d.nextCursor} />
     {d.items.map((p: Payout): ReactElement => <Card key={p.receiptId} className={styles.card ?? ''}>
       <strong>Игрок №{p.playerId} · {p.quantity} шт.{p.priceBasis === 'average' && p.priceMinor ? ` · средняя ${bc(p.priceMinor)}` : ''}</strong>
       <p>Стоимость · {bc(p.grossMinor)} · Комиссия · {bc(p.feeMinor)}</p>

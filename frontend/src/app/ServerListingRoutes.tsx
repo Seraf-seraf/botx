@@ -15,6 +15,7 @@ import {eventLabels, ownerApplication, positiveId, statusLabels, verificationLab
 import type {AdminDecision, ListingRecord, OwnerApplication, OwnerListingSource} from '../shared/data/listing-contracts';
 import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';
+import {Pagination} from '../shared/ui/Pagination';
 import {Card} from '../shared/ui/Card';
 import styles from '../features/owner/OwnerDashboard.module.css';
 
@@ -38,8 +39,9 @@ function OwnerList({client, inspect}: {
     const controller = new AbortController();
     void client.list(cursor, controller.signal).then((page) => {
       if (controller.signal.aborted) return;
-      setItems((previous) => cursor ? [...previous, ...page.items] : page.items);
+      setItems(page.items);
       setNext(page.nextCursor ?? '');
+      setError(undefined);
       setBusy(false);
     }).catch((failure) => {
       if (controller.signal.aborted) return;
@@ -51,6 +53,12 @@ function OwnerList({client, inspect}: {
   return (
     <div className={styles.page}>
       <h2>Текущие заявки</h2>
+      <Pagination local cursor={cursor} next={error ? undefined : next} onChange={(value) => {
+        setBusy(true);
+        setItems([]);
+        setError(undefined);
+        setCursor(value);
+      }} loading={busy} scope={client.scope} label="Страницы заявок" />
       {busy && <p role="status">Загрузка…</p>}
       {Boolean(error) && <p role="alert">{listingMessage(error)}</p>}
       {!error && !busy && !items.length && <p>Пока нет заявок.</p>}
@@ -59,12 +67,6 @@ function OwnerList({client, inspect}: {
           №{item.id} · {item.draft.name || 'Новый бот'}
         </Button>
       ))}
-      {next && !error && (
-        <Button busy={busy} variant="secondary" onClick={() => {
-          setBusy(true);
-          setCursor(next);
-        }}>Показать ещё</Button>
-      )}
     </div>
   );
 }
