@@ -1,6 +1,7 @@
 import type {ListingApplication} from './contracts';
-import {botUsernameError} from './listing-contracts';
 import type {OwnerBot, OwnerRegistry} from './owner-contracts';
+
+export {validateOwnerDraft as validateListingDraft} from './listing-contracts';
 
 function validListingValues(item: ListingApplication): boolean {
   const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -37,17 +38,6 @@ export function ownerRegistry(value: unknown, legacy: unknown, defaults: OwnerRe
   if (item?.id !== 'study-bot' || !item.requestId || !(item.status === 'approved' && item.input && Number.isSafeInteger(item.input.price) && item.input.price > 0 && Number.isSafeInteger(item.input.quantity) && item.input.quantity > 0 || item.status === 'rejected' && item.reason?.trim())) return defaults;
   const listing = {...defaults.applications.find((application) => application.id === item.id), ...item, status: item.status === 'approved' ? 'listed' : item.status} as ListingApplication;
   return {...defaults, applications: defaults.applications.map((application) => application.id === item.id ? listing : application)};
-}
-
-export function validateListingDraft(input: import('./owner-contracts').ListingDraftInput): import('./owner-contracts').ListingDraftErrors {
-  const errors: import('./owner-contracts').ListingDraftErrors = {};
-  const usernameError = botUsernameError(input.username);
-  if (usernameError) errors.username = usernameError;
-  if (!input.name.trim()) errors.name = 'Укажи название';
-  if (!input.description.trim()) errors.description = 'Расскажи, что умеет бот.';
-  if (!input.category.trim()) errors.category = 'Выбери категорию';
-  if (input.links.trim() && !/^(https?:\/\/|t\.me\/)[^\s.]+(?:\.[^\s]+)?/i.test(input.links.trim())) errors.links = 'Добавь полную ссылку или оставь поле пустым';
-  return errors;
 }
 
 // Local directory resolves aliases to stable Telegram identities.

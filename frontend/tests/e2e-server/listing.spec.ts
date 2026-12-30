@@ -18,7 +18,7 @@ const failedCheck = 'Не удалось связаться с владельц�
 const rejectionReason = 'Данные сервиса не подтверждены';
 const returnReason = 'Опишите, как пользователь выбирает маршрут';
 const correctedDescription = 'Введи начальную и конечную точки, чтобы сравнить маршруты.';
-const oversizedDescriptionBytes = 66_000;
+const maxDescriptionCodePoints = 4096;
 
 function query(sql: string): string {
   return execFileSync('psql', ['-XAt', '-v', 'ON_ERROR_STOP=1', '-c', sql], {encoding: 'utf8'}).trim();
@@ -122,14 +122,10 @@ async function requestCheck(owner: Page, first: boolean): Promise<string> {
   await heading(owner, 'Добавить бота');
   if (first) {
     await capture(owner, 'O05-new');
-    await owner.getByLabel('Описание').fill('x'.repeat(oversizedDescriptionBytes));
-    await owner.route('**/api/v1/owner/listings', (route) => route.abort('failed'), {times: 1});
-    const refused = owner.waitForResponse((response) => response.status() === 413);
-    await click(owner, 'Сохранить черновик');
-    await refused;
-    await expect(owner.getByText(/Заявка слишком большая/)).toBeVisible();
-    await capture(owner, 'owner-payload-too-large');
-    await click(owner, 'Вернуться к заявке');
+    await owner.getByLabel('Описание').fill('я'.repeat(maxDescriptionCodePoints + 1));
+    await expect(owner.getByText('Сократите описание до 4096 символов')).toBeVisible();
+    await expect(owner.getByRole('button', {name: 'Сохранить черновик'})).toBeDisabled();
+    await capture(owner, 'owner-description-too-long');
   }
   await owner.getByLabel(/Telegram username/).fill('@' + username);
   await owner.getByLabel('Название').fill(botName);

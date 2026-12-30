@@ -94,6 +94,24 @@ it('shows the username rule that blocks the listing and clears it after correcti
   expect(screen.getByRole('button', {name: 'Продолжить'})).toBeEnabled();
 });
 
+it('counts trimmed characters and only blocks incomplete drafts that exceed a field limit', async () => {
+  const {fetch} = open('/owner/applications/new', () => Response.json({items: []}));
+  const save = await screen.findByRole('button', {name: 'Сохранить черновик'});
+  const name = '🟢'.repeat(256);
+  fill('Название', name + 'а');
+  expect(save).toBeDisabled();
+  expect(screen.getByText('Сократите название до 256 символов')).toBeVisible();
+  fill('Название', ' ' + name + ' ');
+  expect(save).toBeEnabled();
+  fill(/Ссылка/, 'https://example.org/' + 'a'.repeat(2048));
+  expect(save).toBeDisabled();
+  expect(screen.getByText('Сократите ссылку до 2048 символов')).toBeVisible();
+  fill(/Ссылка/, '');
+  expect(save).toBeEnabled();
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeDisabled();
+  expect(fetch.mock.calls.filter(([path, options]) => path === root && options.method === 'POST')).toHaveLength(0);
+});
+
 it('creates a draft, saves a contact, waits for manual decisions, retries a failure and submits once', async () => {
   let current = record;
   const writes: {path: string; method?: string; body: Record<string, unknown>}[] = [];
@@ -120,6 +138,12 @@ it('creates a draft, saves a contact, waits for manual decisions, retries a fail
   await click('Продолжить');
   await screen.findByText(/в личных сообщениях Telegram/);
   expect(screen.getByText('Владелец · №48')).toBeInTheDocument();
+  fill('Контакт в Telegram', 'а'.repeat(257));
+  fill('Комментарий', 'а'.repeat(1025));
+  expect(screen.getByText('Сократите контакт до 256 символов')).toBeVisible();
+  expect(screen.getByText('Сократите комментарий до 1024 символов')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Запросить проверку'})).toBeDisabled();
+  expect(screen.getByRole('button', {name: 'Сохранить и выйти'})).toBeDisabled();
   fill('Контакт в Telegram', '@contact');
   fill('Комментарий', 'Свяжитесь вечером');
   await click('Запросить проверку');
@@ -317,7 +341,7 @@ it('allows editing a too-large draft after an exact retry reports 413', async ()
     return Response.json({requestId: body.requestId, code: 'ok', status: 'confirmed', application: {...record, draft: body.draft}});
   });
   await screen.findByText('Добавить бота');
-  fill('Описание', 'x'.repeat(66_000));
+  fill('Описание', draft.description);
   await click('Сохранить черновик');
   await screen.findByText(/Заявка слишком большая/);
   expect(sessionStorage.length).toBe(0);

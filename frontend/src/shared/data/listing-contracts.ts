@@ -1,3 +1,4 @@
+import {descriptionError, exceedsLength, linkError, linkLengthError} from './content-validation';
 import type {ListingApplication, TradingStatus} from './contracts';
 import type {
   BotVerification, ListingDraftErrors, ListingDraftInput, ListingDraftResult, ManagementVerification,
@@ -144,28 +145,46 @@ export function ownerDashboard(items: ListingRecord[]): ListingDashboard {
   return {status: 'ready', applications, bots};
 }
 
-// Match the raw authority before URL decodes escapes or normalizes the host.
-// Percent escapes are allowed in user information, paths, queries and fragments.
-const linkAuthority = /^https?:\/\/(?:[a-z0-9._~!$&'()*+,;=:@%-]*@)?(?:[\p{L}\p{M}\p{N}._~!$&'()*+,;=-]+|\[[0-9a-f:.]+\])(?::\d*)?(?:[/?#]|$)/iu;
+const maxNameCodePoints = 256;
+const maxContactCodePoints = 256;
+const maxCommentCodePoints = 1024;
+const maxUsernameCharacters = 64;
+const usernamePattern = /^[a-zA-Z0-9_]+$/;
+
+export function verificationErrors(contact: string, comment: string): ListingDraftErrors {
+  const errors: ListingDraftErrors = {};
+  if (exceedsLength(contact, maxContactCodePoints)) errors.contact = `Сократите контакт до ${maxContactCodePoints} символов`;
+  if (exceedsLength(comment, maxCommentCodePoints)) {
+    errors.verificationComment = `Сократите комментарий до ${maxCommentCodePoints} символов`;
+  }
+  return errors;
+}
+
+// Incomplete drafts can be saved. Only strip @ when the server will also normalize the username.
+export function draftLengthErrors(input: ListingDraftInput): ListingDraftErrors {
+  const errors = verificationErrors(input.contact ?? '', input.verificationComment ?? '');
+  const raw = input.username.trim();
+  const username = raw.replace(/^@/, '');
+  if (exceedsLength(usernamePattern.test(username) ? username : raw, maxUsernameCharacters)) {
+    errors.username = `В username не больше ${maxUsernameCharacters} символов`;
+  }
+  if (exceedsLength(input.name, maxNameCodePoints)) errors.name = `Сократите название до ${maxNameCodePoints} символов`;
+  const description = descriptionError(input.description);
+  if (description) errors.description = description;
+  const link = linkLengthError(input.links);
+  if (link) errors.links = link;
+  return errors;
+}
 
 export function validateOwnerDraft(input: ListingDraftInput): ListingDraftErrors {
-  const errors: ListingDraftErrors = {};
+  const errors = draftLengthErrors(input);
   const usernameError = botUsernameError(input.username);
   if (usernameError) errors.username = usernameError;
   if (!input.name.trim()) errors.name = 'Укажи название';
   if (!input.description.trim()) errors.description = 'Расскажи, что умеет бот.';
   if (!input.category.trim()) errors.category = 'Выбери категорию';
-  const link = input.links.trim();
-  if (link) {
-    const url = /^t\.me\/.+/i.test(link) ? 'https://' + link : link;
-    try {
-      const {hostname} = new URL(url);
-      if (!linkAuthority.test(url) || /[\s\p{Cc}\\]|%(?![0-9a-f]{2})/iu.test(url)
-        || !hostname || hostname.startsWith('.')) throw Error();
-    } catch {
-      errors.links = 'Добавь полную ссылку или оставь поле пустым';
-    }
-  }
+  const invalidLink = linkError(input.links);
+  if (invalidLink) errors.links = invalidLink;
   return errors;
 }
 
@@ -186,7 +205,7 @@ const maxIntegerDigits = String(maxInt64).length;
 const minorUnitsPerBc = 100n;
 const fractionalDigits = String(minorUnitsPerBc).length - 1;
 const maxTickerCharacters = 16;
-const maxUsernameCharacters = 64;
+
 export const maxReasonCodePoints = 1024;
 
 export function validReason(value: string): boolean {
@@ -198,7 +217,7 @@ export function botUsernameError(value: string): string | undefined {
   const username = value.trim().replace(/^@/, '');
   if (!username) return 'Укажи username бота';
   if (/\s/.test(username)) return 'Укажи username без пробелов';
-  if (!/^[a-zA-Z0-9_]+$/.test(username)) return 'Только латинские буквы, цифры и _';
+  if (!usernamePattern.test(username)) return 'Только латинские буквы, цифры и _';
   if (username.length > maxUsernameCharacters) return `В username не больше ${maxUsernameCharacters} символов`;
   return undefined;
 }
