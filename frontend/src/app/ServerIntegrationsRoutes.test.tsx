@@ -276,8 +276,14 @@ it('does not store a webhook secret or recover another account’s command', asy
     throw new TypeError('offline');
   });
   await click('Настроить уведомления');
-  fireEvent.change(screen.getByLabelText('URL уведомлений'), {target: {value: url}});
   fireEvent.change(screen.getByLabelText('Секрет подписи'), {target: {value: secret}});
+  const field = screen.getByLabelText('URL уведомлений');
+  fireEvent.change(field, {target: {value: url + '?source=bot'}});
+  expect(screen.getByRole('alert')).toHaveTextContent('Удалите знак ? и параметры после него');
+  expect(screen.getByRole('button', {name: 'Сохранить уведомления'})).toBeDisabled();
+  fireEvent.submit(field.closest('form')!);
+  expect(sent).toHaveLength(0);
+  fireEvent.change(field, {target: {value: url}});
   await click('Сохранить уведомления');
   expect(await screen.findByRole('button', {name: /Проверить результат/})).toBeInTheDocument();
   expect(JSON.stringify(sessionStorage)).not.toContain(secret);

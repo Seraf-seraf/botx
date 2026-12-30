@@ -90,24 +90,50 @@ interface Commands {
   submit: SubmitIntegration;
 }
 
+const webhookSecretCharacters = 43;
+
+function webhookUrlError(value: string): string | undefined {
+  if (!value) return;
+  const invalid = 'Укажите полный HTTPS-адрес, например https://example.org/hook.';
+  if (!/^https:\/\/[^/?#]+/i.test(value) || /[\s\\]|%(?![\da-f]{2})/i.test(value)) return invalid;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return invalid;
+  }
+  if (url.hash) return 'Уберите # и всё после него.';
+  if (value.includes('?')) return 'Удалите знак ? и параметры после него.';
+  if (url.username || url.password) return 'Уберите логин и пароль из адреса.';
+  if (url.port) return 'Используйте порт 443 или уберите порт из адреса.';
+  const host = url.hostname.replace(/\.$/, '');
+  if ((!host.includes('.') && !host.startsWith('[')) || /\.(localhost|local|internal)$/.test(host)) {
+    return 'Укажите публичный адрес сервера.';
+  }
+}
+
 function WebhookForm({current, client, submit, cancel}: Commands & {current: BotConnection; cancel: () => void}): ReactElement {
   const [url, setUrl] = useState(current.webhookUrl ?? '');
   const [secret, setSecret] = useState('');
+  const urlError = webhookUrlError(url);
+  const canSave = Boolean(url) && !urlError && secret.length === webhookSecretCharacters && /^[A-Za-z0-9_-]+$/.test(secret);
   return <form className={styles.group} onSubmit={(event): void => {
     event.preventDefault();
+    if (!canSave) return;
     submit(() => client.update(current, {webhook: {enabled: true, url, secret}}));
   }}>
     <h1>Уведомления о платежах</h1>
     <p>Укажите публичный HTTPS-адрес без параметров запроса. Для проверки подписи нужны 32 случайных байта в формате base64url без символов «=».</p>
     <label className={styles.fieldLabel}>URL уведомлений<span className={styles.fieldInput}>
-      <input type="url" required pattern="https://.+" value={url} autoComplete="off"
+      <input type="url" required aria-invalid={Boolean(urlError)} value={url} autoComplete="off"
         onChange={(event): void => setUrl(event.target.value)} />
     </span></label>
+    {urlError && <p role="alert" className={styles.warning}>{urlError}</p>}
     <label className={styles.fieldLabel}>Секрет подписи<span className={styles.fieldInput}>
-      <input type="password" required minLength={43} maxLength={43} autoComplete="new-password" value={secret}
+      <input type="password" required minLength={webhookSecretCharacters} maxLength={webhookSecretCharacters} autoComplete="new-password" value={secret}
         onChange={(event): void => setSecret(event.target.value)} />
     </span></label>
-    <Button type="submit" disabled={!/^https:\/\/.+/.test(url) || !/^[A-Za-z0-9_-]{43}$/.test(secret)}>
+    <Button type="submit" disabled={!canSave}>
       Сохранить уведомления
     </Button>
     <Button variant="secondary" onClick={cancel}>Отмена</Button>
