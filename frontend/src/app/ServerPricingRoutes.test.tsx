@@ -160,6 +160,21 @@ it('does not present malformed values as zero and replaces the chart on retry', 
   await waitFor((): void => {expect(document.querySelector('polyline')?.getAttribute('points')?.split(' ')).toHaveLength(2);});
 });
 
+it('pauses market requests for long searches until the query fits the limit', async (): Promise<void> => {
+  const calls = start('/markets', () => Response.json({items: [quote]}));
+  await screen.findByRole('link', {name: /REAL/});
+  const search = screen.getByRole('searchbox');
+  const limit = 'а'.repeat(65);
+  fireEvent.change(search, {target: {value: limit + 'б'}});
+  expect(await screen.findByRole('alert')).toHaveTextContent('Введите не больше 65 символов');
+  fireEvent.focus(window);
+  expect(screen.queryByRole('link', {name: /REAL/})).toBeNull();
+  expect(calls).toEqual(['/api/v1/markets']);
+  fireEvent.change(search, {target: {value: ' ' + limit + ' '}});
+  await screen.findByRole('link', {name: /REAL/});
+  expect(calls.at(-1)).toBe('/api/v1/markets?search=' + encodeURIComponent(limit));
+});
+
 it('paginates, ignores late search responses, and stops polling after leaving the screen', async (): Promise<void> => {
   let resolveOld!: (result: Response) => void;
   const old = new Promise<Response>((resolve): void => {resolveOld = resolve;});

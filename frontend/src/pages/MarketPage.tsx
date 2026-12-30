@@ -1,6 +1,7 @@
 import {marketNotice, priceTime, quoteTime} from '../features/market/MarketMetricsPage';
 import {PriceChart} from '../features/market/PriceChart';
 import {bc} from '../shared/data/economy-client';
+import {exceedsLength} from '../shared/data/content-validation';
 import type {MarketOrder, MarketPageData, PublishedMarket, RankedMarket} from '../shared/data/contracts';
 import {Icon} from '../shared/ui/Icon';
 import rows from '../shared/ui/QuoteRow.module.css';
@@ -21,6 +22,12 @@ import {formatBc, pluralCount, weekTrend} from '../shared/ui/market';
 import styles from './Pages.module.css';
 
 const filters = [{value: 'price', label: 'Цена'}, {value: 'trades', label: 'Сделки'}, {value: 'votes', label: 'Голоса'}] as const;
+
+const maxMarketSearchCodePoints = 65;
+
+export function marketSearchError(value: string): string | undefined {
+  if (exceedsLength(value, maxMarketSearchCodePoints)) return `Введите не больше ${maxMarketSearchCodePoints} символов.`;
+}
 
 function entry(quote: Quote): MarketEntry {
   return {symbol: quote.symbol, price: quote.price, trades: quote.metrics?.trades24h ?? 0,
@@ -46,6 +53,7 @@ export function MarketPage({snapshot, onRetry}: {snapshot: AppSnapshot; onRetry:
     setParams(next, {replace: true});
   }
   const search = query.trim().toLocaleLowerCase('ru-RU');
+  const searchError = marketSearchError(query);
   const quotes = snapshot.quotes.filter((quote) => quote.tradingStatus !== 'delisted' && `${quote.name} ${quote.symbol}`.toLocaleLowerCase('ru-RU').includes(search))
     .sort((a, b) => compareMarketEntries(entry(a), entry(b), sort, direction));
   const phase = snapshot.marketStatus;
@@ -56,11 +64,12 @@ export function MarketPage({snapshot, onRetry}: {snapshot: AppSnapshot; onRetry:
     <div className={`${styles.market} ${empty || phase === 'error' ? styles.marketState : ''}`} data-view={empty ? 'empty-search' : phase}>
       <div className={styles.heading}><h1>Биржа</h1><Link to="/balance" className={`${styles.balanceLink} ${styles.marketBalance}`} aria-label={`Баланс: ${formatBc(snapshot.balance)}`}>{formatBc(snapshot.balance)}</Link></div>
       {phase === 'error' ? <ErrorState onRetry={() => { updateParams({demo: ''}); onRetry(); }} /> : <>
-        <SearchField value={query} onChange={(value) => { setQueryState(value); updateParams({q: value}); }} inputRef={input} />
+        <SearchField value={query} invalid={Boolean(searchError)} onChange={(value) => { setQueryState(value); updateParams({q: value}); }} inputRef={input} />
+        {searchError && <p role="alert">{searchError}</p>}
         <FilterChips label="Рейтинг биржи" options={filters} value={sort} onChange={(value) => updateParams({sort: value === 'price' ? '' : value})} />
         {!votesError && <div className={styles.marketSort}><span>{sort === 'price' ? 'Цена акции' : sort === 'trades' ? 'Сделки за 24 ч' : 'Оценка'}</span>
           <button type="button" onClick={() => updateParams({direction: direction === 'desc' ? 'asc' : ''})} aria-label={`Сортировка: ${direction === 'desc' ? 'по убыванию' : 'по возрастанию'}`}>{direction === 'desc' ? 'По убыванию' : 'По возрастанию'}</button></div>}
-        {phase === 'loading' ? <LoadingState /> : votesError ? <div className={styles.votesError}><h2>Не удалось загрузить оценки</h2><Button variant="secondary" onClick={onRetry}>Повторить</Button></div> : empty ? <EmptyState icon="search" title="Бот не найден" description="Попробуйте другое название"><Button variant="secondary" onClick={reset}>Сбросить поиск</Button></EmptyState> : <section aria-label="Акции ботов" data-sort={sort} className={styles.marketResults}>
+        {searchError ? null : phase === 'loading' ? <LoadingState /> : votesError ? <div className={styles.votesError}><h2>Не удалось загрузить оценки</h2><Button variant="secondary" onClick={onRetry}>Повторить</Button></div> : empty ? <EmptyState icon="search" title="Бот не найден" description="Попробуйте другое название"><Button variant="secondary" onClick={reset}>Сбросить поиск</Button></EmptyState> : <section aria-label="Акции ботов" data-sort={sort} className={styles.marketResults}>
           <ul className={styles.quoteList}>{quotes.map((quote) => <QuoteRow key={quote.symbol} quote={quote} from="/" {...(sort === 'price' ? {spark: true} : {detail: sort === 'trades' ? String(quote.metrics?.trades24h ?? 0) : quote.votes?.rank ? (quote.votes.scoreNumerator / quote.votes.scoreDenominator).toFixed(2).replace('.', ',') : '—', detailCaption: sort === 'trades' ? formatBc(quote.price) : pluralCount(quote.votes?.count ?? 0, ['оценка', 'оценки', 'оценок']), subtitle: sort === 'votes' && quote.votes?.rank ? `${quote.symbol} · #${quote.votes.rank}` : quote.symbol})} />)}</ul>
         </section>}
       </>}
@@ -74,6 +83,7 @@ interface ConnectedMarketProps {
   onOrder: (order: MarketOrder | undefined) => void;
   admin: boolean;
   search: string;
+  searchError: string | undefined;
   cursor: string;
   onSearch: (term: string) => void;
   data: MarketPageData | undefined;
@@ -111,7 +121,7 @@ function QuoteDetail({quote, top, viewedAt}: {
   </>;
 }
 
-export function ConnectedMarketPage({admin, balance, search, cursor, onSearch, order, onOrder, data, viewedAt, children}: ConnectedMarketProps): ReactElement {
+export function ConnectedMarketPage({admin, balance, search, searchError, cursor, onSearch, order, onOrder, data, viewedAt, children}: ConnectedMarketProps): ReactElement {
   const base = admin ? '/admin/markets' : '/markets';
   const top = order?.top ?? 'price';
   const ascending = order?.direction === 'asc';
@@ -133,7 +143,8 @@ export function ConnectedMarketPage({admin, balance, search, cursor, onSearch, o
         {balance === undefined ? 'Баланс' : bc(balance)}
       </Link>}
     </div>
-    <SearchField value={search} onChange={onSearch} />
+    <SearchField value={search} invalid={Boolean(searchError)} onChange={onSearch} />
+    {searchError && <p role="alert">{searchError}</p>}
     <FilterChips label="Рейтинг биржи" options={filters} value={top}
       onChange={(value: MarketOrder['top']): void => onOrder({top: value, direction: 'desc'})} />
     <div className={styles.marketSort} style={{flexWrap: 'wrap', gap: 4}}>

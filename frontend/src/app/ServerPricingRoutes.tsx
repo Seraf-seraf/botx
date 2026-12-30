@@ -5,7 +5,7 @@ import {ConnectedAdminMarket} from '../features/admin/AdminMarketMetricsPage';
 import {ConnectedQuoteSource} from '../features/admin/AdminQuoteSourcesPage';
 import {ConnectedMarketMetrics} from '../features/market/MarketMetricsPage';
 import {ConnectedAssetPage} from '../pages/AssetPage';
-import {ConnectedMarketPage} from '../pages/MarketPage';
+import {ConnectedMarketPage, marketSearchError} from '../pages/MarketPage';
 import type {MarketDiagnostics, QuoteSourceInfo} from '../shared/data/admin-contracts';
 import type {MarketOrder, MarketPageData, MarketRange, PublishedMarket} from '../shared/data/contracts';
 import {ApiError} from '../shared/data/economy-client';
@@ -28,14 +28,14 @@ interface Result<T> {
   error?: string;
 }
 
-export function useLiveData<T>(request: Request<T>): {
+export function useLiveData<T>(request: Request<T> | undefined): {
   data: T | undefined; requestedAt: number; viewedAt: number; notice: ReactElement | null; refresh: () => void;
 } {
   const {state: {active}} = useTelegram();
   const [result, setResult] = useState<Result<T>>();
   const [retry, setRetry] = useState(0);
   useEffect((): (() => void) | undefined => {
-    if (!active) return;
+    if (!active || !request) return;
     let pending: AbortController | undefined;
     let blocked = false;
     const update = async (): Promise<void> => {
@@ -78,7 +78,7 @@ export function useLiveData<T>(request: Request<T>): {
   }, [active, request, retry]);
   const current = result?.request === request ? result : undefined;
   const refresh = (): void => setRetry((value: number): number => value + 1);
-  const notice = !current ? <LoadingState /> : current.error ? <div className={styles.section}>
+  const notice = !request ? null : !current ? <LoadingState /> : current.error ? <div className={styles.section}>
     <p role="alert">{current.error}{current.data ? ' Показаны последние полученные значения.' : ''}</p>
     <Button variant="secondary" onClick={refresh}>Повторить</Button>
   </div> : null;
@@ -104,13 +104,15 @@ function Markets({client, admin, balance}: MarketProps): ReactElement {
   const direction = params.get('direction') === 'asc' ? 'asc' : 'desc';
   const request = useCallback((signal: AbortSignal): Promise<MarketPageData> =>
     client.list(search, cursor, signal, top ? {top, direction} : undefined), [client, search, cursor, top, direction]);
-  const {data, viewedAt, notice} = useLiveData(request);
+  const searchError = marketSearchError(search);
+  const {data, viewedAt, notice} = useLiveData(searchError ? undefined : request);
   const order: MarketOrder | undefined = top ? {top, direction} : undefined;
   const change = (term: string, next: MarketOrder | undefined): void => {
     void setParams({...(term ? {q: term} : {}), ...next}, {replace: true, state});
   };
   return <section className={styles.section}>
     <ConnectedMarketPage admin={admin} balance={balance} search={search} cursor={cursor} data={data} viewedAt={viewedAt} order={order}
+      searchError={searchError}
       onOrder={(next: MarketOrder | undefined): void => change(search, next)}
       onSearch={(term: string): void => change(term, order)}>
       {notice}

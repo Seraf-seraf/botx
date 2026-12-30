@@ -7,9 +7,10 @@ interface SearchProps {
   value: string;
   onChange: (value: string) => void;
   inputRef?: RefObject<HTMLInputElement | null>;
+  invalid?: boolean;
 }
 
-export function SearchField({value, onChange, inputRef}: SearchProps): ReactElement {
+export function SearchField({value, onChange, inputRef, invalid}: SearchProps): ReactElement {
   const fallbackRef = useRef<HTMLInputElement>(null);
   const input = inputRef ?? fallbackRef;
   return (
@@ -18,6 +19,7 @@ export function SearchField({value, onChange, inputRef}: SearchProps): ReactElem
       <input
         ref={input}
         aria-label="Найти бота"
+        aria-invalid={invalid}
         placeholder="Найти бота"
         type="search"
         value={value}
