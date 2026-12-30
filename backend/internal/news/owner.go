@@ -246,71 +246,111 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key string,
 	if !economy.ValidRequestID(key) {
 		return Result{}, ErrInvalid
 	}
-	data, err := json.Marshal(a)
-	if err != nil {
-		return Result{}, err
-	}
-	hash := sha256.Sum256(data)
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return Result{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := postgres.NewsCommands.Serialize(ctx, tx, p.ID); err != nil {
-		return Result{}, err
+	cmd := newsCommand[Result]{
+		actorID: p.ID, roles: p.Roles, key: key, requestID: key, action: a,
+		lookup: func() (Result, []byte, error) {
+			return stored(ctx, tx, p, key)
+		},
+		receipt: func(r Result) Result { return r },
 	}
-	if a.OwnerBotID != 0 {
+	return cmd.execute(ctx, tx, s.now, apply)
+}
+
+// A bot and its owner share the same ordering and atomic audit log. Each
+// caller supplies its own authorized lookup and the exact receipt it exposes.
+type newsCommand[T any] struct {
+	actorID      int64
+	actorName    string
+	roles        []string
+	channel      string
+	connectionID int64
+	key          string
+	requestID    string
+	action       action
+	lookup       func() (T, []byte, error)
+	receipt      func(Result) T
+}
+
+func (c newsCommand[T]) execute(ctx context.Context, tx pgx.Tx, now func() time.Time, apply transition) (T, error) {
+	var zero T
+	data, err := json.Marshal(c.action)
+	if err != nil {
+		return zero, err
+	}
+	hash := sha256.Sum256(data)
+	if err := postgres.NewsCommands.Serialize(ctx, tx, c.actorID); err != nil {
+		return zero, err
+	}
+	if c.action.OwnerBotID != 0 && c.connectionID == 0 {
 		var owns bool
-		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM bots WHERE id=$1 AND owner_user_id=$2)", a.OwnerBotID, p.ID).Scan(&owns)
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM bots WHERE id=$1 AND owner_user_id=$2)`, c.action.OwnerBotID, c.actorID).Scan(&owns)
 		if err != nil {
-			return Result{}, err
+			return zero, err
 		}
 		if !owns {
-			return Result{}, ErrMissing
+			return zero, ErrMissing
 		}
 	}
-	old, prior, err := stored(ctx, tx, p, key)
+	old, prior, err := c.lookup()
 	if err == nil {
 		if !bytes.Equal(prior, hash[:]) {
-			return Result{}, ErrConflict
+			return zero, ErrConflict
 		}
 		return old, nil
 	}
 	if !errors.Is(err, ErrMissing) {
-		return Result{}, err
+		return zero, err
 	}
 
-	now := s.now().UTC().Truncate(time.Microsecond)
-	ch, err := apply(tx, now)
+	at := now().UTC().Truncate(time.Microsecond)
+	ch, err := apply(tx, at)
 	if err != nil {
-		return Result{}, err
+		return zero, err
 	}
-	r := ch.Result
-	r.RequestID, r.Kind, r.CreatedAt = key, a.Kind, now
-	if r.Code == "" {
-		r.Status, r.Code = "confirmed", "ok"
+	ch.RequestID, ch.Kind, ch.CreatedAt = c.requestID, c.action.Kind, at
+	if ch.Code == "" {
+		ch.Status, ch.Code = "confirmed", "ok"
 	}
+	result := c.receipt(ch.Result)
 	_, err = tx.Exec(ctx, `INSERT INTO news_requests(actor_id,request_id,permission,owner_bot_id,fingerprint,result)
- VALUES($1,$2,$3,NULLIF($4::bigint,0),$5,$6)`, p.ID, key, a.Permission, a.OwnerBotID, hash[:], r)
+ VALUES($1,$2,$3,NULLIF($4::bigint,0),$5,$6)`, c.actorID, c.key, c.action.Permission, c.action.OwnerBotID, hash[:], result)
 	if err != nil {
-		return Result{}, err
+		return zero, err
 	}
-	if r.Status == "confirmed" {
-		var publicationID, contentRevision int64
-		if r.Publication != nil {
-			publicationID, contentRevision = r.Publication.PublicationID, r.Publication.LatestRevision
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO news_events(actor_id,actor_name,roles,request_id,kind,bot_id,
- reason,parameters,previous,result,created_at,publication_id,content_revision)
- SELECT id,COALESCE(NULLIF(username,''),'Игрок '||id),$2,$3,$4,NULLIF($5::bigint,0),
- $6,$7,COALESCE($8::jsonb,'{}'),$9,$10,NULLIF($11::bigint,0),NULLIF($12::bigint,0) FROM users WHERE id=$1`,
-			p.ID, p.Roles, key, a.Kind, r.BotID, ch.reason, data, ch.previous, r, now, publicationID, contentRevision)
-		if err != nil {
-			return Result{}, err
+	if ch.Status == "confirmed" {
+		if err := c.recordEvent(ctx, tx, ch, result, data); err != nil {
+			return zero, err
 		}
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return Result{}, err
+		return zero, err
 	}
-	return r, nil
+	return result, nil
+}
+
+func (c newsCommand[T]) recordEvent(ctx context.Context, tx pgx.Tx, ch change, result T, data json.RawMessage) error {
+	var parameters any = data
+	if c.connectionID != 0 {
+		parameters = struct {
+			Action       json.RawMessage `json:"action"`
+			Channel      string          `json:"channel"`
+			ConnectionID int64           `json:"connectionId,string"`
+		}{data, c.channel, c.connectionID}
+	}
+	var publicationID, contentRevision int64
+	if ch.Publication != nil {
+		publicationID, contentRevision = ch.Publication.PublicationID, ch.Publication.LatestRevision
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO news_events(actor_id,actor_name,roles,request_id,kind,bot_id,
+ reason,parameters,previous,result,created_at,publication_id,content_revision)
+ SELECT id,COALESCE(NULLIF($13::text,''),NULLIF(username,''),'Игрок '||id),$2,$3,$4,NULLIF($5::bigint,0),
+ $6,$7,COALESCE($8::jsonb,'{}'),$9,$10,NULLIF($11::bigint,0),NULLIF($12::bigint,0) FROM users WHERE id=$1`,
+		c.actorID, c.roles, c.key, ch.Kind, ch.BotID, ch.reason, parameters, ch.previous, result, ch.CreatedAt,
+		publicationID, contentRevision, c.actorName)
+	return err
 }

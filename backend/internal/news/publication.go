@@ -102,12 +102,13 @@ func (d Content) complete() bool {
 	return d.valid() && d.Title != "" && d.Body != "" && (d.Category != "patchnote" || d.Version != "")
 }
 
-const publicationSelect = `SELECT p.id,p.source,COALESCE(p.bot_id,0),COALESCE(b.name,''),COALESCE(b.username,''),p.author_id,
- COALESCE(NULLIF(u.username,''),'Игрок '||u.id),
+const publicationSelect = `SELECT p.id,p.source,COALESCE(p.bot_id,0),COALESCE(b.name,''),COALESCE(b.username,''),r.author_id,
+ CASE WHEN r.bot_connection_id IS NOT NULL THEN COALESCE(NULLIF(b.name,''),NULLIF(b.username,''),'Бот')
+      ELSE COALESCE(NULLIF(u.username,''),'Игрок '||u.id) END,
  p.revision,p.latest_revision,COALESCE(p.active_revision,0),p.status,r.content,p.updated_at,p.published_at
  FROM publications p
  JOIN publication_revisions r ON r.publication_id=p.id AND r.revision=p.latest_revision
- LEFT JOIN news_bots b ON b.id=p.bot_id JOIN users u ON u.id=p.author_id`
+ LEFT JOIN news_bots b ON b.id=p.bot_id JOIN users u ON u.id=r.author_id`
 
 func scanPublication(row pgx.Row) (Publication, error) {
 	var pub Publication
@@ -132,6 +133,36 @@ func saveContent(ctx context.Context, tx pgx.Tx, id, revision, author int64, d C
 	return err
 }
 
+func saveBotContent(ctx context.Context, tx pgx.Tx, id, revision, owner, connectionID int64, d Content, at time.Time) error {
+	if connectionID <= 0 {
+		return ErrInvalid
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO publication_revisions(publication_id,revision,author_id,content,created_at,bot_connection_id)
+ VALUES($1,$2,$3,$4,$5,$6)`, id, revision, owner, d, at, connectionID)
+	return err
+}
+
+func createDraft(ctx context.Context, tx pgx.Tx, botID, ownerID, connectionID int64, d Content, at time.Time) (Publication, error) {
+	if botID <= 0 || ownerID <= 0 || !d.valid() {
+		return Publication{}, ErrInvalid
+	}
+	var id int64
+	err := tx.QueryRow(ctx, `INSERT INTO publications(source,bot_id,author_id,revision,latest_revision,status,updated_at)
+ VALUES('bot',$1,$2,1,1,'draft',$3) RETURNING id`, botID, ownerID, at).Scan(&id)
+	if err != nil {
+		return Publication{}, err
+	}
+	if connectionID == 0 {
+		err = saveContent(ctx, tx, id, 1, ownerID, d, at)
+	} else {
+		err = saveBotContent(ctx, tx, id, 1, ownerID, connectionID, d, at)
+	}
+	if err != nil {
+		return Publication{}, err
+	}
+	return scanPublication(tx.QueryRow(ctx, publicationSelect+" WHERE p.id=$1", id))
+}
+
 func (s *Service) CreateDraft(ctx context.Context, p identity.Principal, botID int64, key string, d Content) (Result, error) {
 	if botID <= 0 {
 		return Result{}, ErrInvalid
@@ -142,16 +173,7 @@ func (s *Service) CreateDraft(ctx context.Context, p identity.Principal, botID i
 		if !d.valid() {
 			return reject("invalid_content"), nil
 		}
-		var id int64
-		err := tx.QueryRow(ctx, `INSERT INTO publications(source,bot_id,author_id,revision,latest_revision,status,updated_at)
- VALUES('bot',$1,$2,1,1,'draft',$3) RETURNING id`, botID, p.ID, at).Scan(&id)
-		if err != nil {
-			return change{}, err
-		}
-		if err := saveContent(ctx, tx, id, 1, p.ID, d, at); err != nil {
-			return change{}, err
-		}
-		pub, err := scanPublication(tx.QueryRow(ctx, publicationSelect+" WHERE p.id=$1", id))
+		pub, err := createDraft(ctx, tx, botID, p.ID, 0, d, at)
 		return change{Result: Result{BotID: botID, Publication: &pub, Revision: pub.Revision}}, err
 	})
 }
@@ -159,32 +181,38 @@ func (s *Service) CreateDraft(ctx context.Context, p identity.Principal, botID i
 func (s *Service) SaveRevision(ctx context.Context, p identity.Principal, id int64, c Command, d Content) (Result, error) {
 	d = d.normalized()
 	a := action{Kind: "publication_save", Target: id, ExpectedRevision: c.ExpectedRevision, Payload: d, Permission: identity.WriteOwnerPublications}
-	return s.changePublication(ctx, p, c.RequestID, a, func(pub *Publication) string {
+	return s.changePublication(ctx, p, c.RequestID, a, saveRevision(d))
+}
+
+func (s *Service) Submit(ctx context.Context, p identity.Principal, id int64, c Command) (Result, error) {
+	a := action{Kind: "publication_submit", Target: id, ExpectedRevision: c.ExpectedRevision, Permission: identity.WriteOwnerPublications}
+	return s.changePublication(ctx, p, c.RequestID, a, submitPublication)
+}
+
+func saveRevision(content Content) func(*Publication) string {
+	return func(pub *Publication) string {
 		switch pub.Status {
 		case "draft", "changes_requested", "published":
 		default:
 			return "invalid_transition"
 		}
-		if !d.valid() {
+		if !content.valid() {
 			return "invalid_content"
 		}
-		pub.Status, pub.Draft, pub.LatestRevision = "draft", d, pub.Revision
+		pub.Status, pub.Draft, pub.LatestRevision = "draft", content, pub.Revision
 		return ""
-	})
+	}
 }
 
-func (s *Service) Submit(ctx context.Context, p identity.Principal, id int64, c Command) (Result, error) {
-	a := action{Kind: "publication_submit", Target: id, ExpectedRevision: c.ExpectedRevision, Permission: identity.WriteOwnerPublications}
-	return s.changePublication(ctx, p, c.RequestID, a, func(pub *Publication) string {
-		if pub.Status != "draft" {
-			return "invalid_transition"
-		}
-		if !pub.Draft.complete() {
-			return "invalid_content"
-		}
-		pub.Status = "in_review"
-		return ""
-	})
+func submitPublication(pub *Publication) string {
+	if pub.Status != "draft" {
+		return "invalid_transition"
+	}
+	if !pub.Draft.complete() {
+		return "invalid_content"
+	}
+	pub.Status = "in_review"
+	return ""
 }
 
 // A content revision is immutable. Submitting or deciding changes the
@@ -206,45 +234,58 @@ func (s *Service) changePublication(ctx context.Context, p identity.Principal, k
 		}
 	}
 	return s.execute(ctx, p, key, a, func(tx pgx.Tx, at time.Time) (change, error) {
-		var revision int64
-		err := tx.QueryRow(ctx, `SELECT revision FROM publications
- WHERE id=$1 AND source='bot' FOR UPDATE`, a.Target).Scan(&revision)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return change{}, ErrMissing
-		}
-		if err != nil {
-			return change{}, err
-		}
-		before, err := scanPublication(tx.QueryRow(ctx, publicationSelect+" WHERE p.id=$1", a.Target))
-		if err != nil {
-			return change{}, err
-		}
-		if a.OwnerBotID == 0 && before.Status == "draft" {
-			return change{}, ErrMissing
-		}
-		if revision != a.ExpectedRevision {
-			return reject("stale"), nil
-		}
-		pub := before
-		pub.Revision++
-		pub.UpdatedAt = at
-		if code := next(&pub); code != "" {
-			return reject(code), nil
-		}
-		if pub.LatestRevision != before.LatestRevision {
-			if err := saveContent(ctx, tx, pub.PublicationID, pub.LatestRevision, p.ID, pub.Draft, at); err != nil {
-				return change{}, err
-			}
-		}
-		_, err = tx.Exec(ctx, `UPDATE publications SET revision=$2,latest_revision=$3,active_revision=NULLIF($4::bigint,0),
- status=$5,updated_at=$6,published_at=$7 WHERE id=$1`,
-			pub.PublicationID, pub.Revision, pub.LatestRevision, pub.ActiveRevision, pub.Status, at, pub.PublishedAt)
-		ch := change{Result: Result{BotID: pub.BotID, Publication: &pub, Revision: pub.Revision}, previous: before}
+		ch, err := s.changePublicationTx(ctx, tx, at, a.Target, a.ExpectedRevision, a.OwnerBotID, p.ID, 0, next)
 		if d, ok := a.Payload.(PublicationDecision); ok {
 			ch.reason = d.Reason
 		}
 		return ch, err
 	})
+}
+
+func (s *Service) changePublicationTx(ctx context.Context, tx pgx.Tx, at time.Time, id, expectedRevision, botID, authorID, connectionID int64, next func(*Publication) string) (change, error) {
+	var revision int64
+	err := tx.QueryRow(ctx, `SELECT revision FROM publications
+ WHERE id=$1 AND source='bot' AND ($2::bigint=0 OR bot_id=$2) FOR UPDATE`, id, botID).Scan(&revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return change{}, ErrMissing
+	}
+	if err != nil {
+		return change{}, err
+	}
+	before, err := scanPublication(tx.QueryRow(ctx, publicationSelect+" WHERE p.id=$1", id))
+	if err != nil {
+		return change{}, err
+	}
+	if botID == 0 && before.Status == "draft" {
+		return change{}, ErrMissing
+	}
+	if revision != expectedRevision {
+		return reject("stale"), nil
+	}
+	pub := before
+	pub.Revision++
+	pub.UpdatedAt = at
+	if code := next(&pub); code != "" {
+		return reject(code), nil
+	}
+	if pub.LatestRevision != before.LatestRevision {
+		if connectionID == 0 {
+			err = saveContent(ctx, tx, pub.PublicationID, pub.LatestRevision, authorID, pub.Draft, at)
+		} else {
+			err = saveBotContent(ctx, tx, pub.PublicationID, pub.LatestRevision, authorID, connectionID, pub.Draft, at)
+		}
+		if err != nil {
+			return change{}, err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE publications SET revision=$2,latest_revision=$3,active_revision=NULLIF($4::bigint,0),
+ status=$5,updated_at=$6,published_at=$7 WHERE id=$1`,
+		pub.PublicationID, pub.Revision, pub.LatestRevision, pub.ActiveRevision, pub.Status, at, pub.PublishedAt)
+	if err != nil {
+		return change{}, err
+	}
+	updated, err := scanPublication(tx.QueryRow(ctx, publicationSelect+" WHERE p.id=$1", pub.PublicationID))
+	return change{Result: Result{BotID: updated.BotID, Publication: &updated, Revision: updated.Revision}, previous: before}, err
 }
 
 func idPage[T any](items []T, id func(T) int64) Page[T] {
@@ -331,7 +372,9 @@ func (s *Service) detail(ctx context.Context, owner, id int64, cursor string) (P
 }
 
 const articleColumns = `p.id,p.source,COALESCE(b.id,0),COALESCE(b.name,''),COALESCE(b.username,''),COALESCE(m.ticker,''),
- CASE WHEN p.source='system' THEN 'Команда BOTX' ELSE COALESCE(NULLIF(u.username,''),'Игрок '||u.id) END,r.revision,r.content`
+ CASE WHEN p.source='system' THEN 'Команда BOTX'
+      WHEN r.bot_connection_id IS NOT NULL THEN COALESCE(NULLIF(b.name,''),NULLIF(b.username,''),'Бот')
+      ELSE COALESCE(NULLIF(u.username,''),'Игрок '||u.id) END,r.revision,r.content`
 
 const articleJoins = ` JOIN users u ON u.id=r.author_id
  LEFT JOIN news_bots b ON b.id=p.bot_id LEFT JOIN markets m ON m.bot_id=b.id`

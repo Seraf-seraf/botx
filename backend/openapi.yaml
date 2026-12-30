@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: BOTX BC, листинг, котировки, торги, рейтинг, платежи, новости и интеграции
-  version: 1.9.0
+  version: 1.10.0
   description: >
     Денежные поля Minor в сотых BC. Ставки в процентах. Вход через
     POST /api/v1/auth/telegram. Для финансовых и торговых команд проверяйте GET /requests/{key}.
@@ -10,7 +10,8 @@ info:
     Для голосования и модерации используйте GET /rating/requests/{requestId}.
     Для кабинета, подписок и публикаций используйте GET /news/requests/{requestId}.
     Для внешнего HTTP API используйте /api/bot/v1 и отдельный Bearer-ключ проверенного бота.
-    Исход команды бота проверяется по GET /api/bot/v1/requests/{key}.
+    Для публикаций бота используйте GET /api/bot/v1/publication-requests/{requestId},
+    для его финансовых команд — GET /api/bot/v1/requests/{key}.
     Сессия определяет владельца и права доступа. Все ответы листинга, торгов, рейтинга, платежей и новостей имеют
     Cache-Control no-store. Команды принимают один объект JSON до 64 КиБ,
     без null, повторов и неизвестных полей. Имена полей чувствительны к регистру.
@@ -809,6 +810,147 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/BotRequestResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/publications:
+    get:
+      summary: Все публикации бота, включая черновики владельца
+      description: Нужно право publications. Доступны только материалы подключённого бота.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      parameters:
+      - $ref: '#/components/parameters/ListingCursor'
+      responses:
+        '200':
+          description: Текущее состояние.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotPublications'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+    post:
+      summary: Создать черновик от имени бота
+      description: Нужно право publications. При повторе передайте прежний requestId и те же параметры. Публикация появится в ленте после одобрения.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsCreate'}
+      responses:
+        '200':
+          description: Квитанция команды.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotPublicationResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/BotPublicationConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/BotPublicationRejected'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/publications/{id}:
+    get:
+      summary: Получить текст и текущее решение модератора
+      description: Нужно право publications. Доступны только материалы подключённого бота.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      responses:
+        '200':
+          description: Текущее состояние.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotPublication'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+    patch:
+      summary: Сохранить полную новую редакцию
+      description: Нужно право publications. При повторе передайте прежний requestId и те же параметры. Публикация появится в ленте после одобрения.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsSave'}
+      responses:
+        '200':
+          description: Квитанция команды.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotPublicationResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/BotPublicationConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/BotPublicationRejected'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/publications/{id}/submit:
+    post:
+      summary: Отправить редакцию на модерацию
+      description: Нужно право publications. При повторе передайте прежний requestId и те же параметры. Публикация появится в ленте после одобрения.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      parameters:
+      - $ref: '#/components/parameters/NewsID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewsCommand'}
+      responses:
+        '200':
+          description: Квитанция команды.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotPublicationResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/BotUnauthorized'}
+        '403': {$ref: '#/components/responses/BotForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409': {$ref: '#/components/responses/BotPublicationConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/BotPublicationRejected'}
+        '503': {$ref: '#/components/responses/IntegrationUnavailable'}
+  /api/bot/v1/publication-requests/{requestId}:
+    get:
+      summary: Проверить исход команды публикации
+      description: Нужно право publications. Возвращает исходную квитанцию, включая сохранённый отказ.
+      servers: [{url: /}]
+      security: [{botKey: []}]
+      parameters:
+      - $ref: '#/components/parameters/NewsRequestID'
+      responses:
+        '200':
+          description: Квитанция команды.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotPublicationResult'}
         '400': {$ref: '#/components/responses/MarketInvalid'}
         '401': {$ref: '#/components/responses/BotUnauthorized'}
         '403': {$ref: '#/components/responses/BotForbidden'}
@@ -3173,6 +3315,19 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ConnectionResult'}
+    BotPublicationConflict:
+      description: При stale перечитайте карточку. При idempotency_conflict исходный requestId занят другой командой.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/Error'
+            - $ref: '#/components/schemas/BotPublicationResult'
+    BotPublicationRejected:
+      description: Отказ сохранён. Для исправленной команды используйте новый requestId.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/BotPublicationResult'}
     NewsConflict:
       description: Другие параметры под тем же ключом или устаревшая ревизия. При stale обновите карточку.
       content:
@@ -3661,7 +3816,7 @@ components:
         result: {type: object, description: Квитанция операции или код отказа.}
     BotScopes:
       type: array
-      items: {type: string, enum: [quotes, history, rewards, payments, refunds, transfers]}
+      items: {type: string, enum: [quotes, history, rewards, payments, refunds, transfers, publications]}
     BotConnection:
       type: object
       additionalProperties: false
@@ -3881,7 +4036,7 @@ components:
     NewsKey:
       type: string
       pattern: '^[a-zA-Z0-9_-]{1,128}$'
-      description: Ключ команды кабинета или новостей в области текущего пользователя.
+      description: Ключ команды кабинета или новостей. У каждого бота отдельный набор ключей публикаций.
     NewsCategory:
       type: string
       enum: [update, patchnote, announcement, incident, maintenance, integration]
@@ -3961,6 +4116,39 @@ components:
         content: {$ref: '#/components/schemas/NewsContent'}
         reason: {type: string}
         createdAt: {type: string, format: date-time}
+    BotPublication:
+      type: object
+      additionalProperties: false
+      required: [publicationId, revision, latestRevision, status, draft, updatedAt]
+      description: Для изменения или отправки передайте revision в expectedRevision. В ленте видна только activeRevision.
+      properties:
+        publicationId: {$ref: '#/components/schemas/ListingPositive'}
+        revision: {$ref: '#/components/schemas/ListingPositive'}
+        latestRevision: {$ref: '#/components/schemas/ListingPositive'}
+        activeRevision: {$ref: '#/components/schemas/ListingPositive'}
+        status: {type: string, enum: [draft, in_review, published, changes_requested, rejected]}
+        draft: {$ref: '#/components/schemas/NewsContent'}
+        reason: {type: string, description: Причина возврата или отказа по текущей редакции.}
+        updatedAt: {type: string, format: date-time}
+        publishedAt: {type: string, format: date-time}
+    BotPublications:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/BotPublication'}}
+        nextCursor: {$ref: '#/components/schemas/ListingPositive'}
+    BotPublicationResult:
+      type: object
+      additionalProperties: false
+      required: [requestId, kind, status, code, createdAt]
+      properties:
+        requestId: {$ref: '#/components/schemas/NewsKey'}
+        kind: {type: string, enum: [publication_create, publication_save, publication_submit]}
+        status: {type: string, enum: [confirmed, rejected]}
+        code: {type: string, enum: [ok, stale, invalid_content, invalid_transition]}
+        createdAt: {type: string, format: date-time}
+        publication: {$ref: '#/components/schemas/BotPublication'}
     NewsPublication:
       type: object
       additionalProperties: false

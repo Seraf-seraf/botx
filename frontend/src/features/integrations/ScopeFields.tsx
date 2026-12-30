@@ -6,15 +6,16 @@ import styles from './Integrations.module.css';
 const demoFields = {
   quotes: 'Котировки', history: 'Своя история', rewards: 'Награды', payments: 'Запросы оплаты', transfers: 'Переводы',
 };
-export const apiFields: Record<ApiScope, string> = {...demoFields, refunds: 'Возвраты'};
+export const apiFields: Record<ApiScope, string> = {...demoFields, refunds: 'Возвраты', publications: 'Публикации'};
 
-export function ScopeFields({scopes, onChange, includeRefunds = false}: {
+export function ScopeFields({scopes, onChange, scopeSet}: {
   scopes: readonly ApiScope[]; onChange: (scopes: readonly ApiScope[]) => void;
-  includeRefunds?: boolean;
+  scopeSet: 'demo' | 'bot';
 }): ReactElement {
+  const fields: Record<string, string> = scopeSet === 'bot' ? apiFields : demoFields;
   return <fieldset className={styles.scopes}>
     <legend className={styles.visuallyHidden}>Разрешённые действия</legend>
-    {(Object.keys(includeRefunds ? apiFields : demoFields) as ApiScope[]).map((scope: ApiScope): ReactElement =>
+    {(Object.keys(fields) as ApiScope[]).map((scope: ApiScope): ReactElement =>
       <label className={styles.scope} key={scope}>
         <span>{apiFields[scope]}</span>
         <input type="checkbox" checked={scopes.includes(scope)}

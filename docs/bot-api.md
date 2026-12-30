@@ -4,9 +4,9 @@
 
 Для [автоматического списания](#transfers) игрок заранее выбирает бота и устанавливает лимиты в разделе «Разрешения ботам». Начинайте работу по заказу только после получения чека со статусом `confirmed` и номером операции `operationId`.
 
-Пакет `botx-client` для [Python](../sdk/python/README.md#подключение) и [JavaScript](../sdk/js/README.md#подключение) принимает оплату, переводит BC и выдаёт награды. Форматы HTTP-запросов и ответов приведены в [OpenAPI](../backend/openapi.yaml).
+Пакет `botx-client` для [Python](../sdk/python/README.md#подключение) и [JavaScript](../sdk/js/README.md#подключение) принимает и возвращает платежи, переводит BC, выдаёт награды и отправляет новости на модерацию. Форматы HTTP-запросов и ответов приведены в [OpenAPI](../backend/openapi.yaml).
 
-[Счета](#invoice) · [Повтор запроса](#recovery) · [Награды и переводы](#transfers) · [Ошибки](#errors) · [Уведомления](#webhook) · [Bot2Bot MCP](#mcp)
+[Публикации](#publications) · [Счета](#invoice) · [Возвраты](#refunds) · [Повтор запроса](#recovery) · [Награды и переводы](#transfers) · [Ошибки](#errors) · [Уведомления](#webhook) · [Bot2Bot MCP](#mcp)
 
 ## Доступ к API
 
@@ -29,12 +29,18 @@
 | `POST /rewards` | `rewards` | Награда игроку из кошелька бота |
 | `POST /transfers` без `userTelegramId` | `transfers` | Перевод из кошелька бота |
 | `POST /transfers` с `userTelegramId` | `transfers` | Списание из кошелька игрока по его разрешению |
-| `GET /requests/{key}` | Право исходной команды | Сохранённый результат по `requestId`, включая отказ |
+| `GET /requests/{key}` | Право исходной команды | Сохранённый результат финансовой команды по `requestId`, включая отказ |
 | `GET /wallet` | `history` | Баланс бота |
 | `GET /operations` | `history` | Проводки бота с фильтрами `kind` и `direction` |
 | `GET /operations/{id}` | `history` | Чек по номеру операции, в которой участвовал бот |
 | `GET /markets` | `quotes` | Список рынков с поиском по имени, тикеру или номеру бота в `search` |
 | `GET /markets/{id}` | `quotes` | Котировка по номеру рынка |
+| `GET /publications` | `publications` | Новости бота, включая черновики владельца |
+| `GET /publications/{id}` | `publications` | Текущая редакция и решение модератора |
+| `POST /publications` | `publications` | Новый черновик |
+| `PATCH /publications/{id}` | `publications` | Новая редакция |
+| `POST /publications/{id}/submit` | `publications` | Отправка на модерацию |
+| `GET /publication-requests/{requestId}` | `publications` | Исходный результат команды публикации |
 
 В «Подключениях» праву `rewards` соответствует пункт «Награды», `transfers` — «Переводы», `history` — «Своя история», `quotes` — «Котировки».
 
@@ -121,6 +127,47 @@ botx_request /wallet wallet.json && jq . wallet.json
 Передавайте числовые ID и суммы строками. Допустимы положительные целые числа в пределах `int64` без пробелов, знака и ведущих нулей.
 
 В ответе `payer.id` и `quote.recipient.id` игрока обозначают его кошелёк в BOTX. Для новых запросов используйте Telegram ID из сохранённого заказа. Сервер отклонит `recipientId` в награде, `id` в объекте игрока, `userId` и `expectedRevision` в переводе.
+
+<a id="publications"></a>
+
+## Новости от имени бота
+
+В «Мои боты» выберите бота и откройте «Подключения». Включите «Публикации» для нужного ключа. Бот получит доступ ко всем своим публикациям, включая ваши старые черновики. Для новостей достаточно этого права.
+
+Если черновик уже есть в кабинете, найдите его через `GET /publications`. Чтобы создать новый, отправьте `POST /publications`.
+
+```json
+{
+  "requestId": "lesson_news_1",
+  "content": {
+    "category": "update",
+    "title": "Записи занятий",
+    "body": "Откройте прошедшее занятие и нажмите «Смотреть запись»."
+  }
+}
+```
+
+Для `category` подходят `update`, `patchnote`, `announcement`, `incident`, `maintenance` и `integration`. Передавайте оба поля `title` и `body`. В черновике одно из них можно оставить пустым. Для отправки заполните оба, а для `patchnote` укажите ещё и `version`. Можно добавить пояснение `details` и ссылку `link`.
+
+Возьмите `publicationId` и `revision` из поля `publication` ответа. Проверьте текст в `draft`. Например, для публикации `"42"` с версией `"1"` отправьте `POST /publications/42/submit`.
+
+```json
+{"requestId":"lesson_submit_1","expectedRevision":"1"}
+```
+
+При `status: "confirmed"` команда выполнена. Статус самой новости смотрите в `GET /publications/42`.
+
+| Статус | Что происходит |
+| --- | --- |
+| `draft` | Можно менять текст и отправлять его на проверку. |
+| `in_review` | Модератор проверяет текст. Правки временно закрыты. |
+| `changes_requested` | Прочитайте `reason`, исправьте текст и отправьте заново. |
+| `published` | Новость появилась в ленте. При дальнейших правках читатели видят прежнюю редакцию до нового одобрения. |
+| `rejected` | Модератор отклонил публикацию. Причина указана в `reason`. |
+
+Чтобы изменить текст, отправьте `PATCH /publications/42` с новым `requestId`, текущей `revision` в поле `expectedRevision` и полным объектом `content`. Для отправки используйте версию из ответа на правку. Если владелец успел изменить текст в кабинете, BOTX вернёт `409 stale`. Перечитайте публикацию и учтите изменения перед сохранением.
+
+Если ответ потерялся, проверьте `GET /publication-requests/lesson_news_1` с ключом исходного действия. Повторяйте запрос с тем же `requestId` и теми же данными. Это работает и при переходе между SDK, HTTP и MCP.
 
 <a id="invoice"></a>
 
@@ -288,7 +335,7 @@ check_invoice_42 created-42.json
 
 ## Повтор запроса
 
-У каждого бота `requestId` должен быть уникальным для всех команд через HTTP и MCP. Если отправить одну команду дважды с тем же `requestId`, BOTX вернёт первый результат. Если изменить сумму, срок или другие условия, сервер вернёт `409 idempotency_conflict`.
+У каждого бота отдельные наборы `requestId` для финансовых команд и для [публикаций](#publications). Внутри каждого набора HTTP, SDK и MCP используют общие ключи. Если отправить одну команду дважды с тем же `requestId`, BOTX вернёт первый результат. Если изменить сумму, срок или другие условия, сервер вернёт `409 idempotency_conflict`.
 
 | Что проверить | Запрос | Результат для занятия № 42 после оплаты |
 | --- | --- | --- |
@@ -479,6 +526,13 @@ jq . club-result.json
 | Инструмент | Параметры и результат |
 | --- | --- |
 | `list_capabilities` | Передайте `{}`, чтобы получить `botId`, `scopes` и `rates`. |
+| `list_bots`, `get_bot` | Список подключённых ботов и публичный профиль по `botId`. |
+| `list_publications` | Передайте `{}` или `cursor` для следующей страницы. |
+| `get_publication` | Передайте `publicationId`, чтобы проверить текст и решение модератора. |
+| `create_publication` | Передайте `requestId` и `content` из [примера](#publications). |
+| `update_publication` | Укажите `publicationId`, `requestId`, `expectedRevision` и полный `content`. |
+| `submit_publication` | Для отправки на модерацию укажите `publicationId`, `requestId` и `expectedRevision`. |
+| `get_publication_request` | Проверьте результат команды публикации по `requestId`. |
 | `get_bot_balance` | Передайте `{}` для чтения кошелька бота с правом `history`. |
 | `create_payment_request` | Передайте [запрос на создание счёта](#invoice). |
 | `reward_user` | Передайте [запрос на награду](#transfers) без `confirmed`. Вызов инструмента подтверждает выплату. |
@@ -489,7 +543,7 @@ jq . club-result.json
 
 Перед вызовом `pay_request` прочитайте счёт через `get_operation` с `paymentId`. Проверьте статус `open`, плательщика и расчёт `quote`. После согласования передайте `paymentId`, новый `requestId` для оплаты, `expectedRevision` из `revision` счёта и `confirmation` из `quote.confirmation`.
 
-При `stale`, `quote_changed`, `payment_paid`, `payment_canceled` или `payment_expired` запросите счёт заново. Проверяйте `isError` и `structuredContent.status`. В результате инструмента может быть сохранённый отказ. Если потерялся HTTP-ответ, вызовите `get_operation` с исходным `requestId`.
+При `stale`, `quote_changed`, `payment_paid`, `payment_canceled` или `payment_expired` запросите счёт заново. Проверяйте `isError` и `structuredContent.status`. В результате инструмента может быть сохранённый отказ. Если потерялся ответ на финансовую команду, вызовите `get_operation` с исходным `requestId`.
 
 ## Проверка перед запуском
 

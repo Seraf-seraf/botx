@@ -224,7 +224,8 @@ it('manages the selected unlisted bot and only reveals the new key on first deli
     sent.push({path, method, body});
     const revoke = path.endsWith('/revoke');
     const rotate = body.connectionId !== undefined;
-    active = {...botConnection, revision: String(sent.length), ...(revoke && {revokedAt: date})};
+    const scopes = Array.isArray(body.scopes) ? body.scopes as string[] : botConnection.scopes;
+    active = {...botConnection, scopes, revision: String(sent.length), ...(revoke && {revokedAt: date})};
     return Response.json({requestId: body.requestId, kind: revoke ? 'key_revoke' : rotate ? 'key_rotate' : 'key_issue',
       status: 'confirmed', connection: active, ...(!revoke && {key})});
   };
@@ -233,13 +234,17 @@ it('manages the selected unlisted bot and only reveals the new key on first deli
   await click('Создать ключ');
   expect(screen.getByText(/StudyBot/)).toBeInTheDocument();
   expect(screen.getByRole('checkbox', {name: /Возвраты/})).not.toBeChecked();
+  expect(screen.getByRole('checkbox', {name: /Публикации/})).not.toBeChecked();
+  expect(screen.getByText(/черновики, которые вы создали для этого бота/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('checkbox', {name: /Запросы оплаты/}));
+  fireEvent.click(screen.getByRole('checkbox', {name: /Публикации/}));
   await click('Сохранить доступ');
   await click('Подтвердить');
   expect(await screen.findByText(key)).toBeInTheDocument();
   expect(JSON.stringify(sessionStorage) + JSON.stringify(localStorage)).not.toContain(key);
   await click('К интеграции');
   expect(await screen.findByText(botConnection.mask)).toBeInTheDocument();
+  expect(screen.getByText('Публикации')).toBeInTheDocument();
   expect(screen.queryByText(key)).toBeNull();
   await click('Заменить ключ');
   await click('Подтвердить');
@@ -255,8 +260,8 @@ it('manages the selected unlisted bot and only reveals the new key on first deli
   expect(await screen.findByText('Подключить заново')).toBeInTheDocument();
   const issue = {method: 'POST', path: cabinet + '/keys'};
   expect(sent).toEqual([
-    {...issue, body: {requestId: expect.any(String), expectedRevision: '0', scopes: ['payments']}},
-    {...issue, body: {requestId: expect.any(String), expectedRevision: '1', connectionId: '22', scopes: ['payments']}},
+    {...issue, body: {requestId: expect.any(String), expectedRevision: '0', scopes: ['payments', 'publications']}},
+    {...issue, body: {requestId: expect.any(String), expectedRevision: '1', connectionId: '22', scopes: ['payments', 'publications']}},
     {method: 'POST', path: connections + '/22/revoke', body: {requestId: expect.any(String), expectedRevision: '2'}},
   ]);
 });

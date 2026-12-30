@@ -40,12 +40,7 @@ func RegisterBotAPI(mux *http.ServeMux, keys *integrations.Service, money *payme
 			if !integrationMethod(w, r, route.method) {
 				return
 			}
-			key, ok := bearer(r)
-			if !ok {
-				authError(w, identity.ErrUnauthorized)
-				return
-			}
-			a, err := keys.AuthenticateKey(r.Context(), key)
+			a, err := authenticateBotKey(r, keys)
 			if err != nil {
 				botResponse(w, r, nil, err)
 				return

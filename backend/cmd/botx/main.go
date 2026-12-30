@@ -137,6 +137,7 @@ func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() t
 	markets := marketquery.NewService(services.Markets, ratings, now)
 	httpapi.RegisterConnections(mux, svc, keys)
 	httpapi.RegisterBotAPI(mux, keys, services.Money, markets)
+	httpapi.RegisterBotPublicationsAPI(mux, keys, services.News)
 	httpapi.RegisterEconomy(mux, svc, services.Wallet, services.Money)
 	httpapi.RegisterPayments(mux, svc, services.Money)
 	httpapi.RegisterTrading(mux, svc, services.Trades)

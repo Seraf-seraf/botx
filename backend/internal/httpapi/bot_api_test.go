@@ -35,6 +35,8 @@ func TestBotHTTPCommandSchemas(t *testing.T) {
 		"/api/bot/v1/transfers":                "BotTransferCommand",
 		"/api/bot/v1/rewards":                  "BotRewardCommand",
 		"/api/bot/v1/refunds":                  "BotRefundCommand",
+		"/api/bot/v1/publications":             "NewsCreate",
+		"/api/bot/v1/publications/{id}/submit": "NewsCommand",
 		"/owner/bots/{botId}/rewards":          "RewardCommand",
 	} {
 		content := doc.Paths[path].Post.Body["content"].(map[string]any)
@@ -67,6 +69,12 @@ func TestBotHTTPCommandSchemas(t *testing.T) {
 	if !slices.Contains(doc.Components.Schemas["RewardCommand"].Required, "recipientId") {
 		t.Error("owner reward contract changed")
 	}
+	if got := doc.Paths["/api/bot/v1/publications/{id}"].Patch.Body["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)["$ref"]; got != "#/components/schemas/NewsSave" {
+		t.Errorf("unexpected publication patch schema: %v", got)
+	}
+	if got := doc.Paths["/api/bot/v1/publications/{id}/submit"].Post.Body["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)["$ref"]; got != "#/components/schemas/NewsCommand" {
+		t.Errorf("unexpected publication submit schema: %v", got)
+	}
 	if !slices.ContainsFunc(doc.Components.Schemas["BotRequestResult"].OneOf, func(s map[string]any) bool {
 		return s["$ref"] == "#/components/schemas/BotTargetRefusal"
 	}) {
@@ -96,6 +104,7 @@ func TestBotHTTPOpenAPI(t *testing.T) {
 		"rates":   "get",
 		"markets": "get", "markets/{id}": "get", "wallet": "get", "operations": "get", "operations/{id}": "get",
 		"requests/{key}": "get", "payment-requests/{id}": "get", "payment-requests": "post", "refunds": "post", "rewards": "post", "transfers": "post",
+		"publications": "get", "publications/{id}": "get", "publication-requests/{requestId}": "get",
 	} {
 		route := doc.Paths["/api/bot/v1/"+path]
 		op := map[string]integrationOperation{"get": route.Get, "post": route.Post}[method]
@@ -110,6 +119,21 @@ func TestBotHTTPOpenAPI(t *testing.T) {
 		}
 		if method == "post" && (op.Body == nil || op.Responses["409"] == nil || op.Responses["422"] == nil || op.Responses["429"] == nil) {
 			t.Errorf("%s missing command outcomes", path)
+		}
+	}
+	for path, method := range map[string]string{"publications": "post", "publications/{id}": "patch", "publications/{id}/submit": "post"} {
+		route := doc.Paths["/api/bot/v1/"+path]
+		op := map[string]integrationOperation{"post": route.Post, "patch": route.Patch}[method]
+		if len(op.Security) != 1 || op.Security[0]["botKey"] == nil || len(op.Servers) != 1 || op.Servers[0].URL != "/" {
+			t.Errorf("%s %s must have its own bearer and base URL", method, path)
+		}
+		for _, code := range []string{"200", "400", "401", "403", "405", "503"} {
+			if op.Responses[code] == nil {
+				t.Errorf("%s %s missing %s", method, path, code)
+			}
+		}
+		if op.Body == nil || op.Responses["409"] == nil || op.Responses["422"] == nil {
+			t.Errorf("%s %s missing command outcomes", method, path)
 		}
 	}
 }

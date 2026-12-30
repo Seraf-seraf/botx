@@ -597,6 +597,29 @@ it('ignores a late response from the previous feed and refreshes the active vers
   expect(screen.queryByText('Уроки')).toBeNull();
 });
 
+it.each([
+  {authorName: bot.name, showsAuthor: false},
+  {authorName: 'Анна', showsAuthor: true},
+])('shows the bot identity and keeps a distinct author ($authorName)', async ({authorName, showsAuthor}: {
+  authorName: string; showsAuthor: boolean;
+}): Promise<void> => {
+  const item = {...article, authorName};
+  start('/news?feed=all', (path: string): Response => {
+    if (path === '/news/11') return Response.json(item);
+    return Response.json({items: [item]});
+  });
+  expect(await screen.findByText('Уроки')).toBeVisible();
+  expect(screen.getByText('@study_bot')).toBeVisible();
+  expect(screen.getAllByText(bot.name, {exact: true})).toHaveLength(1);
+  if (showsAuthor) expect(screen.getByText(authorName, {exact: true})).toBeVisible();
+
+  await click(/Уроки/, 'link');
+  expect(await screen.findByRole('heading', {name: 'Уроки'})).toBeVisible();
+  expect(screen.getByText('@study_bot')).toBeVisible();
+  if (showsAuthor) expect(screen.getByText(authorName, {exact: true})).toBeVisible();
+  else expect(screen.getAllByText(bot.name, {exact: true})).toHaveLength(1);
+});
+
 it('distinguishes a pending revision from a first submission and opens the approved text from its status', async (): Promise<void> => {
   const pending = {...post, status: 'in_review', revision: '5', latestRevision: '4', draft: {...content, body: 'Скрытый текст'}};
   const first = {...pending, publicationId: '12', activeRevision: undefined, draft: {...content, title: 'Первый урок'}};

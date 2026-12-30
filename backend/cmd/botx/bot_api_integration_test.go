@@ -19,7 +19,7 @@ import (
 )
 
 const owner1 = "owner/bots/1/"
-const allScopes = `["quotes","history","payments","refunds","rewards","transfers"]`
+const allScopes = `["quotes","history","payments","refunds","rewards","transfers","publications"]`
 
 func issueTestKey(f *ratingFixture, owner, base, scopes string) string {
 	f.t.Helper()

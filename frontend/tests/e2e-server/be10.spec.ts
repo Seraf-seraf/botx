@@ -8,6 +8,7 @@ import type {Session} from '../../src/shared/data/economy-client';
 import type {AgentIntent, BotConnection} from '../../src/shared/data/integrations-client';
 import type {RegisteredBot} from '../../src/shared/data/owner-contracts';
 import type {Invoice, InvoiceResult, WalletReceipt} from '../../src/shared/data/wallet-contracts';
+import type {NewsArticle, NewsPage, NewsReceipt, PublicationRecord} from '../../src/shared/data/news-contracts';
 import {mobileScreens} from './mobile-layout';
 
 const capture = mobileScreens('be10-');
@@ -170,13 +171,14 @@ function operations(): string {
            (SELECT jsonb_agg(available_minor ORDER BY id) FROM wallets)`], {encoding: 'utf8'}).trim();
 }
 
-async function connectBot(owner: Account, botId: string): Promise<string> {
+async function connectBot(owner: Account, botId: string): Promise<{mask: string; key: string}> {
   const page = owner.page;
   await page.goto('/#/owner/bots/' + botId);
   await click(page, 'Подключения');
   await click(page, 'Создать ключ');
   await page.getByRole('checkbox', {name: /Запросы оплаты/}).check();
   await page.getByRole('checkbox', {name: /Своя история/}).check();
+  await page.getByRole('checkbox', {name: /Публикации/}).check();
   await capture(page, 'I02');
   await click(page, 'Сохранить доступ');
   const issued = response(page, '/owner/bots/' + botId + '/keys');
@@ -195,7 +197,77 @@ async function connectBot(owner: Account, botId: string): Promise<string> {
   await expect(page.locator('code')).toHaveCount(0);
   expect(await page.evaluate((): string => JSON.stringify(sessionStorage) + JSON.stringify(localStorage))
     .then((storage: string): boolean => storage.includes(result.key))).toBe(false);
-  return result.connection.mask;
+  return {mask: result.connection.mask, key: result.key};
+}
+
+async function publishBotNews(owner: Account, reader: Account, admin: Account, botId: string, key: string): Promise<void> {
+  const title = 'Публикация бота ' + randomUUID().slice(0, 8);
+  const agent: Agent = {audience: 'bot', token: key};
+  const path = '/owner/bots/' + botId + '/publications';
+  const ownerList = '/#' + path;
+  await owner.page.goto(ownerList);
+  await click(owner.page, 'Написать публикацию');
+  await owner.page.getByLabel('Категория').selectOption('announcement');
+  await owner.page.getByLabel('Заголовок').fill(title);
+  await owner.page.getByLabel('Текст').fill('Черновик владельца.');
+  await click(owner.page, 'Назад');
+  const saved = response(owner.page, path);
+  await click(owner.page, 'Сохранить и выйти');
+  const created: NewsReceipt = await (await saved).json();
+  await expect(owner.page.getByRole('heading', {name: 'Мои публикации'})).toBeVisible();
+  expect(created.status).toBe('confirmed');
+  expect(created.publication).toMatchObject({status: 'draft', draft: {title}});
+  const publicationId = created.publication!.publicationId;
+  const opened = tool<PublicationRecord>(agent, 'get_publication', {publicationId});
+  expect(opened).toMatchObject({publicationId, status: 'draft', draft: {title, body: 'Черновик владельца.'}});
+
+  const editedText = 'Текст обновлён ботом.';
+  const edited = tool<NewsReceipt>(agent, 'update_publication', {
+    publicationId, requestId: randomUUID(), expectedRevision: created.publication!.revision,
+    content: {...created.publication!.draft, body: editedText},
+  });
+  expect(edited.status).toBe('confirmed');
+  expect(edited.publication).toMatchObject({publicationId, status: 'draft', draft: {title, body: editedText}});
+  expect(tool<PublicationRecord>(agent, 'get_publication', {publicationId})).toMatchObject({
+    publicationId, status: 'draft', draft: {title, body: editedText},
+  });
+
+  await owner.page.reload();
+  const row = owner.page.getByRole('button', {name: new RegExp(title)});
+  await expect(row).toContainText('StudyBot');
+  await row.click();
+  await expect(owner.page.getByText(editedText, {exact: true})).toBeVisible();
+  const visibleToOwner = await api<PublicationRecord>(owner, '/owner/publications/' + publicationId);
+  expect(visibleToOwner).toMatchObject({publicationId, status: 'draft', draft: {body: editedText}, authorName: 'StudyBot'});
+  await api(reader, '/news/' + publicationId, undefined, 404);
+
+  const submitted = tool<NewsReceipt>(agent, 'submit_publication', {
+    publicationId, requestId: randomUUID(), expectedRevision: edited.publication!.revision,
+  });
+  expect(submitted.status).toBe('confirmed');
+  expect(submitted.publication).toMatchObject({publicationId, status: 'in_review', draft: {title, body: editedText}});
+  await owner.page.goto(ownerList);
+  await expect(owner.page.getByRole('button', {name: new RegExp(title)})).toContainText('На проверке');
+  await api(reader, '/news/' + publicationId, undefined, 404);
+
+  await admin.page.goto('/#/admin/publications/' + publicationId);
+  await expect(admin.page.getByRole('heading', {name: title})).toBeVisible();
+  await click(admin.page, 'Одобрить');
+  await admin.page.getByLabel('Причина').fill('Публикация проверена');
+  await click(admin.page, 'Одобрить публикацию');
+  await expect(admin.page.getByRole('heading', {name: 'Публикация одобрена'})).toBeVisible();
+
+  const article = await api<NewsArticle>(reader, '/news/' + publicationId);
+  expect(article).toMatchObject({publicationId, source: 'bot', botId, botName: 'StudyBot',
+    username: expect.any(String), authorName: 'StudyBot', content: {title, body: editedText}});
+  const feed = await api<NewsPage<NewsArticle>>(reader, '/news?feed=all');
+  expect(feed.items.filter((item: NewsArticle): boolean => item.publicationId === publicationId)).toHaveLength(1);
+  await reader.page.goto('/#/news/posts/' + publicationId);
+  await expect(reader.page.getByRole('heading', {name: title})).toBeVisible();
+  await expect(reader.page.getByText('@study_be09_bot', {exact: true})).toBeVisible();
+  await expect(reader.page.getByText(editedText, {exact: true})).toBeVisible();
+  await expect(reader.page.getByText('StudyBot', {exact: true})).toHaveCount(1);
+  await capture(reader.page, 'bot-publication');
 }
 
 function order(agent: Agent, marketId: string, side: 'buy' | 'sell'): Proposal {
@@ -315,7 +387,8 @@ test('be10 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   // BE09 traded ZEN. Use the other open market so price decay from
   // that fill cannot change the approved terms during UI navigation.
   const market = bots.items.find((b: RegisteredBot): boolean => b.issue?.symbol === 'ALTO')!.issue!;
-  const mask = await connectBot(owner, bot.botId);
+  const botConnection = await connectBot(owner, bot.botId);
+  await publishBotNews(owner, player, admin, bot.botId, botConnection.key);
   const agent = await consent(player.page, 'client');
   const before = operations().split('|').map(Number);
   const trade = await tradeOnce(player, agent, market.marketId);
@@ -326,7 +399,7 @@ test('be10 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   expect(confirmed).toBe(before[0]! + 3);
   expect(fills).toBe(before[2]! + 1);
   expect(payments).toBe(before[3]! + 1);
-  const state: Checkpoint = {botId: bot.botId, mask, ...trade, adjustment, ...payment, operations: after};
+  const state: Checkpoint = {botId: bot.botId, mask: botConnection.mask, ...trade, adjustment, ...payment, operations: after};
   writeFileSync(checkpoint, JSON.stringify(state), {mode: 0o600});
 });
 

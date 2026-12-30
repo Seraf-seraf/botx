@@ -178,7 +178,7 @@ function agent(value: unknown): value is AgentConnection {
 function bot(value: unknown): value is BotConnection {
   return record(value) && connection(value) && value.audience === 'http' && positive(value.botId) &&
     text(value.mask) && /^bxk\.••••[A-Za-z0-9_-]{6}$/.test(value.mask) && Array.isArray(value.scopes) &&
-    value.scopes.every((scope: string): boolean => ['history', 'payments', 'quotes', 'refunds', 'rewards', 'transfers'].includes(scope)) &&
+    value.scopes.every((scope: string): boolean => ['history', 'payments', 'publications', 'quotes', 'refunds', 'rewards', 'transfers'].includes(scope)) &&
     (value.webhookUrl === undefined || text(value.webhookUrl)) &&
     (value.lastDelivery === undefined || record(value.lastDelivery) && positive(value.lastDelivery.paymentId) &&
       instant(value.lastDelivery.updatedAt) && text(value.lastDelivery.status) && Number.isInteger(value.lastDelivery.attempts));

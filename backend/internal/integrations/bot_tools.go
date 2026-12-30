@@ -15,10 +15,11 @@ import (
 type BotTools struct {
 	*Service
 	Money *payments.Service
+	News  *news.Service
 }
 
 func (s *Service) BotTools() *BotTools {
-	return &BotTools{Service: s, Money: s.services.Money}
+	return &BotTools{Service: s, Money: s.services.Money, News: s.services.News}
 }
 
 // BotPrincipal carries the key or OAuth grant check into the payment transaction.

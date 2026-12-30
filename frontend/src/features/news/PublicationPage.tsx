@@ -33,6 +33,7 @@ export function PublicationPage({snapshot, source}: {snapshot: AppSnapshot; sour
   const {revision, history} = result;
   const post = result.publication;
   const bot = snapshot.news.bots.find((item) => item.id === post.botId);
+  const showAuthor = post.source === 'system' || !bot || post.authorName !== bot.name;
   const subscribed = bot ? snapshot.news.subscribedBotIds.includes(bot.id) : false;
   async function toggle(): Promise<void> {
     if (!bot || pending) return;
@@ -52,8 +53,8 @@ export function PublicationPage({snapshot, source}: {snapshot: AppSnapshot; sour
   return <div className={styles.page}>
     <h1>{post.title}</h1>
     {post.publicationId === 'botx-history' ? <p className={styles.meta}>{post.authorName} · {dateTime.format(post.publishedAt).replace(' г.', '').replace(' в ', ', ')}</p> : <>
-      <p className={styles.meta}>{[bot?.name ?? (post.source === 'system' ? 'BOTX' : ''), categories[post.category], post.version ? `Версия ${post.version}` : ''].filter(Boolean).join(' · ')}</p>
-      <div className={styles.muted}>{post.category === 'patchnote' || post.source === 'system' ? <p>{post.authorName}</p> : null}<p>{post.category !== 'patchnote' && post.source !== 'system' ? `${post.authorName} · ` : ''}{dateTime.format(post.publishedAt).replace(' г.', '').replace(' в ', ', ')}{post.updatedAt > post.publishedAt ? ` · Обновлено ${post.source === 'system' ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(post.updatedAt).replace(' в ', ', ') : `в ${time.format(post.updatedAt)}`}` : ''}</p></div>
+      <p className={styles.meta}>{[bot?.name ?? (post.source === 'system' ? 'BOTX' : ''), bot?.username ? '@' + bot.username : '', categories[post.category], post.version ? `Версия ${post.version}` : ''].filter(Boolean).join(' · ')}</p>
+      <div className={styles.muted}>{(post.category === 'patchnote' || post.source === 'system') && showAuthor ? <p>{post.authorName}</p> : null}<p>{post.category !== 'patchnote' && post.source !== 'system' && showAuthor ? `${post.authorName} · ` : ''}{dateTime.format(post.publishedAt).replace(' г.', '').replace(' в ', ', ')}{post.updatedAt > post.publishedAt ? ` · Обновлено ${post.source === 'system' ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(post.updatedAt).replace(' в ', ', ') : `в ${time.format(post.updatedAt)}`}` : ''}</p></div>
     </>}
     {revision.notice && <div className={`${styles.notice} ${post.category === 'maintenance' && post.source === 'bot' ? styles.info : ''}`}><strong>{revision.notice}</strong>{revision.paragraphs[0] && <p>{revision.paragraphs[0]}</p>}</div>}
     <div className={styles.article}>{(revision.notice ? revision.paragraphs.slice(1) : revision.paragraphs).map((paragraph, index) => <div key={paragraph}><p>{paragraph}</p>{index === 0 && revision.heading && <><p>{revision.heading}</p><ul>{revision.bullets?.map((bullet) => <li key={bullet}>{bullet}</li>)}</ul></>}</div>)}</div>
@@ -80,7 +81,7 @@ export function ArticleByline({post}: {post: Pick<NewsArticle, 'source' | 'botNa
   return <div className={styles.page}>
     <strong>{post.botName || 'Бот недоступен'}</strong>
     {post.username && <p className={styles.meta}>@{post.username}</p>}
-    <p className={styles.muted}>{post.authorName}</p>
+    {post.botName !== post.authorName && <p className={styles.muted}>{post.authorName}</p>}
   </div>;
 }
 
