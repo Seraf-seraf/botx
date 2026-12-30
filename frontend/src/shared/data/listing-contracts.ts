@@ -206,13 +206,6 @@ const minorUnitsPerBc = 100n;
 const fractionalDigits = String(minorUnitsPerBc).length - 1;
 const maxTickerCharacters = 16;
 
-export const maxReasonCodePoints = 1024;
-
-export function validReason(value: string): boolean {
-  const note = value.trim();
-  return note !== '' && [...note].length <= maxReasonCodePoints;
-}
-
 export function botUsernameError(value: string): string | undefined {
   const username = value.trim().replace(/^@/, '');
   if (!username) return 'Укажи username бота';

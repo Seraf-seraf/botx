@@ -1,5 +1,6 @@
 const maxDescriptionCodePoints = 4096;
 const maxLinkCodePoints = 2048;
+export const maxReasonCodePoints = 1024;
 
 export function exceedsLength(value: string, limit: number): boolean {
   return [...value.trim()].length > limit;
@@ -7,6 +8,10 @@ export function exceedsLength(value: string, limit: number): boolean {
 
 export function descriptionError(value: string): string | undefined {
   if (exceedsLength(value, maxDescriptionCodePoints)) return `Сократите описание до ${maxDescriptionCodePoints} символов`;
+}
+
+export function reasonLengthError(value: string): string | undefined {
+  if (exceedsLength(value, maxReasonCodePoints)) return `Сократите причину до ${maxReasonCodePoints} символов`;
 }
 
 export function linkLengthError(value: string): string | undefined {

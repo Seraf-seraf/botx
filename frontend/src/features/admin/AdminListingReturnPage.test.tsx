@@ -3,7 +3,7 @@ import {MemoryRouter, Route, Routes} from 'react-router-dom';
 import {expect, it, vi} from 'vitest';
 import type {ListingResult} from '../../shared/data/contracts';
 import {ApiError} from '../../shared/data/economy-client';
-import {maxReasonCodePoints} from '../../shared/data/listing-contracts';
+import {maxReasonCodePoints} from '../../shared/data/content-validation';
 import {createAppDataSource} from '../../shared/data/createAppDataSource';
 import {AdminListingReturnPage} from './AdminListingReturnPage';
 
@@ -48,6 +48,7 @@ it('counts Unicode code points in a server return reason and refreshes on confli
   const next = screen.getByRole('button', {name: 'Продолжить'});
   fireEvent.change(input, {target: {value: reason + '!'}});
   expect(next).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Сократите причину до 1024 символов');
   fireEvent.change(input, {target: {value: reason}});
   expect(next).toBeEnabled();
   fireEvent.click(next);

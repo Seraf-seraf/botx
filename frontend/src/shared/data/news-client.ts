@@ -1,4 +1,5 @@
 import {ApiError} from './economy-client';
+import {maxReasonCodePoints} from './content-validation';
 import type {EconomyClient, Session} from './economy-client';
 import type {NewsArticle, NewsChannel, NewsPage, NewsReceipt, PublicationDraft, PublicationRecord} from './news-contracts';
 import type {BotProfile, OwnedBot, RegisteredBot} from './owner-contracts';
@@ -56,7 +57,7 @@ export function newsMessage(error: unknown): string {
     if (error.status === 409) return 'Данные изменились. Откройте актуальную версию.';
     if (error.code === 'invalid_profile') return 'Проверьте описание, категорию и ссылку.';
     if (error.code === 'invalid_content') return 'Проверьте заголовок, текст, версию и ссылку.';
-    if (error.code === 'invalid_reason') return 'Укажите причину решения.';
+    if (error.code === 'invalid_reason') return `Укажите причину решения от 1 до ${maxReasonCodePoints} символов.`;
     if (error.status < 500) return 'Действие недоступно. Проверьте данные.';
   }
   return 'Не удалось получить данные. Проверьте соединение и повторите попытку.';

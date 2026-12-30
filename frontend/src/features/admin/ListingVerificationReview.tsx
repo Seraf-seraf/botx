@@ -3,7 +3,8 @@ import type {ReactElement, RefObject} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {bc} from '../../shared/data/economy-client';
 import {listingMessage} from '../../shared/data/listing-client';
-import {botUsernameError, eventLabels, positiveId, statusLabels, validReason, verificationLabels} from '../../shared/data/listing-contracts';
+import {reasonLengthError} from '../../shared/data/content-validation';
+import {botUsernameError, eventLabels, positiveId, statusLabels, verificationLabels} from '../../shared/data/listing-contracts';
 import type {AdminDecision, AdminListingActions, ListingRecord, ListingTerms} from '../../shared/data/listing-contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
@@ -91,7 +92,8 @@ export function ListingVerificationReview({record, send, reload, backRef}: Props
   const validId = positiveId(id.trim());
   const valid = validId && !usernameError;
   const note = reason.trim();
-  const hasReason = validReason(note);
+  const reasonError = reasonLengthError(note);
+  const hasReason = Boolean(note) && !reasonError;
   useScreenBackDisabled(busy);
   useEffect(() => {
     backRef.current = () => {
@@ -140,7 +142,8 @@ export function ListingVerificationReview({record, send, reload, backRef}: Props
       {id && !validId && <span role="alert" className={styles.error}>Укажите числовой ID бота.</span>}
       <label>Фактический username<input aria-invalid={Boolean(username && usernameError)} value={username} onChange={(event) => setUsername(event.target.value)} /></label>
       {username && usernameError && <span role="alert" className={styles.error}>{usernameError}</span>}
-      <label>Причина или служебная заметка<textarea value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+      <label>Причина или служебная заметка<textarea aria-invalid={Boolean(reasonError)} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+      {reasonError && <span role="alert" className={styles.error}>{reasonError}</span>}
       {!valid && (id || username) && <p>Для подтверждения нужны ID и username бота. Для отказа достаточно причины.</p>}
       <Button disabled={!valid || !hasReason} onClick={() => setDecision({
         decision: 'verified', telegramBotId: id.trim(), username: canonical.toLowerCase(), reason: note,

@@ -3,7 +3,8 @@ import type {MutableRefObject, ReactElement} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {listingMessage} from '../../shared/data/listing-client';
-import {adminApplication, validReason} from '../../shared/data/listing-contracts';
+import {reasonLengthError} from '../../shared/data/content-validation';
+import {adminApplication} from '../../shared/data/listing-contracts';
 import type {AdminListingActions} from '../../shared/data/listing-contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
@@ -43,6 +44,7 @@ export function AdminListingReturnPage(props: Props): ReactElement {
   const [step, setStep] = useState<Step>(item?.status === 'revision' ? 'success' : 'edit');
   const [direction, setDirection] = useState<'forward' | 'back'>('forward');
   const [reason, setReason] = useState('');
+  const reasonError = reasonLengthError(reason);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const waiting = useRef(false);
@@ -146,13 +148,14 @@ export function AdminListingReturnPage(props: Props): ReactElement {
           {step === 'edit' ? (
             <>
               <label className={styles.label}>Причина
-                <textarea value={reason} onChange={(event) => {
+                <textarea value={reason} aria-invalid={Boolean(reasonError)} onChange={(event) => {
                   setReason(event.target.value);
                   setError('');
                   request.current = undefined;
                 }} />
               </label>
-              <Button ref={continueButton} disabled={server ? !validReason(reason) : !reason.trim()}
+              {reasonError && <p role="alert" className={styles.error}>{reasonError}</p>}
+              <Button ref={continueButton} disabled={!reason.trim() || Boolean(reasonError)}
                 onClick={() => { setDirection('forward'); setStep('confirm'); }}>Продолжить</Button>
             </>
           ) : (

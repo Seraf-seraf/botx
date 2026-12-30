@@ -68,6 +68,9 @@ it('returns the reviewed version with a private reason visible only to the owner
   expect(screen.getByText('Каждую пятницу')).toBeInTheDocument();
   await click('Вернуть на доработку');
   expect(screen.getByText('Вернуть публикацию')).toBeDisabled();
+  fill('Причина', 'а'.repeat(1025));
+  expect(screen.getByRole('alert')).toHaveTextContent('Сократите причину до 1024 символов');
+  expect(screen.getByText('Вернуть публикацию')).toBeDisabled();
   fill('Причина', reason);
   await click('Вернуть публикацию');
   expect(await screen.findByText('Отправлено на доработку')).toBeInTheDocument();
@@ -236,6 +239,9 @@ it('publishes from E81–E85 once after editing a preview, with the team as the 
   fill('Текст', content.body);
   await click('Предпросмотр');
   expect(screen.getByText(content.body)).toBeInTheDocument();
+  expect(screen.getByText('Опубликовать')).toBeDisabled();
+  fill('Причина публикации', 'а'.repeat(1025));
+  expect(screen.getByRole('alert')).toHaveTextContent('Сократите причину до 1024 символов');
   expect(screen.getByText('Опубликовать')).toBeDisabled();
   fill('Причина публикации', 'Решение команды');
   const publish = screen.getByRole('button', {name: 'Опубликовать'});

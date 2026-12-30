@@ -4,7 +4,8 @@ import {useNavigate, useParams} from 'react-router-dom';
 import type {AppDataSource, ListingApplication} from '../../shared/data/contracts';
 import {bc} from '../../shared/data/economy-client';
 import {listingMessage} from '../../shared/data/listing-client';
-import {adminApplication, listingTerms, statusLabels, validReason, validTicker, verificationLabels} from '../../shared/data/listing-contracts';
+import {reasonLengthError} from '../../shared/data/content-validation';
+import {adminApplication, listingTerms, statusLabels, validTicker, verificationLabels} from '../../shared/data/listing-contracts';
 import type {AdminListingActions, ListingRecord} from '../../shared/data/listing-contracts';
 import {demoApproval, demoListingDefaults} from '../../shared/data/listing-demo-adapter';
 import {Button} from '../../shared/ui/Button';
@@ -84,6 +85,7 @@ function Moderation(props: Props): ReactElement {
   const [price, setPrice] = useState(server ? '' : demoListingDefaults.price);
   const [quantity, setQuantity] = useState(server ? '' : demoListingDefaults.quantity);
   const [reason, setReason] = useState('');
+  const reasonError = reasonLengthError(reason);
   const [stage, setStage] = useState<Stage>('edit');
   const [error, setError] = useState('');
   const [decision, setDecision] = useState<'approved' | 'rejected'>('approved');
@@ -227,15 +229,16 @@ function Moderation(props: Props): ReactElement {
       <header><h1>Отклонить заявку</h1><p>{application.name}</p></header>
       <div className={styles.card}>
         <label htmlFor="reason">Причина отказа</label>
-        <input id="reason" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Не удалось подтвердить управление ботом." />
+        <input id="reason" aria-invalid={Boolean(reasonError)} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Не удалось подтвердить управление ботом." />
         {!reason.trim() && <p>Укажите причину отказа.</p>}
+        {reasonError && <span role="alert" className={styles.error}>{reasonError}</span>}
       </div>
       <div className={styles.card}>
         <strong className={styles.warning}>Заявитель увидит причину</strong>
         <p>{server ? 'После отказа владелец сможет создать новую заявку.' : 'После исправления замечаний заявку можно отправить повторно.'}</p>
       </div>
       {failure}
-      {refresh || <Button disabled={server ? !validReason(reason) : !reason.trim()} onClick={() => void submit('rejected')}>Отклонить заявку</Button>}
+      {refresh || <Button disabled={!reason.trim() || Boolean(reasonError)} onClick={() => void submit('rejected')}>Отклонить заявку</Button>}
       <Button variant="secondary" onClick={() => backRef.current?.()}>Отмена</Button>
     </section>
   );

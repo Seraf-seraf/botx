@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import {reasonLengthError} from '../../shared/data/content-validation';
 import type {EditorialDecision, PublicationModerationDecision} from '../../shared/data/admin-contracts';
 import type {ReactElement} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
@@ -40,12 +41,14 @@ export function DecisionForm({busy, onDecision, labels}: DecisionProps & {
     <Button variant="secondary" disabled={busy} onClick={(): void => choose('return')}>Вернуть на доработку</Button>
     <Button variant="secondary" disabled={busy} onClick={(): void => choose('reject')}>Отклонить</Button>
   </div>;
+  const reasonError = reasonLengthError(reason);
   const submit = (): void => onDecision({decision, reason: reason.trim()});
   return <div className={styles.actions}>
     <label className={styles.field}>Причина
-      <textarea disabled={busy} required value={reason} onChange={(event): void => setReason(event.target.value)} />
+      <textarea disabled={busy} required aria-invalid={Boolean(reasonError)} value={reason} onChange={(event): void => setReason(event.target.value)} />
     </label>
-    <Button busy={busy} disabled={!reason.trim()} onClick={submit}>{labels[decision]}</Button>
+    {reasonError && <p role="alert" className={styles.error}>{reasonError}</p>}
+    <Button busy={busy} disabled={!reason.trim() || Boolean(reasonError)} onClick={submit}>{labels[decision]}</Button>
     <Button variant="secondary" disabled={busy} onClick={(): void => {
       setReason('');
       choose(undefined);
