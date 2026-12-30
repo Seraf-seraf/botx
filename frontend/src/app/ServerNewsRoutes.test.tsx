@@ -90,21 +90,27 @@ it.each([true, false])('saves an unfinished draft on exit and returns to the lis
     {requestId: expect.any(String), content: saved.draft, ...creating ? {} : {expectedRevision: draft.revision}});
 });
 
-it('retains the editor contents when saving on exit is rejected', async (): Promise<void> => {
+it('keeps an invalid link in the editor without saving it on exit', async (): Promise<void> => {
+  const write = vi.fn();
   start(posts + '/new', (path, method, body): Response => {
     if (path === cabinet) return Response.json(bot);
-    if (method === 'POST') return Response.json({requestId: body.requestId, kind: 'publication_create',
-      status: 'rejected', code: 'invalid_content', createdAt: date}, {status: 422});
+    if (method === 'POST') write(body);
     return Response.json({items: []});
   });
   fireEvent.change(await screen.findByLabelText('Заголовок'), {target: {value: 'Переводы'}});
-  fireEvent.change(screen.getByLabelText('Ссылка'), {target: {value: 'ссылка'}});
+  fireEvent.change(screen.getByLabelText('Текст'), {target: {value: 'Описание переводов'}});
+  fireEvent.change(screen.getByLabelText('Ссылка'), {target: {value: 'example.org'}});
+  expect(screen.getByRole('alert')).toHaveTextContent('https://example.org');
+  expect(screen.getByText('Предпросмотр')).toBeDisabled();
+  expect(screen.getByText('Сохранить черновик')).toBeDisabled();
   await click('Назад');
-  await click('Сохранить и выйти');
-  expect(await screen.findByRole('alert')).toHaveTextContent(/Проверьте заголовок/);
+  expect(await screen.findByText('Сохранить и выйти')).toBeDisabled();
   await click('Продолжить редактирование');
   expect(screen.getByLabelText('Заголовок')).toHaveValue('Переводы');
-  expect(screen.getByLabelText('Ссылка')).toHaveValue('ссылка');
+  expect(screen.getByLabelText('Ссылка')).toHaveValue('example.org');
+  fireEvent.change(screen.getByLabelText('Ссылка'), {target: {value: 't.me/example_bot'}});
+  expect(screen.getByText('Предпросмотр')).toBeEnabled();
+  expect(write).not.toHaveBeenCalled();
 });
 
 it('returns from the owner dashboard to the original profile', async (): Promise<void> => {
@@ -501,7 +507,14 @@ it('shows a returned profile next to unchanged approved data and submits only th
   });
   expect(await screen.findByText('Опишите формат')).toBeInTheDocument();
   expect(screen.getByLabelText('Описание')).toHaveValue(change.description);
+  fireEvent.change(screen.getByLabelText('Описание'), {target: {value: 'а'.repeat(4097)}});
+  expect(screen.getByRole('alert')).toHaveTextContent('Сократите описание до 4096 символов');
+  expect(screen.getByText('Отправить на проверку')).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Описание'), {target: {value: corrected.description}});
+  fireEvent.change(screen.getByLabelText('Ссылка'), {target: {value: 'example.org'}});
+  expect(screen.getByRole('alert')).toHaveTextContent('https://example.org');
+  expect(screen.getByText('Отправить на проверку')).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Ссылка'), {target: {value: corrected.links}});
   await click('Отправить на проверку');
   expect(await screen.findByText('Сведения на проверке')).toBeInTheDocument();
   expect(screen.getByText(profile.description)).toBeInTheDocument();

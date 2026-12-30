@@ -1,4 +1,5 @@
 import type {NewsAction} from '../../shared/data/news-client';
+import {linkError} from '../../shared/data/content-validation';
 import type {PublicationRecord} from '../../shared/data/news-contracts';
 import form from '../owner/OwnerBotProfile.module.css';
 import {useEffect, useRef, useState} from 'react';
@@ -56,12 +57,14 @@ export function PublicationEditorPage({snapshot, source, backRef, onHeaderChange
 }
 
 export function canSubmit(draft: PublicationDraft): boolean {
-  return !!(draft.title.trim() && draft.body.trim() && (draft.category !== 'patchnote' || draft.version?.trim()));
+  return Boolean(draft.title.trim() && draft.body.trim() && (draft.category !== 'patchnote' || draft.version?.trim()))
+    && !linkError(draft.link ?? '');
 }
 
 export function PublicationFields({draft, update, disabled}: {
   draft: PublicationDraft; update: (next: PublicationDraft) => void; disabled: boolean;
 }): ReactElement {
+  const invalidLink = linkError(draft.link ?? '');
   const detail = {update: 'Что изменилось', patchnote: 'Список изменений', announcement: 'Когда и где',
     incident: 'Последствия и решение', maintenance: 'Сроки работ', integration: 'Как подключить'}[draft.category];
   return <>
@@ -86,9 +89,10 @@ export function PublicationFields({draft, update, disabled}: {
         onChange={(event): void => update({...draft, details: event.target.value})} />
     </label>
     <label className={styles.field}>Ссылка
-      <input value={draft.link ?? ''} disabled={disabled}
+      <input value={draft.link ?? ''} disabled={disabled} aria-invalid={Boolean(invalidLink)}
         onChange={(event): void => update({...draft, link: event.target.value})} />
     </label>
+    {invalidLink && <p role="alert" className={styles.error}>{invalidLink}</p>}
   </>;
 }
 
@@ -109,7 +113,8 @@ export function ConnectedEditor({botId, name, username, author, post, action}: E
   const allow = useRef(false);
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
   const blocker = useBlocker((): boolean => !allow.current && (action.busy || changed));
-  const canSave = Boolean(draft.title.trim() || draft.body.trim());
+  const invalidLink = linkError(draft.link ?? '');
+  const canSave = !invalidLink && Boolean(draft.title.trim() || draft.body.trim());
   const save = (destination: 'preview' | 'status' | 'list'): void => {
     const open = (id: string): void => {
       allow.current = true;
@@ -125,7 +130,7 @@ export function ConnectedEditor({botId, name, username, author, post, action}: E
     const draftOnly = !post || post.status === 'draft' && !post.activeRevision;
     return <section className={`${styles.page} ${styles.neutral}`}>
       <h1>{draftOnly ? 'Сохранить черновик?' : 'Закрыть редактор?'}</h1>
-      <EmptyState icon="help-circle" description="Ты ещё не сохранил текст публикации.">
+      <EmptyState icon="help-circle" description={invalidLink ?? 'Ты ещё не сохранил текст публикации.'}>
         {draftOnly && <Button busy={action.busy} disabled={!canSave} onClick={(): void => save('list')}>Сохранить и выйти</Button>}
         <Button variant="secondary" disabled={action.busy} onClick={blocker.reset}>Продолжить редактирование</Button>
         <Button variant="secondary" disabled={action.busy} onClick={blocker.proceed}>Выйти без сохранения</Button>
@@ -143,7 +148,9 @@ export function ConnectedEditor({botId, name, username, author, post, action}: E
     {post?.status === 'changes_requested' && reason && <p className={styles.notice}>{reason}</p>}
     <PublicationFields draft={draft} update={setDraft} disabled={action.busy} />
     <p className={styles.muted}>Автор · {author}</p>
-    {!complete && <p className={styles.muted}>Для отправки заполните заголовок, текст и для патчноута версию.</p>}
+    {!complete && !invalidLink && <p className={styles.muted}>
+      {!draft.title.trim() || !draft.body.trim() ? 'Заполните заголовок и текст.' : 'Укажите версию патчноута.'}
+    </p>}
     <div className={styles.actions}>
       <Button busy={action.busy} disabled={!complete} onClick={(): void => save('preview')}>Предпросмотр</Button>
       <Button variant="secondary" disabled={action.busy || !canSave}

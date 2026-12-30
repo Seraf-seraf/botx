@@ -6,6 +6,7 @@ import type {MutableRefObject, ReactElement} from 'react';
 import {useBlocker, useNavigate} from 'react-router-dom';
 import type {AppDataSource} from '../../shared/data/contracts';
 import {validateListingDraft} from '../../shared/data/demo-owner';
+import {descriptionError, linkError} from '../../shared/data/content-validation';
 import type {BotMetadataInput, OwnerBot} from '../../shared/data/owner-contracts';
 import {Button} from '../../shared/ui/Button';
 import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
@@ -43,8 +44,11 @@ export function BotMetadataPage({bot, source, backRef}: {bot?: OwnerBot | undefi
   if (view === 'unsaved') return <section key={view} data-motion={direction} className={styles.animatedPage}><h1>Закрыть редактор?</h1><EmptyState icon="help-circle" description={`Новые сведения ${bot.name} ещё не отправлены на проверку.`}><Button onClick={() => show('form', 'forward')}>Продолжить редактирование</Button><Button variant="secondary" onClick={goBot}>Выйти без сохранения</Button></EmptyState></section>;
   if (view === 'pending') return <section key={view} data-motion={direction} className={`${styles.animatedPage} ${styles.pending}`}><h1>Изменения отправлены</h1><EmptyState icon="check" title="На проверке" description={`Обновлённые сведения ${bot.name} переданы модератору.`}><div className={styles.info}><strong>Текущая карточка доступна</strong><p>До проверки пользователи видят прежнее описание.</p></div><Button onClick={goBot}>К боту</Button></EmptyState></section>;
   if (view === 'error') return <section className={styles.page}><h1>Не удалось отправить</h1><EmptyState icon="x" tone="negative" title="Проверь данные" description="Введённые сведения сохранились в форме."><Button onClick={() => setView('form')}>Вернуться к сведениям</Button></EmptyState></section>;
-  const field = (key: keyof BotMetadataInput, label: string): ReactElement => <label className={styles.field}><span>{label}</span>{key === 'description' ? <textarea value={input[key]} onChange={(event) => setInput({...input, [key]: event.target.value})} disabled={busy} /> : key === 'category' ? <select value={input[key]} onChange={(event) => setInput({...input, [key]: event.target.value})} disabled={busy}><option value="">Выбрать</option><option>Игры</option><option>Образование</option><option>Развлечения</option><option>Сервисы</option><option>Другое</option></select> : <input value={input[key]} onChange={(event) => setInput({...input, [key]: event.target.value})} disabled={busy} />}</label>;
-  return <section key={view} data-motion={direction} className={styles.animatedPage}><h1>Сведения о боте</h1><div className={styles.fields}>{field('username', 'Telegram username')}{field('name', 'Название')}{field('description', 'Описание')}{field('category', 'Категория')}{field('links', 'Ссылка')}</div><div className={styles.actions}><Button busy={busy} disabled={Object.keys(validateListingDraft(input)).length > 0} onClick={() => void submit()}>Отправить изменения</Button><Button variant="secondary" disabled={busy} onClick={goBot}>Отменить</Button></div></section>;
+  const errors = validateListingDraft(input);
+  const field = (key: keyof BotMetadataInput, label: string): ReactElement => <label className={styles.field}><span>{label}</span>{key === 'description' ? <textarea aria-label={label} aria-invalid={Boolean(errors[key])} value={input[key]} onChange={(event) => setInput({...input, [key]: event.target.value})} disabled={busy} /> : key === 'category' ? <select aria-label={label} aria-invalid={Boolean(errors[key])} value={input[key]} onChange={(event) => setInput({...input, [key]: event.target.value})} disabled={busy}><option value="">Выбрать</option><option>Игры</option><option>Образование</option><option>Развлечения</option><option>Сервисы</option><option>Другое</option></select> : <input aria-label={label} aria-invalid={Boolean(errors[key])} value={input[key]} onChange={(event) => setInput({...input, [key]: event.target.value})} disabled={busy} />}
+    {errors[key] && <span role="alert" className={styles.error}>{errors[key]}</span>}
+  </label>;
+  return <section key={view} data-motion={direction} className={styles.animatedPage}><h1>Сведения о боте</h1><div className={styles.fields}>{field('username', 'Telegram username')}{field('name', 'Название')}{field('description', 'Описание')}{field('category', 'Категория')}{field('links', 'Ссылка')}</div><div className={styles.actions}><Button busy={busy} disabled={Object.keys(errors).length > 0} onClick={() => void submit()}>Отправить изменения</Button><Button variant="secondary" disabled={busy} onClick={goBot}>Отменить</Button></div></section>;
 }
 
 export function ConnectedBotMetadata({bot, action}: {bot: RegisteredBot; action: NewsAction}): ReactElement {
@@ -56,6 +60,8 @@ export function ConnectedBotMetadata({bot, action}: {bot: RegisteredBot; action:
   const changed = JSON.stringify(initial) !== JSON.stringify(profile);
   const blocker = useBlocker((): boolean => !allow.current && (action.busy || changed));
   const pending = review?.status === 'in_review';
+  const invalidLink = linkError(profile.links);
+  const invalidDescription = descriptionError(profile.description);
   const save = (): void => {
     action.run(() => action.client.submitProfile(bot, profile), (): void => {
       allow.current = true;
@@ -73,9 +79,10 @@ export function ConnectedBotMetadata({bot, action}: {bot: RegisteredBot; action:
       <strong>{reviewLabels[review.status]}</strong>{review.reason && <p>{review.reason}</p>}
     </div>}
     <label className={styles.field}>Описание
-      <textarea disabled={pending || action.busy} value={profile.description}
+      <textarea disabled={pending || action.busy} value={profile.description} aria-invalid={Boolean(invalidDescription)}
         onChange={(event): void => setProfile({...profile, description: event.target.value})} />
     </label>
+    {invalidDescription && <p className={styles.error} role="alert">{invalidDescription}</p>}
     <label className={styles.field}>Категория
       <select disabled={pending || action.busy} value={profile.category}
         onChange={(event): void => setProfile({...profile, category: event.target.value})}>
@@ -85,10 +92,12 @@ export function ConnectedBotMetadata({bot, action}: {bot: RegisteredBot; action:
       </select>
     </label>
     <label className={styles.field}>Ссылка
-      <input disabled={pending || action.busy} value={profile.links}
+      <input disabled={pending || action.busy} value={profile.links} aria-invalid={Boolean(invalidLink)}
         onChange={(event): void => setProfile({...profile, links: event.target.value})} />
     </label>
-    {!pending && <Button busy={action.busy} disabled={!changed || !profile.category || !profile.description.trim()}
+    {invalidLink && <p className={styles.error} role="alert">{invalidLink}</p>}
+    {!pending && <Button busy={action.busy}
+      disabled={!changed || !profile.category || !profile.description.trim() || Boolean(invalidDescription || invalidLink)}
       onClick={save}>Отправить на проверку</Button>}
   </section>;
 }
