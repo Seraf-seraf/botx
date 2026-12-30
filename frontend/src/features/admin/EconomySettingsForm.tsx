@@ -7,6 +7,7 @@ import {useWalletData} from '../wallet/WalletPage';
 import {useAdminCommand} from './useAdminCommand';
 import type {ServerSource} from '../../shared/data/server-source';
 import type {Policy} from '../../shared/data/economy-client';
+import {count, positiveInt64} from '../../shared/data/wire-values';
 import styles from './AdminInitialBalancePage.module.css';
 import admin from './Admin.module.css';
 import {AdminInitialBalancePageFields} from './AdminInitialBalancePage';
@@ -40,15 +41,29 @@ export function SettingsMenu(): ReactElement {
   );
 }
 type FieldKind = 'bc' | 'seconds' | 'rate' | 'flag';
+const maxSaleRatePercent = 100;
+const formatError = {
+  bc: 'Укажите сумму от 0 BC с точностью до сотых.',
+  seconds: 'Укажите целое число секунд больше нуля.',
+  rate: 'Введите число от 0 без знака %.',
+  flag: 'Выберите значение.',
+};
+
+function exceedsSaleRate(value: string): boolean {
+  const [whole, fraction = ''] = value.split('.');
+  return Number(whole) > maxSaleRatePercent || (Number(whole) === maxSaleRatePercent && /[1-9]/.test(fraction));
+}
+
 export function parseSetting(kind: FieldKind, raw: string): string | null {
   const value = raw.trim().replace(',', '.');
   if (!value) return '';
   if (kind === 'flag') return ['true', 'false'].includes(value) ? value : null;
-  if (kind === 'seconds') return /^[1-9]\d*$/.test(value) ? value : null;
+  if (kind === 'seconds') return positiveInt64(value) ? value : null;
   if (kind === 'rate') return /^\d+(\.\d+)?$/.test(value) ? value : null;
   if (!/^\d+(\.\d{1,2})?$/.test(value)) return null;
   const [whole, fraction = ''] = value.split('.');
-  return String(BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0')));
+  const minor = String(BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0')));
+  return count(minor) ? minor : null;
 }
 function display(kind: FieldKind, value?: string): string {
   if (!value) return '';
@@ -97,13 +112,21 @@ export function EconomySettingsForm({
   const values: Record<string, string> = {};
   const clear: string[] = [];
   const changes: ReactElement[] = [];
-  let invalid = false;
+  const errors: Record<string, string> = {};
   for (const [key, label, kind] of fields) {
     const raw = draft[key];
     if (raw === undefined) continue;
     const v = parseSetting(kind, raw);
-    if (v === null || (!v && ['startMinor', 'buyRate', 'sellRate'].includes(key))) {
-      invalid = true;
+    if (v === null) {
+      errors[key] = formatError[kind];
+      continue;
+    }
+    if (!v && ['startMinor', 'buyRate', 'sellRate'].includes(key)) {
+      errors[key] = key === 'startMinor' ? 'Укажите стартовый баланс.' : 'Укажите комиссию.';
+      continue;
+    }
+    if (key === 'sellRate' && exceedsSaleRate(v)) {
+      errors[key] = `Комиссия продажи не может превышать ${maxSaleRatePercent}%.`;
       continue;
     }
     if (v === (policy.values[key] ?? '')) continue;
@@ -118,8 +141,15 @@ export function EconomySettingsForm({
       </div>,
     );
   }
+  if (group === 'limits' && !errors.transferBudgetMinor && !errors.transferPeriodSeconds) {
+    const budget = (draft.transferBudgetMinor ?? policy.values.transferBudgetMinor)?.trim();
+    const period = (draft.transferPeriodSeconds ?? policy.values.transferPeriodSeconds)?.trim();
+    if (budget && !period) errors.transferPeriodSeconds = 'Укажите период переводов.';
+    if (period && !budget) errors.transferBudgetMinor = 'Укажите бюджет переводов.';
+  }
+  const invalid = Object.keys(errors).length > 0;
   async function save(): Promise<void> {
-    if (!policy || busy || pending) return;
+    if (!policy || busy || pending || invalid) return;
     try {
       await send(
         path,
@@ -144,17 +174,20 @@ export function EconomySettingsForm({
     const current = readable(kind, policy.values[key], policy.resetValues?.[key]);
     if (kind === 'rate') {
       return (
-        <label key={key} className={admin.feeRow}>
-          <span>
-            {label.replace(', %', '')}
-            <small className={styles.currentRate}>Сейчас · {current}</small>
-          </span>
-          <span className={admin.feeInput}>
-            <input aria-label={label} inputMode="decimal" value={value}
-              placeholder={policy.resetValues?.[key]?.replace('.', ',')} onChange={(e) => edit(e.target.value)} />
-            <span>%</span>
-          </span>
-        </label>
+        <div key={key}>
+          <label className={admin.feeRow}>
+            <span>
+              {label.replace(', %', '')}
+              <small className={styles.currentRate}>Сейчас · {current}</small>
+            </span>
+            <span className={admin.feeInput}>
+              <input aria-label={label} aria-invalid={Boolean(errors[key])} inputMode="decimal" value={value}
+                placeholder={policy.resetValues?.[key]?.replace('.', ',')} onChange={(e) => edit(e.target.value)} />
+              <span>%</span>
+            </span>
+          </label>
+          {errors[key] && <small role="alert" className={admin.error}>{errors[key]}</small>}
+        </div>
       );
     }
     return (
@@ -168,10 +201,11 @@ export function EconomySettingsForm({
               <option value="false">Запрещено</option>
             </select>
           ) : (
-            <input inputMode="decimal" value={value} placeholder="Не задано" onChange={(e) => edit(e.target.value)} />
+            <input aria-invalid={Boolean(errors[key])} inputMode="decimal" value={value} placeholder="Не задано" onChange={(e) => edit(e.target.value)} />
           )}
         </label>
-        <small className={styles.caption}>Сейчас · {current}</small>
+        {errors[key] ? <small role="alert" className={styles.error}>{errors[key]}</small> :
+          <small className={styles.caption}>Сейчас · {current}</small>}
       </div>
     );
   });
@@ -200,7 +234,7 @@ export function EconomySettingsForm({
           Бюджет переводов и период задаются вместе. Награды выплачиваются из доступного остатка бота.
         </p>
       )}
-      {review ? (
+      {review && !invalid ? (
         <>
           <Card className={styles.card ?? ''}>
             {changes}
@@ -231,7 +265,6 @@ export function EconomySettingsForm({
             Причина
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
           </label>
-          {invalid && <p role="alert">Проверьте формат значений</p>}
           <Button
             disabled={pending || busy || invalid || !changes.length || !reason.trim()}
             onClick={() => {

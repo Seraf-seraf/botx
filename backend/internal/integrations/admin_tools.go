@@ -192,9 +192,6 @@ func (c *AdminTools) RequestSettings(ctx context.Context, a AgentAccess, kind st
 	if len(in.Values)+len(in.Clear) == 0 {
 		return AgentAction{}, economy.ErrInvalid
 	}
-	if err := (economy.Change{Values: in.Values}).ValidateValues(); err != nil {
-		return AgentAction{}, err
-	}
 	if kind == "set_fee_rules" {
 		for key := range in.Values {
 			if !strings.HasSuffix(key, "Rate") {
@@ -214,7 +211,13 @@ func (c *AdminTools) RequestSettings(ctx context.Context, a AgentAccess, kind st
 			terms.ResetValues[key] = v
 		}
 	}
-	return c.propose(ctx, a, in.AdminCommand, IntentInput{Kind: kind, Target: "economy_settings", Terms: terms})
+	return c.propose(ctx, a, in.AdminCommand, IntentInput{
+		Kind: kind, Target: "economy_settings", Terms: terms,
+		preview: func(ctx context.Context, tx pgx.Tx) (any, error) {
+			change := economy.Change{Revision: in.ExpectedRevision, Values: in.Values, Clear: in.Clear}
+			return terms, change.ValidateTx(ctx, tx)
+		},
+	})
 }
 
 func (c *AdminTools) RequestTreasury(ctx context.Context, a AgentAccess, kind string, in TreasuryAction) (AgentAction, error) {

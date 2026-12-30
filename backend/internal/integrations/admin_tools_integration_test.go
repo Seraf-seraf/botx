@@ -371,6 +371,29 @@ func TestAdminMCPDeclinedAndExpired(t *testing.T) {
 	}
 }
 
+func TestAdminMCPSettingsValidation(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	revision := func() any { return e.call(t, "get_platform_settings", object{})["revision"] }
+	rev := revision()
+	e.rejected(t, "set_fee_rules", object{"requestId": "sale", "reason": "new fee", "expectedRevision": rev, "values": object{"sellRate": "101"}})
+	e.rejected(t, "set_fee_rules", object{"requestId": "required", "reason": "reset fee", "expectedRevision": rev, "clear": []string{"sellRate"}})
+	e.rejected(t, "set_platform_settings", object{"requestId": "budget", "reason": "new budget", "expectedRevision": rev, "values": object{"transferBudgetMinor": "25000"}})
+	if items := e.http(t, "GET", "/me/agent-intents", nil, 200)["items"].([]any); len(items) != 0 {
+		t.Fatal("invalid settings reached the administrator's inbox")
+	}
+	e.confirm(t, "set_platform_settings", object{"requestId": "budget", "reason": "new budget", "expectedRevision": rev,
+		"values": object{"transferBudgetMinor": "25000", "transferPeriodSeconds": "60"}})
+	e.confirm(t, "set_platform_settings", object{"requestId": "increase", "reason": "increase budget", "expectedRevision": revision(),
+		"values": object{"transferBudgetMinor": "30000"}})
+	reset := object{"requestId": "reset", "reason": "remove budget", "expectedRevision": revision(), "clear": []string{"transferPeriodSeconds"}}
+	e.rejected(t, "set_platform_settings", reset)
+	reset["clear"] = []string{"transferPeriodSeconds", "transferBudgetMinor"}
+	e.confirm(t, "set_platform_settings", reset)
+	if e.call(t, "set_platform_settings", reset)["status"] != "confirmed" {
+		t.Fatal("replay of a confirmed reset failed")
+	}
+}
+
 func TestAdminMCPSettingResets(t *testing.T) {
 	e := newAgentEnv(t, "admin")
 	e.settings(t, map[string]string{"transferRate": "0", "paymentRate": "1", "rewardRate": "2", "tradeLimitMinor": "500000", "paymentEnabled": "false"})

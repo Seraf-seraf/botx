@@ -164,6 +164,14 @@ func toolFailure(err error) *mcp.CallToolResult {
 	switch {
 	case errors.Is(err, identity.ErrForbidden), errors.Is(err, identity.ErrUnauthorized):
 		code, message = "forbidden", "Для этого действия нет доступа."
+	case errors.Is(err, economy.ErrSettingsChanged):
+		code, message = "stale", "Настройки изменились. Запросите актуальную версию через get_platform_settings."
+	case errors.Is(err, economy.ErrRequiredSetting):
+		code, message = "invalid_request", "Нельзя сбросить стартовый баланс и комиссии покупки и продажи. Укажите новое значение."
+	case errors.Is(err, economy.ErrTransferWindow):
+		code, message = "invalid_request", "Задайте или сбросьте бюджет и период переводов вместе."
+	case errors.Is(err, economy.ErrSaleRate):
+		code, message = "invalid_request", "Укажите комиссию продажи от 0 до 100%."
 	case errors.Is(err, economy.ErrInvalid), errors.Is(err, news.ErrInvalid), errors.Is(err, listing.ErrInvalid), errors.Is(err, rating.ErrInvalid), errors.Is(err, errMarketQuery):
 		code, message = "invalid_request", "Проверьте параметры запроса."
 	case errors.Is(err, economy.ErrMissing), errors.Is(err, pricing.ErrClosed), errors.Is(err, news.ErrMissing), errors.Is(err, listing.ErrMissing), errors.Is(err, rating.ErrMissing):

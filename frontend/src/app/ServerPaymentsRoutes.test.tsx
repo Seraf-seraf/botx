@@ -196,6 +196,44 @@ it('allows retrying just the failed audit page while keeping earlier rows', asyn
   expect(calls.filter(({path}) => path.includes('cursor=2'))).toHaveLength(2);
 });
 
+it('limits only the sale fee to 100 percent before confirmation', async (): Promise<void> => {
+  start('/admin/fees', () => Response.json({revision: '2', values: {sellRate: '1', buyRate: '1'}}), true);
+  await enter(/Причина/, 'Настройка');
+  await enter(/Продажа, %/, '101');
+  const review = screen.getByRole('button', {name: 'Проверить изменения'});
+  expect(review).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Комиссия продажи не может превышать 100%');
+  await enter(/Продажа, %/, '100,00');
+  await enter(/Покупка, %/, '101');
+  expect(review).toBeEnabled();
+});
+
+it('requires a period when adding a transfer budget', async (): Promise<void> => {
+  start('/admin/settings/limits', () => Response.json({revision: '2', values: {}}), true);
+  await enter(/Причина/, 'Лимиты');
+  await enter(/Бюджет переводов/, '250');
+  const review = screen.getByRole('button', {name: 'Проверить изменения'});
+  expect(review).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Укажите период переводов');
+  await enter(/Период переводов/, '60');
+  expect(review).toBeEnabled();
+});
+
+it('keeps the existing period for edits and clears both settings together', async (): Promise<void> => {
+  start('/admin/settings/limits', () => Response.json({
+    revision: '2', values: {transferBudgetMinor: '25000', transferPeriodSeconds: '60'},
+  }), true);
+  await enter(/Причина/, 'Лимиты');
+  await enter(/Бюджет переводов/, '0');
+  const review = screen.getByRole('button', {name: 'Проверить изменения'});
+  expect(review).toBeEnabled();
+  await enter(/Бюджет переводов/, '');
+  expect(review).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Укажите бюджет переводов');
+  await enter(/Период переводов/, '');
+  expect(review).toBeEnabled();
+});
+
 it('keeps the reward switch and never offers or sends retired quota settings', async (): Promise<void> => {
   const calls = start('/admin/settings/limits', ({method, body}: Call): Response => method === 'PATCH'
     ? Response.json({kind: 'settings', requestId: body.requestId, status: 'confirmed', createdAt})

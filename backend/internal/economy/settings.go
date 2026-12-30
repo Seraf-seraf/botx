@@ -3,12 +3,21 @@ package economy
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"strconv"
 	"strings"
 
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/jackc/pgx/v5"
+)
+
+var (
+	ErrSettingsChanged = errors.New("settings revision changed")
+	ErrRequiredSetting = fmt.Errorf("%w: cannot clear required setting", ErrInvalid)
+	ErrTransferWindow  = fmt.Errorf("%w: transfer budget and period must be set together", ErrInvalid)
+	ErrSaleRate        = fmt.Errorf("%w: invalid sale rate", ErrInvalid)
 )
 
 type Settings struct {
@@ -76,32 +85,41 @@ func (s *Service) GetSettings(ctx context.Context, p identity.Principal) (Settin
 	return v, err
 }
 
-// ValidateValues checks the proposed settings independently of the current
-// revision. Clearing and cross-field constraints require the live settings.
-func (c Change) ValidateValues() error {
-	for k, v := range c.Values {
-		if !validSetting(k, v) {
-			return ErrInvalid
-		}
+// ValidateTx checks the resulting settings before asking for confirmation.
+// ChangeSettings checks them again when applying the confirmed change.
+func (c Change) ValidateTx(ctx context.Context, tx pgx.Tx) error {
+	var current Settings
+	err := tx.QueryRow(ctx, "SELECT revision,values_json FROM economy_settings WHERE singleton FOR SHARE").Scan(&current.Revision, &current.Values)
+	if err != nil {
+		return err
 	}
-	return nil
+	if c.Revision != current.Revision {
+		return ErrSettingsChanged
+	}
+	return c.patch(current.Values)
 }
 
 func (c Change) patch(values map[string]string) error {
-	if err := c.ValidateValues(); err != nil {
-		return err
-	}
 	for k, v := range c.Values {
+		if !validSetting(k, v) {
+			if k == "sellRate" {
+				return ErrSaleRate
+			}
+			return ErrInvalid
+		}
 		values[k] = v
 	}
 	for _, k := range c.Clear {
-		if k == "startMinor" || k == "buyRate" || k == "sellRate" || values[k] == "" || c.Values[k] != "" {
+		if k == "startMinor" || k == "buyRate" || k == "sellRate" {
+			return ErrRequiredSetting
+		}
+		if values[k] == "" || c.Values[k] != "" {
 			return ErrInvalid
 		}
 		delete(values, k)
 	}
 	if (values["transferPeriodSeconds"] == "") != (values["transferBudgetMinor"] == "") {
-		return ErrInvalid
+		return ErrTransferWindow
 	}
 	return nil
 }
@@ -123,7 +141,8 @@ func (s *Service) ChangeSettings(ctx context.Context, p identity.Principal, c Ch
 			return Result{}, err
 		}
 		if err := c.patch(v); err != nil {
-			return Result{}, err
+			// Confirmed commands keep their existing error contract.
+			return Result{}, ErrInvalid
 		}
 		r := Result{Status: "confirmed", Before: l.settings}
 		err := l.tx.QueryRow(ctx, `UPDATE economy_settings SET revision=revision+1, values_json=$1 WHERE singleton RETURNING revision,values_json`, v).Scan(&r.Revision, &r.After)
