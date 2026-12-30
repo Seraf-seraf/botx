@@ -121,7 +121,7 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
   if (!previous) await capture(player, 'be05-T01');
   await expect(player.getByText('NAVI')).toHaveCount(0);
   await admin.getByRole('button', {name: 'Администрирование'}).click();
-  await admin.getByRole('button', {name: 'Рынки'}).click();
+  await admin.getByRole('link', {name: 'Рынки'}).click();
   await expect(admin.getByRole('link', {name: /ORBIT/})).toBeVisible();
   const {quote, series, metrics} = await cards(player, admin, id);
   expect(quote).toMatchObject({

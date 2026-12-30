@@ -1,5 +1,5 @@
 import {isEditorialRoute, ServerEditorialRoutes} from './ServerEditorialRoutes';
-import {EditorialMenu} from '../features/admin/AdminHomePage';
+import {SettingsMenu} from '../features/admin/AdminHomePage';
 import {isNewsRoute, ServerNewsRoutes} from './ServerNewsRoutes';
 import {isIntegrationRoute, ServerIntegrationsRoutes} from './ServerIntegrationsRoutes';
 import {ExternalAgentRequest, validAgentCode} from '../features/integrations/McpAccessPage';
@@ -7,7 +7,7 @@ import {ConnectedProfile} from '../pages/ProfilePage';
 import {ConnectedEconomy} from '../features/admin/AdminEconomyPage';
 import {ConnectedAudit, operationAuditPath} from '../features/admin/AdminAuditPage';
 import {TreasuryForm} from '../features/admin/AdminReservePage';
-import {EconomySettingsForm, SettingsMenu} from '../features/admin/EconomySettingsForm';
+import {EconomySettingsForm} from '../features/admin/EconomySettingsForm';
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {ReactElement} from 'react';
 import {createHashRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate} from 'react-router-dom';
@@ -52,6 +52,20 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   useEffect((): void => {
     if (pathname === '/balance' || pathname === '/profile') homeTab.current = pathname;
   }, [pathname]);
+  // Some sections implement Telegram Back by opening /admin directly.
+  const settings = useRef({path: pathname, group: ''});
+  useEffect((): void => {
+    const previous = settings.current;
+    settings.current = {path: pathname, group: previous.group};
+    if (pathname === '/admin') {
+      if (!search && previous.path.startsWith('/admin/') && previous.group) {
+        void navigate('/admin?group=' + previous.group, {replace: true});
+      } else {
+        const group = new URLSearchParams(search).get('group');
+        settings.current.group = group === 'management' || group === 'economy' ? group : '';
+      }
+    } else if (!pathname.startsWith('/admin/')) settings.current.group = '';
+  }, [pathname, search, navigate]);
   const returnToTab = (): void => {void navigate(homeTab.current, {replace: true});};
   const back = (): void => {
     if (routeState?.fromReceipt || routeState?.fromAuditEvent || routeState?.fromAuditList) {
@@ -226,7 +240,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
           />
           {admin && (
             <>
-              <Route path="/admin" element={<SettingsMenu />} />
+              <Route path="/admin" element={<SettingsMenu editorial />} />
               <Route path="/admin/economy" element={<ConnectedEconomy source={source} />} />
               <Route path="/admin/economy/turnover" element={<ConnectedEconomy source={source} />} />
               <Route path="/admin/settings/reserve" element={<ConnectedEconomy setup source={source} />} />
@@ -262,18 +276,10 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
           )}
           <Route path="*" element={<Navigate replace to="/balance" />} />
         </Routes>
-        {admin && pathname === '/admin' && <EditorialMenu />}
-        {admin && (pathname === '/admin' || pathname === '/admin/settings') && <>
-          <Button variant="secondary" onClick={(): void => {void navigate('/admin/markets');}}>Рынки</Button>
-          <Button variant="secondary" onClick={(): void => {void navigate('/admin/permissions');}}>Разрешения ботам</Button>
-          <Button variant="secondary" onClick={(): void => {void navigate('/admin/connections');}}>Подключения ботов</Button>
-          <Button variant="secondary" onClick={(): void => {void navigate('/admin/votes');}}>Голоса</Button>
-          <Button variant="secondary" onClick={(): void => {void navigate('/admin/settings/quotes');}}>Криптокотировки</Button>
-        </>}
         {pathname === '/balance' && <BalanceMenu hasWallet={Boolean(state.wallet)} admin={admin} />}
-        <Button variant="secondary" onClick={() => void source.logout().catch(() => undefined)}>
+        <button className={styles.signOut} type="button" onClick={() => void source.logout().catch(() => undefined)}>
           Выйти
-        </Button>
+        </button>
       </div>
     </AppShell>
   );

@@ -202,7 +202,9 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
         {funds ? <>
           {!balanceError && <Card className={styles.card ?? ''}>
             <span className={styles.caption}>{bot.data ? '@' + bot.data.username + ' · Бот №' + botId : 'Личный кошелёк'}</span>
-            <strong className={styles.amount}>{balanceLabel(!botId && source.balancePending)} {bc(funds.availableMinor)}</strong>
+            <strong className={styles.availableAmount}>
+              {balanceLabel(!botId && source.balancePending)} {bc(funds.availableMinor).replace(' BC', '\u00a0BC')}
+            </strong>
             <LockedBalance minor={funds.lockedMinor} className={styles.caption} />
           </Card>}
           {recipient ? <>

@@ -112,7 +112,7 @@ export function PaymentPage({request, snapshot, onPay, onCancel, onCheck, onChec
           <div><dt>К списанию</dt><dd>{money(total)}</dd></div>
           <div><dt>Доступно</dt><dd>{money(snapshot.balance)}</dd></div>
         </dl></Card>
-        <Card className={styles.note ?? ''}><strong>Разовый платёж</strong><p>Оплата проводится только после подтверждения. Доступ к кошельку не выдаётся.</p></Card>
+        <div className={styles.note}><strong>Разовый платёж</strong><p>Оплата проводится только после подтверждения. Доступ к кошельку не выдаётся.</p></div>
         {error && <Feedback title={error} />}
         {blocker && <><Feedback title="Сначала проверьте предыдущую операцию" description="Её результат пока не подтверждён." /><Button onClick={() => void checkBlocker()}>Проверить предыдущую операцию</Button></>}
         <Button disabled={snapshot.balance < total || Boolean(blocker)} onClick={() => setConfirmation(true)}>Оплатить {money(total)}</Button>
@@ -122,12 +122,12 @@ export function PaymentPage({request, snapshot, onPay, onCancel, onCheck, onChec
       {status === 'pending' && <>
         <div><h1>Выполняем платёж</h1><p className={styles.caption}>{request.recipient}</p></div>
         <Card className={styles.card ?? ''}><dl><div><dt>К списанию</dt><dd>{money(request.total ?? total)}</dd></div><div><dt>Статус</dt><dd className={styles.warning}>Ожидаем ответ</dd></div></dl></Card>
-        <Card className={styles.note ?? ''}><strong>Не отправляйте повторно</strong><p>Статус платежа проверяется по тому же запросу.</p></Card>
+        <div className={styles.note}><strong>Не отправляйте повторно</strong><p>Статус платежа проверяется по тому же запросу.</p></div>
         <Button busy>Оплачиваем...</Button>
       </>}
       {status === 'unknown' && <>
         <div><h1>Проверяем платёж</h1><p className={styles.caption}>{request.recipient}</p></div>
-        <Card className={styles.note ?? ''}><strong className={styles.warning}>Нет подтверждения</strong><p>Не оплачивайте повторно. Проверим результат исходного запроса.</p></Card>
+        <div className={styles.note}><strong className={styles.warning}>Нет подтверждения</strong><p>Не оплачивайте повторно. Проверим результат исходного запроса.</p></div>
         <Card className={styles.amount ?? ''}><strong>{money(request.total ?? total)}</strong><p>Списание пока не подтверждено.</p></Card>
         {error && <Feedback title={error} />}
         <Button onClick={() => { if (request.requestId) void run(() => onCheck(request.requestId ?? '')); }}>Проверить статус</Button>
@@ -144,7 +144,7 @@ export function PaymentPage({request, snapshot, onPay, onCancel, onCheck, onChec
         <Card className={styles.card ?? ''}><dl><div><dt>Статус</dt><dd>Отменён</dd></div></dl></Card><Button onClick={onDone}>Готово</Button>
       </>}
       {status === 'expired' && <><div><h1>Запрос недействителен</h1><p className={styles.caption}>Срок оплаты истёк или запрос отозван.</p></div>
-        <Card className={styles.note ?? ''}><strong className={styles.warning}>Средства не списаны</strong><p>Откройте бота и запросите новую оплату.</p></Card><Button onClick={onDone}>Закрыть</Button></>}
+        <div className={styles.note}><strong className={styles.warning}>Средства не списаны</strong><p>Откройте бота и запросите новую оплату.</p></div><Button onClick={onDone}>Закрыть</Button></>}
       {confirming && <Sheet headingId={headingId} topTitle="Подтверждение" onClose={() => setConfirmation(false)}>
         <div className={styles.confirm}><h2 id={headingId}>Подтвердите оплату</h2><p>{request.recipient} · {money(total)}</p>
           <Button onClick={pay}>Подтвердить {money(total)}</Button><Button variant="secondary" onClick={() => setConfirmation(false)}>Отмена</Button></div>

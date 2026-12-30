@@ -20,9 +20,6 @@
 .error { color: var(--botx-red); }
 .warning { color: #ffc55b; }
 .muted { color: var(--botx-muted); }
-.filters { display: flex; flex-wrap: wrap; gap: 8px; }
-.filters button { font: var(--botx-font-tiny); color: var(--botx-sub); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-8); padding: 8px; }
-.filters button[aria-pressed='true'] { color: var(--botx-white); background: var(--botx-bluebg); }
 .page label { display: grid; gap: 8px; font: var(--botx-font-caption); }
 .page input { width: 100%; min-width: 0; height: 44px; border: 1px solid var(--botx-border); border-radius: var(--botx-radius-8); background: var(--botx-surface2); color: var(--botx-text); font: var(--botx-font-body); padding-inline: 12px; }
 .input { position: relative; }
@@ -47,7 +44,15 @@
 .feeMessage strong.warning { color: #ffc55b; }
 .feeResult p { font: var(--botx-font-body); }
 
-.applicationLink { color: inherit; text-decoration: none; }
+.applicationLink {
+  color: inherit;
+  text-decoration: none;
+  padding: 4px 0 12px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--botx-border);
+  border-radius: 0;
+}
 .page textarea {
   width: 100%;
   min-width: 0;

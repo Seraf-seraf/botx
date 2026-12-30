@@ -48,7 +48,10 @@ export function ApplicationLink({item, symbol, children}: {
     verified: 'Управление подтверждено'}[item.verification];
   const label = {draft, pending: 'На рассмотрении', revision: 'Нужны изменения', rejected: 'Заявка отклонена',
     approved: symbol ? 'Одобрен · ' + symbol : 'Одобрен'}[item.status];
-  return <Link to={'/owner/applications/' + item.id + '/' + page}>{children}{label} · Заявка №{item.id}</Link>;
+  return <Link className={styles.application} to={'/owner/applications/' + item.id + '/' + page}>
+    {children}
+    <span>{label} · Заявка №{item.id}<Icon name="chevron-right" size={18} /></span>
+  </Link>;
 }
 
 export function ConnectedOwnerDashboard({bots, listingPending}: {bots: OwnedBot[]; listingPending: boolean}): ReactElement {

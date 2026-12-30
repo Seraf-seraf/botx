@@ -15,7 +15,7 @@ test('sort, search and return preserve market query', async ({page}) => {
   await page.getByRole('searchbox').fill('Quest');
   await page.getByRole('link', {name: /QuestBot/}).click();
   await page.getByRole('link', {name: /Показатели акции/}).click();
-  await expect(page.getByText('Рынок', {exact: true})).toBeVisible();
+  await expect(page.getByRole('region', {name: 'Рынок'})).toBeVisible();
   await page.getByRole('button', {name: 'Назад'}).click();
   await page.getByRole('button', {name: 'Назад'}).click();
   await expect(page.getByRole('searchbox')).toHaveValue('Quest');

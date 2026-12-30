@@ -422,7 +422,7 @@ it('limits the admin to actual totals, the audit and revocation with a reason', 
     });
     return missing();
   }, {admin: true, userId: '4'});
-  await click('Разрешения ботам');
+  fireEvent.click(await screen.findByRole('link', {name: 'Разрешения ботам'}));
   expect(await screen.findByText(/Действуют.*3.*Всего.*9/)).toBeInTheDocument();
   expect(screen.queryByText('Выдать разрешение')).toBeNull();
   await click(/@service_bot/);
@@ -740,8 +740,10 @@ it.each([false, true])('keeps revocation available with a lost transfer, admin=%
   }, {admin, userId});
   await screen.findByText('Результат пока неизвестен');
   await click('К балансу');
-  if (admin) await click('Администрирование');
-  await click('Разрешения ботам');
+  if (admin) {
+    await click('Администрирование');
+    fireEvent.click(await screen.findByRole('link', {name: 'Разрешения ботам'}));
+  } else await click('Разрешения ботам');
   await click(/@service_bot/);
   await click('Отозвать');
   if (admin) await enter(/Причина/, 'Запрос игрока');

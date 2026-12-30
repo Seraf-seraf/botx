@@ -4,12 +4,10 @@ import type {ServerSource} from '../../shared/data/server-source';
 import type {TreasurySummary} from '../../shared/data/economy-client';
 import {bc} from '../../shared/data/economy-client';
 import {TreasuryForm} from './AdminReservePage';
-import panel from './AdminInitialBalancePage.module.css';
 import type {ReactElement, ReactNode} from 'react';
 import {Link, useLocation, useNavigate, useParams} from 'react-router-dom';
 import type {AppDataSource} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
-import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc} from '../../shared/ui/market';
 import styles from './AdminEconomyPage.module.css';
@@ -20,7 +18,7 @@ function Pair({label, value}: {label: string; value: string}): ReactElement {
   return <div className={styles.pair}><span>{label}</span><strong>{value}</strong></div>;
 }
 function Details({title, children}: {title: string; children: ReactNode}): ReactElement {
-  return <Card className={styles.card ?? ''}><strong>{title}</strong>{children}</Card>;
+  return <section className={styles.group}><h2>{title}</h2>{children}</section>;
 }
 function Row({title, meta, to}: {title: string; meta?: string; to?: string}): ReactElement {
   const content = <><span>{title}<Icon name="chevron-right" /></span>{meta && <small>{meta}</small>}</>;
@@ -53,7 +51,7 @@ export function AdminEconomyPage({source}: Props): ReactElement {
   const {view} = result;
   const {turnover} = view;
   const reserve = view.reserves.find((item) => item.symbol === symbol);
-  const metric = (label: string, value: number): ReactElement => <Card className={styles.metric ?? ''}><span>{label}</span><strong>{formatBc(value)}</strong><small>{timestamp(turnover.asOf)}</small></Card>;
+  const metric = (label: string, value: number): ReactElement => <div className={styles.metric}><span>{label}</span><strong>{formatBc(value)}</strong><small>{timestamp(turnover.asOf)}</small></div>;
   if (path === '/admin/economy/reserves') return <section className={styles.page}><h1>Резервы</h1><Details title="Системный кошелёк"><Pair label="Доступно" value={formatBc(view.systemWalletMinor)} /></Details>{view.reserves.map((item) => <Row key={item.symbol} title={`${item.name} · ${item.symbol}`} meta="Резервы рынка" to={`/admin/economy/reserves/${encodeURIComponent(item.symbol)}`} />)}</section>;
   if (symbol) return reserve ? <section className={styles.page}><h1>Резервы {reserve.name}</h1><Details title="Резервы рынка"><Pair label="Акции" value={`${reserve.shares.toLocaleString('ru-RU')} ${reserve.symbol}`} /></Details><Details title="Рыночная оценка"><Pair label="Цена" value={formatBc(reserve.priceMinor)} /><Pair label="Выпуск" value={`${reserve.issuedShares.toLocaleString('ru-RU')} ${reserve.symbol}`} /><Pair label="Капитализация" value={formatBc(reserve.capitalizationMinor)} /></Details></section> : <section className={styles.page}><h1>Рынок не найден</h1><Button onClick={() => { void navigate('/admin/economy/reserves', {state: {transition: 'back'}}); }}>К резервам</Button></section>;
   if (path === '/admin/economy/sources') return <section className={styles.page}><h1>Источники и лимиты</h1><Row title="Стартовое начисление" to="/admin/economy/initial-balance" /><Row title="Административная эмиссия" to="/admin/economy/mint" /><Row title="Переводы из кошельков ботов" to="/admin/economy/transfers" /></section>;
@@ -92,11 +90,11 @@ export function ConnectedEconomy({source, setup = false}: {source: ServerSource;
   </section>;
   const day = data.last24h;
   const metric = (label: string, value: string): ReactElement => (
-    <Card className={styles.metric ?? ''}>
+    <div className={styles.metric}>
       <span>{label}</span>
       <strong>{bc(value)}</strong>
       <small>{timestamp(Date.parse(day.asOf))}</small>
-    </Card>
+    </div>
   );
   if (turnover) return (
     <section className={styles.page}>
@@ -120,7 +118,7 @@ export function ConnectedEconomy({source, setup = false}: {source: ServerSource;
   );
   if (setup && !data.configured) return <TreasuryForm kind="reserve" source={source} />;
   return (
-    <div className={panel.page}>
+    <section className={styles.page}>
       <h1>Экономика</h1>
       {metric('BC в обращении', data.supplyMinor)}
       <Details title="За последние 24 часа">
@@ -128,50 +126,42 @@ export function ConnectedEconomy({source, setup = false}: {source: ServerSource;
         <Pair label="Собрано комиссий" value={bc(day.feesTotalMinor)} />
       </Details>
       <Row title="Оборот и комиссии" to="/admin/economy/turnover" />
-      <Card className={panel.card ?? ''}>
-        <h2>Системный резерв</h2>
-        <strong>{data.configured ? bc(String(BigInt(data.reserveMinor) + BigInt(data.lockedMinor))) : 'Не настроен'}</strong>
-        {data.configured && (
-          <>
-            <p>Начальный резерв · {bc(data.initialMinor)}</p>
-            <p>Свободно · {bc(data.reserveMinor)}</p>
-            <p>На выкуп акций · {bc(data.lockedMinor)}</p>
-            <p>
-              {data.startCovered
-                ? 'Средств на стартовое начисление достаточно'
-                : 'Недостаточно средств на стартовое начисление'}
-            </p>
-          </>
-        )}
-      </Card>
-      <Card className={panel.card ?? ''}>
-        <strong>За всё время</strong>
-        <p>Оборот · {bc(data.turnoverMinor)}</p>
-        <p>Комиссии · {bc(data.feesMinor)}</p>
-        <p>Переводы · {bc(data.transfersMinor)}</p>
-        <p>Оплаты услуг · {bc(data.paymentsMinor)}</p>
-        <p>Награды · {bc(data.rewardsMinor)}</p>
-      </Card>
+      <Details title="Системный резерв">
+        <Pair label="Всего" value={data.configured ? bc(String(BigInt(data.reserveMinor) + BigInt(data.lockedMinor))) : 'Не настроен'} />
+        {data.configured && <>
+          <Pair label="Начальный резерв" value={bc(data.initialMinor)} />
+          <Pair label="Свободно" value={bc(data.reserveMinor)} />
+          <Pair label="На выкуп акций" value={bc(data.lockedMinor)} />
+          <Pair label="Стартовое начисление" value={data.startCovered ? 'Покрыто' : 'Недостаточно средств'} />
+        </>}
+      </Details>
+      <Details title="За всё время">
+        <Pair label="Оборот" value={bc(data.turnoverMinor)} />
+        <Pair label="Комиссии" value={bc(data.feesMinor)} />
+        <Pair label="Переводы" value={bc(data.transfersMinor)} />
+        <Pair label="Оплаты услуг" value={bc(data.paymentsMinor)} />
+        <Pair label="Награды" value={bc(data.rewardsMinor)} />
+      </Details>
       {!data.configured ? (
-        <Link className={panel.row} to="/admin/settings/reserve">
+        <Link className={styles.row} to="/admin/settings/reserve">
           Настроить резерв
         </Link>
       ) : (
         <>
-          <Link className={panel.row} to="/admin/economy/mint">
+          <Link className={styles.row} to="/admin/economy/mint">
             Эмиссия BC
           </Link>
-          <Link className={panel.row} to="/admin/adjustments">
+          <Link className={styles.row} to="/admin/adjustments">
             Корректировка
           </Link>
         </>
       )}
-      <Link className={panel.row} to="/admin/permissions">Разрешения ботам</Link>
-      <Link className={panel.row} to="/admin/settings/limits">Торговля и общие лимиты</Link>
-      <Link className={panel.row} to="/admin/markets">Управление рынками</Link>
-      <Link className={panel.row} to="/admin/audit">
+      <Link className={styles.row} to="/admin/permissions">Разрешения ботам</Link>
+      <Link className={styles.row} to="/admin/settings/limits">Торговля и общие лимиты</Link>
+      <Link className={styles.row} to="/admin/markets">Управление рынками</Link>
+      <Link className={styles.row} to="/admin/audit">
         Журнал аудита
       </Link>
-    </div>
+    </section>
   );
 }

@@ -1,8 +1,10 @@
 .asset {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--botx-space-16);
   padding-block-start: 4px;
   padding-block-end: var(--botx-safe-bottom);
+  overflow-wrap: anywhere;
 }
 
 .paused {
@@ -100,12 +102,18 @@
 }
 
 .holdings div {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 62%);
+  align-items: baseline;
   gap: var(--botx-space-8);
-  margin-block-start: var(--botx-space-8);
-  font: var(--botx-font-section);
+  padding-block: 9px;
+  font: var(--botx-font-caption);
 }
+
+.holdings div + div { border-block-start: 1px solid var(--botx-border); }
+.holdings div span { color: var(--botx-muted); }
+.holdings div strong { text-align: end; font-size: clamp(11px, 3.6vw, 14px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.holdings > p { padding-block-start: 8px; border-block-start: 1px solid var(--botx-border); color: var(--botx-muted); font: var(--botx-font-caption); }
 
 .actions {
   display: grid;
@@ -119,9 +127,8 @@
   font: var(--botx-font-tiny);
 }
 
-.holdings strong {
-  font: inherit;
-}
+.holdings h2 { font: var(--botx-font-caption-bold); }
+.holdings > div:first-of-type { margin-block-start: 2px; }
 
 .asset .tradeChart {
   block-size: 88px;
@@ -130,8 +137,10 @@
 
 .compact {
   display: grid;
+  min-inline-size: 0;
   gap: var(--botx-space-12);
   margin-block-start: -4px;
+  overflow-wrap: anywhere;
 }
 
 .compact h1 {
@@ -154,8 +163,10 @@
 
 .compactCard {
   display: grid;
-  gap: 12px;
+  gap: 0;
   font: var(--botx-font-caption-bold);
+  border-block-start: 1px solid var(--botx-border);
+  padding-block-start: 4px;
 }
 
 .compactCard div, .compactLink {
@@ -164,6 +175,12 @@
   justify-content: space-between;
   gap: 12px;
 }
+
+.compactCard > strong { padding-block-end: 4px; }
+.compactCard div { min-block-size: 40px; font: var(--botx-font-caption); }
+.compactCard div + div { border-block-start: 1px solid var(--botx-border); }
+.compactCard div span { color: var(--botx-muted); }
+.compactCard div strong { max-inline-size: 62%; text-align: end; font-size: clamp(11px, 3.6vw, 14px); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .compactLink {
   min-height: 46px;
@@ -175,6 +192,13 @@
   text-decoration: none;
   font: var(--botx-font-caption);
 }
+
+.compactLink + .compactLink { border-block-start: 1px solid var(--botx-border); }
+.assetLinks { display: grid; min-inline-size: 0; gap: 0; border-block-start: 1px solid var(--botx-border); }
+.assetLinks > :not(:first-child) { border-block-start: 1px solid var(--botx-border); }
+.description { border-block-start: 1px solid var(--botx-border); padding-block-start: 12px; }
+.description h2 { margin-block-end: 8px; font: var(--botx-font-caption-bold); }
+.description p { color: var(--botx-muted); font: var(--botx-font-caption); }
 
 .compactLink > [data-icon="chevron-right"] {
   margin-inline-start: auto;

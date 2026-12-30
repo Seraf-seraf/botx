@@ -1,4 +1,4 @@
-import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {App} from './App';
 import type {ExecutionQuote, PersonalReceipt, TradeSide} from '../shared/data/contracts';
@@ -781,7 +781,7 @@ it('renders market trades with a leading zero in the saved rate', async (): Prom
       }),
     true,
   );
-  expect(await screen.findByText('Продажа №155 · REAL')).toBeInTheDocument();
+  expect(await screen.findByText('Продажа №155 REAL')).toBeInTheDocument();
   expect(screen.getAllByText('684,00 BC')).toHaveLength(2);
 });
 
@@ -822,7 +822,8 @@ it('distinguishes the weekly price change from the fee-inclusive return on a rec
   }));
   const position = await screen.findByRole('link', {name: /REAL/});
   expect(position).toHaveTextContent('Цена акции за 7 дней · +10,00%');
-  expect(position).toHaveTextContent('К себестоимости · −11,00 BC · -9,09%');
+  expect(within(position).getByText('Себестоимость').nextElementSibling).toHaveTextContent('121,00 BC');
+  expect(within(position).getByText('Изменение стоимости').nextElementSibling).toHaveTextContent('−11,00 BC · -9,09%');
 });
 
 it('keeps the holding linked to the market while a due buyout awaits funds', async (): Promise<void> => {

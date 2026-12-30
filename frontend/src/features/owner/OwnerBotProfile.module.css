@@ -3,19 +3,21 @@
 .page h1 { font: var(--botx-font-heading); }
 .page h2 { font: var(--botx-font-body-bold); }
 .muted, .wallet small, .row small { color: var(--botx-muted); font: var(--botx-font-caption); }
-.success, .warning, .info { display: grid; gap: var(--botx-space-8); padding: var(--botx-space-16); border-radius: var(--botx-radius-12); font: var(--botx-font-caption); }
+.success, .warning, .info { display: grid; gap: var(--botx-space-4); padding: 12px 0; border-block: 1px solid var(--botx-border); border-radius: 0; background: transparent; font: var(--botx-font-caption); }
 .success { background: var(--botx-greenbg); }
 .success strong { color: var(--botx-green); }
 .warning { background: var(--botx-surface); }
 .warning strong { color: var(--botx-amber); }
+.info strong { color: var(--botx-accent); }
 .info { background: var(--botx-bluebg); }
 .info strong { color: var(--botx-accent); }
-.wallet, .details { display: grid; gap: var(--botx-space-12); }
+.wallet, .details { display: grid; gap: var(--botx-space-8); padding: 12px 0; }
+.card { border: 0; border-bottom: 1px solid var(--botx-border); border-radius: 0; padding: 12px 0; background: transparent; }
 .wallet strong { font: var(--botx-font-heading); }
 .details { font: var(--botx-font-caption); }
 .details p { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--botx-space-8); color: var(--botx-muted); }
-.details b { justify-self: end; width: 100%; max-width: 152px; color: var(--botx-text); text-align: right; }
-.row { display: grid; gap: var(--botx-space-8); width: 100%; padding: var(--botx-space-16); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); background: var(--botx-surface); color: var(--botx-text); text-align: left; font: var(--botx-font-body); cursor: pointer; }
+.details b { justify-self: end; min-width: 0; width: 100%; max-width: 152px; color: var(--botx-text); text-align: right; overflow-wrap: anywhere; }
+.row { display: grid; gap: var(--botx-space-4); width: 100%; padding: 12px 0; border: 0; border-bottom: 1px solid var(--botx-border); border-radius: 0; background: transparent; color: var(--botx-text); text-align: left; font: var(--botx-font-body); cursor: pointer; }
 .row span { display: flex; align-items: center; justify-content: space-between; }
 .row:disabled { cursor: default; }
 .row:focus-visible { outline: 2px solid var(--botx-accent); outline-offset: 2px; }

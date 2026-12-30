@@ -153,7 +153,7 @@ async function vote(page: Page, id: string, value: number, revision = '0', previ
 
 async function details(admin: Page, actor: Account, marketId: string): Promise<void> {
   await click(admin, 'Администрирование');
-  await click(admin, 'Голоса');
+  await admin.getByRole('link', {name: 'Голоса'}).click();
   await admin.getByLabel('ID рынка').fill(marketId);
   await admin.getByLabel('ID игрока').fill(actor.session.user.id);
   await expect(admin.getByRole('link')).toHaveCount(1);
@@ -284,7 +284,10 @@ test('be07 restart', async ({browser}: {browser: Browser}): Promise<void> => {
     expect(votes[0]).toMatchObject({marketId: saved.zen, voteSummary: {rank: '1', n: '3', score: '3.38'}});
     expect(votes[1]).toMatchObject({marketId: saved.alto, voteSummary: {rank: '2', n: '3', score: '3.38'}});
     expect(votes[2]).toMatchObject({voteSummary: {rank: null, n: '2', score: '3.57'}});
-    await expect(page.getByRole('link', {name: /ZEN/})).toContainText('#1 · 3,38');
+    const leader = page.getByRole('link', {name: /ZEN/});
+    await expect(leader.getByText('3,38 из 5', {exact: true})).toBeVisible();
+    await expect(leader.getByText('3 оценки', {exact: true})).toBeVisible();
+    await expect(leader.getByText('Место #1', {exact: true})).toBeVisible();
     await expect(page.getByRole('link', {name: /ORBIT/})).toContainText('Без места');
   }
   await capture(page, 'top');

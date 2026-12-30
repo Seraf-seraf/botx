@@ -65,7 +65,7 @@ it('retries the economy read and separates 24-hour trades from lifetime turnover
   expect(await screen.findByText('За последние 24 часа')).toBeVisible();
   expect(screen.getByText('8,00 BC')).toBeVisible();
   expect(screen.getByText('0,20 BC')).toBeVisible();
-  expect(screen.getByText('Оборот · 26,00 BC')).toBeVisible();
+  expect(screen.getByText('Оборот').nextElementSibling).toHaveTextContent('26,00 BC');
   fireEvent.click(screen.getByRole('link', {name: /Оборот и комиссии/}));
   expect(await screen.findByText('Оборот торгов за 24 часа')).toBeVisible();
   for (const value of ['5,00', '3,00', '0,08', '2,00', '0,02', '0,06', '0,04', '0,20']) {
@@ -107,8 +107,8 @@ it.each([false, true])('links a confirmed issuance to its own audit event, recov
   expect(screen.queryByLabelText('Сумма, BC')).toBeNull();
   expect(screen.queryByText('Проверьте результат перед новой операцией.')).toBeNull();
   fireEvent.click(screen.getByRole('link', {name: 'Событие аудита'}));
-  expect(await screen.findByText('Операция №37 · 5,00 BC')).toBeVisible();
-  expect(screen.getByText('Причина · Зачислить в резерв')).toBeVisible();
+  expect((await screen.findByText('Операция №37')).nextElementSibling).toHaveTextContent('5,00 BC');
+  expect(screen.getByText('Причина').nextElementSibling).toHaveTextContent('Зачислить в резерв');
   await click(lost ? 'Назад' : 'К квитанции');
   expect(await screen.findByRole('heading', {name: 'Операция №37 выполнена'})).toBeVisible();
   expect(screen.getByText('Системный кошелёк · 7,00 BC')).toBeVisible();
@@ -157,12 +157,12 @@ it('returns from a financial audit item to its recorded receipt, then to the eve
     return Response.json({items: [event]});
   }, true);
   fireEvent.click(await screen.findByRole('link', {name: /Корректировка начисления/}));
-  await screen.findByText('Операция №37 · 5,00 BC');
+  expect((await screen.findByText('Операция №37')).nextElementSibling).toHaveTextContent('5,00 BC');
   await click('К квитанции');
   await screen.findByRole('heading', {name: 'Операция №37 выполнена'});
-  expect(screen.getByText('Кошелёк №5 · 7,00 BC')).toBeVisible();
+  expect(screen.getByText('Кошелёк №5').nextElementSibling).toHaveTextContent('7,00 BC');
   await click('Назад');
-  await screen.findByText('Операция №37 · 5,00 BC');
+  expect((await screen.findByText('Операция №37')).nextElementSibling).toHaveTextContent('5,00 BC');
   await click('Назад');
   expect(await screen.findByRole('link', {name: /Корректировка начисления/})).toBeVisible();
   expect(calls.every(({method}: Call): boolean => method === 'GET')).toBe(true);
@@ -186,12 +186,13 @@ it('allows retrying just the failed audit page while keeping earlier rows', asyn
   expect(screen.getAllByRole('link')).toHaveLength(20);
   expect(screen.queryByRole('button', {name: 'Показать ещё'})).toBeNull();
   await click('Повторить');
-  expect(await screen.findByText('Настройка 1')).toHaveAttribute('href', '#/admin/audit/1');
+  expect((await screen.findByText('Настройка 1')).closest('a')).toHaveAttribute('href', '#/admin/audit/1');
   expect(screen.getAllByRole('link')).toHaveLength(21);
   fireEvent.click(screen.getByText('Настройка 1'));
-  await screen.findByText('Причина · Настройка 1');
+  expect((await screen.findByText('Причина')).nextElementSibling).toHaveTextContent('Настройка 1');
   await click('Назад');
-  expect(await screen.findByText('Настройка 1')).toHaveAttribute('href', '#/admin/audit/1');
+  await screen.findByRole('heading', {name: 'Журнал аудита'});
+  expect((await screen.findByText('Настройка 1')).closest('a')).toHaveAttribute('href', '#/admin/audit/1');
   expect(screen.getAllByRole('link')).toHaveLength(21);
   expect(calls.filter(({path}) => path.includes('cursor=2'))).toHaveLength(2);
 });

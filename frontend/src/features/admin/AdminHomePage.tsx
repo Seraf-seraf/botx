@@ -4,8 +4,10 @@ import type {AdminLoadState, AdminScope} from '../../shared/data/admin-contracts
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
+import {FilterChips} from '../../shared/ui/FilterChips';
 import {Icon} from '../../shared/ui/Icon';
 import type {IconName} from '../../shared/ui/Icon';
+import {groups} from './EconomySettingsForm';
 import styles from './AdminHomePage.module.css';
 
 interface Props { snapshot: AppSnapshot; source: AppDataSource }
@@ -59,10 +61,53 @@ export function AdminResource({scope, status, snapshot, source, onHome}: Props &
   </section>;
 }
 
-export function EditorialMenu(): ReactElement {
-  return <nav className={styles.rows} aria-label="Редакция">
-    <Link className={styles.row} to="/admin/bot-profiles">Модерация профилей</Link>
-    <Link className={styles.row} to="/admin/publications">Модерация публикаций</Link>
-    <Link className={styles.row} to="/admin/publications/botx">Новости BOTX</Link>
-  </nav>;
+const categories = [
+  {value: 'all', label: 'Все'},
+  {value: 'economy', label: 'Экономика'},
+  {value: 'management', label: 'Управление'},
+] as const;
+
+function MenuLink({to, title}: {to: string; title: string}): ReactElement {
+  return <Link className={styles.row} to={to}>
+    <span className={styles.rowTitle}>{title}<Icon name="chevron-right" size={18} /></span>
+  </Link>;
+}
+
+export function SettingsMenu({editorial = false}: {editorial?: boolean}): ReactElement {
+  const [params, setParams] = useSearchParams();
+  const category = categories.find(({value}) => value === params.get('group'))?.value ?? 'all';
+  return <section className={`${styles.page} ${styles.settings}`}>
+    <h1>Настройки платформы</h1>
+    <FilterChips label="Разделы настроек" value={category} options={categories} onChange={(value) => {
+      const next = new URLSearchParams(params);
+      if (value === 'all') next.delete('group');
+      else next.set('group', value);
+      setParams(next, {replace: true});
+    }} />
+    {category !== 'management' && <nav aria-label="Экономика" className={styles.rows}>
+      <h2>Экономика</h2>
+      <MenuLink to="/admin/economy" title="Экономика и резерв" />
+      {Object.values(groups).map(({path, title}) => <MenuLink key={path} to={'/admin/' + path} title={title} />)}
+    </nav>}
+    {category !== 'economy' && <>
+      <nav aria-label="Рынок и боты" className={styles.rows}>
+        <h2>Рынок и боты</h2>
+        <MenuLink to="/admin/markets" title="Рынки" />
+        <MenuLink to="/admin/listings" title="Листинг" />
+        <MenuLink to="/admin/settings/quotes" title="Криптокотировки" />
+        <MenuLink to="/admin/permissions" title="Разрешения ботам" />
+        <MenuLink to="/admin/connections" title="Подключения ботов" />
+        <MenuLink to="/admin/votes" title="Голоса" />
+      </nav>
+      <nav aria-label="Контроль и редакция" className={styles.rows}>
+        <h2>{editorial ? 'Контроль и редакция' : 'Контроль'}</h2>
+        <MenuLink to="/admin/audit" title="Журнал аудита" />
+        {editorial && <>
+          <MenuLink to="/admin/bot-profiles" title="Модерация профилей" />
+          <MenuLink to="/admin/publications" title="Модерация публикаций" />
+          <MenuLink to="/admin/publications/botx" title="Новости BOTX" />
+        </>}
+      </nav>
+    </>}
+  </section>;
 }

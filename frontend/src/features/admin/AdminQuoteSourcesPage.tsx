@@ -4,7 +4,6 @@ import type {ReactElement} from 'react';
 import {useNavigate} from 'react-router-dom';
 import type {AppDataSource} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
-import {Card} from '../../shared/ui/Card';
 import {formatCoefficient} from '../../shared/ui/market';
 import styles from './AdminMarketDetails.module.css';
 
@@ -23,16 +22,16 @@ export function AdminQuoteSourcesPage({source}: {source: AppDataSource}): ReactE
   const quote = result.snapshot;
   return <section className={styles.page}><h1>Криптокотировки</h1>
     {quote.status !== 'fresh' && <p className={styles.notice} role="status">{quote.status === 'stale' ? 'Не удалось обновить данные.' : 'Данные Bybit пока недоступны.'}</p>}
-    <Card className={styles.card ?? ''}><strong>Bybit</strong>
+    <div className={styles.card}><strong>Bybit</strong>
       {quote.status === 'fresh' && <Pair label="Состояние" value="Доступен" />}
       <Pair label={quote.status === 'fresh' ? 'Обновлено' : 'Последнее обновление'} value={quote.lastSuccessAt === null ? '—' : dateTime.format(quote.lastSuccessAt)} />
       {quote.status === 'stale' && quote.lastAttemptAt !== null && <Pair label="Попытка обновления" value={time.format(quote.lastAttemptAt)} />}
       <Pair label={quote.status === 'fresh' ? 'Следующее обновление' : 'Следующая попытка'} value={time.format(quote.nextAttemptAt)} />
-    </Card>
-    <Card className={styles.card ?? ''}><strong>{quote.status === 'stale' ? 'Последние данные' : 'За 24 часа'}</strong>
+    </div>
+    <div className={styles.card}><strong>{quote.status === 'stale' ? 'Последние данные' : 'За 24 часа'}</strong>
       <Pair label="BTC / USDT" value={change(quote.btcChangeBps)} /><Pair label="GRAM / USDT" value={change(quote.gramChangeBps)} />
       <Pair label="Модификатор K" value={quote.modifier.toFixed(4).replace('.', ',')} />
-    </Card>
+    </div>
     <Button variant="secondary" onClick={() => void navigate('/admin/settings')}>К настройкам</Button>
   </section>;
 }
@@ -48,7 +47,7 @@ export function ConnectedQuoteSource({quote, viewedAt}: {quote: QuoteSourceInfo;
     {quote.status !== 'fresh' && <p className={styles.notice} role="status">
       {quote.status === 'stale' ? 'Данные устарели. Используются последние доступные котировки.' : 'Данные Bybit пока недоступны. Применяется нейтральный коэффициент.'}
     </p>}
-    <Card className={styles.card ?? ''}>
+    <div className={styles.card}>
       <strong>{quote.provider}</strong>
       <MarketValue label="Модификатор K" value={formatCoefficient(quote.K)} />
       {quote.status !== 'unavailable' && <>
@@ -57,14 +56,14 @@ export function ConnectedQuoteSource({quote, viewedAt}: {quote: QuoteSourceInfo;
       </>}
       {quote.lastAttemptAt && <MarketValue label="Последняя попытка" value={quoteTime(quote.lastAttemptAt, viewedAt)} />}
       <MarketValue label="Попытки за период" value={quote.attempts} />
-    </Card>
-    {quote.status !== 'unavailable' && <Card className={styles.card ?? ''}>
+    </div>
+    {quote.status !== 'unavailable' && <div className={styles.card}>
       <strong>Изменения за 24 часа</strong>
       <MarketValue label="BTC / USDT" value={percentage(quote.btcChangePercent)} />
       <MarketValue label="Время Bybit" value={dateTime.format(new Date(quote.btcAt))} />
       <MarketValue label="GRAM / USDT" value={percentage(quote.gramChangePercent)} />
       <MarketValue label="Время Bybit" value={dateTime.format(new Date(quote.gramAt))} />
-    </Card>}
+    </div>}
     <small>Коэффициент общий для всех рынков. BOTX запрашивает обе котировки каждые 30 секунд.</small>
   </section>;
 }

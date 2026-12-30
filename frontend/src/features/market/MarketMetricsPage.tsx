@@ -3,7 +3,6 @@ import type {PublishedMarket, PublishedRating} from '../../shared/data/contracts
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
 import type {Quote} from '../../shared/data/contracts';
-import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc, pluralCount} from '../../shared/ui/market';
 import styles from './MarketDetails.module.css';
@@ -15,7 +14,7 @@ export function MarketMetricsPage({quote}: {quote: Quote}): ReactElement {
   return <article className={styles.page}>
     <h1>{quote.name} · {quote.symbol}</h1>
     <span className={styles.caption}>Цена акции</span><strong className={styles.price}>{formatBc(quote.price)}</strong>
-    {metrics?.dataStatus === 'ready' ? <Card className={styles.card ?? ''}><strong>Рынок</strong>
+    {metrics?.dataStatus === 'ready' ? <section className={styles.metricList} aria-label="Рынок">
       <div className={styles.row}><span>Капитализация</span><strong>{formatBc(metrics.issuedShares * quote.price)}</strong></div>
       <div className={styles.row}><span>Держатели</span><strong>{integer.format(metrics.holders)}</strong></div>
       <div className={styles.row}><span>Акций у игроков</span><strong>{integer.format(metrics.heldShares)} {quote.symbol}</strong></div>
@@ -23,7 +22,7 @@ export function MarketMetricsPage({quote}: {quote: Quote}): ReactElement {
       <div className={styles.row}><span>Игроки за 24 ч</span><strong>{integer.format(metrics.uniqueTraders24h)}</strong></div>
       <div className={styles.row}><span>Оборот за 24 ч</span><strong>{formatBc(metrics.turnoverMinor24h)}</strong></div>
       <div className={styles.row}><span>Обновлено</span><strong>{new Date(metrics.quoteAsOf).toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'})}</strong></div>
-    </Card> : <p role="status">Показатели временно недоступны</p>}
+    </section> : <p role="status">Показатели временно недоступны</p>}
     <Link className={styles.ratingLink} to={`/asset/${quote.symbol}/vote`} state={{from: 'asset'}}><Icon name="star" size={20} /> Оценка {votes?.status === 'ready' ? `${votes.count < 3 ? '—' : (votes.scoreNumerator / votes.scoreDenominator).toFixed(2).replace('.', ',')} · ${pluralCount(votes.count, ['голос', 'голоса', 'голосов'])}` : 'недоступна'} <Icon name="chevron-right" /></Link>
     <Link className={styles.backLink} to={`/asset/${quote.symbol}`}>К акции</Link>
   </article>;
@@ -54,7 +53,7 @@ export const marketNotice = {
 export function QuoteUpdate({quote, viewedAt}: {quote: PublishedMarket; viewedAt: number}): ReactElement {
   return <div className={styles.caption}>
     <time dateTime={quote.asOf}>Цена на {priceTime(quote, viewedAt)}</time>
-    {quote.dataStatus !== 'fresh' && <p role="status" style={{color: '#ffc55b'}}>{marketNotice[quote.dataStatus]}</p>}
+    {quote.dataStatus !== 'fresh' && <p className={styles.message} role="status">{marketNotice[quote.dataStatus]}</p>}
   </div>;
 }
 
@@ -64,14 +63,14 @@ export function QuotePrice({amount, className}: {amount: string; className?: str
 }
 
 export function MarketValue({label, value}: {label: string; value: string}): ReactElement {
-  return <div className={styles.row} style={{flexWrap: 'wrap', rowGap: 4, columnGap: 'var(--botx-space-8)', font: 'var(--botx-font-caption)'}}>
+  return <div className={styles.row}>
     <span>{label}</span>
-    <strong style={{marginInlineStart: 'auto'}}>{value}</strong>
+    <strong>{value}</strong>
   </div>;
 }
 
 export function RatingSummary({summary, viewedAt}: {summary: PublishedRating | undefined; viewedAt: number}): ReactElement {
-  return <Card className={styles.card ?? ''}>
+  return <section className={styles.ratingSummary}>
     <strong>Рейтинг игроков</strong>
     {summary ? <>
       <MarketValue label="Оценка" value={summary.rank ? summary.score.replace('.', ',') + ' из 5' : '—'} />
@@ -81,7 +80,7 @@ export function RatingSummary({summary, viewedAt}: {summary: PublishedRating | u
       <time className={styles.caption} dateTime={summary.publishedAt}>Срез на {quoteTime(summary.publishedAt, viewedAt)}</time>
     </> : <span className={styles.caption}>Топ ещё не опубликован</span>}
     <span className={styles.caption}>Топ обновляется каждые 15 минут. Оценки не влияют на цену акции.</span>
-  </Card>;
+  </section>;
 }
 
 export function RatingLink({quote, fromMetrics = false}: {quote: PublishedMarket; fromMetrics?: boolean}): ReactElement {
@@ -104,14 +103,14 @@ export function ConnectedMarketMetrics({quote, viewedAt}: {quote: PublishedMarke
   if (quote.availableToBuy !== undefined) rows.push(['Доступно к покупке', integer.format(BigInt(quote.availableToBuy))]);
   if (quote.pricingModel === 'amm' && quote.spreadPercent !== undefined)
     rows.push(['Разница цен покупки и продажи', quote.spreadPercent + '%']);
-  return <article className={styles.page} style={{overflowWrap: 'anywhere'}}>
+  return <article className={styles.page}>
     <h1>Показатели {quote.ticker}</h1>
     <span className={styles.caption}>Цена акции</span>
     <QuotePrice amount={quote.priceMinor} className={styles.price ?? ''} />
     <QuoteUpdate quote={quote} viewedAt={viewedAt} />
-    <Card className={styles.card ?? ''}>
+    <section className={styles.metricList} aria-label="Показатели рынка">
       {rows.map(([name, value]): ReactElement => <MarketValue key={name} label={name} value={value} />)}
-    </Card>
+    </section>
     {quote.pricingModel === 'amm' && <p className={styles.caption}>Цена зависит от числа акций у игроков и курса криптовалют.</p>}
     {quote.tradingStatus !== 'delisted' && <RatingSummary summary={quote.voteSummary} viewedAt={viewedAt} />}
     <RatingLink quote={quote} fromMetrics />

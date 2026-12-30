@@ -263,8 +263,13 @@ async function expectReadOnlyRecovery(browser: Browser, id: string, otherId: str
   await heading(page, 'Проверяем результат');
   await page.context().setOffline(false);
   const lookup = page.waitForResponse((response) => response.url().includes('/api/v1/listing/requests/'));
+  const grant = admin ? page.waitForResponse((response) => response.url().endsWith('/api/v1/wallet/initial-grant')) : undefined;
   await page.reload();
   expect((await lookup).status()).toBe(404);
+  if (grant) {
+    await grant;
+    expect(grants.size).toBe(2);
+  }
   await click(page, 'К списку заявок');
   const other = page.getByRole('link', {name: /[Оо]тклонена/});
   await expect(other).toBeVisible();

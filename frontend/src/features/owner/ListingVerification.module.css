@@ -1,7 +1,7 @@
 .page { display: flex; overflow-wrap: anywhere; flex-direction: column; gap: var(--botx-space-16); }
 .page h1, .page h2, .page p { margin: 0; }
 .page h1, .page h2 { font: var(--botx-font-heading); }
-.card { display: flex; flex-direction: column; gap: var(--botx-space-12); padding: var(--botx-space-16); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); background: var(--botx-surface); font: var(--botx-font-caption); }
+.card { display: flex; flex-direction: column; gap: var(--botx-space-8); padding: 12px 0; border: 0; border-bottom: 1px solid var(--botx-border); border-radius: 0; background: transparent; font: var(--botx-font-caption); }
 .card > strong { font: var(--botx-font-caption-bold); }
 .card small { color: var(--botx-muted); font: var(--botx-font-caption); }
 .identity { display: flex; align-items: center; gap: var(--botx-space-8); }
@@ -9,8 +9,8 @@
 .identity div strong { font: var(--botx-font-section); overflow-wrap: anywhere; }
 .robot { display: grid; place-items: center; width: 40px; height: 40px; }
 .status { color: var(--botx-green); }
-.notice, .warning { display: flex; flex-direction: column; gap: var(--botx-space-8); padding: var(--botx-space-16); border-radius: var(--botx-radius-12); background: var(--botx-bluebg); font: var(--botx-font-caption); }
-.warning { background: var(--botx-surface); }
+.notice, .warning { display: flex; flex-direction: column; gap: var(--botx-space-4); padding: 12px 0; border-block: 1px solid var(--botx-border); border-radius: 0; background: transparent; font: var(--botx-font-caption); }
+.warning { background: transparent; }
 .warning strong, .failed { color: #ffc55b; }
 .field { display: flex; flex-direction: column; gap: var(--botx-space-8); color: var(--botx-sub); font: var(--botx-font-caption-bold); }
 .field input, .field textarea { width: 100%; min-width: 0; min-height: 48px; padding: var(--botx-space-12); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-10); background: var(--botx-surface); color: var(--botx-text); font: var(--botx-font-body); }

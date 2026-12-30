@@ -3,7 +3,6 @@ import type {ReactElement} from 'react';
 import {Link, useLocation} from 'react-router-dom';
 import {useTelegram} from '../shared/telegram/useTelegram';
 import {Sheet, SheetClose} from '../shared/ui/Sheet';
-import {Card} from '../shared/ui/Card';
 import {Icon} from '../shared/ui/Icon';
 import styles from './Pages.module.css';
 import newsStyles from '../features/news/NewsFeed.module.css';
@@ -70,22 +69,9 @@ export const ProfilePage = memo(function ProfilePage(): ReactElement {
         </span>
         <div className={styles.profileName}>
           <strong>{name}</strong>
-          <span className={styles.caption}>Трейдер · Уровень 4</span>
         </div>
       </div>
       <ProfileLinks admin />
-      <Card className={styles.progressCard ?? ''}>
-        <div className={styles.heading}>
-          <span className={styles.caption}>До уровня 5</span>
-          <strong>62%</strong>
-        </div>
-        <progress aria-label="До уровня 5" value={62} max={100} />
-      </Card>
-      <dl className={styles.statGrid}>
-        <div><dt>Сделок</dt><dd>16</dd></div>
-        <div><dt>Доходность</dt><dd className={styles.gain}>+10,8%</dd></div>
-        <div><dt>В рейтинге</dt><dd>#7</dd></div>
-      </dl>
       <section className={styles.section} aria-labelledby="achievements">
         <h2 id="achievements">Достижения</h2>
         <ul className={styles.achievements}>

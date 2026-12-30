@@ -1,6 +1,5 @@
 import {useCallback, useState} from 'react';
 import type {ReactElement} from 'react';
-import {Link} from 'react-router-dom';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {useWalletData} from '../wallet/WalletPage';
@@ -9,7 +8,6 @@ import type {ServerSource} from '../../shared/data/server-source';
 import type {Policy} from '../../shared/data/economy-client';
 import {count, positiveInt64} from '../../shared/data/wire-values';
 import styles from './AdminInitialBalancePage.module.css';
-import admin from './Admin.module.css';
 import {AdminInitialBalancePageFields} from './AdminInitialBalancePage';
 import {FeesPageFields} from './FeesPage';
 import {AdminGlobalLimitsPageFields} from './AdminGlobalLimitsPage';
@@ -25,21 +23,7 @@ export const groups = {
   },
   issuance: {title: 'Разрешения на выпуск BC', path: 'settings/issuance', fields: AdminExchangeSettingsPageFields},
 };
-export function SettingsMenu(): ReactElement {
-  return (
-    <div className={styles.page}>
-      <h1>Настройки платформы</h1>
-      <Link className={styles.row} to="/admin/economy">Экономика и резерв</Link>
-      <Link className={styles.row} to="/admin/listings">Листинг</Link>
-      <Link className={styles.row} to="/admin/audit">Журнал аудита</Link>
-      {Object.values(groups).map((g) => (
-        <Link className={styles.row} to={'/admin/' + g.path} key={g.path}>
-          {g.title}
-        </Link>
-      ))}
-    </div>
-  );
-}
+
 type FieldKind = 'bc' | 'seconds' | 'rate' | 'flag';
 const maxSaleRatePercent = 100;
 const formatError = {
@@ -103,12 +87,11 @@ export function EconomySettingsForm({
     } else setMessage('Данные изменились. Сверьте значения и подтвердите заново.');
     refresh();
   });
-  const pageStyle = group === 'fees' ? admin.page : styles.page;
   const heading = <>
-    <h1>{title}</h1>
+    <h1>{group === 'issuance' ? 'Выпуск BC' : title}</h1>
     {message && <p role="status">{message}</p>}
   </>;
-  if (!policy) return <div className={pageStyle}>{heading}{notice}</div>;
+  if (!policy) return <div className={styles.page}>{heading}{notice}</div>;
   const values: Record<string, string> = {};
   const clear: string[] = [];
   const changes: ReactElement[] = [];
@@ -172,22 +155,21 @@ export function EconomySettingsForm({
       setMessage('');
     };
     const current = readable(kind, policy.values[key], policy.resetValues?.[key]);
+    const changed = value !== display(kind, policy.values[key]);
     if (kind === 'rate') {
       return (
-        <div key={key}>
-          <label className={admin.feeRow}>
-            <span>
-              {label.replace(', %', '')}
-              <small className={styles.currentRate}>Сейчас · {current}</small>
-            </span>
-            <span className={admin.feeInput}>
-              <input aria-label={label} aria-invalid={Boolean(errors[key])} inputMode="decimal" value={value}
-                placeholder={policy.resetValues?.[key]?.replace('.', ',')} onChange={(e) => edit(e.target.value)} />
-              <span>%</span>
-            </span>
-          </label>
-          {errors[key] && <small role="alert" className={admin.error}>{errors[key]}</small>}
-        </div>
+        <label key={key}>
+          <span>
+            {label.replace(', %', '')}
+            {errors[key] ? <small role="alert" className={`${styles.currentRate} ${styles.error}`}>{errors[key]}</small> :
+              (changed || !policy.values[key]) && <small className={styles.currentRate}>Сейчас · {current}</small>}
+          </span>
+          <span className={styles.rateField}>
+            <input aria-label={label} aria-invalid={Boolean(errors[key])} inputMode="decimal" value={value}
+              placeholder={policy.resetValues?.[key]?.replace('.', ',')} onChange={(e) => edit(e.target.value)} />
+            <span>%</span>
+          </span>
+        </label>
       );
     }
     return (
@@ -205,35 +187,20 @@ export function EconomySettingsForm({
           )}
         </label>
         {errors[key] ? <small role="alert" className={styles.error}>{errors[key]}</small> :
-          <small className={styles.caption}>Сейчас · {current}</small>}
+          changed && <small className={styles.caption}>Сейчас · {current}</small>}
       </div>
     );
   });
   return (
-    <div className={pageStyle}>
+    <div className={styles.page}>
       {heading}
-      <p className={styles.caption}>Версия {policy.revision} · Вся платформа</p>
-      {group === 'start' && (
-        <p className={styles.notice}>
-          Новая сумма действует со следующего начисления. Ранее выданные BC сохранятся.
-        </p>
-      )}
-      {group === 'issuance' && (
-        <p className={styles.notice}>Разрешение не выпускает BC. Для эмиссии потребуется подтверждение.</p>
-      )}
-      {group === 'fees' && (
-        <p className={styles.notice}>
-          Комиссии покупки и продажи применяются к новым сделкам.
-          При переводе, оплате и выдаче награды комиссия добавляется к сумме получателя.
-          Ставка административных начислений сохраняется, но не применяется.
-        </p>
-      )}
-      {group === 'limits' && (
-        <p className={styles.notice}>
-          Лимит сделки действует на стоимость акций до комиссии. Чтобы снять лимит, очистите поле.
-          Бюджет переводов и период задаются вместе. Награды выплачиваются из доступного остатка бота.
-        </p>
-      )}
+      {group === 'start' && <p className={styles.caption}>Новая сумма действует со следующего начисления.</p>}
+      {group === 'issuance' && <p className={styles.caption}>Каждый выпуск BC нужно подтвердить отдельно.</p>}
+      {group === 'fees' && <p className={styles.caption}>Комиссии покупки и продажи применяются к новым сделкам.</p>}
+      {group === 'limits' && <p className={styles.caption}>
+        Лимит сделки действует на стоимость акций до комиссии. Чтобы снять лимит, очистите поле.
+        Бюджет переводов и период задаются вместе.
+      </p>}
       {review && !invalid ? (
         <>
           <Card className={styles.card ?? ''}>
@@ -251,14 +218,16 @@ export function EconomySettingsForm({
         <>
           {group === 'fees' ? (
             <>
-              <div className={`${admin.card} ${admin.feeCard}`}>
-                <strong>Торговля акциями</strong>
+              <section className={styles.fees}>
+                <h2>Торговля акциями</h2>
                 {inputs.slice(0, 2)}
-              </div>
-              <div className={`${admin.card} ${admin.feeCard} ${admin.feeOperations}`}>
-                <strong>Другие операции</strong>
+              </section>
+              <section className={styles.fees}>
+                <h2>Другие операции</h2>
+                <p className={styles.caption}>При переводе, оплате и выдаче награды комиссия добавляется к сумме получателя.</p>
                 {inputs.slice(2)}
-              </div>
+                <p className={styles.caption}>Ставка административных начислений сохраняется, но не применяется.</p>
+              </section>
             </>
           ) : inputs}
           <label className={styles.label}>

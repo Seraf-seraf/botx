@@ -134,7 +134,7 @@ test('initial economy', async ({browser}) => {
   await capture(admin, 'issuance-recovered');
   const reserveReceipt = await admin.getByText(/^Системный кошелёк ·/).innerText();
   await admin.getByRole('link', {name: 'Событие аудита'}).click();
-  await expect(admin.getByText(/Причина · Пополнение/)).toBeVisible();
+  await expect(admin.getByText('Причина', {exact: true}).locator('..')).toContainText('Пополнение после отказа');
   await capture(admin, 'E71');
   await click(c, 'Проверить начисление');
   await expect(c.getByText(/42\s000,00 BC/)).toBeVisible();
@@ -147,7 +147,7 @@ test('initial economy', async ({browser}) => {
   await admin.getByLabel('ID в BOTX').fill(query('select id from users where telegram_id=400'));
   await submit(admin, '1', 'Корректировка игроку');
   await admin.getByRole('link', {name: 'Событие аудита'}).click();
-  await expect(admin.getByText('Причина · Корректировка игроку')).toBeVisible();
+  await expect(admin.getByText('Причина', {exact: true}).locator('..')).toContainText('Корректировка игроку');
   await capture(admin, 'E72');
   await back(admin);
   await expect(admin.getByRole('heading', {name: /Операция №.*выполнена/})).toBeVisible();
@@ -156,12 +156,12 @@ test('initial economy', async ({browser}) => {
     .getByText(/Пополнение после отказа/)
     .first()
     .click();
-  await expect(admin.getByText(/Причина · Пополнение/)).toBeVisible();
+  await expect(admin.getByText('Причина', {exact: true}).locator('..')).toContainText('Пополнение после отказа');
   await capture(admin, 'audit');
   await click(admin, 'К квитанции');
   await expect(admin.getByRole('heading', {name: /Операция №.*выполнена/})).toBeVisible();
   await back(admin);
-  await expect(admin.getByText(/Причина · Пополнение/)).toBeVisible();
+  await expect(admin.getByText('Причина', {exact: true}).locator('..')).toContainText('Пополнение после отказа');
   await back(admin);
   await expect(admin.getByRole('link', {name: /Пополнение после отказа/})).toBeVisible();
   expect(query("select count(*) from operations where kind='issuance'")).toBe('1');

@@ -9,6 +9,7 @@ import type {AdminListingClient} from '../../shared/data/listing-client';
 import {statusLabels, verificationLabels} from '../../shared/data/listing-contracts';
 import type {ListingFilter, ListingRecord} from '../../shared/data/listing-contracts';
 import {Button} from '../../shared/ui/Button';
+import {FilterChips} from '../../shared/ui/FilterChips';
 import {Icon} from '../../shared/ui/Icon';
 import styles from './Admin.module.css';
 
@@ -23,7 +24,9 @@ function DemoQueue({listings}: {listings: readonly ListingApplication[]}): React
   const visible = listings.filter((item) => decided || all || item.status === 'pending' || item.status === 'revision');
   return <section className={styles.page}>
     <header><h1>{decided ? 'Заявки' : 'Листинг'}</h1><p>{decided ? 'Результат модерации' : 'Заявки владельцев на размещение акций.'}</p></header>
-    {!decided && <div className={styles.filters}><button type="button" aria-pressed={!all} onClick={() => setAll(false)}>На проверке</button><button type="button" aria-pressed={all} onClick={() => setAll(true)}>Все</button></div>}
+    {!decided && <FilterChips label="Заявки" value={all ? 'all' : 'pending'}
+      options={[{value: 'pending', label: 'На проверке'}, {value: 'all', label: 'Все'}]}
+      onChange={(value) => setAll(value === 'all')} />}
     {visible.map((item) => <Link to={`/admin/listings/${encodeURIComponent(item.id)}`} className={`${styles.card} ${!decided ? styles.listing : ''} ${styles.applicationLink}`} key={item.id}>
       <strong>{item.name}</strong>{<p>{item.username}</p>}<span className={item.status === 'listed' || item.status === 'approved' ? styles.success : item.status === 'rejected' ? styles.error : styles.muted}>{item.status === 'listed' ? `Размещён${item.symbol ? ` · ${item.symbol}` : ''}` : item.status === 'approved' ? 'Одобрен' : item.status === 'rejected' ? 'Отклонена' : item.status === 'revision' ? 'На доработке' : 'На проверке'}</span>
       {!decided && <span className={styles.chevron}><Icon name="chevron-right" /></span>}
@@ -38,7 +41,9 @@ function DemoQueue({listings}: {listings: readonly ListingApplication[]}): React
 }
 
 const filters = [
-  ['verification', 'Проверка управления'], ['moderation', 'Модерация'], ['all', 'Все'],
+  {value: 'verification', label: 'Проверка управления'},
+  {value: 'moderation', label: 'Модерация'},
+  {value: 'all', label: 'Все'},
 ] as const;
 
 function Queue({client}: {client: AdminListingClient}): ReactElement {
@@ -46,11 +51,7 @@ function Queue({client}: {client: AdminListingClient}): ReactElement {
   return (
     <section className={styles.page}>
       <h1>Листинг</h1>
-      <div className={styles.filters}>
-        {filters.map(([key, title]) => (
-          <button type="button" key={key} aria-pressed={key === filter} onClick={() => setFilter(key)}>{title}</button>
-        ))}
-      </div>
+      <FilterChips label="Заявки" value={filter} options={filters} onChange={setFilter} />
       <QueueItems key={filter} client={client} filter={filter} />
     </section>
   );

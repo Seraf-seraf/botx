@@ -359,7 +359,7 @@ it('inspects another bot’s masked API connection separately from wallet permis
     calls.push(method + ' ' + path);
     return Response.json({...botConnection, ownerId: '51'});
   }, '7', true);
-  await click('Подключения ботов');
+  fireEvent.click(await screen.findByRole('link', {name: 'Подключения ботов'}));
   fireEvent.change(await screen.findByLabelText('Номер подключения'), {target: {value: '22'}});
   await click('Показать подключение');
   expect(await screen.findByText(botConnection.mask)).toBeInTheDocument();

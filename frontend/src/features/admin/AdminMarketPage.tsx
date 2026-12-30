@@ -9,7 +9,6 @@ import {Link, useNavigate, useParams} from 'react-router-dom';
 import type {AuditEvent} from '../../shared/data/admin-contracts';
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
-import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc, pluralCount, tradingLabels} from '../../shared/ui/market';
 import styles from './AdminMarketPage.module.css';
@@ -70,20 +69,20 @@ export function AdminMarketPage({snapshot, source, backRef, onPendingChange}: Pr
   const resultPaused = event?.after.status === 'paused';
   const marketMetrics = source.getAdminMarketMetrics(quote.symbol);
   const issued = marketMetrics.ok ? marketMetrics.metrics.issuedShares : undefined;
-  if (market.status === 'sell-only' && step === 'detail') return <section className={styles.page}><h1>{identity}</h1><Card className={styles.card ?? ''}><strong>Рынок</strong><Pair label="Статус" value="Только продажи" />{(!marketMetrics.ok || marketMetrics.metrics.heldShares > 0) && <Pair label="Цена акции" value={formatBc(quote.price)} />}<Pair label="У держателей" value={marketMetrics.ok ? `${marketMetrics.metrics.heldShares.toLocaleString('ru-RU')} ${symbol}` : 'Недоступно'} /><Pair label="Держатели" value={marketMetrics.ok ? marketMetrics.metrics.holders.toLocaleString('ru-RU') : '—'} /></Card>
+  if (market.status === 'sell-only' && step === 'detail') return <section className={styles.page}><h1>{identity}</h1><div className={styles.card}><strong>Рынок</strong><Pair label="Статус" value="Только продажи" />{(!marketMetrics.ok || marketMetrics.metrics.heldShares > 0) && <Pair label="Цена акции" value={formatBc(quote.price)} />}<Pair label="У держателей" value={marketMetrics.ok ? `${marketMetrics.metrics.heldShares.toLocaleString('ru-RU')} ${symbol}` : 'Недоступно'} /><Pair label="Держатели" value={marketMetrics.ok ? marketMetrics.metrics.holders.toLocaleString('ru-RU') : '—'} /></div>
     {marketMetrics.ok && marketMetrics.metrics.heldShares === 0 && <div className={styles.delistActions}><Button onClick={() => void navigate(`/admin/markets/${encodeURIComponent(symbol)}/delist`)}>Завершить делистинг</Button><Button variant="secondary" onClick={() => void navigate('/admin/markets')}>К рынкам</Button></div>}
     {marketMetrics.ok && marketMetrics.metrics.heldShares > 0 && <p className={styles.caption}>Завершить делистинг можно после продажи всех акций держателями.</p>}
     <Link className={styles.row} to={`/admin/markets/${encodeURIComponent(symbol)}/metrics`}><span>Показатели рынка<Icon name="chevron-right" /></span>{marketMetrics.ok && <small>{pluralCount(marketMetrics.metrics.holders, ['держатель', 'держателя', 'держателей'])}</small>}</Link>
     {(!marketMetrics.ok || marketMetrics.metrics.heldShares > 0) && <Button disabled>Завершить делистинг</Button>}
     <Button variant="secondary" onClick={() => void navigate(`/admin/markets/${encodeURIComponent(symbol)}/delist?intent=resume`)}>Возобновить торги</Button></section>;
   return <section key={step} className={`${styles.page} ${direction === 'back' ? styles.back : styles.forward}`}>
-    {step === 'detail' && <><h1>{identity}</h1><Card className={styles.card ?? ''}><strong>Рынок</strong><Pair label="Статус" value={paused ? 'Приостановлен' : market.status === 'sell-only' ? 'Только продажи' : market.status === 'delisted' ? 'Исключён' : 'Активен'} /><Pair label="Цена" value={formatBc(quote.price)} />{paused ? <Pair label="Причина" value={market.reason || '—'} /> : <>{issued !== undefined && <><Pair label="Выпуск" value={`${issued.toLocaleString('ru-RU')} ${quote.symbol}`} /><Pair label="Капитализация" value={formatBc(issued * quote.price)} /></>}<Pair label="Максимум сделки" value={market.maxOrderGrossMinor === undefined ? 'Не установлен' : formatBc(market.maxOrderGrossMinor)} /></>}</Card>
+    {step === 'detail' && <><h1>{identity}</h1><div className={styles.card}><strong>Рынок</strong><Pair label="Статус" value={paused ? 'Приостановлен' : market.status === 'sell-only' ? 'Только продажи' : market.status === 'delisted' ? 'Исключён' : 'Активен'} /><Pair label="Цена" value={formatBc(quote.price)} />{paused ? <Pair label="Причина" value={market.reason || '—'} /> : <>{issued !== undefined && <><Pair label="Выпуск" value={`${issued.toLocaleString('ru-RU')} ${quote.symbol}`} /><Pair label="Капитализация" value={formatBc(issued * quote.price)} /></>}<Pair label="Максимум сделки" value={market.maxOrderGrossMinor === undefined ? 'Не установлен' : formatBc(market.maxOrderGrossMinor)} /></>}</div>
       {paused ? <p className={styles.caption}>Активы и история держателей сохранены.</p> : <>{symbol === 'QST' && <Link className={styles.row} to={`/admin/markets/${encodeURIComponent(symbol)}/reserve`}><span>Резерв акций<Icon name="chevron-right" /></span><small>{marketMetrics.ok ? `${marketMetrics.metrics.reserveShares.toLocaleString('ru-RU')} ${symbol}` : 'Недоступен'}</small></Link>}<Link className={styles.row} to={`/admin/markets/${encodeURIComponent(symbol)}/metrics`}><span>Показатели рынка<Icon name="chevron-right" /></span></Link><Link className={styles.row} to={`/admin/markets/${encodeURIComponent(symbol)}/limits`}><span>Торговые ограничения<Icon name="chevron-right" /></span></Link><Link className={styles.row} to={`/admin/markets/${encodeURIComponent(symbol)}/delist`}><span>Делистинг<Icon name="chevron-right" /></span></Link></>}
       {(market.status === 'active' || paused) && <Button className={styles.action} onClick={begin}>{action}</Button>}</>}
-    {step === 'reason' && <><h1>{action}</h1>{!paused && (error && !reason.trim() ? <Card className={styles.card ?? ''}><strong>Рынок</strong><Pair label="Бот" value={quote.name} /><Pair label="Тикер" value={quote.symbol} /><Pair label="Статус" value="Активен" /></Card> : <div className={styles.notice}><strong>Новые сделки</strong><span>После приостановки новые сделки не исполняются.</span></div>)}<label className={styles.label}>Причина<textarea className={error && !reason.trim() ? styles.short : undefined} value={reason} onChange={(e) => { setReason(e.target.value); setError(''); }} aria-invalid={Boolean(error)} aria-describedby={error ? 'market-error' : undefined} /></label>{error && <p role="alert" id="market-error" className={styles.error}>{error}</p>}<Button className={styles.action} disabled={Boolean(error && !reason.trim())} onClick={proceed}>Продолжить</Button></>}
-    {step === 'confirm' && <><h1>Подтвердите {paused ? 'возобновление' : 'приостановку'}</h1><Card className={styles.card ?? ''}><strong>{identity}</strong><Pair label="Действие" value={action} /><Pair label="Причина" value={reason} /></Card><div className={styles.actions}><Button onClick={() => { void submit(); }}>{paused ? 'Возобновить' : 'Приостановить'}</Button>{!paused && <Button variant="secondary" onClick={() => move('reason', true)}>Назад</Button>}</div></>}
+    {step === 'reason' && <><h1>{action}</h1>{!paused && (error && !reason.trim() ? <div className={styles.card}><strong>Рынок</strong><Pair label="Бот" value={quote.name} /><Pair label="Тикер" value={quote.symbol} /><Pair label="Статус" value="Активен" /></div> : <div className={styles.notice}><strong>Новые сделки</strong><span>После приостановки новые сделки не исполняются.</span></div>)}<label className={styles.label}>Причина<textarea className={error && !reason.trim() ? styles.short : undefined} value={reason} onChange={(e) => { setReason(e.target.value); setError(''); }} aria-invalid={Boolean(error)} aria-describedby={error ? 'market-error' : undefined} /></label>{error && <p role="alert" id="market-error" className={styles.error}>{error}</p>}<Button className={styles.action} disabled={Boolean(error && !reason.trim())} onClick={proceed}>Продолжить</Button></>}
+    {step === 'confirm' && <><h1>Подтвердите {paused ? 'возобновление' : 'приостановку'}</h1><div className={styles.card}><strong>{identity}</strong><Pair label="Действие" value={action} /><Pair label="Причина" value={reason} /></div><div className={styles.actions}><Button onClick={() => { void submit(); }}>{paused ? 'Возобновить' : 'Приостановить'}</Button>{!paused && <Button variant="secondary" onClick={() => move('reason', true)}>Назад</Button>}</div></>}
     {step === 'pending' && <><h1>{paused ? 'Возобновляем торги' : 'Приостанавливаем торги'}</h1><div className={styles.state} role="status"><span className={styles.symbol}><Icon name="history" /></span><h2>{paused ? 'Возобновляем торги' : 'Приостанавливаем торги'}</h2><p>{identity}</p></div></>}
-    {step === 'result' && event && <><h1>Торги {resultPaused ? 'приостановлены' : 'возобновлены'}</h1><div className={styles.state}><span className={`${styles.symbol} ${styles.success}`}><Icon name="check" /></span><h2>{resultPaused ? 'Готово' : 'Рынок активен'}</h2><p>Новые сделки {quote.name} {resultPaused ? 'недоступны' : 'снова доступны'}.</p></div>{resultPaused && <button className={styles.row} onClick={() => { move('detail'); setReason(''); }}><span>{identity}<Icon name="chevron-right" /></span><small>Торги приостановлены</small></button>}<Card className={styles.card ?? ''}><strong>{resultPaused ? 'Решение' : `Событие ${event.id}`}</strong><Pair label="Администратор" value={event.actorName} />{!resultPaused && <Pair label="Причина" value={event.reason} />}<Pair label="Время" value={new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(event.time)} />{resultPaused && <Pair label="Причина" value={event.reason} />}{resultPaused && <Pair label="Событие" value={event.id} />}</Card><Button className={styles.action} onClick={() => void navigate('/admin')}>К администрированию</Button></>}
+    {step === 'result' && event && <><h1>Торги {resultPaused ? 'приостановлены' : 'возобновлены'}</h1><div className={styles.state}><span className={`${styles.symbol} ${styles.success}`}><Icon name="check" /></span><h2>{resultPaused ? 'Готово' : 'Рынок активен'}</h2><p>Новые сделки {quote.name} {resultPaused ? 'недоступны' : 'снова доступны'}.</p></div>{resultPaused && <button className={styles.row} onClick={() => { move('detail'); setReason(''); }}><span>{identity}<Icon name="chevron-right" /></span><small>Торги приостановлены</small></button>}<div className={styles.card}><strong>{resultPaused ? 'Решение' : `Событие ${event.id}`}</strong><Pair label="Администратор" value={event.actorName} />{!resultPaused && <Pair label="Причина" value={event.reason} />}<Pair label="Время" value={new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(event.time)} />{resultPaused && <Pair label="Причина" value={event.reason} />}{resultPaused && <Pair label="Событие" value={event.id} />}</div><Button className={styles.action} onClick={() => void navigate('/admin')}>К администрированию</Button></>}
   </section>;
 }
 
@@ -144,15 +143,15 @@ export function ConnectedMarketAction({source, market, action, done, cancel}: {
     }
   };
   return <section className={styles.page}>
-    <h1>{label} · {market.ticker}</h1>
-    <p className={styles.caption}>Рынок №{market.marketId} · Ревизия {market.revision}</p>
+    <h1>{label} {market.ticker}</h1>
+    <p className={styles.caption}>Рынок №{market.marketId}<br />Ревизия {market.revision}</p>
     <p className={styles.notice}>{action === 'resume' && market.status === 'sell_only' ?
       'Возобновление отменит запланированный выкуп и исключение рынка.' : note}</p>
-    {review ? <Card className={styles.card ?? ''}>
+    {review ? <div className={styles.card}>
       <Pair label="Текущий статус" value={tradingLabels[market.status]} />
       {limits && <Pair label="Новый лимит" value={clear ? 'Снять ограничение' : bc(limit!)} />}
       <Pair label="Причина" value={reason.trim()} />
-    </Card> : <>
+    </div> : <>
       {limits && <ConnectedLimitFields value={value} clear={clear} current={market.maxOrderGrossMinor}
         change={setValue} toggle={setClear} />}
       <label className={styles.label}>Причина
@@ -176,7 +175,7 @@ export function ConnectedMarketManagement({market: m, select}: {
   const root = '/admin/markets/' + m.marketId;
   return <section className={styles.page}>
     <h1>Рынок {m.ticker}</h1>
-    <Card className={styles.card ?? ''}>
+    <div className={styles.card}>
       <strong>{tradingLabels[m.status]}</strong>
       <Pair label="Выпуск" value={m.issuedQuantity + ' шт.'} />
       <Pair label="Резерв акций" value={m.reserveQuantity + ' шт.'} />
@@ -185,7 +184,7 @@ export function ConnectedMarketManagement({market: m, select}: {
       {m.openedAt && <Pair label="Открытие" value={new Date(m.openedAt).toLocaleString('ru-RU')} />}
       <Pair label="Лимит сделки" value={m.maxOrderGrossMinor ? bc(m.maxOrderGrossMinor) : 'Не задан'} />
       <Pair label="Ревизия" value={m.revision} />
-    </Card>
+    </div>
     {m.status === 'awaiting_open' && <Button onClick={(): void => select('open')}>Открыть торги</Button>}
     {m.status === 'listed' && <Button onClick={(): void => select('suspend')}>Приостановить торги</Button>}
     {(m.status === 'suspended' || m.status === 'sell_only') &&
@@ -203,24 +202,24 @@ export function ConnectedMarketManagement({market: m, select}: {
 export function ConnectedMarketTrades({page}: {page: MarketTrades}): ReactElement {
   return <section className={styles.page}>
     <h1>Сделки рынка</h1>
-    <Card className={styles.card ?? ''}>
+    <div className={styles.card}>
       <Pair label="Операции" value={page.count} />
       <Pair label="Игроки" value={page.players} />
       <Pair label="Оборот" value={bc(page.grossMinor)} />
       <Pair label="Комиссии" value={bc(page.feeMinor)} />
       <Pair label="Списано за покупки" value={bc(page.buyMinor)} />
       <Pair label="Зачислено за продажи" value={bc(page.sellMinor)} />
-    </Card>
+    </div>
     {!page.items.length && <p>Сделок пока нет.</p>}
-    {page.items.map((op): ReactElement => <Card key={op.operationId} className={styles.card ?? ''}>
-      <strong>{op.runId ? 'Выкуп' : op.side === 'buy' ? 'Покупка' : 'Продажа'} №{op.operationId} · {op.ticker}</strong>
+    {page.items.map((op): ReactElement => <article key={op.operationId} className={styles.card}>
+      <strong>{op.runId ? 'Выкуп' : op.side === 'buy' ? 'Покупка' : 'Продажа'} №{op.operationId} {op.ticker}</strong>
       <p>{op.priceBasis === 'average' ? `${op.quantity} шт. · средняя цена ${bc(op.priceMinor)}` : `${op.quantity} шт. × ${bc(op.priceMinor)}`} · {new Date(op.executedAt).toLocaleString('ru-RU')}</p>
       <Pair label="Стоимость" value={bc(op.grossMinor)} />
       <Pair label={'Комиссия ' + op.rate.replace('.', ',') + '%'} value={bc(op.feeMinor)} />
-      <Pair label="Итого" value={bc(op.netMinor)} />
+      <Pair label={op.side === 'buy' ? 'Списано' : 'Зачислено'} value={bc(op.netMinor)} />
       <p>{op.playerId ? 'Игрок №' + op.playerId : 'Участников · ' + op.players} · {op.initiator === 'agent' ? 'Агент' :
         op.initiator === 'admin' ? 'Администратор' : 'Игрок'}</p>
-    </Card>)}
+    </article>)}
   </section>;
 }
 
@@ -228,7 +227,7 @@ export function ConnectedMarketEvents({page}: {page: TradingPage<MarketEvent>}):
   return <section className={styles.page}>
     <h1>История изменений</h1>
     {!page.items.length && <p>Изменений пока нет.</p>}
-    {page.items.map((e: MarketEvent): ReactElement => <Card key={e.id} className={styles.card ?? ''}>
+    {page.items.map((e: MarketEvent): ReactElement => <article key={e.id} className={styles.card}>
       <strong>№{e.id} · {new Date(e.createdAt).toLocaleString('ru-RU')}</strong>
       <p>Администратор №{e.actorId} · {e.reason}</p>
       <p>{tradingLabels[e.previous.status]} → {tradingLabels[e.result.status]}</p>
@@ -237,7 +236,6 @@ export function ConnectedMarketEvents({page}: {page: TradingPage<MarketEvent>}):
         (e.previous.maxOrderGrossMinor ? bc(e.previous.maxOrderGrossMinor) : 'Не задан') + ' → ' +
         (e.result.maxOrderGrossMinor ? bc(e.result.maxOrderGrossMinor) : 'Снят')} />}
       {e.result.deadline && <Pair label="Срок" value={new Date(e.result.deadline).toLocaleString('ru-RU')} />}
-      <small>Запрос · {e.requestId}</small>
-    </Card>)}
+    </article>)}
   </section>;
 }

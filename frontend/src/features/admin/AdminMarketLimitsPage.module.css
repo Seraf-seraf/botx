@@ -1,19 +1,19 @@
-.page { display: grid; gap: 16px; padding-top: 2px; }
+.page { display: grid; gap: 12px; padding-top: 2px; }
 .page h1, .page h2 { margin: 0; font: var(--botx-font-heading); }
 .label { display: grid; gap: 8px; color: var(--botx-muted); font: var(--botx-font-caption); }
 .label input, .label textarea { width: 100%; padding: 12px; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-10); font: var(--botx-font-body); }
 .label input { min-height: 48px; }
 .label textarea { min-height: 112px; resize: vertical; padding: 16px; }
 .label textarea.short { min-height: 48px; height: 48px; padding: 12px; }
-.row { display: grid; gap: 8px; width: 100%; padding: 16px; text-align: left; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); font: var(--botx-font-body); text-decoration: none; }
+.row { display: grid; gap: 6px; width: 100%; padding: 12px 0; text-align: left; color: var(--botx-text); background: transparent; border: 0; border-bottom: 1px solid var(--botx-border); border-radius: 0; font: var(--botx-font-body); text-decoration: none; }
 .row span { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .row small, .caption { margin: 0; color: var(--botx-muted); font: var(--botx-font-caption); }
-.card { display: grid; gap: 12px; padding: 16px; font: var(--botx-font-caption); }
+.card { display: grid; gap: 0; padding-block: 4px; font: var(--botx-font-caption); }
 .card > strong, .pair strong { font: var(--botx-font-caption-bold); }
-.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 60%); gap: 8px; padding-block: 9px; border-top: 1px solid var(--botx-border); overflow-wrap: anywhere; }
 .pair span { color: var(--botx-muted); }
-.pair strong { text-align: right; }
-.notice { display: grid; gap: 8px; padding: 16px; background: var(--botx-bluebg); border-radius: var(--botx-radius-12); font: var(--botx-font-caption); }
+.pair strong { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+.notice { display: grid; gap: 6px; padding: 4px 0; font: var(--botx-font-caption); }
 .notice strong { color: var(--botx-accent); }
 .error { margin: 0; color: var(--botx-red); font: var(--botx-font-caption); }
 .actions { display: grid; gap: 8px; padding-top: 8px; }

@@ -150,21 +150,24 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: var(--botx-space-8);
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--botx-border);
+  border-radius: var(--botx-radius-12);
+  background: var(--botx-surface);
 }
 
 .chips button {
   min-block-size: 32px;
-  border: 1px solid var(--botx-border);
+  border: 0;
   border-radius: var(--botx-radius-8);
-  padding: 4px;
-  background: var(--botx-surface);
+  padding: 4px 2px;
+  background: transparent;
   color: var(--botx-muted);
   font: var(--botx-font-caption-bold);
 }
 
 .chips button[aria-pressed='true'] {
-  border-color: transparent;
   background: var(--botx-accent);
   color: var(--botx-on-accent);
 }

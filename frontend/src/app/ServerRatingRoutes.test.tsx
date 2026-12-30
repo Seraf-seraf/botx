@@ -350,7 +350,7 @@ it('keeps the selected market readable when a lost moderation receipt becomes fo
   await act(async (): Promise<void> => {click('К голосам');});
   await screen.findByText(/Недостаточно прав/);
   click('Вернуться');
-  await screen.findByRole('button', {name: 'Голоса'});
+  await screen.findByRole('link', {name: 'Голоса'});
   click('Назад');
   fireEvent.click(await screen.findByRole('link', {name: 'Биржа'}));
   fireEvent.click(await screen.findByRole('link', {name: /REAL/}));

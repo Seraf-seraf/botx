@@ -4,7 +4,6 @@ import type {ServerSource} from '../../shared/data/server-source';
 import {useCallback, useState} from 'react';
 import {useWalletData} from '../wallet/WalletPage';
 import {Button} from '../../shared/ui/Button';
-import panel from './AdminInitialBalancePage.module.css';
 import {groups} from './EconomySettingsForm';
 import type {ReactElement} from 'react';
 import {Link, useLocation, useNavigate, useParams, useSearchParams} from 'react-router-dom';
@@ -12,7 +11,6 @@ import {selectAuditEvent, selectAuditEvents} from '../../shared/data/admin-audit
 import type {AuditEvent} from '../../shared/data/admin-contracts';
 import type {AppSnapshot} from '../../shared/data/contracts';
 import {formatBc} from '../../shared/ui/market';
-import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import styles from './AdminAuditPage.module.css';
 
@@ -39,13 +37,13 @@ export function AdminAuditPage({snapshot}: {snapshot: AppSnapshot}): ReactElemen
   return <section className={`${styles.page} ${back ? styles.back : styles.forward}`}>
     <h1>{eventId ? 'Событие аудита' : 'Аудит'}</h1>
     {snapshot.admin.auditStatus === 'error' ? <p role="alert" className={styles.caption}>Не удалось загрузить историю аудита</p> : !eventId ? <><p className={styles.caption}>Последние события</p>{events.length ? events.map((item) => <Link key={item.id} to={`/admin/audit/${encodeURIComponent(item.id)}`} className={styles.row}>
-      <span className={styles.rowTitle}>{title(item)}<Icon name="chevron-right" /></span><span className={styles.caption}>{item.id} · {dateTime(item.time)}</span>
-    </Link>) : <p className={styles.caption}>Событий пока нет</p>}</> : event ? <Card className={styles.details ?? ''}>
+      <span className={styles.rowTitle}>{title(item)}<Icon name="chevron-right" /></span><span className={styles.meta}><span>№{item.id}</span><time dateTime={new Date(item.time).toISOString()}>{dateTime(item.time)}</time></span>
+    </Link>) : <p className={styles.caption}>Событий пока нет</p>}</> : event ? <div className={styles.details}>
       <strong>{event.action === 'emission' ? 'Эмиссия' : 'Событие'} {event.id}</strong>
       <Pair label="Инициатор" value={event.actorName} /><Pair label="Время" value={dateTime(event.time)} /><Pair label="Причина" value={event.reason} />
       {event.action === 'listing-approve' || event.action === 'listing-reject' ? <><Pair label="Заявка" value={event.subject} /><Pair label="Решение" value={event.action === 'listing-approve' ? 'Одобрена' : 'Отклонена'} /></> : event.action === 'listing-return' ? <><Pair label="Заявка" value={event.subject} /><Pair label="Решение" value="Возвращена на доработку" /></> : event.action === 'publication-moderation' ? <><Pair label="Публикация" value={event.subject} /><Pair label="Редакция" value={String(event.before.revisionId ?? '—')} /><Pair label="Решение" value={event.after.decision === 'approve' ? 'Одобрено' : event.after.decision === 'return' ? 'Возвращено' : 'Отклонено'} /></> : event.action === 'adjustment' ? <><Pair label="Отправитель" value="Системный кошелёк" /><Pair label="Получатель" value={event.subject} /><Pair label="Сумма" value={amount(event.after.amountMinor)} /><Pair label="Комиссия" value="0 BC" /><Pair label="Кошелёк после" value={amount(event.after.walletBalanceMinor)} /><Pair label="Баланс получателя после" value={amount(event.after.recipientBalanceMinor)} /><Pair label="BC в обращении" value={amount(event.after.totalSupplyMinor)} /></> : event.action === 'reward-limit' ? <><Pair label="Бот" value={event.subject} /><Pair label="Было" value={amount(event.before.amountMinor)} /><Pair label="Стало" value={amount(event.after.amountMinor)} /></> : event.action === 'initial-balance' || event.action === 'global-trading-limit' ? <><Pair label="Было" value={amount(event.before.amountMinor)} /><Pair label="Стало" value={amount(event.after.amountMinor)} /></> : event.action === 'permission-revoke' ? <><Pair label="Разрешение" value={event.subject} /><Pair label="Было" value="Действует" /><Pair label="Стало" value="Отозвано" /></> : event.action === 'emission' || event.action === 'reserve-setup' ? <><Pair label="Получатель" value={event.subject} /><Pair label="Выпущено" value={amount(event.after.amountMinor)} /><Pair label="Кошелёк после" value={amount(event.after.walletBalanceMinor)} />{event.after.totalSupplyMinor !== undefined && <Pair label="BC в обращении" value={amount(event.after.totalSupplyMinor)} />}</> : event.action === 'vote-exclude' ? <><Pair label="Рынок" value={event.subject} /><Pair label="Оценка" value={String(event.before.value)} /></> : event.action.startsWith('market-delist-') ? <><Pair label="Рынок" value={event.subject} /><Pair label="Статус" value={event.after.status === 'delisted' ? 'Исключён' : event.after.status === 'sell-only' ? 'Только продажи' : 'Активен'} /></> : event.action === 'market-status' ? <><Pair label="Рынок" value={event.subject} /><Pair label="Было" value={event.before.status === 'active' ? 'Активен' : 'Приостановлен'} /><Pair label="Стало" value={event.after.status === 'active' ? 'Активен' : 'Приостановлен'} /></> : <><Pair label="Рынок" value={event.subject} /><Pair label="Было" value={amount(event.before.limitMinor)} /><Pair label="Стало" value={amount(event.after.limitMinor)} /></>}
       <Pair label="Результат" value={event.result === 'completed' ? 'Выполнено' : 'Сохранено'} />
-    </Card> : <p className={styles.caption}>Событие не найдено</p>}
+    </div> : <p className={styles.caption}>Событие не найдено</p>}
   </section>;
 }
 
@@ -70,76 +68,52 @@ function EventDetail({event}: {event: EconomyEvent}): ReactElement {
   const after = Array.isArray(r.after) ? undefined : r.after;
   const balances = Array.isArray(r.before) ? r.before : [];
   const changed = [...Object.keys(p.values ?? {}), ...(p.clear ?? [])];
-  return (
-    <Card className={panel.card ?? ''}>
-      <strong>
-        {names[event.kind]} · №{event.id}
-      </strong>
-      <p>
-        Администратор №{event.actorId} · {new Date(event.createdAt).toLocaleString('ru-RU')}
-      </p>
-      <p>Причина · {event.reason}</p>
-      <p>{r.status === 'confirmed' ? 'Выполнено' : 'Отказ · ' + r.code}</p>
-      <p>Версия настроек · {r.revision}</p>
-      {p.target && (
-        <p>
-          {p.target === 'system' ? 'Резерв' : (p.target === 'user' ? 'Игрок №' : 'Бот №') + p.ownerId} ·{' '}
-          {bc(p.amountMinor!)}
-        </p>
-      )}
-      {changed.map((key) => {
-        const field = Object.values(groups)
-          .map((group) => group.fields)
-          .flat()
-          .find((f) => f[0] === key);
-        const show = (v?: string): string =>
-          !v
-            ? 'Не задано'
-            : key.endsWith('Minor')
-              ? bc(v)
-              : v === 'true'
-                ? 'Разрешено'
-                : v === 'false'
-                  ? 'Запрещено'
-                  : v;
-        return (
-          <p key={key}>
-            {field?.[1] ?? key} · {show(before?.[key])} → {show(after?.[key] ?? p.values?.[key])}
-          </p>
-        );
-      })}
-      {Array.isArray(r.after) &&
-        r.after.map((v) => {
-          const previous = balances.find((item) => item.walletId === v.walletId);
-          return <p key={v.walletId}>
-            Кошелёк №{v.walletId} · {previous && bc(previous.availableMinor) + ' → '}{bc(v.availableMinor)}
-          </p>;
-        })}
-      {r.operationId && r.feeMinor && <p>Комиссия · {bc(r.feeMinor)}</p>}
-      {r.operationId && (
-        <p>
-          Операция №{r.operationId} · {bc(r.amountMinor)}
-        </p>
-      )}
-    </Card>
-  );
+  return <div className={styles.details}>
+    <strong>{names[event.kind] ?? 'Операция'} · №{event.id}</strong>
+    <Pair label="Администратор" value={'№' + event.actorId} />
+    <Pair label="Время" value={new Date(event.createdAt).toLocaleString('ru-RU')} />
+    <Pair label="Причина" value={event.reason} />
+    <Pair label="Результат" value={r.status === 'confirmed' ? 'Выполнено' : 'Отказ (' + r.code + ')'} />
+    <Pair label="Версия настроек" value={String(r.revision)} />
+    {p.target && <>
+      <Pair label="Получатель" value={p.target === 'system' ? 'Резерв' : (p.target === 'user' ? 'Игрок №' : 'Бот №') + p.ownerId} />
+      <Pair label="Сумма" value={bc(p.amountMinor!)} />
+    </>}
+    {changed.map((key) => {
+      const field = Object.values(groups).map((group) => group.fields).flat().find((field) => field[0] === key);
+      const show = (value?: string): string => !value ? 'Не задано' : key.endsWith('Minor') ? bc(value) :
+        value === 'true' ? 'Разрешено' : value === 'false' ? 'Запрещено' : value;
+      return <Pair key={key} label={field?.[1] ?? key}
+        value={show(before?.[key]) + ' → ' + show(after?.[key] ?? p.values?.[key])} />;
+    })}
+    {Array.isArray(r.after) && r.after.map((balance) => {
+      const previous = balances.find((item) => item.walletId === balance.walletId);
+      const value = previous ? bc(previous.availableMinor) + ' → ' + bc(balance.availableMinor) : bc(balance.availableMinor);
+      return <Pair key={balance.walletId} label={'Кошелёк №' + balance.walletId} value={value} />;
+    })}
+    {r.operationId && r.feeMinor && <Pair label="Комиссия" value={bc(r.feeMinor)} />}
+    {r.operationId && <Pair label={'Операция №' + r.operationId} value={bc(r.amountMinor)} />}
+  </div>;
 }
+
 function RecordedReceipt({event}: {event: EconomyEvent}): ReactElement {
   const {result, parameters} = event;
+  const amountMinor = parameters.amountMinor ?? result.amountMinor;
+  const amount = amountMinor ? bc(amountMinor) : undefined;
   return <>
     <h1>Операция №{result.operationId} выполнена</h1>
-    <Card className={panel.card ?? ''}>
+    <div className={styles.details}>
       <strong>Квитанция</strong>
-      <p>{names[event.kind]} · {bc(parameters.amountMinor ?? result.amountMinor)}</p>
-      {result.feeMinor && <p>Комиссия · {bc(result.feeMinor)}</p>}
+      {amount && <Pair label={names[event.kind] ?? 'Операция'} value={amount} />}
+      {result.feeMinor && <Pair label="Комиссия" value={bc(result.feeMinor)} />}
       {parameters.target && parameters.target !== 'system' &&
-        <p>{parameters.target === 'bot' ? 'Бот' : 'Игрок'} №{parameters.ownerId}</p>}
+        <Pair label={parameters.target === 'bot' ? 'Бот' : 'Игрок'} value={'№' + parameters.ownerId} />}
       {Array.isArray(result.after) && result.after.map((balance) =>
-        <p key={balance.walletId}>Кошелёк №{balance.walletId} · {bc(balance.availableMinor)}</p>)}
-      <p>Администратор №{event.actorId}</p>
-      <p>Причина · {event.reason}</p>
-      <p>Время · {new Date(result.createdAt ?? event.createdAt).toLocaleString('ru-RU')}</p>
-    </Card>
+        <Pair key={balance.walletId} label={'Кошелёк №' + balance.walletId} value={bc(balance.availableMinor)} />)}
+      <Pair label="Администратор" value={'№' + event.actorId} />
+      <Pair label="Причина" value={event.reason} />
+      <Pair label="Время" value={new Date(result.createdAt ?? event.createdAt).toLocaleString('ru-RU')} />
+    </div>
   </>;
 }
 
@@ -165,7 +139,7 @@ export function AuditDetail({source, eventId, operationId, fromReceipt}: {
     if (fromReceipt) void navigate(-1);
     else void setParams({view: 'receipt'}, {state: {...state, fromAuditEvent: true}});
   };
-  return <section className={panel.page}>
+  return <section className={styles.page}>
     {notice}
     {event === null && <p>Нет записей</p>}
     {event && (showReceipt ? <>
@@ -179,10 +153,10 @@ export function AuditDetail({source, eventId, operationId, fromReceipt}: {
     </> : <>
       <h1>Событие аудита</h1>
       <EventDetail event={event} />
-      {fromReceipt && <>
-        <p>Системный кошелёк · {bc(fromReceipt.reserveAfterMinor)}</p>
-        <p>BC в обращении · {bc(fromReceipt.supplyAfterMinor)}</p>
-      </>}
+      {fromReceipt && <div className={styles.details}>
+        <Pair label="Системный кошелёк после операции" value={bc(fromReceipt.reserveAfterMinor)} />
+        <Pair label="BC в обращении" value={bc(fromReceipt.supplyAfterMinor)} />
+      </div>}
       {financial && <Button onClick={openReceipt}>К квитанции</Button>}
     </>)}
   </section>;
@@ -203,19 +177,17 @@ export function ConnectedAudit({source}: {source: ServerSource}): ReactElement {
   if (operationId) return <AuditDetail source={source} operationId={operationId} />;
   const items = data ? [...previous, ...data] : previous;
   return (
-    <div className={panel.page}>
+    <div className={styles.page}>
       <h1>Журнал аудита</h1>
       {data && !items.length && <p>Нет записей</p>}
       {items.map((e) => (
-        <Link className={panel.row} key={e.id} to={'/admin/audit/' + e.id} state={{fromAuditList: true}}>
-          <strong>
-            {names[e.kind]} · №{e.id}
-          </strong>
-          {e.reason}
-          <small>
-            {new Date(e.createdAt).toLocaleString('ru-RU')} ·{' '}
-            {e.result.status === 'confirmed' ? 'Выполнено' : 'Отказ'}
-          </small>
+        <Link className={styles.row} key={e.id} to={'/admin/audit/' + e.id} state={{fromAuditList: true}}>
+          <strong>{names[e.kind] ?? 'Операция'} · №{e.id}</strong>
+          {e.reason && <span>{e.reason}</span>}
+          <span className={styles.meta}>
+            <time dateTime={e.createdAt}>{new Date(e.createdAt).toLocaleString('ru-RU')}</time>
+            <span>{e.result.status === 'confirmed' ? 'Выполнено' : 'Отказ'}</span>
+          </span>
         </Link>
       ))}
       {notice}

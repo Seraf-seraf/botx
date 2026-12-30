@@ -3,6 +3,8 @@
   min-inline-size: 0;
 }
 
+.market { overflow-wrap: anywhere; }
+
 .market, .section {
   gap: var(--botx-space-12);
 }
@@ -75,8 +77,9 @@
 }
 
 .total {
-  overflow-wrap: anywhere;
-  font: 700 32px / 42px Inter, system-ui, sans-serif;
+  font: 700 clamp(20px, 7vw, 32px) / 1.3 Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .portfolioSummary, .balanceSummary {
@@ -85,6 +88,10 @@
 
 .portfolioSummary {
   gap: var(--botx-space-8);
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
 }
 
 .portfolioSummary .axisLabel {
@@ -153,7 +160,7 @@
   display: flex;
   align-items: center;
   gap: var(--botx-space-12);
-  margin-block: 8px;
+  margin-block: 0;
 }
 
 .profileName {
@@ -185,84 +192,36 @@
   object-fit: cover;
 }
 
-.progressCard {
+.achievements {
   display: grid;
-  gap: var(--botx-space-12);
-  border-radius: var(--botx-radius-8);
-  font: var(--botx-font-caption-bold);
+  gap: 0;
+  margin: 0;
 }
 
-.progressCard progress {
-  appearance: none;
-  inline-size: 100%;
-  block-size: 8px;
-  border: 0;
-  color: var(--botx-accent);
-  background: var(--botx-border);
-}
-
-.progressCard progress::-webkit-progress-bar {
-  background: var(--botx-border);
-}
-
-.progressCard progress::-webkit-progress-value {
-  background: var(--botx-accent);
-}
-
-.progressCard progress::-moz-progress-bar {
-  background: var(--botx-accent);
-}
-
-.statGrid, .achievements {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(8px, 2.8vw, 12px);
-}
-
-.statGrid > div, .achievements button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--botx-space-12);
-  min-block-size: 100px;
-  padding: 6px;
-  border: 1px solid var(--botx-border);
-  border-radius: var(--botx-radius-14);
-  background: var(--botx-surface);
-  color: var(--botx-muted);
-  text-align: center;
-  font: var(--botx-font-tiny);
-}
-
-.statGrid dd {
-  order: -1;
-  color: var(--botx-text);
-  font: 700 clamp(18px, 5.64vw, 22px) / 29px Inter, system-ui, sans-serif;
-}
-
-.statGrid dd.gain {
-  color: var(--botx-green);
+.achievements li + li {
+  border-block-start: 1px solid var(--botx-border);
 }
 
 .achievements button {
-  gap: var(--botx-space-16);
+  display: flex;
+  align-items: center;
+  gap: var(--botx-space-8);
   inline-size: 100%;
-  min-block-size: 114px;
-  color: var(--botx-sub);
+  min-block-size: 48px;
+  border: 0;
+  padding: 6px 0;
+  background: transparent;
+  color: var(--botx-text);
+  text-align: start;
+  font: var(--botx-font-tiny);
 }
 
 .achievements button span:not([aria-hidden='true']) {
   display: grid;
   place-items: center;
-  inline-size: 42px;
-  block-size: 42px;
-  border-radius: 50%;
-  background: var(--botx-bluebg);
-  color: var(--botx-text);
-}
-
-.achievements li:nth-child(n+2) button span:not([aria-hidden='true']) {
+  inline-size: 22px;
+  block-size: 22px;
+  flex: 0 0 auto;
   color: var(--botx-accent);
 }
 
@@ -399,8 +358,9 @@
   color: var(--botx-muted);
 }
 
-.marketSort { display: flex; align-items: center; justify-content: space-between; color: var(--botx-muted); font: var(--botx-font-caption); }
-.marketSort button { min-width: 168px; min-height: 32px; border: 1px solid var(--botx-border); border-radius: 8px; background: var(--botx-surface); color: var(--botx-muted); font: inherit; }
+.marketSort { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: var(--botx-muted); font: var(--botx-font-caption); }
+.marketSort button { min-width: 0; min-height: 32px; max-inline-size: 62%; border: 0; border-block-end: 1px solid var(--botx-border); padding: 4px 0; background: transparent; color: var(--botx-text); font: inherit; white-space: nowrap; }
+.marketPageLink { display: block; min-block-size: 44px; padding-block: 12px; color: var(--botx-text); font: var(--botx-font-caption-bold); text-decoration: none; }
 .marketBalance { color: var(--botx-text); font: var(--botx-font-body-bold); }
 .votesError { display: grid; gap: var(--botx-space-12); }
 .votesError h2 { font: var(--botx-font-section); }
@@ -408,4 +368,152 @@
   border-radius: var(--botx-radius-12);
   color: var(--botx-text);
   background: var(--botx-surface);
+}
+
+.portfolioOverview {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  font: var(--botx-font-caption);
+}
+
+.portfolioOverview > div,
+.positionDetails > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 62%);
+  align-items: baseline;
+  gap: var(--botx-space-8);
+  padding-block: 9px;
+}
+
+.portfolioOverview > div + div,
+.positionDetails > div + div {
+  border-block-start: 1px solid var(--botx-border);
+}
+
+.portfolioOverview dt,
+.positionDetails dt {
+  min-inline-size: 0;
+  color: var(--botx-muted);
+}
+
+.portfolioOverview dd,
+.positionDetails dd {
+  min-inline-size: 0;
+  margin: 0;
+  text-align: end;
+  font: var(--botx-font-caption-bold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.portfolioValue {
+  align-items: center !important;
+  padding-block: 0 12px !important;
+}
+
+.portfolioValue dt {
+  font: var(--botx-font-caption-bold);
+}
+
+.portfolioValue dd {
+  font: 700 clamp(19px, 6vw, 28px) / 1.25 Inter, system-ui, sans-serif;
+}
+
+.connectedPositions,
+.tradeHistory {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connectedPositions > li + li,
+.tradeHistory > li + li {
+  border-block-start: 1px solid var(--botx-border);
+}
+
+.connectedPosition,
+.tradeHistoryRow {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  padding-block: 12px;
+  color: var(--botx-text);
+  text-decoration: none;
+}
+
+.connectedPosition > small,
+.tradeHistoryRow > small,
+.connectedPosition > strong {
+  color: var(--botx-muted);
+  font: var(--botx-font-tiny);
+}
+
+.positionHeading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--botx-space-8);
+  min-inline-size: 0;
+  font: var(--botx-font-body-bold);
+}
+
+.positionHeading > strong:first-child {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.positionValue {
+  flex: 0 0 auto;
+  max-inline-size: 62%;
+  font-size: clamp(11px, 3.6vw, 14px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.positionDetails {
+  display: grid;
+  min-inline-size: 0;
+  margin: 4px 0 0;
+  font: var(--botx-font-tiny);
+}
+
+.tradeHistoryRow > .positionHeading {
+  font: var(--botx-font-body-bold);
+}
+
+.tradePortfolio .tradeBalance,
+.tradePortfolio .tradePosition {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.tradePortfolio .tradePosition {
+  border-block-start: 1px solid var(--botx-border);
+  padding-block-start: 12px;
+}
+
+.tradePosition dl > div + div {
+  border-block-start: 1px solid var(--botx-border);
+  padding-block-start: 8px;
+}
+
+.tradePosition dd,
+.positionValue {
+  white-space: nowrap;
+}
+
+.signOut {
+  min-block-size: 46px;
+  padding: 8px 0;
+  border: 0;
+  border-block-start: 1px solid var(--botx-border);
+  color: var(--botx-red);
+  background: none;
+  text-align: start;
+  font: var(--botx-font-body);
 }

@@ -1,7 +1,7 @@
 .page { display: grid; gap: 16px; align-content: start; }
 .page h1, .center h2 { font: var(--botx-font-heading); }
 .card { display: grid; gap: 12px; border-radius: 12px; font: var(--botx-font-caption); }
-.pair { display: flex; justify-content: space-between; gap: 8px; font: var(--botx-font-caption); }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content); align-items: baseline; gap: 8px; font: var(--botx-font-caption); }
 .pair span, .caption { color: var(--botx-muted); font: var(--botx-font-caption); }
 .pair strong { text-align: right; overflow-wrap: anywhere; }
 .center { display: grid; justify-items: center; gap: 16px; text-align: center; padding: 24px 0; }

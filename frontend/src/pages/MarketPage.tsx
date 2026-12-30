@@ -100,25 +100,26 @@ function QuoteDetail({quote, top, viewedAt}: {
   if (top === 'votes' && quote.voteSummary) {
     const {score, rank, n} = quote.voteSummary;
     return <span className={rows.value}>
-      <strong className={rows.amount}>{rank ? '#' + rank + ' · ' + score.replace('.', ',') : 'Без места'}</strong>
-      <span>Оценок · {n}</span>
+      <strong className={rows.amount}>{rank ? score.replace('.', ',') + ' из 5' : 'Без места'}</strong>
+      <span>{pluralCount(Number(n), ['оценка', 'оценки', 'оценок'])}</span>
+      {rank && <span>Место #{rank}</span>}
     </span>;
   }
   if (top === 'trades') return <span className={rows.value}>
     <strong className={rows.amount}>{BigInt(quote.T24h).toLocaleString('ru-RU')}</strong><span>{price}</span>
   </span>;
   const trend = weekTrend(quote);
-  return <>
+  return <span className={`${rows.serverValue} ${trend ? rows.withSpark : ''}`}>
     {trend && <PriceChart variant="spark" tone={trend.tone} points={trend.points} />}
     <span className={rows.value}>
       <strong className={rows.amount}>{price}</strong>
       {trend && <span className={rows[trend.tone]}>{trend.label} за 7 дней</span>}
       {'asOf' in quote && <>
         <time dateTime={quote.asOf}>{priceTime(quote, viewedAt)}</time>
-        {quote.dataStatus !== 'fresh' && <span style={{color: '#ffc55b'}}>{marketNotice[quote.dataStatus]}</span>}
+        {quote.dataStatus !== 'fresh' && <span className={rows.notice}>{marketNotice[quote.dataStatus]}</span>}
       </>}
     </span>
-  </>;
+  </span>;
 }
 
 export function ConnectedMarketPage({admin, balance, search, searchError, cursor, onSearch, order, onOrder, data, viewedAt, children}: ConnectedMarketProps): ReactElement {
@@ -135,7 +136,7 @@ export function ConnectedMarketPage({admin, balance, search, searchError, cursor
     if (next) params.set('cursor', next);
     return base + (params.size ? '?' + params : '');
   };
-  return <div className={styles.market} style={{overflowWrap: 'anywhere'}}>
+  return <div className={styles.market}>
     <div className={styles.heading}>
       <h1>{admin ? 'Рынки' : 'Биржа'}</h1>
       {!admin && <Link to="/balance" className={`${styles.balanceLink} ${styles.marketBalance}`}
@@ -147,7 +148,7 @@ export function ConnectedMarketPage({admin, balance, search, searchError, cursor
     {searchError && <p role="alert">{searchError}</p>}
     <FilterChips label="Рейтинг биржи" options={filters} value={top}
       onChange={(value: MarketOrder['top']): void => onOrder({top: value, direction: 'desc'})} />
-    <div className={styles.marketSort} style={{flexWrap: 'wrap', gap: 4}}>
+    <div className={styles.marketSort}>
       <span>{top === 'trades' ? 'Сделки за 24 ч' : top === 'votes' ? 'Оценка' : order ? 'Цена акции' : 'Текущая цена'}</span>
       <button type="button" onClick={(): void => onOrder({top, direction: ascending ? 'desc' : 'asc'})}>
         {ascending ? 'По возрастанию' : 'По убыванию'}
@@ -183,8 +184,8 @@ export function ConnectedMarketPage({admin, balance, search, searchError, cursor
       description={search ? 'Проверьте имя бота или тикер' : 'Здесь появятся котировки открытых рынков.'}>
       {search && <Button variant="secondary" onClick={(): void => onSearch('')}>Сбросить поиск</Button>}
     </EmptyState>)}
-    {data?.nextCursor && <Link className={styles.balanceLink} style={{paddingBlock: 12}} to={page(data.nextCursor)}>Следующая страница</Link>}
-    {cursor && <Link style={{paddingBlock: 12}} to={page('')}>В начало списка</Link>}
+    {data?.nextCursor && <Link className={styles.marketPageLink} to={page(data.nextCursor)}>Следующая страница</Link>}
+    {cursor && <Link className={styles.marketPageLink} to={page('')}>В начало списка</Link>}
     {order && data?.publishedAt !== null && <Button variant="secondary" onClick={(): void => onOrder(undefined)}>К текущим ценам</Button>}
   </div>;
 }

@@ -7,10 +7,10 @@
 .caption { margin-block-start: var(--botx-space-4); }
 .card { display: grid; gap: var(--botx-space-12); padding: var(--botx-space-12); }
 .card dl { display: grid; gap: var(--botx-space-12); font: var(--botx-font-caption); }
-.card dl div { display: grid; grid-template-columns: 60% 40%; }
+.card dl div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content); gap: 12px; align-items: baseline; }
 .card dt { color: var(--botx-muted); }
-.card dd { font: var(--botx-font-caption-bold); overflow-wrap: anywhere; }
-.note { display: grid; gap: var(--botx-space-4); padding: var(--botx-space-12); }
+.card dd { font: var(--botx-font-caption-bold); text-align: right; overflow-wrap: anywhere; }
+.note { display: grid; gap: var(--botx-space-4); padding-block: 4px; }
 .note strong { font: var(--botx-font-caption-bold); }
 .note p { letter-spacing: -0.1px; }
 .warning { color: #ffbf47; }

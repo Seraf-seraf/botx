@@ -1,5 +1,5 @@
 import {StrictMode} from 'react';
-import {render, screen, fireEvent, within} from '@testing-library/react';
+import {render, screen, fireEvent, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, it, expect, vi} from 'vitest';
 import {App} from './App';
 import {createAppDataSource} from '../shared/data/createAppDataSource';
@@ -313,4 +313,35 @@ it('opens real owner listings from balance and preserves wallet and admin naviga
   expect(await screen.findByText('Администрирование')).toBeInTheDocument();
   expect(screen.getByText('Выйти')).toBeInTheDocument();
   expect(localStorage.length).toBe(0);
+});
+
+it('opens a settings category from its URL and exposes all administrator destinations', async (): Promise<void> => {
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {platform: 'web', initData: 'signed'}});
+  vi.stubGlobal('fetch', async (path: string): Promise<Response> => path.endsWith('/auth/telegram')
+    ? Response.json({accessToken: 'token', user: {id: '1', roles: ['admin', 'player']}})
+    : path.includes('/admin/listings') ? Response.json({items: []})
+    : Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true}));
+  window.location.hash = '#/admin?group=management';
+  render(<App />);
+  const tabs = within(await screen.findByRole('group', {name: 'Разделы настроек'}));
+  expect(tabs.getByRole('button', {name: 'Управление'})).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getAllByRole('link')).toHaveLength(10);
+  expect(screen.queryByRole('link', {name: 'Комиссии'})).toBeNull();
+  fireEvent.click(screen.getByRole('link', {name: 'Листинг'}));
+  await screen.findByRole('heading', {name: 'Листинг'});
+  fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
+  const returned = within(await screen.findByRole('group', {name: 'Разделы настроек'}));
+  await waitFor(() => expect(returned.getByRole('button', {name: 'Управление'})).toHaveAttribute('aria-pressed', 'true'));
+  expect(window.location.hash).toBe('#/admin?group=management');
+  fireEvent.click(returned.getByRole('button', {name: 'Экономика'}));
+  expect(await screen.findByRole('link', {name: 'Комиссии'})).toHaveAttribute('href', '#/admin/fees');
+  expect(screen.getAllByRole('link')).toHaveLength(5);
+  expect(window.location.hash).toBe('#/admin?group=economy');
+  fireEvent.click(returned.getByRole('button', {name: 'Все'}));
+  await screen.findByRole('link', {name: 'Рынки'});
+  expect(window.location.hash).toBe('#/admin');
+  const destinations = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
+  expect(new Set(destinations).size).toBe(15);
+  expect(screen.getByRole('button', {name: 'Выйти'})).toBeEnabled();
 });

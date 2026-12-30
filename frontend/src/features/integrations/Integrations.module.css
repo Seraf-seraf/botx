@@ -9,20 +9,22 @@
 .page header { display: grid; gap: 4px; }
 .publication { display: grid; gap: var(--botx-space-12); }
 .publication p { color: var(--botx-text); font: var(--botx-font-body); }
-.card { display: grid; gap: 8px; min-width: 0; padding: 13px; border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); background: var(--botx-surface); font: var(--botx-font-caption); }
+.card { display: grid; gap: 8px; min-width: 0; padding: 12px 0; border: 0; border-bottom: 1px solid var(--botx-border); border-radius: 0; background: transparent; font: var(--botx-font-caption); }
 .card strong { font: var(--botx-font-caption-bold); }
 .card small { color: var(--botx-muted); font: var(--botx-font-tiny); }
 .status { display: flex; align-items: center; justify-content: space-between; }
 .status > strong { font: var(--botx-font-section); }
 .status > span:last-child { padding: 8px; border-radius: var(--botx-radius-8); background: var(--botx-greenbg); color: var(--botx-green); font: var(--botx-font-tiny); }
-.capability { display: flex; min-height: 52px; align-items: center; justify-content: space-between; gap: 12px; }
+.capability { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 12px; padding-block: 8px; border-bottom: 1px solid var(--botx-border); }
+.capability:last-child { border-bottom: 0; }
 .capability div { display: grid; gap: 4px; }
 .scopes { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; }
-.scope { display: grid; grid-template-columns: 1fr auto 104px; align-items: center; gap: 8px; color: var(--botx-muted); }
+.scope { display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(72px, auto); align-items: center; gap: 8px; padding-block: 8px; border-bottom: 1px solid var(--botx-border); color: var(--botx-muted); font: var(--botx-font-caption); }
 .scope input { width: 20px; height: 20px; accent-color: var(--botx-accent); }
 .scope input + span { color: var(--botx-green); font: var(--botx-font-caption-bold); }
 .scope input:not(:checked) + span, .denied { color: var(--botx-red); }
 .scope > .denied { grid-column: 3; font: var(--botx-font-caption-bold); }
+.scope:last-child { border-bottom: 0; }
 .row { display: grid; grid-template-columns: 60% 1fr; color: var(--botx-muted); }
 .warning { color: #ffc55b; }
 .result { display: grid; gap: 12px; padding: 24px 0 16px; }
@@ -32,7 +34,7 @@
 .revokedIcon { background: var(--botx-redbg); color: var(--botx-text); }
 .visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .agentName { font: var(--botx-font-section) !important; }
-.agentBadge { justify-self: start; padding: 8px; border-radius: var(--botx-radius-8); background: var(--botx-bluebg); color: var(--botx-accent); font: var(--botx-font-tiny); }
+.agentBadge { justify-self: start; color: var(--botx-accent); font: var(--botx-font-caption-bold); }
 .fieldLabel { display: grid; gap: 8px; color: var(--botx-sub); font: var(--botx-font-caption-bold); }
 .fieldInput { display: flex; align-items: center; height: 48px; padding-inline: 12px; border: 1px solid var(--botx-border); border-radius: var(--botx-radius-10); background: var(--botx-surface); color: var(--botx-muted); font: var(--botx-font-caption); }
 .fieldInput input { width: 100%; min-width: 0; height: 100%; border: 0; background: transparent; color: var(--botx-text); font: var(--botx-font-body); }
