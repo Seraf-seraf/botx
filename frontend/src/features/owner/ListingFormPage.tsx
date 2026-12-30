@@ -81,7 +81,14 @@ export function ListingFormPage({source, application, applicationId, initialDraf
     if (pending.current) return;
     const next = {...input, [field]: value};
     setInput(next); requestId.current = undefined;
-    setErrors((previous) => { const updated = {...previous}; if (!source.validate(next)[field]) delete updated[field]; return updated; });
+    setErrors((previous) => {
+      if (!previous[field]) return previous;
+      const error = source.validate(next)[field];
+      const updated = {...previous};
+      if (error) updated[field] = error;
+      else delete updated[field];
+      return updated;
+    });
   };
   const blur = (field: keyof ListingDraftInput): void => { const error = source.validate(input)[field]; setErrors((previous) => error ? {...previous, [field]: error} : previous); };
   if (applicationId && !application) return <section className={styles.page}><h1>Заявка не найдена</h1><Button onClick={goList}>К моим ботам</Button></section>;

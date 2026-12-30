@@ -1,4 +1,5 @@
 import type {ListingApplication} from './contracts';
+import {botUsernameError} from './listing-contracts';
 import type {OwnerBot, OwnerRegistry} from './owner-contracts';
 
 function validListingValues(item: ListingApplication): boolean {
@@ -40,7 +41,8 @@ export function ownerRegistry(value: unknown, legacy: unknown, defaults: OwnerRe
 
 export function validateListingDraft(input: import('./owner-contracts').ListingDraftInput): import('./owner-contracts').ListingDraftErrors {
   const errors: import('./owner-contracts').ListingDraftErrors = {};
-  if (!/^@?[a-zA-Z0-9_]+$/.test(input.username.trim())) errors.username = 'Укажи username без пробелов';
+  const usernameError = botUsernameError(input.username);
+  if (usernameError) errors.username = usernameError;
   if (!input.name.trim()) errors.name = 'Укажи название';
   if (!input.description.trim()) errors.description = 'Расскажи, что умеет бот.';
   if (!input.category.trim()) errors.category = 'Выбери категорию';

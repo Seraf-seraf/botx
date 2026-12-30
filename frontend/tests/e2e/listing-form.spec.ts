@@ -23,10 +23,14 @@ test('saves, reopens and reloads a draft without losing the fields', async ({pag
 test('field errors clear independently while an incomplete draft can be saved', async ({page}) => {
   await page.goto('/?scenario=listing-draft-invalid&session=validation#/owner/applications/new');
   await expect(page.getByText('Укажи username без пробелов')).toBeVisible();
+  await page.getByLabel('Telegram username').fill('@табакошка');
+  await page.getByLabel('Telegram username').blur();
+  await expect(page.getByText('Только латинские буквы, цифры и _')).toBeVisible();
+  await expect(page.getByText('Укажи username без пробелов')).toHaveCount(0);
   await expect(page.getByText('Расскажи, что умеет бот.')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Продолжить'})).toBeDisabled();
   await page.getByLabel('Telegram username').fill('@someone_bot');
-  await expect(page.getByText('Укажи username без пробелов')).toHaveCount(0);
+  await expect(page.getByText('Только латинские буквы, цифры и _')).toHaveCount(0);
   await expect(page.getByText('Расскажи, что умеет бот.')).toBeVisible();
   await page.getByRole('button', {name: 'Сохранить черновик'}).click();
   await expect(page.getByRole('heading', {name: 'Черновик сохранён'})).toBeVisible();

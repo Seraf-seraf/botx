@@ -3,7 +3,7 @@ import type {ReactElement, RefObject} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {bc} from '../../shared/data/economy-client';
 import {listingMessage} from '../../shared/data/listing-client';
-import {eventLabels, positiveId, statusLabels, validBotUsername, validReason, verificationLabels} from '../../shared/data/listing-contracts';
+import {botUsernameError, eventLabels, positiveId, statusLabels, validReason, verificationLabels} from '../../shared/data/listing-contracts';
 import type {AdminDecision, AdminListingActions, ListingRecord, ListingTerms} from '../../shared/data/listing-contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
@@ -86,8 +86,10 @@ export function ListingVerificationReview({record, send, reload, backRef}: Props
   const [error, setError] = useState('');
   const pending = useRef(false);
   const canonical = username.trim().replace(/^@/, '');
-  const valid = positiveId(id.trim()) && validBotUsername(username)
-    && canonical.toLowerCase() === record.draft.username;
+  const usernameError = botUsernameError(username) ??
+    (canonical.toLowerCase() !== record.draft.username ? 'Username не совпадает с заявкой.' : undefined);
+  const validId = positiveId(id.trim());
+  const valid = validId && !usernameError;
   const note = reason.trim();
   const hasReason = validReason(note);
   useScreenBackDisabled(busy);
@@ -134,10 +136,12 @@ export function ListingVerificationReview({record, send, reload, backRef}: Props
       <header><h1>Проверка управления</h1><p>{record.draft.name} · @{record.draft.username}</p></header>
       <ListingFacts record={record} />
       <p>Свяжитесь с владельцем в личных сообщениях Telegram и проверьте управление ботом. Не сохраняйте переписку или токены.</p>
-      <label>Telegram ID бота<input inputMode="numeric" value={id} onChange={(event) => setId(event.target.value)} /></label>
-      <label>Фактический username<input value={username} onChange={(event) => setUsername(event.target.value)} /></label>
+      <label>Telegram ID бота<input inputMode="numeric" aria-invalid={Boolean(id && !validId)} value={id} onChange={(event) => setId(event.target.value)} /></label>
+      {id && !validId && <span role="alert" className={styles.error}>Укажите числовой ID бота.</span>}
+      <label>Фактический username<input aria-invalid={Boolean(username && usernameError)} value={username} onChange={(event) => setUsername(event.target.value)} /></label>
+      {username && usernameError && <span role="alert" className={styles.error}>{usernameError}</span>}
       <label>Причина или служебная заметка<textarea value={reason} onChange={(event) => setReason(event.target.value)} /></label>
-      {!valid && (id || username) && <p>Укажите постоянный ID бота и username из заявки. При отказе достаточно причины.</p>}
+      {!valid && (id || username) && <p>Для подтверждения нужны ID и username бота. Для отказа достаточно причины.</p>}
       <Button disabled={!valid || !hasReason} onClick={() => setDecision({
         decision: 'verified', telegramBotId: id.trim(), username: canonical.toLowerCase(), reason: note,
       })}>Подтвердить управление</Button>

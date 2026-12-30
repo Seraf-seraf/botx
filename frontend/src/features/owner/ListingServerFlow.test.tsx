@@ -77,6 +77,23 @@ it('uses Telegram Back and a data-router blocker to protect a new draft and retu
   expect(fetch.mock.calls.filter(([path, options]) => path.startsWith(root) && options.method !== 'GET')).toHaveLength(0);
 });
 
+it('shows the username rule that blocks the listing and clears it after correction', async () => {
+  open('/owner/applications/new', () => Response.json({items: []}));
+  const username = await screen.findByLabelText(/Telegram username/);
+  fill('Название', draft.name);
+  fill('Описание', draft.description);
+  fill('Категория', draft.category);
+  fill(/Telegram username/, '@табакошка');
+  fireEvent.blur(username);
+  expect(screen.getByText('Только латинские буквы, цифры и _')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeDisabled();
+  fill(/Telegram username/, '@real bot');
+  expect(screen.getByText('Укажи username без пробелов')).toBeVisible();
+  fill(/Telegram username/, '@real_bot');
+  expect(username).toHaveAttribute('aria-invalid', 'false');
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeEnabled();
+});
+
 it('creates a draft, saves a contact, waits for manual decisions, retries a failure and submits once', async () => {
   let current = record;
   const writes: {path: string; method?: string; body: Record<string, unknown>}[] = [];

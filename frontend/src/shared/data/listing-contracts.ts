@@ -150,7 +150,8 @@ const linkAuthority = /^https?:\/\/(?:[a-z0-9._~!$&'()*+,;=:@%-]*@)?(?:[\p{L}\p{
 
 export function validateOwnerDraft(input: ListingDraftInput): ListingDraftErrors {
   const errors: ListingDraftErrors = {};
-  if (!validBotUsername(input.username)) errors.username = 'Укажи username без пробелов';
+  const usernameError = botUsernameError(input.username);
+  if (usernameError) errors.username = usernameError;
   if (!input.name.trim()) errors.name = 'Укажи название';
   if (!input.description.trim()) errors.description = 'Расскажи, что умеет бот.';
   if (!input.category.trim()) errors.category = 'Выбери категорию';
@@ -193,9 +194,13 @@ export function validReason(value: string): boolean {
   return note !== '' && [...note].length <= maxReasonCodePoints;
 }
 
-export function validBotUsername(value: string): boolean {
+export function botUsernameError(value: string): string | undefined {
   const username = value.trim().replace(/^@/, '');
-  return username.length <= maxUsernameCharacters && /^[a-zA-Z0-9_]+$/.test(username);
+  if (!username) return 'Укажи username бота';
+  if (/\s/.test(username)) return 'Укажи username без пробелов';
+  if (!/^[a-zA-Z0-9_]+$/.test(username)) return 'Только латинские буквы, цифры и _';
+  if (username.length > maxUsernameCharacters) return `В username не больше ${maxUsernameCharacters} символов`;
+  return undefined;
 }
 
 export function validTicker(value: string): boolean {

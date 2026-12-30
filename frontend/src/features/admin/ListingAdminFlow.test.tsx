@@ -176,6 +176,9 @@ it('confirms the factual username, permanent ID and private reason only after ma
   fill('Причина или служебная заметка', 'Ручная проверка проведена');
   fill('Фактический username', 'other');
   fill('Telegram ID бота', '9007199254740999');
+  expect(screen.getByText('Username не совпадает с заявкой.')).toBeVisible();
+  fill('Фактический username', '@табакошка');
+  expect(screen.getByRole('alert')).toHaveTextContent('Только латинские буквы, цифры и _');
   expect(screen.getByRole('button', {name: 'Подтвердить управление'})).toBeDisabled();
   fill('Фактический username', '@REAL_BOT');
   await click('Подтвердить управление');
