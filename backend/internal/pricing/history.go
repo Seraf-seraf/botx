@@ -83,16 +83,36 @@ const (
 // restore reconstructs the exact price expression, which is not part of
 // the stored JSON. Reject a version we cannot reproduce.
 func restore(q Quote) (Quote, error) {
-	if q.PrecisionVersion != precisionVersion && q.PrecisionVersion != previousPrecision {
+	var p Projection
+	var err error
+	switch {
+	case q.Version == volumeVersion && q.PrecisionVersion == precisionVersion:
+		p, err = evaluateVolume(q.Input)
+	case q.Version == legacyVersion && (q.PrecisionVersion == precisionVersion || q.PrecisionVersion == previousPrecision):
+		p, err = evaluateInput(q.Input, q.PrecisionVersion)
+	default:
 		return Quote{}, ErrInvalid
 	}
-	p, err := evaluateInput(q.Input, q.PrecisionVersion)
-	if err != nil || p.Version != q.Version ||
-		p.PriceMinor != q.PriceMinor || p.CapitalizationMinor != q.CapitalizationMinor {
+	if err != nil || p.PriceMinor != q.PriceMinor || p.CapitalizationMinor != q.CapitalizationMinor {
 		return Quote{}, ErrInvalid
 	}
 	q.Projection = p
 	return q, nil
+}
+
+// Each increase in the maximum saves the preceding range in before_input,
+// atomically with the fill. The current range is already in the locked quote.
+func earlierBand(ctx context.Context, tx pgx.Tx, id, quantity int64) (*DemandBand, error) {
+	var band DemandBand
+	err := tx.QueryRow(ctx, `SELECT before_input->'Peak' FROM quote_history
+ WHERE market_id=$1 AND event_kind='fill'
+ AND (quote->>'Q')::bigint > (before_input->'Peak'->>'To')::bigint
+ AND (before_input->'Peak'->>'To')::bigint >= $2
+ ORDER BY (before_input->'Peak'->>'To')::bigint LIMIT 1`, id, quantity).Scan(&band)
+	if err != nil || !band.contains(quantity) {
+		return nil, errors.Join(ErrActivity, err)
+	}
+	return &band, nil
 }
 
 func saveQuote(ctx context.Context, tx pgx.Tx, id int64, kind, eventID string, before *Input, q Quote) error {

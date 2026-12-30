@@ -13,12 +13,12 @@ const (
 	windowDuration = time.Minute
 	decayStep      = 5 * time.Minute
 	halfLife       = 24 * time.Hour
-	version        = "PriceStrategyV1"
+	legacyVersion  = "PriceStrategyV1"
 )
 
 var ErrInvalid = errors.New("invalid pricing input")
 
-// PriceStrategyV1 uses explicit snapshots. Evaluating a projection never commits it.
+// PriceStrategyV1 reproduces the original published quotes.
 type PriceStrategyV1 struct{}
 
 // Window is frozen until the next boundary. When Anchor is present it owns
@@ -68,6 +68,11 @@ type Input struct {
 	SnapshotID     int64
 	K              *big.Rat
 	Window         Window
+	// Peak is the most recently reached range. Held is set only when the
+	// current quantity belongs to an earlier range.
+	Peak       *DemandBand       `json:",omitempty"`
+	Held       *DemandBand       `json:",omitempty"`
+	Transition *VolumeTransition `json:",omitempty"`
 }
 
 type Projection struct {
@@ -104,24 +109,29 @@ func (in Input) valid(precision string) bool {
 	if w.Anchor == nil {
 		return true
 	}
-	if precision == previousPrecision && len(a.Terms) != 0 ||
-		precision == precisionVersion && a.Fractions != [previousPowers - 1]*big.Rat{} {
-		return false
-	}
-	for age, term := range a.Terms {
-		if age <= 0 || age >= halfLife || term == nil || term.Sign() == 0 {
-			return false
-		}
-	}
-	raw := a.decay(integer(0), a.At, precision)
-	clamped, expected, _, _ := raw.resolveDemand()
-	if raw.offset.Cmp(clamped.offset) != 0 || !raw.sameTerms(clamped) {
+	expected, ok := a.validStrength(precision)
+	if !ok {
 		return false
 	}
 	if !a.At.Equal(w.T0) {
 		_, expected, _, _ = a.decay(integer(0), w.T0, precision).resolveDemand()
 	}
 	return expected.Cmp(w.S0) == 0
+}
+
+func (a DecayAnchor) validStrength(precision string) (*big.Rat, bool) {
+	if a.Strength == nil || precision == previousPrecision && len(a.Terms) != 0 ||
+		precision == precisionVersion && a.Fractions != [previousPowers - 1]*big.Rat{} {
+		return nil, false
+	}
+	for age, term := range a.Terms {
+		if age <= 0 || age >= halfLife || term == nil || term.Sign() == 0 {
+			return nil, false
+		}
+	}
+	raw := a.decay(integer(0), a.At, precision)
+	clamped, expected, _, _ := raw.resolveDemand()
+	return expected, raw.offset.Cmp(clamped.offset) == 0 && raw.sameTerms(clamped)
 }
 
 func liquidity(u int64) *big.Rat {
@@ -146,29 +156,11 @@ func (PriceStrategyV1) Evaluate(in Input) (Projection, error) {
 }
 
 func evaluateInput(in Input, precision string) (Projection, error) {
-	in.AsOf, in.Window.T0 = in.AsOf.UTC(), in.Window.T0.UTC()
-	if !in.valid(precision) {
+	if in.Peak != nil || in.Held != nil || in.Transition != nil || !in.valid(precision) {
 		return Projection{}, ErrInvalid
 	}
-	in.K = new(big.Rat).Set(in.K)
-	in.Window.S0 = new(big.Rat).Set(in.Window.S0)
-	in.Window.LWindow = new(big.Rat).Set(in.Window.LWindow)
-	if a := in.Window.Anchor; a != nil {
-		snapshot := &DecayAnchor{At: a.At.UTC(), Strength: new(big.Rat).Set(a.Strength)}
-		if len(a.Terms) > 0 {
-			snapshot.Terms = make(map[time.Duration]*big.Rat, len(a.Terms))
-			for age, term := range a.Terms {
-				snapshot.Terms[age] = new(big.Rat).Set(term)
-			}
-		}
-		for i, term := range a.Fractions {
-			if term != nil {
-				snapshot.Fractions[i] = new(big.Rat).Set(term)
-			}
-		}
-		in.Window.Anchor = snapshot
-	}
-	p := Projection{Input: in, Version: version, PrecisionVersion: precision}
+	in = in.snapshot()
+	p := Projection{Input: in, Version: legacyVersion, PrecisionVersion: precision}
 	p.DeltaN, p.DeltaQ = in.N-in.Window.N0, in.Q-in.Window.Q0
 	p.QScale = big.NewRat(in.Window.Q0, 20)
 	if p.QScale.Cmp(integer(1)) < 0 {
@@ -184,6 +176,40 @@ func evaluateInput(in Input, precision string) (Projection, error) {
 		return Projection{}, err
 	}
 	return p, nil
+}
+
+// Projections are exposed to consumers. Keep the transaction's mutable
+// rationals and decay coefficients private to the original inputs.
+func (in Input) snapshot() Input {
+	in.AsOf, in.Window.T0 = in.AsOf.UTC(), in.Window.T0.UTC()
+	in.K = new(big.Rat).Set(in.K)
+	in.Window.S0 = new(big.Rat).Set(in.Window.S0)
+	in.Window.LWindow = new(big.Rat).Set(in.Window.LWindow)
+	if in.Window.Anchor != nil {
+		a := in.Window.Anchor.snapshot()
+		in.Window.Anchor = &a
+	}
+	in.Peak, in.Held = in.Peak.snapshot(), in.Held.snapshot()
+	if t := in.Transition; t != nil {
+		in.Transition = &VolumeTransition{At: t.At.UTC(), Scale: new(big.Rat).Set(t.Scale)}
+	}
+	return in
+}
+
+func (a DecayAnchor) snapshot() DecayAnchor {
+	out := DecayAnchor{At: a.At.UTC(), Strength: new(big.Rat).Set(a.Strength)}
+	if len(a.Terms) > 0 {
+		out.Terms = make(map[time.Duration]*big.Rat, len(a.Terms))
+		for age, term := range a.Terms {
+			out.Terms[age] = new(big.Rat).Set(term)
+		}
+	}
+	for i, term := range a.Fractions {
+		if term != nil {
+			out.Fractions[i] = new(big.Rat).Set(term)
+		}
+	}
+	return out
 }
 
 // Advance closes exactly one minute with pre-event holdings. A fill stamped

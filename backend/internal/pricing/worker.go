@@ -37,7 +37,7 @@ func tickMarket(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
 	if err != nil {
 		return err
 	}
-	p, err := (PriceStrategyV1{}).Evaluate(f.input)
+	p, err := evaluateVolume(f.input)
 	if err != nil {
 		return err
 	}

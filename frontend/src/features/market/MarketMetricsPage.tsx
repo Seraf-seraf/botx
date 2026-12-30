@@ -96,7 +96,7 @@ export function ConnectedMarketMetrics({quote, viewedAt}: {quote: PublishedMarke
     ['Сделки за 24 ч', integer.format(BigInt(quote.T24h))],
     ['Игроки за 24 ч', integer.format(BigInt(quote.U24h))],
     ['Оборот за 24 ч', bc(quote.turnoverMinor)],
-    ['Активность L', quote.L.replace('.', ',')],
+    ['Ликвидность L', quote.L.replace('.', ',')],
   ] as const;
   return <article className={styles.page} style={{overflowWrap: 'anywhere'}}>
     <h1>Показатели рынка · {quote.ticker}</h1>
@@ -106,7 +106,7 @@ export function ConnectedMarketMetrics({quote, viewedAt}: {quote: PublishedMarke
     <Card className={styles.card ?? ''}>
       {rows.map(([name, value]): ReactElement => <MarketValue key={name} label={name} value={value} />)}
     </Card>
-    <p className={styles.caption}>Коэффициент L зависит от числа уникальных игроков, совершивших сделки за последние 24 часа. Каждый игрок учитывается один раз.</p>
+    <p className={styles.caption}>Ликвидность зависит только от числа акций у игроков.</p>
     {quote.tradingStatus !== 'delisted' && <RatingSummary summary={quote.voteSummary} viewedAt={viewedAt} />}
     <RatingLink quote={quote} fromMetrics />
   </article>;

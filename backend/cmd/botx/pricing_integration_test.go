@@ -154,7 +154,7 @@ func TestPricingAPI(t *testing.T) {
 		}
 	}
 	diagnostics := get(admin, "admin/markets/2/metrics", 200)
-	if diagnostics["priceMinor"] != q["priceMinor"] || diagnostics["K"] != "1.0005" || diagnostics["Lwindow"] != "1" || diagnostics["snapshotId"] != "1" || diagnostics["reserveQuantity"] != "98" || diagnostics["lastGrowthAt"] == nil || diagnostics["version"] != "PriceStrategyV1" || diagnostics["S"] == nil || diagnostics["D"] == nil || diagnostics["H"] == nil {
+	if diagnostics["priceMinor"] != q["priceMinor"] || diagnostics["K"] != "1.0005" || diagnostics["Lwindow"] != "1" || diagnostics["snapshotId"] != "1" || diagnostics["reserveQuantity"] != "98" || diagnostics["lastGrowthAt"] == nil || diagnostics["version"] != "PriceStrategyV2" || diagnostics["S"] == nil || diagnostics["D"] == nil || diagnostics["H"] == nil {
 		t.Fatal(diagnostics)
 	}
 	if v := get(admin, source, 200); v["status"] != "stale" || v["K"] != "1.0005" || v["btcChangePercent"] != "5" || v["gramChangePercent"] != "-2" || v["lastSuccessAt"] == nil {

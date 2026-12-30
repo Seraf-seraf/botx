@@ -85,7 +85,7 @@ func TestQuoteBuy(t *testing.T) {
 	o := Order{MarketID: 1, Side: "buy", Quantity: 3}
 	q := quoted(t, s, p, o)
 	if q.BeforePriceMinor != 24000 || q.AfterPriceMinor != 31279 || q.PriceMinor != 31279 || q.GrossMinor != 93837 || q.FeeMinor != 9384 ||
-		q.NetMinor != 103221 || q.AvailableMinor != 328000 || q.ReserveQuantity != 42 || q.PositionQuantity != 0 || q.Version != "PriceStrategyV1" ||
+		q.NetMinor != 103221 || q.AvailableMinor != 328000 || q.ReserveQuantity != 42 || q.PositionQuantity != 0 || q.Version != "PriceStrategyV2" ||
 		q.IssuedAt != s.now() || q.ExpiresAt != s.now().Add(30*time.Second) {
 		t.Fatal(q)
 	}

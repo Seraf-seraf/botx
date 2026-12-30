@@ -3304,7 +3304,7 @@ components:
                 availableMinor: '100000'
                 positionQuantity: '0'
                 reserveQuantity: '42'
-                version: PriceStrategyV1
+                version: PriceStrategyV2
                 code: insufficient_funds
     TradeResultConflict:
       description: Ключ принадлежит другой команде, котировка уже использована, изменилась или истекла.
@@ -4919,7 +4919,8 @@ components:
           T24h, U24h и turnoverMinor — количество исполнений, уникальных игроков и оборот
           до комиссий за 24 часа до asOf. Нижняя граница исключена, верхняя включена.
           Выкуп считается одной операцией, в U24h входят все его участники.
-          L рассчитан по U24h. При activityTrusted=false показан последний опубликованный
+          В PriceStrategyV2 ликвидность L зависит от Q. Счётчики за 24 часа
+          не влияют на L и спрос. При activityTrusted=false показан последний опубликованный
           снимок без подтверждения истории. Публикация сама по себе не разрешает торги.
         required: [status, revision, asOf, priceMinor, capitalizationMinor, turnoverMinor, N, Q, T24h, U24h, L, activityTrusted, sourceStatus, dataStatus, tradingEnabled]
         properties:
@@ -5031,15 +5032,15 @@ components:
           - type: object
             required: [version, precisionVersion, H, K, D, S, A, Lwindow, windowStart]
             properties:
-              version: {type: string, example: PriceStrategyV1}
+              version: {type: string, example: PriceStrategyV2}
               precisionVersion: {type: string, example: rat-decay-v2}
               snapshotId: {$ref: '#/components/schemas/ListingPositive'}
-              H: {$ref: '#/components/schemas/MarketDecimal'}
+              H: {$ref: '#/components/schemas/MarketDecimal', description: В PriceStrategyV2 зависит от объёма Q и ликвидности L.}
               K: {$ref: '#/components/schemas/MarketDecimal'}
               D: {$ref: '#/components/schemas/MarketDecimal'}
               S: {$ref: '#/components/schemas/MarketDecimal'}
-              A: {$ref: '#/components/schemas/MarketDecimal'}
-              Lwindow: {$ref: '#/components/schemas/MarketDecimal'}
+              A: {$ref: '#/components/schemas/MarketDecimal', description: Изменение спроса по объёму с начала минуты до учёта давности.}
+              Lwindow: {$ref: '#/components/schemas/MarketDecimal', description: Ликвидность на начало минуты для сравнения с текущей L.}
               windowStart: {type: string, format: date-time}
               lastGrowthAt: {type: string, format: date-time, description: Время последней подтверждённой покупки.}
     QuoteSource:

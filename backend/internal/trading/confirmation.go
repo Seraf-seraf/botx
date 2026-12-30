@@ -29,6 +29,6 @@ func (v *preview) confirmationCode(prior quoteRecord, m Market, policy economy.T
 		m.tradeCode(policy, prior.Side, prior.GrossMinor, v.IssuedAt) != "" {
 		return "quote_changed", false
 	}
-	// A round trip can restore the share counts but change demand.
+	// Only uninterrupted time decay qualifies for the original terms.
 	return "", true
 }

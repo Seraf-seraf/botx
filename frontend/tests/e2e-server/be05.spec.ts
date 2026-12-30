@@ -124,7 +124,7 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
   expect(ownQuantity).toBe('0');
   expect(metrics).not.toHaveProperty('ownQuantity');
   expect(metrics).not.toHaveProperty('buyoutReceiptId');
-  expect(metrics).toMatchObject({...publicQuote, K: '1.0005', reserveQuantity: '98', version: 'PriceStrategyV1'});
+  expect(metrics).toMatchObject({...publicQuote, K: '1.0005', reserveQuantity: '98', version: 'PriceStrategyV2'});
   if (metrics.status !== 'open' || !metrics.lastGrowthAt) throw Error('Missing fixture execution');
   expect(series.points.at(-1)).toEqual({revision: quote.revision, asOf: quote.asOf, priceMinor: quote.priceMinor});
   expect(series.points.length).toBeGreaterThanOrEqual(3);
@@ -136,7 +136,9 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
   await expect(admin.getByText(bc(quote.priceMinor), {exact: true})).toBeVisible();
   await expect(admin.locator('time')).toHaveAttribute('datetime', quote.asOf);
   await expect(admin.getByText('1,0005')).toBeVisible();
-  await expect(admin.getByText('PriceStrategyV1')).toBeVisible();
+  await expect(admin.getByText('PriceStrategyV2')).toBeVisible();
+  await expect(admin.getByText('Влияние объёма H')).toBeVisible();
+  await expect(admin.getByText('Ликвидность L')).toBeVisible();
   if (!previous) await Promise.all([capture(player, 'be05-asset'), capture(admin, 'be05-metrics')]);
   const [provider] = await Promise.all([
     response<QuoteSourceInfo>(admin, '/admin/quote-source'),
@@ -165,6 +167,10 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
     // but the first five-minute demand step has not happened yet.
     expect(points.at(-1)?.priceMinor).toBe(quote.priceMinor);
     await checkChart(player, refreshed);
+    await player.getByRole('link', {name: 'Показатели рынка'}).click();
+    await expect(player.getByText('Ликвидность L')).toBeVisible();
+    await expect(player.getByText('1,125', {exact: true})).toBeVisible();
+    await capture(player, 'be05-player-metrics');
   }
   const openedAt = query('SELECT opened_at FROM market_price_state');
   expect(Date.parse(openedAt)).toBe(Date.parse(points[0]!.asOf));

@@ -19,6 +19,9 @@ const internal = "github.com/Seraf-seraf/botx/backend/internal/"
 var ruleFiles = []string{
 	"integrations/intent_policy.go",
 	"payments/quote_policy.go",
+	"pricing/precision.go",
+	"pricing/strategy.go",
+	"pricing/volume.go",
 	"rating/admission.go",
 	"trading/confirmation.go",
 }
@@ -115,6 +118,8 @@ func TestImportRules(t *testing.T) {
 		{"requeststatus/new.go", "net/http", true},
 		{"payments/quote_policy.go", "github.com/jackc/pgx/v5", true},
 		{"payments/quote_postgres.go", "github.com/jackc/pgx/v5", false},
+		{"pricing/volume.go", "github.com/jackc/pgx/v5", true},
+		{"pricing/history.go", "github.com/jackc/pgx/v5", false},
 		{"trading/confirmation.go", internal + "trading/reserve", true},
 		{"integrations/intent_policy.go", "database/sql/driver", true},
 		{"trading/reserve/initial.go", internal + "httpapi", true},

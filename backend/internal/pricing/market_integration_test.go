@@ -150,6 +150,62 @@ func TestFirstTickKeepsPublishedDemandAcrossPrecisionChange(t *testing.T) {
 	}
 }
 
+func TestVolumeCutoverAndEarlierRangeAfterRestart(t *testing.T) {
+	s, set := marketFixture(t)
+	ctx := t.Context()
+	start := s.now()
+	in := opening()
+	in.AsOf, in.Window.T0, in.IssuedQuantity = start, start, 100
+	initial := evaluate(t, in)
+	in.N, in.Q, in.U24h = 1, 40, 1
+	in.AsOf = start.Add(30 * time.Second)
+	old := evaluate(t, in)
+	tx := begin(t, s)
+	must(t, saveQuote(ctx, tx, 1, "open", "open", nil, Quote{Projection: initial, Revision: 1}))
+	_, err := tx.Exec(ctx, `INSERT INTO market_fills(event_id,market_id,player_id,executed_at,quantity_delta,gross_minor)
+ VALUES ('original',1,1,$1,40,400000)`, in.AsOf)
+	must(t, err)
+	record := Quote{Projection: old, Revision: 2, T24h: 1, TurnoverMinor: 400000, LastGrowthAt: &in.AsOf}
+	must(t, saveQuote(ctx, tx, 1, "fill", "original", &initial.Input, record))
+	must(t, tx.Commit(ctx))
+	if saved := current(t, s); saved.ComparePrice(old) != 0 || saved.Version != "PriceStrategyV1" {
+		t.Fatal("changed original publication")
+	}
+	set(start.Add(time.Minute))
+	must(t, s.tick(ctx))
+	converted := current(t, s)
+	if converted.Version != "PriceStrategyV2" || converted.S.Cmp(old.S) != 0 || converted.Q != 40 ||
+		converted.ComparePrice(old) != 0 || converted.PriceMinor != old.PriceMinor {
+		t.Fatal("cutover repriced existing shares", old.PriceMinor, converted.PriceMinor)
+	}
+	executeFill(t, s, Fill{Order: Order{1, 2, 20}, EventID: "more", GrossMinor: 200000})
+	s = NewService(s.pool, s.now)
+	set(start.Add(halfLife / 2))
+	mid := executeFill(t, s, Fill{Order: Order{1, 2, -20}, EventID: "partial-return", GrossMinor: 200000})
+	// At 40 shares the V2 coefficient is 3/28. Trading during the
+	// transition must keep the original deadline and interpolation.
+	if mid.H.Cmp(div(add(old.H, big.NewRat(3, 28)), integer(2))) != 0 {
+		t.Fatal("trade affected transition", mid.H)
+	}
+	executeFill(t, s, Fill{Order: Order{1, 2, 20}, EventID: "return", GrossMinor: 200000})
+	set(start.Add(halfLife))
+	reverted := executeFill(t, s, Fill{Order: Order{1, 2, -20}, EventID: "exit", GrossMinor: 200000})
+	if reverted.S.Cmp(div(old.S, integer(2))) != 0 || reverted.L.Cmp(converted.L) != 0 ||
+		reverted.H.Cmp(big.NewRat(3, 28)) != 0 {
+		t.Fatal("return refreshed the historical balance", reverted)
+	}
+	partial := executeFill(t, s, Fill{Order: Order{1, 1, -20}, EventID: "half", GrossMinor: 200000})
+	if partial.S.Cmp(div(old.S, integer(4))) != 0 {
+		t.Fatal("partial sale of imported volume", partial)
+	}
+	s = NewService(s.pool, s.now)
+	replay, err := priorFill(ctx, begin(t, s), Fill{Order: Order{1, 1, 40}, EventID: "original", GrossMinor: 400000})
+	must(t, err)
+	if replay.ComparePrice(old) != 0 || current(t, s).ComparePrice(partial.Projection) != 0 {
+		t.Fatal("restart or replay changed publication")
+	}
+}
+
 func TestFillActivityReplayAndExpiry(t *testing.T) {
 	s, set := marketFixture(t)
 	ctx := t.Context()
@@ -197,7 +253,7 @@ func TestFillActivityReplayAndExpiry(t *testing.T) {
 	set(start.Add(24*time.Hour + 15*time.Second))
 	must(t, s.tick(ctx))
 	q = current(t, s)
-	if q.T24h != 0 || q.U24h != 0 || q.TurnoverMinor != 0 || q.N != 1 || q.Q != 10 || q.L.Cmp(integer(1)) != 0 || !q.ActivityTrusted {
+	if q.T24h != 0 || q.U24h != 0 || q.TurnoverMinor != 0 || q.N != 1 || q.Q != 10 || q.L.Cmp(big.NewRat(9, 8)) != 0 || !q.ActivityTrusted {
 		t.Fatal(q)
 	}
 }
@@ -248,7 +304,7 @@ func TestConcurrentTickAndRecovery(t *testing.T) {
 	order := Order{1, 1, 1}
 	p, err := s.Project(ctx, tx, order)
 	must(t, err)
-	if p.Before.S.Cmp(first.S) != 0 || p.After.S.Cmp(big.NewRat(23, 40)) != 0 || p.After.Window.T0 != s.now() {
+	if p.Before.S.Cmp(first.S) != 0 || p.After.S.Cmp(big.NewRat(5, 12)) != 0 || p.After.Window.T0 != s.now() {
 		t.Fatal(p)
 	}
 	done := make(chan error, 1)
@@ -269,12 +325,9 @@ func TestConcurrentTickAndRecovery(t *testing.T) {
 	c := current(t, s)
 	// At the last fill's 24-hour boundary both fills expire from activity,
 	// but the demand they created must still have half its strength.
-	wantInput := q.Input
-	wantInput.AsOf = start.Add(2 * time.Minute)
-	want := evaluate(t, wantInput)
-	if c.S.Cmp(mul(want.S, big.NewRat(1, 2))) != 0 || c.Revision != 4 || c.Window.T0 != s.now() ||
-		c.T24h != 0 || c.U24h != 0 || c.TurnoverMinor != 0 || c.Window.LWindow.Cmp(integer(1)) != 0 {
-		t.Fatal(c, want)
+	if c.S.Cmp(mul(q.S, big.NewRat(1, 2))) != 0 || c.Revision != 4 || c.Window.T0 != s.now() ||
+		c.T24h != 0 || c.U24h != 0 || c.TurnoverMinor != 0 || c.Window.LWindow.Cmp(q.L) != 0 {
+		t.Fatal(c, q)
 	}
 	series, err := s.History(ctx, 1, 7*24*time.Hour)
 	must(t, err)
@@ -362,8 +415,15 @@ func TestProjectionBoundToRevisionOrderAndTransaction(t *testing.T) {
 	if _, err := s.ApplyFillTx(ctx, tx, other, p); !errors.Is(err, ErrConflict) {
 		t.Fatal("changed order", err)
 	}
-	_, err = s.ApplyFillTx(ctx, tx, buy, p)
+	// Published data belongs to the locked transaction, even if a consumer
+	// modifies the projections it received for display.
+	p.After.Peak.Base.Strength.SetInt64(1)
+	p.Before.Window.S0.SetInt64(1)
+	saved, err := s.ApplyFillTx(ctx, tx, buy, p)
 	must(t, err)
+	if saved.S.Cmp(big.NewRat(7, 20)) != 0 || saved.Window.S0.Sign() != 0 {
+		t.Fatal("display projection changed settlement", saved.S, saved.Window.S0)
+	}
 	buy.EventID = "other"
 	if _, err := s.ApplyFillTx(ctx, tx, buy, p); !errors.Is(err, ErrConflict) {
 		t.Fatal("revision changed", err)
@@ -452,7 +512,9 @@ func TestStoredActiveWindowCancellation(t *testing.T) {
 			must(t, err)
 			last := history.Points[len(history.Points)-1]
 			q := m.Quote
-			if q.S.Cmp(big.NewRat(5, 48)) != 0 || q.PriceMinor != 45400 || q.CapitalizationMinor != 4540000 ||
+			// The remaining 40 shares were all first held in the first
+			// five minutes. Two half-lives leave (6/25 + 16/41) / 4.
+			if q.S.Cmp(big.NewRat(323, 2050)) != 0 || q.PriceMinor != 49381 || q.CapitalizationMinor != 4938100 ||
 				last.PriceMinor != q.PriceMinor || last.Revision != q.Revision || !last.AsOf.Equal(s.now()) {
 				t.Fatalf("S=%v price=%d cap=%d graph=%+v", q.S, q.PriceMinor, q.CapitalizationMinor, last)
 			}

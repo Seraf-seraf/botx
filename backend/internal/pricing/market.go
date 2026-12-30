@@ -114,7 +114,8 @@ func (s *Service) OpenTx(ctx context.Context, tx pgx.Tx, id int64) (Quote, error
 	}
 	in.SnapshotID, in.K = snap.ID, snap.K
 	in.Window = Window{T0: in.AsOf, S0: integer(0), LWindow: integer(1)}
-	p, err := (PriceStrategyV1{}).Evaluate(in)
+	in.Peak = &DemandBand{Base: DecayAnchor{At: in.AsOf, Strength: integer(0)}}
+	p, err := evaluateVolume(in)
 	if err != nil {
 		return Quote{}, err
 	}
@@ -148,18 +149,6 @@ func marketFrame(ctx context.Context, tx pgx.Tx, prior Quote, order Order, at ti
 	if !previous.matches(prior) {
 		return frame{}, ErrActivity
 	}
-	// Preserve the last published demand at the cutover. Replaying a prior
-	// window with the new half-life would reprice it and count its fills twice.
-	if prior.PrecisionVersion == previousPrecision {
-		prior.Window = Window{
-			T0: prior.AsOf, N0: prior.N, Q0: prior.Q, S0: prior.S, LWindow: prior.L,
-			Anchor: prior.demand.anchor(prior.AsOf),
-		}
-	}
-	w, err := advanceWindow(ctx, tx, order.MarketID, prior.Input, at)
-	if err != nil {
-		return frame{}, err
-	}
 	a, err := activityAt(ctx, tx, order.MarketID, order.PlayerID, at)
 	if err != nil {
 		return frame{}, err
@@ -168,8 +157,8 @@ func marketFrame(ctx context.Context, tx pgx.Tx, prior Quote, order Order, at ti
 	if err != nil {
 		return frame{}, err
 	}
-	in := prior.Input
-	in.Window, in.AsOf, in.U24h = w, at, a.players
+	in := advanceVolume(prior.Projection, at)
+	in.U24h = a.players
 	in.K, in.SnapshotID = snap.K, snap.ID
 	return frame{input: in, activity: a, revision: prior.Revision, lastGrowth: prior.LastGrowthAt, source: snap.Status}, nil
 }
@@ -238,13 +227,21 @@ func (s *Service) project(ctx context.Context, tx pgx.Tx, order Order, holders [
 			after.U24h++
 		}
 	}
+	after.Held = nil
+	if after.Q > after.Peak.To {
+		after.Peak = after.Peak.extend(after.Q, after.AsOf)
+	} else if after.Q > 0 && !after.Peak.contains(after.Q) {
+		after.Held, err = earlierBand(ctx, tx, order.MarketID, after.Q)
+		if err != nil {
+			return TradeProjection{}, err
+		}
+	}
 	p := TradeProjection{tx: tx, order: order, frame: f, after: after, buyout: slices.Clone(holders)}
-	strategy := PriceStrategyV1{}
-	p.Before, err = strategy.Evaluate(f.input)
+	p.Before, err = evaluateVolume(f.input)
 	if err != nil {
 		return TradeProjection{}, err
 	}
-	p.After, err = strategy.Evaluate(after)
+	p.After, err = evaluateVolume(after)
 	if err != nil {
 		return TradeProjection{}, err
 	}
@@ -305,7 +302,7 @@ func fillQuote(ctx context.Context, tx pgx.Tx, p TradeProjection, gross economy.
 	if prior.Revision != f.revision {
 		return Quote{}, ErrConflict
 	}
-	result, err := (PriceStrategyV1{}).Evaluate(p.after)
+	result, err := evaluateVolume(p.after)
 	if err != nil {
 		return Quote{}, err
 	}

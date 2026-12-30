@@ -67,37 +67,3 @@ func holding(ctx context.Context, tx pgx.Tx, order Order) (int64, error) {
 	}
 	return held, nil
 }
-
-// Only the first missed window can contain an uncommitted impulse. Every
-// execution advances the window before updating holdings, so all later
-// missed minutes have A=0. Recover their decay and the final L by time.
-func advanceWindow(ctx context.Context, tx pgx.Tx, marketID int64, prior Input, at time.Time) (Window, error) {
-	first := prior.Window.T0.Add(windowDuration)
-	if at.Before(first) {
-		return prior.Window, nil
-	}
-	a, err := activityAt(ctx, tx, marketID, 0, first)
-	if err != nil {
-		return Window{}, err
-	}
-	prior.AsOf, prior.U24h = first, a.players
-	next, err := (PriceStrategyV1{}).Advance(prior)
-	if err != nil {
-		return Window{}, err
-	}
-	last := first.Add(at.Sub(first).Truncate(windowDuration))
-	if last == first {
-		return next, nil
-	}
-	a, err = activityAt(ctx, tx, marketID, 0, last)
-	if err != nil {
-		return Window{}, err
-	}
-	anchor := next.anchor()
-	if next.Anchor != nil || next.S0.Sign() > 0 {
-		_, next.S0, _, _ = anchor.decay(integer(0), last, precisionVersion).resolveDemand()
-		next.Anchor = &anchor
-	}
-	next.T0, next.LWindow = last, liquidity(a.players)
-	return next, nil
-}

@@ -71,12 +71,15 @@ export function ConnectedAdminMarket({market, viewedAt}: {market: MarketDiagnost
         <MarketValue label="Стратегия" value={market.version} />
         <MarketValue label="Точность" value={market.precisionVersion} />
         <MarketValue label="Ревизия" value={market.revision} />
-        <MarketValue label="Держатели H" value={market.H.replace('.', ',')} />
+        <MarketValue label={market.version === 'PriceStrategyV1' ? 'Держатели H' : 'Влияние объёма H'} value={market.H.replace('.', ',')} />
         <MarketValue label="Криптовалюты K" value={market.K.replace('.', ',')} />
         <MarketValue label="Снимок Bybit" value={market.snapshotId ?? 'Пока нет'} />
         <MarketValue label="Изменение спроса A" value={market.A.replace('.', ',')} />
         <MarketValue label="Накопленный спрос S" value={market.S.replace('.', ',')} />
         <MarketValue label="Множитель D" value={market.D.replace('.', ',')} />
+        <MarketValue label="Ликвидность L" value={market.L.replace('.', ',')} />
+        <MarketValue label="L в начале минуты" value={market.Lwindow.replace('.', ',')} />
+        <MarketValue label="Начало минуты" value={date(market.windowStart)} />
         <MarketValue label="Последняя покупка" value={market.lastGrowthAt ? date(market.lastGrowthAt) : 'Покупок не было'} />
       </Card>
       <Card className={styles.card ?? ''}>
@@ -84,10 +87,6 @@ export function ConnectedAdminMarket({market, viewedAt}: {market: MarketDiagnost
         <MarketValue label="Сделки" value={count(market.T24h)} />
         <MarketValue label="Оборот" value={bc(market.turnoverMinor)} />
         <MarketValue label="Уникальные игроки" value={count(market.U24h)} />
-        <MarketValue label="Текущая L" value={market.L.replace('.', ',')} />
-        <MarketValue label="L в начале минуты" value={market.Lwindow.replace('.', ',')} />
-        <MarketValue label="Начало минуты" value={date(market.windowStart)} />
-        <small>L зависит от числа уникальных игроков за сутки. Для расчёта спроса L фиксируется в начале каждой минуты.</small>
       </Card>
       {market.tradingStatus !== 'delisted' && <RatingSummary summary={market.voteSummary} viewedAt={viewedAt} />}
       <Link to={'/admin/votes?marketId=' + market.marketId} state={{fromRating: true}} className={styles.navigationRow}>

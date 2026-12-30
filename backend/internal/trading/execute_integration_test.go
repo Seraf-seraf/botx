@@ -158,7 +158,8 @@ func TestExecuteQuotedAmountAtLimit(t *testing.T) {
 	set(q.ExpiresAt.Add(-time.Microsecond))
 	fresh, err := s.Quote(ctx, p, order)
 	must(t, err)
-	if fresh.Code != "trade_limit" || fresh.GrossMinor <= limit {
+	// A minute boundary alone no longer reprices the second purchase.
+	if fresh.Code != "" || fresh.GrossMinor != limit {
 		t.Fatal(fresh)
 	}
 	r, err := s.Execute(ctx, p, TradeCommand{"at-limit", q.QuoteID})
@@ -418,7 +419,7 @@ func TestExecuteRoundTrips(t *testing.T) {
 	}{
 		{"single", []leg{{2, 3}, {2, -3}}, 0, -38421, 0},
 		{"split", []leg{{2, 1}, {2, 1}, {2, 1}, {2, -1}, {2, -1}, {2, -1}}, 0, -24977, 0},
-		{"coordinated", []leg{{2, 3}, {3, 3}, {2, -3}, {3, -3}}, 0, -18449, -50631},
+		{"coordinated", []leg{{2, 3}, {3, 3}, {2, -3}, {3, -3}}, 0, -18768, -40226},
 		{"next minute", []leg{{2, 3}, {2, -3}}, time.Minute, -38421, 0},
 		{"expired activity", []leg{{2, 3}, {2, -3}}, 24 * time.Hour, -38421, 0},
 	} {
@@ -462,7 +463,7 @@ func TestExecuteRoundTrips(t *testing.T) {
 	}
 }
 
-// Reproducible external demand from the V1 formula. Start with an empty
+// Reproducible external demand from the V2 formula. Start with an empty
 // 100 BC market and K=1. The first buyer takes ten shares. Nine independent
 // players buy ten each in the next minute, then the first buyer exits.
 func TestExecuteIndependentDemand(t *testing.T) {
@@ -499,21 +500,21 @@ func TestExecuteIndependentDemand(t *testing.T) {
 		}
 	}
 
-	// At entry S=113/220, H=9/169. At exit the new window's L=9/8
-	// and A=3704/4455 cap S at one. With H=81/211 the exit price in
-	// minor units is 4623000/211, rounded once for the whole order.
+	// At entry S=113/220, H=9/169. At exit the 90 remaining shares
+	// give L=13/10, S=1719/2275, H=117/517. The unit price in minor
+	// units is 824248120/47047 before rounding.
 	set(opened.Add(90 * time.Second))
 	sold := trade(t, s, players[0], "sell", Order{id, "sell", 10})
 	if first.PriceMinor != 13371 || first.GrossMinor != 133710 || first.FeeMinor != 13371 || first.NetMinor != 147081 ||
-		sold.PriceMinor != 21910 || sold.GrossMinor != 219100 || sold.FeeMinor != 21910 || sold.NetMinor != 197190 ||
-		sold.RealizedMinor != 50109 || sold.ReserveQuantity != 9910 {
+		sold.PriceMinor != 17520 || sold.GrossMinor != 175200 || sold.FeeMinor != 17520 || sold.NetMinor != 157680 ||
+		sold.RealizedMinor != 10599 || sold.ReserveQuantity != 9910 {
 		t.Fatal(first, sold)
 	}
 	debit, err := ledger.Receipt(ctx, players[0], first.OperationID)
 	must(t, err)
 	credit, err := ledger.Receipt(ctx, players[0], sold.OperationID)
 	must(t, err)
-	if debit.Amount != -147081 || debit.After != 102919 || credit.Amount != 197190 || credit.After != 300109 ||
+	if debit.Amount != -147081 || debit.After != 102919 || credit.Amount != 157680 || credit.After != 260599 ||
 		debit.Amount+credit.Amount != sold.RealizedMinor {
 		t.Fatal(debit, credit)
 	}
@@ -521,7 +522,8 @@ func TestExecuteIndependentDemand(t *testing.T) {
 	must(t, err)
 	q := m.Quote
 	if q.N != 9 || q.Q != 90 || q.T24h != 11 || q.U24h != 10 || q.K.RatString() != "1" ||
-		q.Window.LWindow.RatString() != "9/8" || q.A.RatString() != "3704/4455" || q.S.RatString() != "1" || q.H.RatString() != "81/211" {
+		q.Window.LWindow.RatString() != "9/8" || q.L.RatString() != "13/10" || q.A.RatString() != "24221/100100" ||
+		q.S.RatString() != "1719/2275" || q.H.RatString() != "117/517" {
 		t.Fatal(q)
 	}
 	summary, err := ledger.GetEconomy(ctx, admin())
@@ -531,7 +533,7 @@ func TestExecuteIndependentDemand(t *testing.T) {
 		pf, err := s.Portfolio(ctx, p, 0)
 		must(t, err)
 		if i == 0 {
-			if pf.AvailableMinor != credit.After || len(pf.Items) != 0 || pf.RealizedMinor != "50109" {
+			if pf.AvailableMinor != credit.After || len(pf.Items) != 0 || pf.RealizedMinor != "10599" {
 				t.Fatal(pf)
 			}
 		} else if len(pf.Items) != 1 || pf.Items[0].Quantity != 10 {
