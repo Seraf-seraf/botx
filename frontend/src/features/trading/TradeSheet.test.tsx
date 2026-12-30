@@ -1,7 +1,14 @@
-import {act, fireEvent, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {Operation, OperationResult, Quote} from '../../shared/data/contracts';
-import {TradeSheet} from './TradeSheet';
+import {ConnectedTradeSheet, TradeSheet} from './TradeSheet';
+
+const navigate = vi.hoisted(() => vi.fn());
+
+vi.mock('react-router-dom', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-router-dom')>();
+  return {...actual, useNavigate: (): ReturnType<typeof vi.fn> => navigate};
+});
 
 const quote: Quote = {
   symbol: 'QST', name: 'QuestBot', icon: 'robot', price: 24_800, priorPrice: 22_064, isNew: false, tradingStatus: 'active', history: [],
@@ -30,6 +37,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  navigate.mockClear();
 });
 
 describe('TradeSheet', () => {
@@ -153,5 +161,166 @@ describe('TradeSheet', () => {
     expect(onCheckWallet).toHaveBeenCalledOnce();
     expect(onCheckWallet).toHaveBeenCalledWith(walletOperation.id);
     expect(screen.queryByRole('button', {name: 'Проверить предыдущую операцию'})).toBeNull();
+  });
+});
+
+describe('ConnectedTradeSheet personal quotes', () => {
+  function issuedQuote(): import('../../shared/data/contracts').ExecutionQuote {
+    const issued = Date.now();
+    return {
+      marketId: '9', ticker: 'NEKO', side: 'buy', quantity: '3', quoteId: '00000000-0000-4000-8000-000000000001',
+      issuedAt: new Date(issued).toISOString(), serverTime: new Date(issued).toISOString(),
+      expiresAt: new Date(issued + 3_000).toISOString(), state: 'active', version: 'PriceStrategyV3',
+      priceBasis: 'average', spreadPercent: '10', marketRevision: '2', policyRevision: '3',
+      beforePriceMinor: '24800', afterPriceMinor: '25000', availableMinor: '328000',
+      positionQuantity: '0', reserveQuantity: '95', priceMinor: '24800', grossMinor: '74400',
+      rate: '10', feeMinor: '7440', netMinor: '81840',
+    };
+  }
+
+  function previewQuote(): import('../../shared/data/contracts').ExecutionQuote {
+    const {quoteId: _quoteId, expiresAt: _expiresAt, state: _state, ...preview} = issuedQuote();
+    return preview;
+  }
+
+  function serverSource(active?: import('../../shared/data/contracts').ExecutionQuote) {
+    const trading = {
+      unresolved: false,
+      activeQuote: vi.fn(async () => active),
+      preview: vi.fn(async () => previewQuote()),
+      issueQuote: vi.fn(async () => issuedQuote()),
+      cancelQuote: vi.fn(async () => ({...issuedQuote(), state: 'canceled' as const})),
+    };
+    const source = {
+      trading,
+      trade: vi.fn(async () => ({requestId: crypto.randomUUID(), kind: 'trade' as const, status: 'rejected' as const,
+        createdAt: new Date().toISOString(), code: 'quote_canceled'})),
+    } as unknown as import('../../shared/data/server-source').ServerSource;
+    return {source, trading};
+  }
+
+  it('keeps preview non-reserving until the player explicitly fixes price', async () => {
+    const {source, trading} = serverSource();
+    render(<ConnectedTradeSheet source={source} id="9" side="buy" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(181); });
+    expect(screen.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'})).toBeEnabled();
+    expect(trading.preview).toHaveBeenCalledExactlyOnceWith('9', 'buy', '3', expect.any(AbortSignal));
+    expect(trading.issueQuote).not.toHaveBeenCalled();
+    expect(screen.getByRole('note')).toHaveTextContent('Цена пока не зафиксирована');
+  });
+
+  it('restores an active quote on reopen without issuing a new one', async () => {
+    const quote = issuedQuote();
+    const {source, trading} = serverSource(quote);
+    render(<ConnectedTradeSheet source={source} id="9" side="buy" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(181); });
+    expect(screen.getByRole('button', {name: 'Подтвердить покупку'})).toBeEnabled();
+    expect(trading.activeQuote).toHaveBeenCalled();
+    expect(trading.preview).not.toHaveBeenCalled();
+    expect(trading.issueQuote).not.toHaveBeenCalled();
+    expect(screen.getByText('Удержано')).toBeVisible();
+  });
+
+  it('resumes the active quote on its original side', async () => {
+    const quote = {...issuedQuote(), side: 'sell' as const, positionQuantity: '14'};
+    const {source, trading} = serverSource(quote);
+    render(<ConnectedTradeSheet source={source} id="9" side="buy" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(181); });
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('/asset/9/sell', {replace: true});
+    expect(trading.preview).not.toHaveBeenCalled();
+    expect(trading.issueQuote).not.toHaveBeenCalled();
+  });
+
+  it('does not put a competing quote for the other side under the current action', async () => {
+    const active = {...issuedQuote(), side: 'sell' as const, positionQuantity: '3'};
+    const {source, trading} = serverSource();
+    let lookups = 0;
+    trading.activeQuote.mockImplementation(async () => ++lookups === 1 ? undefined : active);
+    trading.issueQuote.mockRejectedValue(new Error('quote_active'));
+    render(<ConnectedTradeSheet source={source} id="9" side="buy" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(181); });
+    vi.useRealTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'}));
+    });
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/asset/9/sell', {replace: true}));
+    expect(source.trade).not.toHaveBeenCalled();
+  });
+
+  it('keeps a different-quantity quote cancelable but blocks execution', async () => {
+    const active = {...issuedQuote(), quantity: '5', grossMinor: '124000', feeMinor: '12400', netMinor: '136400'};
+    const {source, trading} = serverSource();
+    let lookups = 0;
+    trading.activeQuote.mockImplementation(async () => ++lookups === 1 ? undefined : active);
+    trading.issueQuote.mockRejectedValue(new Error('quote_active'));
+    render(<ConnectedTradeSheet source={source} id="9" side="buy" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(181); });
+    vi.useRealTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'}));
+    });
+    expect(screen.getByText('Есть котировка на 5 акций. Отмените её, чтобы выбрать другое количество.')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Подтвердить покупку'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: 'Отменить фиксацию'})).toBeEnabled();
+    expect(source.trade).not.toHaveBeenCalled();
+  });
+
+  it('routes an agent quote back to the agent confirmations without executing it', async () => {
+    const quote = {...issuedQuote(), agent: true};
+    const {source} = serverSource(quote);
+    render(<ConnectedTradeSheet source={source} id="9" side="buy" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(181); });
+    await act(async () => {
+      expect(screen.getByLabelText('Количество акций')).toBeDisabled();
+      expect(screen.getByRole('button', {name: 'Увеличить количество'})).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', {name: 'К поручениям'}));
+    });
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('/integrations/mcp');
+    expect(source.trade).not.toHaveBeenCalled();
+  });
+
+  it('sends the visible market-slippage consent with a fixed quote confirmation', async () => {
+    const {source} = serverSource();
+    render(<ConnectedTradeSheet source={source} id="9" side="buy" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(181); });
+    expect(screen.getByRole('note')).toHaveTextContent('После окончания фиксации сделка пройдёт по текущей цене');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'}));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Подтвердить покупку'}));
+      await Promise.resolve();
+    });
+    expect(source.trade).toHaveBeenCalledExactlyOnceWith({
+      quote: expect.objectContaining({quoteId: '00000000-0000-4000-8000-000000000001'}),
+      allowSlippage: true,
+    });
+  });
+
+  it('does not execute on timeout and sends the same quote with explicit market consent after expiry', async () => {
+    const {source} = serverSource();
+    render(<ConnectedTradeSheet source={source} id="9" side="buy" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(181); });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'}));
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('button', {name: 'Подтвердить покупку'})).toBeEnabled();
+    expect(source.trade).not.toHaveBeenCalled();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+    expect(screen.getByRole('status')).toHaveTextContent('Срок фиксации истёк');
+    expect(screen.getByRole('button', {name: 'Вернуться к расчёту'})).toBeEnabled();
+    expect(screen.getByRole('button', {name: 'Исполнить по текущей цене'})).toBeEnabled();
+    expect(source.trade).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Исполнить по текущей цене'}));
+      await Promise.resolve();
+    });
+    expect(source.trade).toHaveBeenCalledExactlyOnceWith({
+      quote: expect.objectContaining({quoteId: '00000000-0000-4000-8000-000000000001', quantity: '3'}),
+      allowSlippage: true,
+    });
   });
 });

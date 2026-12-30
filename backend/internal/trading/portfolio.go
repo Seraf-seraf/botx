@@ -84,10 +84,10 @@ func (s *Service) Portfolio(ctx context.Context, p identity.Principal, cursor in
 	err = tx.QueryRow(ctx, holdings+`, totals AS (
  SELECT COALESCE(sum(value_minor),0) AS value,COALESCE(sum(cost_minor),0) AS cost FROM holdings
  )
- SELECT COALESCE((SELECT available_minor FROM wallets WHERE user_id=$1),0),
+ SELECT COALESCE((SELECT available_minor-trade_buy_hold($1,$2) FROM wallets WHERE user_id=$1),0),
  value::text,cost::text,(value-cost)::text,
  (SELECT COALESCE(sum(realized_minor),0)::text FROM trade_receipts WHERE player_id=$1),
- round(100*(value-cost)/NULLIF(cost,0),2)::text FROM totals`, p.ID).Scan(
+ round(100*(value-cost)/NULLIF(cost,0),2)::text FROM totals`, p.ID, s.instant()).Scan(
 		&pf.AvailableMinor, &pf.ValueMinor, &pf.CostMinor, &pf.UnrealizedMinor, &pf.RealizedMinor, &pf.ReturnPercent)
 	if err != nil {
 		return Portfolio{}, err

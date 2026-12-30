@@ -106,10 +106,11 @@ func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, no
 }
 
 func newServices(pool *pgxpool.Pool, now func() time.Time) integrations.Services {
+	trades := trading.NewService(pool, now)
 	return integrations.Services{
-		Wallet:   economy.NewService(pool),
+		Wallet:   economy.NewService(pool, now).WithCoverRelease(trades.ReleaseExpiredTx),
 		Money:    payments.NewService(pool, now),
-		Trades:   trading.NewService(pool, now),
+		Trades:   trades,
 		Markets:  pricing.NewService(pool, now),
 		Source:   pricing.NewSource(pool, now),
 		Listings: listing.NewService(pool),
@@ -138,7 +139,7 @@ func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() t
 	httpapi.RegisterConnections(mux, svc, keys)
 	httpapi.RegisterBotAPI(mux, keys, services.Money, markets)
 	httpapi.RegisterBotPublicationsAPI(mux, keys, services.News)
-	httpapi.RegisterEconomy(mux, svc, services.Wallet, services.Money)
+	httpapi.RegisterEconomy(mux, svc, services.Wallet, services.Money, services.Trades)
 	httpapi.RegisterPayments(mux, svc, services.Money)
 	httpapi.RegisterTrading(mux, svc, services.Trades)
 	httpapi.RegisterListing(mux, svc, services.Listings)

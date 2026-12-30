@@ -234,7 +234,7 @@ func (c *AdminTools) RequestTreasury(ctx context.Context, a AgentAccess, kind st
 	return c.propose(ctx, a, in.AdminCommand, IntentInput{
 		Kind: kind, Target: in.Target + "/" + strconv.FormatInt(in.OwnerID, 10), Terms: in,
 		preview: func(ctx context.Context, tx pgx.Tx) (any, error) {
-			v, err := economy.PreviewTx(ctx, tx, a.Principal, order)
+			v, err := c.Wallet.PreviewTx(ctx, tx, a.Principal, order)
 			return treasuryTerms{in, v}, err
 		},
 	})

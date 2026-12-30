@@ -263,7 +263,7 @@ func TestPortfolioFeedAndNoMoneyEffects(t *testing.T) {
 	must(t, err)
 	transact := func(side string) {
 		t.Helper()
-		q, err := trade.Quote(ctx, p, trading.Order{MarketID: a.Market.ID, Side: side, Quantity: 1})
+		q, err := trade.IssueQuote(ctx, p, trading.IssueCommand{RequestID: "quote-" + side, Order: trading.Order{MarketID: a.Market.ID, Side: side, Quantity: 1}})
 		must(t, err)
 		if q.Code != "" {
 			t.Fatal(q)

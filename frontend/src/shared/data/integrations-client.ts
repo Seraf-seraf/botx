@@ -115,10 +115,11 @@ export type AgentIntent = {
   target: string;
   revision: string;
   expiresAt: string;
+  clientElapsedMs?: number;
   decidedAt?: string;
   status: 'pending' | 'declined' | 'expired' | 'confirmed' | 'rejected';
 } & (
-  {audience: 'client'; kind: 'buy_shares' | 'sell_shares'; terms: ExecutionQuote; result?: TradeResult} |
+  {audience: 'client'; kind: 'buy_shares' | 'sell_shares'; quoteId: string; terms: ExecutionQuote; result?: TradeResult} |
   {audience: 'admin'; kind: string; terms: AdminTerms; result?: AdminResult}
 );
 export type ConnectionKind = 'key_issue' | 'key_rotate' | 'key_revoke' | 'key_scopes' | 'webhook_set' |
@@ -141,6 +142,7 @@ interface Reference {
   kind: IntegrationKind;
   id?: string;
   botId?: string;
+  allowSlippage?: boolean;
 }
 
 export class UnresolvedIntegration extends Error {
@@ -227,20 +229,25 @@ function adminTerms(kind: string, target: string, v: Record<string, unknown>): b
   }
 }
 
-function validIntent(v: unknown, user: Session['user']): v is AgentIntent {
+function validIntent(v: unknown, user: Session['user'], allowSlippage?: boolean): v is AgentIntent {
   if (!record(v) || !positive(v.id) || !positive(v.connectionId) || !positive(v.revision) || !text(v.clientId) ||
     !text(v.requestId) || !text(v.kind) || v.userId !== user.id || !text(v.target) || !instant(v.expiresAt) ||
     !text(v.status) || !['pending', 'confirmed', 'declined', 'rejected', 'expired'].includes(v.status) ||
-    !record(v.terms) || v.decidedAt !== undefined && !instant(v.decidedAt)) return false;
+    !record(v.terms) || v.clientElapsedMs !== undefined && (typeof v.clientElapsedMs !== 'number' ||
+      !Number.isFinite(v.clientElapsedMs) || v.clientElapsedMs < 0) ||
+    v.decidedAt !== undefined && !instant(v.decidedAt)) return false;
   if (v.audience === 'admin') {
     return user.roles.includes('admin') && v.terms.requestId === v.requestId && adminTerms(v.kind, v.target, v.terms);
   }
   const q = v.terms;
   const historical = v.status !== 'pending';
   if (v.audience !== 'client' || !validQuote(q, historical) || !q.quoteId || q.quoteId !== v.quoteId ||
-    v.kind !== q.side + '_shares' || v.target !== q.marketId || q.expiresAt !== v.expiresAt) return false;
+    v.kind !== q.side + '_shares' || v.target !== q.marketId) return false;
   if (v.status === 'confirmed' || record(v.result) && v.result.quote !== undefined) {
-    return validTradingResult(v.result, {userId: user.id, requestId: v.requestId, command: {quote: q}}, historical) &&
+    const acceptedSlippage = allowSlippage ?? (record(v.result) && record(v.result.receipt) &&
+      v.result.receipt.executionMode === 'market');
+    return validTradingResult(v.result, {userId: user.id, requestId: v.requestId,
+      command: {quote: q, allowSlippage: acceptedSlippage}}, historical) &&
       v.result.status === (v.status === 'confirmed' ? 'confirmed' : 'rejected');
   }
   return true;
@@ -337,11 +344,12 @@ export class IntegrationsClient {
   }
 
   async intent(id: string, signal: AbortSignal): Promise<{item: AgentIntent; active: boolean}> {
+    const requestedAt = performance.now();
     const item = await this.read<AgentIntent>(intentPath + '/' + checked(id), signal);
     if (!validIntent(item, this.user) || item.id !== id) return invalid();
-    if (item.status !== 'pending') return {item, active: false};
+    if (item.status !== 'pending') return {item: {...item, clientElapsedMs: performance.now() - requestedAt}, active: false};
     const connections = await this.connectionsFor([item], signal);
-    return {item, active: activeFor(connections.items, item)};
+    return {item: {...item, clientElapsedMs: performance.now() - requestedAt}, active: activeFor(connections.items, item)};
   }
 
   // Connections are ordered newest first. A reconnected client has a different ID.
@@ -387,9 +395,12 @@ export class IntegrationsClient {
       'POST', {expectedRevision: a.revision});
   }
 
-  decide(item: AgentIntent, action: 'confirm' | 'decline'): Promise<IntegrationResult> {
-    return this.command({kind: action === 'confirm' ? 'intent_confirm' : 'intent_decline', id: item.id},
-      intentPath + '/' + checked(item.id) + '/' + action, 'POST', {expectedRevision: item.revision});
+  decide(item: AgentIntent, action: 'confirm' | 'decline', allowSlippage = false): Promise<IntegrationResult> {
+    if (allowSlippage && (action !== 'confirm' || item.audience !== 'client')) invalid();
+    return this.command({kind: action === 'confirm' ? 'intent_confirm' : 'intent_decline', id: item.id,
+      allowSlippage},
+      intentPath + '/' + checked(item.id) + '/' + action, 'POST',
+      {expectedRevision: item.revision, ...(allowSlippage ? {allowSlippage: true} : {})});
   }
 
   issue(botId: string, scopes: readonly ApiScope[], current?: BotConnection): Promise<IntegrationResult> {
@@ -415,7 +426,7 @@ export class IntegrationsClient {
   private result(ref: Reference, result: IntegrationResult, restored: boolean): IntegrationResult {
     if (!this.pending.includes(ref)) throw new ApiError(401, 'expired');
     if (ref.kind === 'intent_confirm' || ref.kind === 'intent_decline') {
-      if (!validIntent(result, this.user) || result.id !== ref.id || result.status === 'pending') return invalid();
+      if (!validIntent(result, this.user, ref.allowSlippage) || result.id !== ref.id || result.status === 'pending') return invalid();
     } else {
       if (!('connection' in result) || result.kind !== ref.kind || result.requestId !== ref.requestId ||
         !['confirmed', 'rejected'].includes(result.status)) return invalid();
@@ -437,7 +448,8 @@ export class IntegrationsClient {
     const ref = {...target, requestId: crypto.randomUUID()};
     // Only the account and lookup identifiers survive a reload. No API key, webhook secret,
     // authorization handle or decision parameters are written to browser storage.
-    sessionStorage.setItem(storagePrefix + ref.requestId, JSON.stringify({...ref, userId: this.user.id}));
+    sessionStorage.setItem(storagePrefix + ref.requestId, JSON.stringify({requestId: ref.requestId, kind: ref.kind,
+      ...(ref.id ? {id: ref.id} : {}), ...(ref.botId ? {botId: ref.botId} : {}), userId: this.user.id}));
     this.pending.push(ref);
     try {
       const result = await this.api.request<IntegrationResult>(url, method, {...body, requestId: ref.requestId},

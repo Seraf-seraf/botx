@@ -2,10 +2,69 @@ package pricing
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 )
+
+func TestCoverAtMatchesAMMCover(t *testing.T) {
+	for _, issue := range []int64{1, 7, 23, 5000} {
+		for _, base := range []economy.Amount{1, 20, 15000} {
+			quantities := make([]int64, 0, issue+1)
+			if issue <= 23 {
+				for q := int64(0); q <= issue; q++ {
+					quantities = append(quantities, q)
+				}
+			} else {
+				quantities = []int64{0, 1, 2, 3, 100, 1000, 2500, 4999, 5000}
+			}
+			for _, q := range quantities {
+				got, err := CoverAt(base, issue, q)
+				if err != nil {
+					t.Fatalf("CoverAt(%d, %d, %d): %v", base, issue, q, err)
+				}
+				input := ammInput(base, issue, min(q, 1), q, "1", 0)
+				want, err := AMMCover(input)
+				if err != nil || got != want {
+					t.Fatalf("CoverAt(%d, %d, %d) = %d, AMMCover = %d, err = %v", base, issue, q, got, want, err)
+				}
+			}
+		}
+	}
+
+	firstSteps := make([]economy.Amount, 5)
+	for q := range firstSteps {
+		amount, err := CoverAt(1, 5000, int64(q))
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstSteps[q] = amount
+	}
+	wantSteps := []economy.Amount{0, 2, 3, 4, 5}
+	for i := range wantSteps {
+		if firstSteps[i] != wantSteps[i] {
+			t.Fatalf("first cover values = %v, want %v", firstSteps, wantSteps)
+		}
+	}
+}
+
+func TestCoverAtRejectsInvalidAndOverflowingInputs(t *testing.T) {
+	for _, input := range []struct {
+		base            economy.Amount
+		issue, quantity int64
+	}{
+		{base: 0, issue: 1, quantity: 0},
+		{base: 1, issue: 0, quantity: 0},
+		{base: 1, issue: 1, quantity: -1},
+		{base: 1, issue: 1, quantity: 2},
+		{base: economy.Amount(math.MaxInt64), issue: 1, quantity: 1},
+	} {
+		if _, err := CoverAt(input.base, input.issue, input.quantity); err != ErrInvalid {
+			t.Errorf("CoverAt(%d, %d, %d) error = %v, want %v", input.base, input.issue, input.quantity, err, ErrInvalid)
+		}
+	}
+}
 
 // Small issues let us enumerate every interval and every split. Use a single
 // fraction for the interval here, independent of the difference of two curve

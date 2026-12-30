@@ -151,6 +151,41 @@ func TestDelegatedTransfer(t *testing.T) {
 	}
 }
 
+func TestDelegatedTransferPreservesPlayerBuyHold(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	settings(t, s, map[string]string{"transferRate": "0"})
+	_, err := s.db.Exec(ctx, `INSERT INTO wallets(kind,owner_id,available_minor) VALUES ('user',4,1000)`)
+	must(t, err)
+	marketID := tradeHoldMarket(t, s)
+	insertPaymentTradeHold(t, s, 4, marketID, 400)
+	var botID int64
+	must(t, s.db.QueryRow(ctx, `INSERT INTO bots(telegram_id,owner_user_id,username)
+ VALUES (120,4,'holder_bot') RETURNING id`).Scan(&botID))
+	permission, err := s.Grant(ctx, player(4), botID, PermissionCommand{RequestID: "held-transfer-grant",
+		PerTransfer: 600, Budget: 600})
+	must(t, err)
+	if permission.Status != "confirmed" || permission.Permission.Status != "active" {
+		t.Fatal(permission)
+	}
+	userTelegramID, recipientTelegramID := int64(40), int64(30)
+	cmd := DelegatedCommand{UserTelegramID: userTelegramID, BotTransferCommand: BotTransferCommand{
+		RequestID: "held-delegated-transfer", ExpectedRate: "0", Recipient: BotWalletTarget{Kind: "user", TelegramID: &recipientTelegramID},
+		Amount: 600, Message: "test",
+	}}
+	result, err := s.DelegatedTransfer(ctx, BotPrincipal{ID: botID, Scopes: []string{"transfers"}}, cmd)
+	must(t, err)
+	if result.Status != "confirmed" || result.Quote.After != 0 {
+		t.Fatalf("delegated transfer could not spend only the free balance: %+v", result)
+	}
+	wallet, err := economy.NewService(s.db, s.now).Wallet(ctx, player(4))
+	must(t, err)
+	if wallet.Available != 0 || wallet.Locked != 400 {
+		t.Fatalf("delegated transfer spent held funds: %+v", wallet)
+	}
+	checkBalance(t, s, user(4), 400)
+}
+
 func TestPermissionAccess(t *testing.T) {
 	ctx := t.Context()
 	s := fixture(t)

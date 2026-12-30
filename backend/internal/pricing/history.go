@@ -16,12 +16,16 @@ import (
 type Market struct {
 	ID, BotID        int64
 	Username, Ticker string
+	ReadAt           time.Time
 	BasePriceMinor   economy.Amount
 	IssuedQuantity   int64
 	TradingStatus    string
 	MarketRevision   int64
 	Deadline         *time.Time
 	OwnQuantity      *int64
+	HeldForBuy       int64
+	AvailableToSell  int64
+	HasActiveQuote   bool
 	BuyoutReceiptID  int64
 	BuyoutPending    bool
 	SellRate         string
@@ -46,6 +50,7 @@ func (m Market) Availability(at time.Time) marketpolicy.Availability {
 	state := marketpolicy.Market{
 		TradingStatus: m.TradingStatus, Deadline: m.Deadline,
 		TradingEnabled: m.TradingEnabled, ReserveQuantity: m.ReserveQuantity(),
+		HeldForBuy: m.HeldForBuy, AvailableToSell: m.AvailableToSell,
 	}
 	if q := m.Quote; q != nil {
 		state.Quote = &marketpolicy.Quote{AsOf: q.AsOf, SourceStatus: q.SourceStatus, ActivityTrusted: q.ActivityTrusted}
@@ -148,8 +153,15 @@ const WeekPricesSQL = `ARRAY(
 )`
 
 const readMarket = `SELECT m.id,m.bot_id,b.username,m.ticker,m.base_price_minor,m.issued_quantity,h.quote,
+ $2::timestamptz,
  COALESCE(t.status,''),COALESCE(t.revision,0),d.deadline,
  CASE WHEN $1::bigint<>0 THEN COALESCE(own.quantity,0) END,COALESCE(payout.receipt_id,0),
+ COALESCE((SELECT sum((q.snapshot->>'quantity')::bigint)::bigint FROM trade_quotes q
+  WHERE q.market_id=m.id AND q.state='active' AND q.expires_at>$2::timestamptz AND q.snapshot->>'side'='buy'),0),
+ CASE WHEN $1::bigint<>0 THEN GREATEST(COALESCE(own.quantity,0)-COALESCE((SELECT sum((q.snapshot->>'quantity')::bigint)::bigint FROM trade_quotes q
+  WHERE q.market_id=m.id AND q.player_id=$1 AND q.state='active' AND q.expires_at>$2::timestamptz AND q.snapshot->>'side'='sell'),0),0) ELSE 0 END,
+ CASE WHEN $1::bigint<>0 THEN EXISTS(SELECT 1 FROM trade_quotes q
+  WHERE q.market_id=m.id AND q.player_id=$1 AND q.state='active' AND q.expires_at>$2::timestamptz) ELSE false END,
  COALESCE(d.status='pending_reserve',false),
  CASE WHEN t.status='sell_only' THEN cfg.values_json->>'sellRate' ELSE '' END,
  ` + WeekPricesSQL + `,
@@ -169,7 +181,9 @@ func scanMarket(row pgx.Row) (Market, error) {
 	var m Market
 	var reserveConfigured, enabled, limitAllowsTrading bool
 	err := row.Scan(&m.ID, &m.BotID, &m.Username, &m.Ticker, &m.BasePriceMinor, &m.IssuedQuantity, &m.Quote,
+		&m.ReadAt,
 		&m.TradingStatus, &m.MarketRevision, &m.Deadline, &m.OwnQuantity, &m.BuyoutReceiptID,
+		&m.HeldForBuy, &m.AvailableToSell, &m.HasActiveQuote,
 		&m.BuyoutPending, &m.SellRate, &m.WeekPricesMinor, &reserveConfigured, &enabled, &limitAllowsTrading)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Market{}, ErrClosed
@@ -178,6 +192,7 @@ func scanMarket(row pgx.Row) (Market, error) {
 		return Market{}, err
 	}
 	m.TradingEnabled = marketpolicy.TradingEnabled(reserveConfigured, enabled, limitAllowsTrading)
+	m.ReadAt = m.ReadAt.UTC()
 	if m.Deadline != nil {
 		*m.Deadline = m.Deadline.UTC()
 	}
@@ -242,7 +257,7 @@ func (s *Service) Inspect(ctx context.Context, id int64) (Market, error) {
 }
 
 func (s *Service) inspect(ctx context.Context, id, playerID int64) (Market, error) {
-	m, err := scanMarket(s.pool.QueryRow(ctx, readMarket+" WHERE m.id=$2", playerID, id))
+	m, err := scanMarket(s.pool.QueryRow(ctx, readMarket+" WHERE m.id=$3", playerID, s.instant(), id))
 	if err != nil {
 		return Market{}, err
 	}
@@ -277,9 +292,9 @@ func (s *Service) List(ctx context.Context, search string, after Cursor) (Page, 
 	search = strings.TrimPrefix(strings.TrimSpace(search), "@")
 	rows, err := s.pool.Query(ctx, readMarket+`
  WHERE h.market_id IS NOT NULL AND t.status IS DISTINCT FROM 'delisted' AND
- (strpos(lower(b.username),lower($2))>0 OR strpos(lower(m.ticker),lower($2))>0 OR m.bot_id::text=$2)
- AND ($3::bigint=0 OR h.price_minor<$4 OR (h.price_minor=$4 AND m.id>$3))
- ORDER BY h.price_minor DESC,m.id LIMIT $5`, 0, search, after.MarketID, after.PriceMinor, marketPageSize+1)
+ (strpos(lower(b.username),lower($3))>0 OR strpos(lower(m.ticker),lower($3))>0 OR m.bot_id::text=$3)
+ AND ($4::bigint=0 OR h.price_minor<$5 OR (h.price_minor=$5 AND m.id>$4))
+ ORDER BY h.price_minor DESC,m.id LIMIT $6`, 0, s.instant(), search, after.MarketID, after.PriceMinor, marketPageSize+1)
 	if err != nil {
 		return Page{}, err
 	}

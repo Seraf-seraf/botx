@@ -1,0 +1,108 @@
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import type {ExecutionQuote, PersonalReceipt} from './contracts';
+import {EconomyClient} from './economy-client';
+import {IntegrationsClient} from './integrations-client';
+import type {AgentIntent} from './integrations-client';
+
+const quoteId = '00000000-0000-4000-8000-000000000001';
+const intentRequestId = '00000000-0000-4000-8000-000000000002';
+
+function intent(status: AgentIntent['status'] = 'pending'): AgentIntent {
+  const now = Date.now();
+  const serverTime = new Date(now).toISOString();
+  const quote: ExecutionQuote = {
+    marketId: '9', ticker: 'NEKO', side: 'buy', quantity: '3', quoteId,
+    issuedAt: serverTime, serverTime, expiresAt: new Date(now + 3_000).toISOString(), state: 'active', agent: true,
+    version: 'PriceStrategyV3', priceBasis: 'average', spreadPercent: '10', marketRevision: '2', policyRevision: '3',
+    beforePriceMinor: '24800', afterPriceMinor: '25000', availableMinor: '328000',
+    positionQuantity: '0', reserveQuantity: '95', priceMinor: '24800', grossMinor: '74400',
+    rate: '10', feeMinor: '7440', netMinor: '81840',
+  };
+  const receipt: PersonalReceipt = {
+    marketId: '9', ticker: 'NEKO', side: 'buy', quantity: '3', priceMinor: '25000', grossMinor: '75000',
+    rate: '10', feeMinor: '7500', netMinor: '82500', priceBasis: 'average', id: '84', operationId: '155',
+    quoteId, executionMode: 'market', quotedGrossMinor: '74400', quotedFeeMinor: '7440', quotedNetMinor: '81840',
+    executedAt: serverTime, balanceMinor: '245500', costMinor: '82500', realizedMinor: '0',
+    positionQuantity: '3', reserveQuantity: '92',
+  };
+  return {
+    id: '71', requestId: intentRequestId, connectionId: '2', clientId: 'chatgpt', userId: '1',
+    target: '9', revision: '4', expiresAt: new Date(now + 30_000).toISOString(),
+    audience: 'client', kind: 'buy_shares', quoteId, terms: quote,
+    status,
+    ...(status === 'confirmed' ? {decidedAt: serverTime, result: {
+      requestId: intentRequestId, kind: 'trade' as const, status: 'confirmed' as const,
+      createdAt: serverTime, receipt,
+    }} : {}),
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
+
+describe('IntegrationsClient trade intent consent', () => {
+  it('includes the connection lookup delay in the client-side intent age', async () => {
+    vi.stubGlobal('fetch', async (input: string): Promise<Response> => {
+      const path = new URL(input, 'https://botx.test').pathname;
+      if (path === '/api/v1/me/agent-intents/71') return Response.json(intent());
+      if (path === '/api/v1/me/agent-connections') {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return Response.json({items: [{id: '2', ownerId: '1', revision: '1', clientId: 'chatgpt', audience: 'client'}]});
+      }
+      throw new Error('Unexpected request: ' + path);
+    });
+    const client = new IntegrationsClient(new EconomyClient(vi.fn()), vi.fn());
+    client.open({id: '1', roles: ['player']});
+
+    const result = await client.intent('71', new AbortController().signal);
+    expect(result.active).toBe(true);
+    expect(result.item.clientElapsedMs).toBeGreaterThanOrEqual(35);
+  });
+
+  it('keeps the intent decision window separate and sends explicit slippage consent once', async () => {
+    const response = intent('confirmed');
+    const calls: Array<{path: string; body: Record<string, unknown>; stored: string}> = [];
+    vi.stubGlobal('fetch', async (input: string, init: RequestInit): Promise<Response> => {
+      const path = new URL(input, 'https://botx.test').pathname;
+      const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      const stored = Object.keys(sessionStorage).map((key: string) => sessionStorage.getItem(key) ?? '').join('\n');
+      calls.push({path, body, stored});
+      return Response.json(response);
+    });
+    const api = new EconomyClient(vi.fn());
+    const confirmed = vi.fn();
+    const client = new IntegrationsClient(api, confirmed);
+    client.open({id: '1', roles: ['player']});
+
+    await expect(client.decide(intent(), 'confirm', true)).resolves.toMatchObject({status: 'confirmed'});
+    expect(response.audience === 'client' && response.expiresAt).not.toBe(
+      response.audience === 'client' ? response.terms.expiresAt : undefined);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.path).toBe('/api/v1/me/agent-intents/71/confirm');
+    expect(calls[0]?.body).toMatchObject({expectedRevision: '4', allowSlippage: true, requestId: expect.any(String)});
+    expect(calls[0]?.stored).not.toContain('allowSlippage');
+    expect(confirmed).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not infer consent from a market receipt in a live response', async (): Promise<void> => {
+    vi.stubGlobal('fetch', async (): Promise<Response> => Response.json(intent('confirmed')));
+    const confirmed = vi.fn();
+    const client = new IntegrationsClient(new EconomyClient(vi.fn()), confirmed);
+    client.open({id: '1', roles: ['player']});
+    await expect(client.decide(intent(), 'confirm', false)).rejects.toThrow();
+    expect(confirmed).not.toHaveBeenCalled();
+    expect(client.unresolved).toBe(true);
+  });
+
+  it('does not allow slippage consent on an administrative intent', () => {
+    const client = new IntegrationsClient(new EconomyClient(vi.fn()), vi.fn());
+    client.open({id: '1', roles: ['admin', 'player']});
+    const adminIntent: AgentIntent = {
+      ...intent(), audience: 'admin', kind: 'open_market', target: '9',
+      terms: {expectedRevision: '1', reason: 'review'},
+    };
+    expect(() => client.decide(adminIntent, 'confirm', true)).toThrow('Invalid integration response');
+  });
+});

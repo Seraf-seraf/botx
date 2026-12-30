@@ -3,7 +3,7 @@ import {createHmac, randomUUID} from 'node:crypto';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {mobileScreens} from './mobile-layout';
 import {expect, test} from '@playwright/test';
-import type {Browser, Page, Response} from '@playwright/test';
+import type {Browser, Page, Request, Response} from '@playwright/test';
 import type {Delisting, MarketResult, Payout} from '../../src/shared/data/admin-contracts';
 import type {ExecutionQuote, PersonalReceipt, Portfolio, TradeResult, TradeSide} from '../../src/shared/data/contracts';
 import type {Session} from '../../src/shared/data/economy-client';
@@ -185,18 +185,21 @@ async function checkOversell(page: Page): Promise<void> {
   await input.fill('4');
   const warning = page.getByRole('alert');
   await expect(warning).toContainText('Доступно для продажи: 3 шт.');
-  await expect(page.getByRole('button', {name: 'Подтвердить продажу'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'})).toBeDisabled();
   await capture(page, 'sell-insufficient-shares');
   const bottomPx = await input.evaluate((field: HTMLElement): number => field.parentElement!.getBoundingClientRect().bottom);
   const topPx = await warning.evaluate((alert: HTMLElement): number => alert.getBoundingClientRect().top);
   expect(topPx - bottomPx).toBeGreaterThanOrEqual(minWarningGapPx);
   await click(page, 'Указать 3 шт.');
-  await expect(page.getByRole('button', {name: 'Подтвердить продажу'})).toBeEnabled();
+  await expect(page.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'})).toBeEnabled();
   await click(page, 'Назад');
+  await expect(page.getByRole('button', {name: 'Купить'})).toBeVisible();
 }
 
 interface ExecuteOptions {
-  beforeConfirm?: () => Promise<void>;
+  beforeConfirm?: (quote: ExecutionQuote) => Promise<void>;
+  expireBeforeConfirm?: boolean;
+  expectedMode?: 'fixed' | 'market' | 'either';
   captureConfirmed?: string;
 }
 
@@ -208,15 +211,34 @@ async function execute(
   options: ExecuteOptions = {},
 ): Promise<Execution> {
   const buy = side === 'buy';
-  const quoted = page.waitForResponse(
+  let issueCount = 0;
+  let tradeCount = 0;
+  const countRequests = (request: Request): void => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/api/v1/trade/quotes') && request.method() === 'POST') issueCount++;
+    if (url.pathname.endsWith('/api/v1/trades') && request.method() === 'POST') tradeCount++;
+  };
+  page.on('request', countRequests);
+  const previewed = page.waitForResponse(
     (reply: Response): boolean =>
-      reply.url().endsWith('/api/v1/trade/quotes') && reply.request().postDataJSON().quantity === quantity,
+      reply.url().endsWith('/api/v1/trade/preview') && reply.request().postDataJSON().quantity === quantity,
   );
   await click(page, buy ? 'Купить' : 'Продать');
   await page.getByLabel('Количество акций').fill(quantity);
-  let q: ExecutionQuote = await (await quoted).json();
+  const preview: ExecutionQuote = await (await previewed).json();
+  expect(preview).not.toHaveProperty('quoteId');
+  expect(preview).toMatchObject({ticker: 'NAVI', side, quantity, rate: '5', priceBasis: 'average', spreadPercent: '10'});
+  await expect(page.getByText(amount(preview.netMinor), {exact: true})).toBeVisible();
+  expect(issueCount).toBe(0);
+  await expect(page.getByText('Цена пока не зафиксирована.', {exact: false})).toBeVisible();
+  await capture(page, side + '-preview-' + quantity);
+  const issued = response(page, '/trade/quotes', 'POST');
+  await click(page, 'Зафиксировать цену на 3 секунды');
+  const q: ExecutionQuote = await (await issued).json();
   expect(q).toMatchObject({ticker: 'NAVI', side, quantity, rate: '5', priceBasis: 'average', spreadPercent: '10'});
-  expect(Date.parse(q.expiresAt!) - Date.parse(q.issuedAt)).toBe(30_000);
+  expect(q).toMatchObject({state: 'active', quoteId: expect.any(String), serverTime: expect.any(String)});
+  expect(Date.parse(q.expiresAt!) - Date.parse(q.issuedAt)).toBe(3_000);
+  expect(issueCount).toBe(1);
   const gross = BigInt(q.grossMinor);
   const unit = BigInt(q.priceMinor);
   const shares = BigInt(quantity);
@@ -225,8 +247,15 @@ async function execute(
   const fee = (gross * BigInt(q.rate) + 50n) / 100n;
   const net = buy ? gross + fee : gross - fee;
   expect([q.grossMinor, q.feeMinor, q.netMinor]).toEqual([String(gross), String(fee), String(net)]);
-  await expect(page.getByText(amount(q.netMinor), {exact: true})).toBeVisible();
-  await capture(page, side + '-quote-' + quantity);
+  await expect(page.locator('dl div').filter({hasText: buy ? 'К списанию' : 'К зачислению'}).getByText(amount(q.netMinor), {exact: true})).toBeVisible();
+  if (options.expireBeforeConfirm) {
+    await page.waitForTimeout(3_100);
+    await expect(page.getByText('Срок фиксации истёк. Исполнение будет по текущей цене.', {exact: true})).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Исполнить по текущей цене', exact: true})).toBeEnabled();
+    await capture(page, 'market-ready-' + side + '-' + quantity);
+  } else {
+    await expect(page.getByRole('button', {name: buy ? 'Подтвердить покупку' : 'Подтвердить продажу'})).toBeEnabled();
+  }
   if (expireAccess) {
     // Let the server expire this player's access between quote and execution.
     await page.route('**/api/v1/trades', async (route): Promise<void> => {
@@ -236,104 +265,206 @@ async function execute(
       await route.continue();
     }, {times: 1});
   }
-  if (options.beforeConfirm) await options.beforeConfirm();
+  if (options.beforeConfirm) await options.beforeConfirm(q);
   const sent = response(page, '/trades', 'POST');
   const renewed = expireAccess && response(page, '/auth/refresh', 'POST');
   const retried = expireAccess && page.waitForResponse(
     (reply: Response): boolean => reply.url().endsWith('/api/v1/trades') && reply.status() !== 401,
   );
-  await click(page, buy ? 'Подтвердить покупку' : 'Подтвердить продажу');
+  await click(page, options.expireBeforeConfirm ? 'Исполнить по текущей цене' : buy ? 'Подтвердить покупку' : 'Подтвердить продажу');
   const first = await sent;
-  let reply = retried ? await retried : first;
+  const reply = retried ? await retried : first;
   if (renewed) {
     expect(first.status()).toBe(401);
     expect((await renewed).status()).toBe(200);
     expect(reply.request().postDataJSON()).toEqual(first.request().postDataJSON());
   }
-  let result: TradeResult = await reply.json();
-  if (result.status === 'rejected') {
-    expect(result.code).toBe('quote_changed');
-    if (!result.quote?.quoteId) throw Error('Changed quote was not returned');
-    expect(result.quote.quoteId).not.toBe(q.quoteId);
-    q = result.quote;
-    await expect(page.getByRole('alert')).toContainText('Условия изменились. Проверьте новую сумму.');
-    await expect(page.getByText(amount(q.netMinor), {exact: true})).toBeVisible();
-    await capture(page, 'changed-calculation-before-retry');
-    const retriedQuote = response(page, '/trades', 'POST');
-    await click(page, buy ? 'Подтвердить покупку' : 'Подтвердить продажу');
-    reply = await retriedQuote;
-    result = await reply.json();
-  }
-  if (result.status !== 'confirmed' || !result.receipt) throw Error('Trade was not confirmed after review');
+  const result: TradeResult = await reply.json();
+  expect(result.status, result.code).toBe('confirmed');
+  if (!result.receipt) throw Error('Trade was not confirmed');
+  expect(tradeCount).toBe(expireAccess ? 2 : 1);
+  expect(issueCount).toBe(1);
   const execution: Execution = {...result, receipt: result.receipt};
-  expect(execution).toMatchObject({
-    kind: 'trade',
-    status: 'confirmed',
-    receipt: {
-      side,
-      quantity,
-      priceBasis: 'average',
-      quoteId: q.quoteId,
-      priceMinor: q.priceMinor,
-      grossMinor: q.grossMinor,
-      feeMinor: q.feeMinor,
-      netMinor: q.netMinor,
-      balanceMinor: String(BigInt(q.availableMinor) + (buy ? -BigInt(q.netMinor) : BigInt(q.netMinor))),
-    },
-  });
-  expect(reply.request().postDataJSON()).toEqual({requestId: execution.requestId, quoteId: q.quoteId});
   const r = execution.receipt;
-  await expect(page.getByText('Чек №' + r.id + ' · Операция №' + r.operationId, {exact: false})).toBeVisible();
+  const expectedMode = options.expectedMode ?? (options.expireBeforeConfirm ? 'market' : 'fixed');
+  expect(execution).toMatchObject({
+    kind: 'trade', status: 'confirmed',
+    receipt: {side, quantity, priceBasis: 'average', quoteId: q.quoteId,
+      quotedGrossMinor: q.grossMinor, quotedFeeMinor: q.feeMinor, quotedNetMinor: q.netMinor},
+  });
+  if (expectedMode === 'either') expect(['fixed', 'market']).toContain(r.executionMode);
+  else expect(r.executionMode).toBe(expectedMode);
+  if (r.executionMode === 'fixed') {
+    expect([r.priceMinor, r.grossMinor, r.feeMinor, r.netMinor]).toEqual([q.priceMinor, q.grossMinor, q.feeMinor, q.netMinor]);
+  } else {
+    if (options.expireBeforeConfirm) expect(r.grossMinor).not.toBe(q.grossMinor);
+    const actualGross = BigInt(r.grossMinor);
+    const actualFee = (actualGross * BigInt(r.rate) + 50n) / 100n;
+    expect(r.feeMinor).toBe(String(actualFee));
+    expect(r.netMinor).toBe(String(buy ? actualGross + actualFee : actualGross - actualFee));
+  }
+  expect(r.balanceMinor).toBe(String(BigInt(q.availableMinor) + (buy ? -BigInt(r.netMinor) : BigInt(r.netMinor))));
+  expect(reply.request().postDataJSON()).toEqual({requestId: execution.requestId, quoteId: q.quoteId, allowSlippage: true});
+  await expect(page.getByText('Чек №' + r.id)).toContainText('Операция №' + r.operationId);
   await expect(page.getByText(amount(r.balanceMinor), {exact: true})).toBeVisible();
   if (options.captureConfirmed) await capture(page, options.captureConfirmed);
+  page.off('request', countRequests);
   checkSupply();
   return execution;
 }
 
-async function checkExpiryAfterResume(page: Page): Promise<void> {
-  await page.clock.install({time: new Date()});
-  const firstQuote = response(page, '/trade/quotes', 'POST');
-  await click(page, 'Купить');
-  const first: ExecutionQuote = await (await firstQuote).json();
-  expect(first).toMatchObject({side: 'buy', quantity: '3', rate: '5', priceBasis: 'average'});
+async function directTrade(account: Account, marketId: string, side: TradeSide, quantity: string): Promise<TradeResult> {
+  const headers = {authorization: 'Bearer ' + account.session.accessToken};
+  const issued = await account.page.request.post('/api/v1/trade/quotes', {
+    headers, data: {requestId: randomUUID(), marketId, side, quantity},
+  });
+  expect(issued.status()).toBe(200);
+  const quote: ExecutionQuote = await issued.json();
+  expect(quote).toMatchObject({state: 'active', side, quantity, quoteId: expect.any(String)});
+  expect(Date.parse(quote.expiresAt!) - Date.parse(quote.issuedAt)).toBe(3_000);
+  const executed = await account.page.request.post('/api/v1/trades', {
+    headers, data: {requestId: randomUUID(), quoteId: quote.quoteId, allowSlippage: false},
+  });
+  expect(executed.status()).toBe(200);
+  const result: TradeResult = await executed.json();
+  expect(result).toMatchObject({status: 'confirmed', receipt: {quoteId: quote.quoteId, executionMode: 'fixed'}});
+  return result;
+}
 
-  const visibility = async (hidden: boolean): Promise<void> => {
-    await page.evaluate((value: boolean): void => {
-      Object.defineProperty(document, 'hidden', {configurable: true, value});
-      document.dispatchEvent(new Event('visibilitychange'));
-    }, hidden);
+async function checkQuoteCancellation(account: Account): Promise<void> {
+  const {page, session} = account;
+  const finances = financialState();
+  let issueCount = 0;
+  let tradeCount = 0;
+  const countRequests = (request: Request): void => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/api/v1/trade/quotes') && request.method() === 'POST') issueCount++;
+    if (url.pathname.endsWith('/api/v1/trades') && request.method() === 'POST') tradeCount++;
   };
-  await visibility(true);
-  await expect.poll(() => page.evaluate(() => document.hidden)).toBe(true);
-  await page.setViewportSize({width: 390, height: 320});
-  await page.clock.setSystemTime(new Date(Date.now() + 30_001));
-  await visibility(false);
-  await page.setViewportSize({width: 390, height: 844});
-  await expect.poll(() => page.evaluate(() => document.hidden)).toBe(false);
-  await expect(page.getByText('Срок расчёта истёк.', {exact: true})).toBeVisible();
-  await capture(page, 'quote-expired');
-  await capture(page, 'return-after-minimize');
+  page.on('request', countRequests);
+  const firstPreview = page.waitForResponse((reply: Response): boolean =>
+    reply.url().endsWith('/api/v1/trade/preview') && reply.request().postDataJSON().quantity === '1');
+  await click(page, 'Купить');
+  await page.getByLabel('Количество акций').fill('1');
+  expect((await firstPreview).status()).toBe(200);
+  const firstIssue = response(page, '/trade/quotes', 'POST');
+  await click(page, 'Зафиксировать цену на 3 секунды');
+  const first: ExecutionQuote = await (await firstIssue).json();
+  const canceledByChange = response(page, '/trade/quotes/cancel', 'POST');
+  const nextPreview = page.waitForResponse((reply: Response): boolean =>
+    reply.url().endsWith('/api/v1/trade/preview') && reply.request().postDataJSON().quantity === '2');
+  await page.getByLabel('Количество акций').fill('2');
+  const canceled: ExecutionQuote = await (await canceledByChange).json();
+  expect(canceled).toMatchObject({quoteId: first.quoteId, state: 'canceled'});
+  expect((await nextPreview).status()).toBe(200);
+  const canceledTrade = await page.request.post('/api/v1/trades', {
+    headers: {authorization: 'Bearer ' + session.accessToken},
+    data: {requestId: randomUUID(), quoteId: first.quoteId, allowSlippage: true},
+  });
+  expect(canceledTrade.status()).toBe(409);
+  expect(await canceledTrade.json()).toMatchObject({status: 'rejected', code: 'quote_canceled'});
+  expect(issueCount).toBe(1);
+  await expect(page.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'})).toBeEnabled();
 
-  const refreshedQuote = response(page, '/trade/quotes', 'POST');
-  await click(page, 'Обновить расчёт');
-  const refreshed: ExecutionQuote = await (await refreshedQuote).json();
-  expect(refreshed.quoteId).toBeTruthy();
-  expect(refreshed.quoteId).not.toBe(first.quoteId);
-  await expect(page.getByRole('button', {name: 'Подтвердить покупку'})).toBeEnabled();
-  await capture(page, 'refreshed-calculation-before-retry');
+  const secondIssue = response(page, '/trade/quotes', 'POST');
+  await click(page, 'Зафиксировать цену на 3 секунды');
+  const second: ExecutionQuote = await (await secondIssue).json();
+  expect(second.quoteId).not.toBe(first.quoteId);
+  const issuedAt = performance.now();
+  const restored = response(page, '/trade/quotes?marketId=' + second.marketId, 'GET');
+  await page.reload();
+  const restoredReply = await restored;
+  expect(restoredReply.status()).toBe(200);
+  const activeQuote: ExecutionQuote | null = await restoredReply.json();
+  if (activeQuote) {
+    expect(activeQuote).toMatchObject({quoteId: second.quoteId, state: 'active'});
+    await expect(page.getByRole('button', {name: 'Отменить фиксацию'})).toBeVisible();
+    const canceledByPlayer = response(page, '/trade/quotes/cancel', 'POST');
+    await click(page, 'Отменить фиксацию');
+    expect(await (await canceledByPlayer).json()).toMatchObject({quoteId: second.quoteId, state: 'canceled'});
+  } else {
+    expect(performance.now() - issuedAt).toBeGreaterThanOrEqual(2_900);
+    await expect(page.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'})).toBeEnabled();
+  }
+  expect(issueCount).toBe(2);
+  expect(tradeCount).toBe(0);
+
+  const active = await page.request.get('/api/v1/trade/quotes?marketId=' + second.marketId, {headers: {authorization: 'Bearer ' + session.accessToken}});
+  expect(active.status()).toBe(200);
+  expect(await active.json()).toBeNull();
+  expect(financialState()).toBe(finances);
+  page.off('request', countRequests);
   await click(page, 'В портфель');
+}
+
+async function checkExpiryAfterResume(account: Account): Promise<void> {
+  const {page} = account;
+  let issueCount = 0;
+  let tradeCount = 0;
+  const countRequests = (request: Request): void => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/api/v1/trade/quotes') && request.method() === 'POST') issueCount++;
+    if (url.pathname.endsWith('/api/v1/trades') && request.method() === 'POST') tradeCount++;
+  };
+  page.on('request', countRequests);
+  const finances = financialState();
+  const firstPreview = page.waitForResponse((reply: Response): boolean =>
+    reply.url().endsWith('/api/v1/trade/preview') && reply.request().postDataJSON().quantity === '3');
+  await click(page, 'Купить');
+  const preview: ExecutionQuote = await (await firstPreview).json();
+  expect(preview).toMatchObject({side: 'buy', quantity: '3', rate: '5', priceBasis: 'average'});
+  expect(preview).not.toHaveProperty('quoteId');
+  expect(issueCount).toBe(0);
+  await capture(page, 'preview-before-reserve');
+
+  const issued = response(page, '/trade/quotes', 'POST');
+  await click(page, 'Зафиксировать цену на 3 секунды');
+  const first: ExecutionQuote = await (await issued).json();
+  expect(first).toMatchObject({side: 'buy', quantity: '3', rate: '5', priceBasis: 'average', state: 'active'});
+  expect(Date.parse(first.expiresAt!) - Date.parse(first.issuedAt)).toBe(3_000);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', {configurable: true, value: true});
+    Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(3_100);
+  const active = response(page, '/trade/quotes?marketId=' + first.marketId, 'GET');
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'hidden');
+    Reflect.deleteProperty(document, 'visibilityState');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const activeResponse = await active;
+  expect(activeResponse.status()).toBe(200);
+  expect(await activeResponse.json()).toBeNull();
+  await expect(page.getByText('Срок фиксации истёк. Исполнение будет по текущей цене.', {exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Исполнить по текущей цене'})).toBeEnabled();
+  expect(issueCount).toBe(1);
+  expect(tradeCount).toBe(0);
+  const refusalReply = await page.request.post('/api/v1/trades', {
+    headers: {authorization: 'Bearer ' + account.session.accessToken},
+    data: {requestId: randomUUID(), quoteId: first.quoteId, allowSlippage: false},
+  });
+  expect(refusalReply.status()).toBe(409);
+  const refused: TradeResult = await refusalReply.json();
+  expect(refused).toMatchObject({status: 'rejected', code: 'quote_expired'});
+  expect(financialState()).toBe(finances);
+  await capture(page, 'expired-after-resume');
+  await click(page, 'В портфель');
+  page.off('request', countRequests);
 }
 
 async function checkInsufficientFunds(page: Page): Promise<void> {
   const quoted = page.waitForResponse((reply: Response): boolean =>
-    reply.url().endsWith('/api/v1/trade/quotes') && reply.request().postDataJSON().quantity === '1000');
+    reply.url().endsWith('/api/v1/trade/preview') && reply.request().postDataJSON().quantity === '1000');
   await click(page, 'Купить');
   await page.getByLabel('Количество акций').fill('1000');
   const q: ExecutionQuote = await (await quoted).json();
   expect(q).toMatchObject({side: 'buy', quantity: '1000', rate: '5', code: 'insufficient_funds'});
   expect(BigInt(q.netMinor)).toBeGreaterThan(BigInt(q.availableMinor));
   await expect(page.getByRole('alert')).toContainText('Уменьшите количество акций.');
-  await expect(page.getByRole('button', {name: 'Подтвердить покупку'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'})).toBeDisabled();
   await capture(page, 'buy-insufficient-bc');
   await click(page, 'В портфель');
 }
@@ -347,18 +478,21 @@ async function portfolio(page: Page): Promise<Portfolio> {
 }
 
 test('be06 initial', async ({browser}): Promise<void> => {
-  const [{page: admin, session: adminSession}, {page: player}, {page: owner}] = await Promise.all([
+  const [adminAccount, playerAccount, ownerAccount] = await Promise.all([
     open(browser, adminId),
     open(browser, playerId),
     open(browser, ownerId),
   ]);
+  const {page: admin, session: adminSession} = adminAccount;
+  const {page: player} = playerAccount;
+  const {page: owner} = ownerAccount;
   const marketId = query(`SELECT m.id FROM markets m JOIN listing_applications a ON m.application_id=a.id
     WHERE m.ticker='NAVI' AND a.status='approved' AND m.status='awaiting_open'`);
   expect(marketId).toMatch(/^[1-9]\d*$/);
   await openMarket(admin, marketId, adminSession);
   await player.getByRole('link', {name: 'Биржа', exact: true}).click();
   await player.getByRole('link', {name: /NAVI/}).click();
-  const bought = await execute(player, 'buy', '3', true, {captureConfirmed: 'buy-confirmed-3'});
+  const bought = await execute(player, 'buy', '3', true, {expectedMode: 'either', captureConfirmed: 'buy-confirmed-3'});
   await capture(player, 'receipt');
   expect(await portfolio(player)).toMatchObject({
     availableMinor: bought.receipt.balanceMinor,
@@ -367,16 +501,27 @@ test('be06 initial', async ({browser}): Promise<void> => {
   await capture(player, 'holding');
   await player.getByRole('link', {name: /NAVI/}).click();
   await checkOversell(player);
-  const sold = await execute(player, 'sell', '3', true, {captureConfirmed: 'sell-confirmed-3'});
+  const observer = await open(browser, playerId);
+  await checkQuoteCancellation({page: player, session: observer.session});
+  await player.getByRole('link', {name: /NAVI/}).click();
+  const sold = await execute(player, 'sell', '3', true, {expectedMode: 'either', captureConfirmed: 'sell-confirmed-3'});
   expect(sold.receipt).toMatchObject({priceBasis: 'average', positionQuantity: '0', costMinor: '0'});
   expect(await portfolio(player)).toMatchObject({items: [], availableMinor: sold.receipt.balanceMinor});
   await player.getByRole('link', {name: 'На биржу'}).click();
   await player.getByRole('link', {name: /NAVI/}).click();
-  await checkExpiryAfterResume(player);
+  await checkExpiryAfterResume({page: player, session: observer.session});
+  await observer.page.close();
   await player.getByRole('link', {name: 'На биржу'}).click();
   await player.getByRole('link', {name: /NAVI/}).click();
+  await execute(player, 'buy', '2', false, {
+    expireBeforeConfirm: true,
+    beforeConfirm: async (): Promise<void> => {
+      await directTrade(ownerAccount, marketId, 'buy', '7');
+    },
+    captureConfirmed: 'market-buy-confirmed-2',
+  });
+  await player.getByRole('link', {name: 'К рынку NAVI'}).click();
   await checkInsufficientFunds(player);
-  await player.getByRole('link', {name: 'На биржу'}).click();
   await player.getByRole('link', {name: /NAVI/}).click();
   await click(owner, 'Мои боты');
   const approved = owner.getByRole('link', {name: /Одобрен.*NAVI/});
@@ -384,12 +529,13 @@ test('be06 initial', async ({browser}): Promise<void> => {
   await expect(approved).not.toContainText('Торги ещё не открыты');
   await approved.click();
   await expect(owner.getByText('Торги открыты', {exact: true})).toBeVisible();
-  await expect(owner.getByText('10 000 акций', {exact: true})).toHaveCount(2);
+  await expect(owner.getByText('10 000 акций', {exact: true})).toBeVisible();
+  await expect(owner.getByText('9 991 акция', {exact: true})).toBeVisible();
   await owner.getByRole('link', {name: 'Текущий статус на бирже'}).click();
   await execute(player, 'buy', '6', false, {
     captureConfirmed: 'player-buy-confirmed-6',
     beforeConfirm: async (): Promise<void> => {
-      await execute(owner, 'buy', '7', false, {captureConfirmed: 'owner-buy-confirmed-7'});
+      await directTrade(ownerAccount, marketId, 'buy', '7');
     },
   });
   await admin.getByRole('link', {name: 'Исключение и выкуп'}).click();
@@ -402,17 +548,17 @@ test('be06 initial', async ({browser}): Promise<void> => {
   expect(scheduled.market.status).toBe('sell_only');
   expect(Date.parse(scheduled.market.deadline!) - Date.parse(scheduled.createdAt)).toBe(14 * dayMs);
   await player.getByRole('link', {name: 'К рынку NAVI'}).click();
-  await expect(player.getByText('Доступно для покупки · 0 шт.')).toBeVisible();
+  await expect(player.getByText('Доступно к покупке: 0 шт.')).toBeVisible();
   await expect(player.getByRole('button', {name: 'Купить'})).toBeDisabled();
   await expect(player.getByRole('button', {name: 'Продать'})).toBeEnabled();
   await capture(player, 'sell-only');
-  expect((await execute(player, 'sell', '1')).receipt.positionQuantity).toBe('5');
+  expect((await execute(player, 'sell', '1')).receipt.positionQuantity).toBe('7');
   expect(query("SELECT locked_minor FROM wallets WHERE kind='system'")).not.toBe('0');
   const drainedMinor = query("SELECT available_minor FROM wallets WHERE kind='system'");
   await adjustReserve(admin, drainedMinor, false);
   expect(query("SELECT available_minor FROM wallets WHERE kind='system'")).toBe('0');
   expect(query("SELECT locked_minor FROM wallets WHERE kind='system'")).not.toBe('0');
-  expect(query('SELECT COUNT(*), SUM(quantity) FROM positions WHERE quantity>0')).toBe('2|12');
+  expect(query('SELECT COUNT(*), SUM(quantity) FROM positions WHERE quantity>0')).toBe('2|21');
   const record: Checkpoint = {marketId, bought, sold, drainedMinor};
   writeFileSync(checkpoint, JSON.stringify(record), {flag: 'wx'});
   await Promise.all([player.close(), owner.close(), admin.close()]);
@@ -424,7 +570,9 @@ async function replay({page, session}: Account, previous: Execution): Promise<vo
   const status = await page.request.get('/api/v1/requests/' + requestId, {headers});
   expect(status.status()).toBe(200);
   expect(await status.json()).toEqual(previous);
-  const repeated = await page.request.post('/api/v1/trades', {headers, data: {requestId, quoteId: receipt.quoteId}});
+  const repeated = await page.request.post('/api/v1/trades', {
+    headers, data: {requestId, quoteId: receipt.quoteId, allowSlippage: true},
+  });
   expect(repeated.status()).toBe(200);
   expect(await repeated.json()).toEqual(previous);
 }
@@ -435,10 +583,11 @@ async function ownReceipt(account: Account, paid: Delisting): Promise<void> {
   await page.goto('/#/wallet/history');
   await page.getByRole('link', {name: 'Мой чек по операции №' + paid.operationId, exact: true}).click();
   await expect(page.getByRole('heading', {name: 'Выкуп акций', exact: true})).toBeVisible();
-  await expect(page.getByText('Чек №' + own.receiptId + ' · Операция №' + paid.operationId)).toBeVisible();
+  await expect(page.getByText('Чек №' + own.receiptId)).toContainText('Операция №' + paid.operationId);
+  await expect(page.getByText('Изменение итоговой суммы')).toHaveCount(0);
   await expect(page.getByText(amount(own.netMinor), {exact: true})).toBeVisible();
   await page.getByRole('link', {name: 'История сделок'}).click();
-  await page.getByRole('link', {name: /Выкуп · NAVI/}).click();
+  await page.getByRole('link', {name: /Выкуп NAVI/}).click();
   await expect(page).toHaveURL(new RegExp('#/trades/' + own.receiptId + '$'));
   await expect(page.getByText(amount(own.feeMinor), {exact: true})).toBeVisible();
   const pf = await portfolio(page);
@@ -468,11 +617,11 @@ test('be06 restart', async ({browser}): Promise<void> => {
   const calculation = paid.calculation;
   if (!calculation) throw Error('Missing completed buyout calculation');
   expect(paid).toMatchObject({status: 'settled', deficitMinor: '0', market: {reserveQuantity: '10000'},
-    calculation: {quantity: '12', priceBasis: 'average', rate: '5'}});
+    calculation: {quantity: '21', priceBasis: 'average', rate: '5'}});
   expect(BigInt(calculation.feeMinor)).toBe((BigInt(calculation.grossMinor) * 5n + 50n) / 100n);
   expect(BigInt(calculation.netMinor) + BigInt(calculation.feeMinor)).toBe(BigInt(calculation.grossMinor));
   expect(paid.items).toHaveLength(2);
-  expect(paid.items.reduce((sum: bigint, item: Payout): bigint => sum + BigInt(item.quantity), 0n)).toBe(12n);
+  expect(paid.items.reduce((sum: bigint, item: Payout): bigint => sum + BigInt(item.quantity), 0n)).toBe(21n);
   expect(paid.items.reduce((sum: bigint, item: Payout): bigint => sum + BigInt(item.grossMinor), 0n)).toBe(BigInt(calculation.grossMinor));
   expect(paid.items.reduce((sum: bigint, item: Payout): bigint => sum + BigInt(item.feeMinor), 0n)).toBe(BigInt(calculation.feeMinor));
   expect(paid.items.reduce((sum: bigint, item: Payout): bigint => sum + BigInt(item.netMinor), 0n)).toBe(BigInt(calculation.netMinor));
@@ -502,7 +651,9 @@ test('be06 restart', async ({browser}): Promise<void> => {
     query(`SELECT count(DISTINCT operation_id),count(*),sum(fee_minor),sum(net_minor) FROM trade_receipts
     WHERE quote_id IS NULL`),
   ).toBe(`1|2|${calculation.feeMinor}|${calculation.netMinor}`);
-  expect(query("SELECT count(*) FROM operations WHERE kind IN ('buy','sell')")).toBe('6');
+  expect(query(`SELECT count(*) FILTER (WHERE initiator='user'), count(*) FILTER (WHERE initiator='admin')
+    FROM operations WHERE kind IN ('buy','sell') AND status='confirmed'`)).toBe('7|1');
+  expect(query('SELECT count(*) FROM trade_receipts WHERE quote_id IS NOT NULL')).toBe('7');
   expect(query('SELECT count(*) FROM market_fills WHERE run_id IS NOT NULL')).toBe('2');
   expect(query("SELECT count(*) FROM listing_events WHERE kind='shares_issued'")).toBe('1');
   expect(BigInt(query("SELECT available_minor FROM wallets WHERE kind='system'"))).toBeGreaterThan(0n);

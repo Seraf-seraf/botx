@@ -15,7 +15,9 @@ import (
 )
 
 const (
+	tradePreview        = "/api/v1/trade/preview"
 	tradeQuotes         = "/api/v1/trade/quotes"
+	tradeQuoteCancel    = tradeQuotes + "/cancel"
 	tradesPath          = "/api/v1/trades"
 	tradeReceipt        = tradesPath + "/{id}"
 	portfolioPath       = "/api/v1/portfolio"
@@ -50,19 +52,21 @@ func (route tradingRoute) allow() string {
 // including for a replay of a previously accepted market command.
 func RegisterTrading(mux *http.ServeMux, auth *identity.Service, svc *trading.Service) {
 	for path, route := range map[string]tradingRoute{
-		tradeQuotes:     {post: identity.Trade},
-		tradesPath:      {get: identity.ReadTrades, post: identity.Trade},
-		tradeReceipt:    {get: identity.ReadTrades},
-		portfolioPath:   {get: identity.ReadTrades},
-		marketTrades:    {get: identity.ReadMarketTrades},
-		marketEvents:    {get: identity.ReadMarketTrades},
-		delistingPath:   {get: identity.ReadMarketTrades},
-		openMarket:      {post: identity.ManageMarkets},
-		suspendMarket:   {post: identity.ManageMarkets},
-		resumeMarket:    {post: identity.ManageMarkets},
-		marketLimits:    {post: identity.ManageMarkets},
-		startDelisting:  {post: identity.ManageMarkets},
-		finishDelisting: {post: identity.ManageMarkets},
+		tradePreview:     {post: identity.Trade},
+		tradeQuotes:      {get: identity.ReadTrades, post: identity.Trade},
+		tradeQuoteCancel: {post: identity.Trade},
+		tradesPath:       {get: identity.ReadTrades, post: identity.Trade},
+		tradeReceipt:     {get: identity.ReadTrades},
+		portfolioPath:    {get: identity.ReadTrades},
+		marketTrades:     {get: identity.ReadMarketTrades},
+		marketEvents:     {get: identity.ReadMarketTrades},
+		delistingPath:    {get: identity.ReadMarketTrades},
+		openMarket:       {post: identity.ManageMarkets},
+		suspendMarket:    {post: identity.ManageMarkets},
+		resumeMarket:     {post: identity.ManageMarkets},
+		marketLimits:     {post: identity.ManageMarkets},
+		startDelisting:   {post: identity.ManageMarkets},
+		finishDelisting:  {post: identity.ManageMarkets},
 	} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
@@ -141,9 +145,9 @@ func readTrading(r *http.Request, s *trading.Service, p identity.Principal, path
 			return nil, economy.ErrInvalid
 		}
 		switch {
-		case name == "cursor" && path != tradeReceipt:
+		case name == "cursor" && (path == tradesPath || path == portfolioPath || path == marketTrades || path == marketEvents || path == delistingPath):
 			cursor = n
-		case name == "marketId" && path == tradesPath:
+		case name == "marketId" && (path == tradesPath || path == tradeQuotes):
 			marketID = n
 		default:
 			return nil, economy.ErrInvalid
@@ -151,6 +155,11 @@ func readTrading(r *http.Request, s *trading.Service, p identity.Principal, path
 	}
 	ctx := r.Context()
 	switch path {
+	case tradeQuotes:
+		if marketID == 0 {
+			return nil, economy.ErrInvalid
+		}
+		return s.ActiveQuote(ctx, p, marketID)
 	case portfolioPath:
 		return s.Portfolio(ctx, p, cursor)
 	case tradesPath:
@@ -180,18 +189,39 @@ func writeTrading(r *http.Request, s *trading.Service, p identity.Principal, pat
 		return json.Unmarshal(raw, dst, json.RejectUnknownMembers(true), rejectTradeNulls)
 	}
 	switch path {
-	case tradeQuotes:
+	case tradePreview:
 		var order trading.Order
 		if decode(&order) != nil {
 			return nil, economy.ErrInvalid
 		}
-		return s.Quote(ctx, p, order)
-	case tradesPath:
-		var cmd trading.TradeCommand
+		return s.Preview(ctx, p, order)
+	case tradeQuotes:
+		var cmd struct {
+			RequestID string `json:"requestId"`
+			trading.Order
+		}
+		if decode(&cmd) != nil || cmd.RequestID == "" {
+			return nil, economy.ErrInvalid
+		}
+		return s.IssueQuote(ctx, p, trading.IssueCommand{RequestID: cmd.RequestID, Order: cmd.Order})
+	case tradeQuoteCancel:
+		var cmd struct {
+			QuoteID string `json:"quoteId"`
+		}
 		if decode(&cmd) != nil || cmd.QuoteID == "" {
 			return nil, economy.ErrInvalid
 		}
-		return s.Execute(ctx, p, cmd)
+		return s.CancelQuote(ctx, p, cmd.QuoteID)
+	case tradesPath:
+		var cmd struct {
+			RequestID     string `json:"requestId"`
+			QuoteID       string `json:"quoteId"`
+			AllowSlippage *bool  `json:"allowSlippage"`
+		}
+		if decode(&cmd) != nil || cmd.RequestID == "" || cmd.QuoteID == "" || cmd.AllowSlippage == nil {
+			return nil, economy.ErrInvalid
+		}
+		return s.Execute(ctx, p, trading.TradeCommand{RequestID: cmd.RequestID, QuoteID: cmd.QuoteID, AllowSlippage: *cmd.AllowSlippage})
 	case marketLimits:
 		var cmd struct {
 			trading.MarketCommand

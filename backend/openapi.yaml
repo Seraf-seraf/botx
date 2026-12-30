@@ -472,14 +472,18 @@ paths:
   /me/agent-intents/{id}/confirm:
     post:
       summary: Подтвердить точные условия запроса
-      description: Право agent-intents.decide.self. Команда не принимает новые условия действия.
+      description: >
+        Право agent-intents.decide.self. Команда не принимает новые условия действия.
+        Для торгового поручения allowSlippage=true явно разрешает исполнение по текущему рынку,
+        если исходная трёхсекундная котировка истекла до подтверждения. Без этого согласия
+        просроченное торговое поручение не исполняется.
       parameters:
       - $ref: '#/components/parameters/NewsID'
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/ConnectionRevoke'}
+            schema: {$ref: '#/components/schemas/AgentIntentConfirm'}
       responses:
         '200':
           description: Сохранённый результат решения.
@@ -1610,10 +1614,10 @@ paths:
         '404': {$ref: '#/components/responses/ListingMissing'}
         '405': {$ref: '#/components/responses/ListingMethod'}
         '503': {$ref: '#/components/responses/ListingUnavailable'}
-  /trade/quotes:
+  /trade/preview:
     post:
-      summary: Предварительный расчёт покупки или продажи
-      description: Требуется trades.write.self. Применяет цену ко всему объёму. Действует 30 секунд с issuedAt. Баланс и акции остаются свободными.
+      summary: Рассчитать покупку или продажу без удержания активов
+      description: Требуется trades.write.self. Рассчитывает один объём на серверное время. Не выдаёт исполнимую котировку и не блокирует BC или акции.
       requestBody:
         required: true
         content:
@@ -1621,7 +1625,7 @@ paths:
             schema: {$ref: '#/components/schemas/TradeOrder'}
       responses:
         '200':
-          description: Котировка для подтверждения.
+          description: Предварительный расчёт. Поля quoteId и expiresAt отсутствуют.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/TradeQuote'}
@@ -1630,6 +1634,83 @@ paths:
         '403': {$ref: '#/components/responses/MarketForbidden'}
         '404': {$ref: '#/components/responses/TradingMissing'}
         '405': {$ref: '#/components/responses/TradingMethod'}
+        '409': {$ref: '#/components/responses/TradeResultConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/TradeQuoteRejection'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /trade/quotes:
+    get:
+      summary: Восстановить свою активную котировку
+      description: Требуется trades.read.self. Возвращает текущую активную котировку только текущего игрока, включая её канал и серверное время, или JSON null. Котировка действует 3 секунды с issuedAt.
+      parameters:
+      - name: marketId
+        in: query
+        required: true
+        schema: {$ref: '#/components/schemas/ListingPositive'}
+      responses:
+        '200':
+          description: Активная котировка или null, если её нет.
+          content:
+            application/json:
+              schema:
+                type: object
+                nullable: true
+                allOf:
+                - $ref: '#/components/schemas/TradeQuote'
+              examples:
+                noActiveQuote:
+                  value: null
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+    post:
+      summary: Выдать личную котировку на 3 секунды
+      description: Требуется trades.write.self. Создаёт удержание BC или акций для одного объёма. requestId идемпотентен; точный повтор возвращает исходную котировку с актуальным state и serverTime, не продлевая срок. Отдельный активный запрос на ту же пару игрок–рынок отклоняется.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TradeIssueCommand'}
+      responses:
+        '200':
+          description: Выданная котировка или точный повтор.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TradeQuote'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '409': {$ref: '#/components/responses/TradeResultConflict'}
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '422': {$ref: '#/components/responses/TradeQuoteRejection'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /trade/quotes/cancel:
+    post:
+      summary: Снять свою прямую активную котировку
+      description: Требуется trades.write.self. Повтор отмены той же прямой котировки идемпотентен. Котировка другого игрока или агентского канала не отменяется.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TradeQuoteCancelCommand'}
+      responses:
+        '200':
+          description: Котировка в состоянии canceled или её точный повтор.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TradeQuote'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/TradingMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '409': {$ref: '#/components/responses/TradeResultConflict'}
         '413': {$ref: '#/components/responses/ListingTooLarge'}
         '415': {$ref: '#/components/responses/ListingUnsupported'}
         '422': {$ref: '#/components/responses/TradeQuoteRejection'}
@@ -1637,7 +1718,7 @@ paths:
   /trades:
     post:
       summary: Подтвердить расчёт
-      description: Требуется trades.write.self. Передайте выданный игроку quoteId. Для новой цены или нового срока запросите согласие и используйте новый requestId.
+      description: Требуется trades.write.self. До истечения 3 секунд исполняет сохранённые условия котировки. После срока без allowSlippage=true отклоняет команду; при явном согласии считает сделку по текущему рынку и возвращает фактические суммы вместе с исходными условиями. Клиент не передаёт цену или время фиксации.
       requestBody:
         required: true
         content:
@@ -2636,7 +2717,7 @@ paths:
   /requests/{key}:
     get:
       summary: Результат моей команды
-      description: Требуется wallet.read.self. Для административных команд проверяется текущая роль администратора. Возвращает исходный результат, включая отказ и личный чек при исполнении сделки, перевода, оплаты или награды. Для нефинансовых команд разрешений и счетов используйте /payments/requests/{key}.
+      description: Требуется wallet.read.self. Для административных команд проверяется текущая роль администратора. Возвращает исходный результат выдачи торговой котировки, сделки, перевода, оплаты или награды, включая сохранённый отказ и личный чек. Для нефинансовых команд разрешений и счетов используйте /payments/requests/{key}.
       responses:
         '200':
           description: Успех или сохранённый результат запроса
@@ -2645,6 +2726,7 @@ paths:
               schema:
                 oneOf:
                 - $ref: '#/components/schemas/Result'
+                - $ref: '#/components/schemas/TradeQuote'
                 - $ref: '#/components/schemas/TradeResult'
                 - $ref: '#/components/schemas/MarketResult'
                 - $ref: '#/components/schemas/TransferResult'
@@ -3452,6 +3534,7 @@ components:
                 feeMinor: '79546'
                 netMinor: '1670456'
                 issuedAt: '2026-12-27T13:00:00Z'
+                serverTime: '2026-12-27T13:00:00Z'
                 marketRevision: '2'
                 policyRevision: '2'
                 beforePriceMinor: '15000'
@@ -3464,18 +3547,21 @@ components:
                 spreadPercent: '10'
                 code: insufficient_funds
     TradeResultConflict:
-      description: Ключ принадлежит другой команде, котировка уже использована, изменилась или истекла.
+      description: Ключ принадлежит другой команде, котировка занята, исчерпана, отменена, использована или истекла, либо тариф изменился.
       content:
         application/json:
           schema:
             oneOf:
             - $ref: '#/components/schemas/Error'
             - $ref: '#/components/schemas/TradeResult'
+            - $ref: '#/components/schemas/TradeQuote'
           examples:
             key:
               value: {code: idempotency_conflict}
             used:
               value: {requestId: retry, kind: trade, status: rejected, createdAt: '2026-12-27T13:00:00Z', code: quote_used}
+            active:
+              value: {marketId: '1', side: buy, quantity: '3', ticker: QST, priceMinor: '10000', grossMinor: '30000', rate: '5', feeMinor: '1500', netMinor: '31500', issuedAt: '2026-12-27T13:00:00Z', serverTime: '2026-12-27T13:00:00Z', marketRevision: '2', policyRevision: '2', beforePriceMinor: '10000', afterPriceMinor: '10001', availableMinor: '100000', positionQuantity: '0', reserveQuantity: '42', code: quote_active}
     MarketResultConflict:
       description: Ключ принадлежит другой команде или ревизия рынка изменилась.
       content:
@@ -3918,6 +4004,16 @@ components:
       properties:
         requestId: {$ref: '#/components/schemas/TradeKey'}
         expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+    AgentIntentConfirm:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedRevision]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
+        allowSlippage:
+          type: boolean
+          description: Только для торгового поручения. Явно разрешает текущую рыночную цену после истечения трёхсекундной котировки.
     ConnectionResult:
       type: object
       additionalProperties: false
@@ -4803,9 +4899,30 @@ components:
     TradeCommand:
       type: object
       additionalProperties: false
-      required: [requestId, quoteId]
+      required: [requestId, quoteId, allowSlippage]
       properties:
         requestId: {$ref: '#/components/schemas/TradeKey'}
+        quoteId: {$ref: '#/components/schemas/TradeQuoteID'}
+        allowSlippage:
+          type: boolean
+          description: Явное согласие исполнить по текущему рынку, если личная котировка истекла. false запрещает рыночное исполнение.
+      example: {requestId: trade-1, quoteId: '00000000-0000-4000-8000-000000000001', allowSlippage: false}
+    TradeIssueCommand:
+      type: object
+      additionalProperties: false
+      required: [requestId, marketId, side, quantity]
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        marketId: {$ref: '#/components/schemas/ListingPositive'}
+        side: {type: string, enum: [buy, sell]}
+        quantity: {$ref: '#/components/schemas/ListingPositive'}
+      description: Отдельный ключ выдачи котировки. Входные поля ордера передаются на верхнем уровне.
+      example: {requestId: quote-1, marketId: '1', side: buy, quantity: '3'}
+    TradeQuoteCancelCommand:
+      type: object
+      additionalProperties: false
+      required: [quoteId]
+      properties:
         quoteId: {$ref: '#/components/schemas/TradeQuoteID'}
     TradeTerms:
       type: object
@@ -4833,13 +4950,22 @@ components:
       - $ref: '#/components/schemas/TradeTerms'
       - type: object
         description: >
-          Исполнимый расчёт содержит quoteId, expiresAt и version.
-          При отказе возвращается code без quoteId и expiresAt. При sell_only дополнительно действует deadline.
-        required: [issuedAt, marketRevision, policyRevision, beforePriceMinor, afterPriceMinor, availableMinor, positionQuantity, reserveQuantity]
+          preview содержит предварительный расчёт без quoteId, expiresAt и state. Выданная котировка содержит quoteId,
+          expiresAt и state=active; срок равен трём секундам от issuedAt. При отказе выдачи возвращается code без quoteId.
+          Повтор выдачи возвращает исходный срок и текущее state. serverTime — время сервера для данного ответа.
+        required: [issuedAt, serverTime, marketRevision, policyRevision, beforePriceMinor, afterPriceMinor, availableMinor, positionQuantity, reserveQuantity]
         properties:
           quoteId: {$ref: '#/components/schemas/TradeQuoteID'}
           issuedAt: {type: string, format: date-time}
           expiresAt: {type: string, format: date-time}
+          serverTime: {type: string, format: date-time}
+          state:
+            type: string
+            enum: [active, executed, released, canceled, rejected]
+            description: Отсутствует у preview и отказа.
+          agent:
+            type: boolean
+            description: true только для котировки, выданной MCP-агентом.
           deadline: {type: string, format: date-time}
           version: {type: string}
           spreadPercent: {type: string, enum: ['10'], description: Разница между ценами покупки и продажи как доля нейтральной цены.}
@@ -4854,17 +4980,24 @@ components:
           maxOrderGrossMinor: {$ref: '#/components/schemas/ListingPositive'}
           code:
             type: string
-            enum: [insufficient_funds, insufficient_shares, insufficient_reserve_shares, insufficient_reserve, not_configured, trading_disabled, market_limit, trade_limit, market_closed, market_suspended, sell_only, overflow]
+            enum: [insufficient_funds, insufficient_shares, insufficient_reserve_shares, insufficient_reserve, not_configured, trading_disabled, market_limit, trade_limit, market_closed, market_suspended, sell_only, overflow, quote_active, quote_capacity, quote_canceled, quote_expired, quote_used, rate_changed]
     TradeReceipt:
       allOf:
       - $ref: '#/components/schemas/TradeTerms'
       - type: object
-        description: Личная доля сделки и остатки после исполнения. При выкупе вместо quoteId указан runId.
+        description: Личная доля сделки и остатки после исполнения. Добровольная сделка включает фактический режим и исходные суммы котировки. При выкупе вместо quoteId указан runId.
         required: [id, operationId, balanceMinor, costMinor, realizedMinor, positionQuantity, reserveQuantity, executedAt]
         properties:
           id: {$ref: '#/components/schemas/ListingPositive'}
           operationId: {$ref: '#/components/schemas/ListingPositive'}
           quoteId: {$ref: '#/components/schemas/TradeQuoteID'}
+          executionMode:
+            type: string
+            enum: [fixed, market]
+            description: fixed использует срок действия личной котировки; market использует текущую цену после явного согласия.
+          quotedGrossMinor: {$ref: '#/components/schemas/MarketCount'}
+          quotedFeeMinor: {$ref: '#/components/schemas/MarketCount'}
+          quotedNetMinor: {$ref: '#/components/schemas/MarketCount'}
           runId: {$ref: '#/components/schemas/ListingPositive'}
           balanceMinor: {$ref: '#/components/schemas/MarketCount'}
           costMinor: {$ref: '#/components/schemas/MarketCount'}
@@ -4877,17 +5010,17 @@ components:
       additionalProperties: false
       required: [requestId, kind, status, createdAt]
       description: >
-        При успехе содержит receipt. При отказе содержит code.
-        Для quote_expired и quote_changed поле quote содержит актуальный расчёт
-        или причину недоступности. Новый расчёт требует подтверждения.
+        При успехе содержит receipt с фактическими Terms и исходными суммами quote.
+        При отказе содержит code; сервер не вкладывает новый расчёт и не исполняет замену котировки.
       properties:
         requestId: {$ref: '#/components/schemas/TradeKey'}
         kind: {type: string, enum: [trade]}
         status: {type: string, enum: [confirmed, rejected]}
-        code: {type: string, example: quote_changed}
+        code:
+          type: string
+          enum: [quote_active, quote_capacity, quote_canceled, quote_expired, quote_used, rate_changed, insufficient_funds, insufficient_shares, insufficient_reserve_shares, insufficient_reserve, not_configured, trading_disabled, market_limit, trade_limit, market_closed, market_suspended, sell_only, overflow, forbidden]
         createdAt: {type: string, format: date-time}
         receipt: {$ref: '#/components/schemas/TradeReceipt'}
-        quote: {$ref: '#/components/schemas/TradeQuote'}
     TradePage:
       type: object
       required: [items]
@@ -5133,7 +5266,7 @@ components:
           Для модели amm цена пакета зависит от общего Q, базовой цены, K и спреда.
           Счётчики за 24 часа используются только как статистика. При activityTrusted=false показан последний опубликованный
           снимок без подтверждения истории. Публикация сама по себе не разрешает торги.
-        required: [status, revision, asOf, priceMinor, capitalizationMinor, turnoverMinor, N, Q, T24h, U24h, activityTrusted, sourceStatus, dataStatus, tradingEnabled]
+        required: [status, revision, asOf, priceMinor, capitalizationMinor, turnoverMinor, N, Q, T24h, U24h, heldForBuy, activityTrusted, sourceStatus, dataStatus, tradingEnabled]
         properties:
           status: {type: string, enum: [open]}
           revision: {$ref: '#/components/schemas/ListingPositive'}
@@ -5157,7 +5290,16 @@ components:
           tradingEnabled: {type: boolean, description: Рынок допускает хотя бы одну сторону сделки. Итоговые условия и достаточность средств проверяются при расчёте и подтверждении.}
           buyEnabled: {type: boolean}
           sellEnabled: {type: boolean}
-          availableToBuy: {$ref: '#/components/schemas/MarketCount'}
+          heldForBuy:
+            allOf: [{$ref: '#/components/schemas/MarketCount'}]
+            description: Акции, удержанные во всех действующих покупках.
+          availableToBuy:
+            allOf: [{$ref: '#/components/schemas/MarketCount'}]
+            description: Физический резерв за вычетом акций, удержанных в действующих покупках.
+          availableToSell:
+            allOf: [{$ref: '#/components/schemas/MarketCount'}]
+            description: Акции текущего игрока за вычетом его действующих котировок продажи. Только в личном ответе.
+          hasActiveQuote: {type: boolean, description: У текущего игрока есть действующая личная котировка на этот выпуск. Только в личном ответе.}
           weekPricesMinor: {$ref: '#/components/schemas/WeekPricesMinor'}
           ownQuantity:
             description: Остаток акций у текущего игрока. Доступен в личной карточке рынка в Mini App и Client MCP.

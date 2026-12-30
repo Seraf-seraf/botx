@@ -221,7 +221,7 @@ func TestMCPAuthorization(t *testing.T) {
 	must(err)
 	access, err := integrations.NewOAuth(svc, settings, identity.NewPolicy(nil)).Verify(ctx, "client", token.AccessToken)
 	must(err)
-	intent, err := svc.CreateIntent(ctx, access, integrations.IntentInput{Kind: "buy_shares", Target: "market-1", Terms: map[string]string{"quantity": "2"}, RequestID: "order", ExpiresAt: time.Now().Add(time.Minute)})
+	intent, err := svc.CreateIntent(ctx, access, integrations.IntentInput{Kind: "test_intent", Target: "market-1", Terms: map[string]string{"quantity": "2"}, RequestID: "order", ExpiresAt: time.Now().Add(time.Minute)})
 	must(err)
 	path := fmt.Sprintf("/api/v1/me/agent-intents/%d", intent.ID)
 	action := `{"requestId":"decision","expectedRevision":"1"}`

@@ -1,7 +1,9 @@
 package economy
 
 import (
+	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -28,6 +30,12 @@ func (l *ledger) lockWallets(kind string, owner int64) ([]balance, error) {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[balance])
+}
+
+func tradeBuyHold(ctx context.Context, tx pgx.Tx, player int64, at time.Time) (Amount, error) {
+	var hold Amount
+	err := tx.QueryRow(ctx, "SELECT trade_buy_hold($1,$2)", player, at.UTC()).Scan(&hold)
+	return hold, err
 }
 
 // A positive transfer credits the target. Only initial funding and issuance
@@ -61,6 +69,13 @@ func (l *ledger) move(kind string, owner int64, amount Amount, reason string) (R
 			return Result{}, err
 		}
 	}
+	var held Amount
+	if kind == "user" && amount < 0 {
+		held, err = tradeBuyHold(l.ctx, l.tx, owner, l.at)
+		if err != nil {
+			return Result{}, err
+		}
+	}
 	r := Result{Amount: abs, Total: abs, Status: "confirmed"}
 	r.Before, err = json.Marshal(accounts)
 	if err != nil {
@@ -76,7 +91,11 @@ func (l *ledger) move(kind string, owner int64, amount Amount, reason string) (R
 		if err != nil {
 			return reject("overflow"), nil
 		}
-		if a.Available < 0 {
+		minimum := Amount(0)
+		if kind == "user" && a.Kind == "user" && a.Owner == owner {
+			minimum = held
+		}
+		if a.Available < minimum {
 			return reject("insufficient_funds"), nil
 		}
 		a.Revision++

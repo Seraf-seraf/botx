@@ -156,11 +156,13 @@ export function ConnectedTrades({page}: {page: TradingPage<PersonalReceipt>}): R
     {!page.items.length && <p>Сделок пока нет.</p>}
     {page.items.map((r: PersonalReceipt): ReactElement => <Link key={r.id} to={'/trades/' + r.id}
       state={{fromTrading: true}} className={panel.row}>
-      <span><strong>{r.runId ? 'Выкуп' : r.side === 'buy' ? 'Покупка' : 'Продажа'} · {r.ticker}</strong>
+      <span><strong>{r.runId ? 'Выкуп' : r.side === 'buy' ? 'Покупка' : 'Продажа'} {r.ticker}</strong>
         <strong>{r.side === 'buy' ? '−' : '+'}{bc(r.netMinor)}</strong>
       </span>
-      <small>{r.priceBasis === 'average' ? `${r.quantity} шт. · средняя цена ${bc(r.priceMinor)} · стоимость ${bc(r.grossMinor)}` : `${r.quantity} шт. × ${bc(r.priceMinor)}`} · комиссия {bc(r.feeMinor)}</small>
-      <small>Операция №{r.operationId} · {new Date(r.executedAt).toLocaleString('ru-RU')}</small>
+      <small>{r.priceBasis === 'average' ? `${r.quantity} шт., средняя цена ${bc(r.priceMinor)}, стоимость ${bc(r.grossMinor)}` : `${r.quantity} шт. по ${bc(r.priceMinor)}`}, комиссия {bc(r.feeMinor)}</small>
+      {r.executionMode && <small>{r.executionMode === 'market' ? 'Исполнено по текущей цене' : 'Цена зафиксирована'}</small>}
+      <small>Операция №{r.operationId}</small>
+      <small>{new Date(r.executedAt).toLocaleString('ru-RU')}</small>
     </Link>)}
     <Link to="/portfolio">Мой портфель</Link>
   </section>;

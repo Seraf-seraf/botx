@@ -28,6 +28,56 @@ type openAPISchema struct {
 	Items      *openAPISchema  `yaml:"items"`
 }
 
+func TestPlayerMarketViewQuoteAvailability(t *testing.T) {
+	at := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	readAt := at.Add(time.Second)
+	own := int64(10)
+	market := pricing.Market{ID: 1, BotID: 2, Username: "example_bot", Ticker: "EXAMPLE",
+		ReadAt: readAt, BasePriceMinor: 10000, IssuedQuantity: 100, TradingStatus: "listed", OwnQuantity: &own,
+		HeldForBuy: 4, AvailableToSell: 7, HasActiveQuote: true, TradingEnabled: true,
+		Quote: &pricing.Quote{Projection: pricing.Projection{Input: pricing.Input{AsOf: at,
+			BasePriceMinor: 10000, IssuedQuantity: 100, Q: 10, K: big.NewRat(1, 1)}, Version: pricing.AMMVersion,
+			PrecisionVersion: pricing.AMMPrecision, PriceMinor: 12000, CapitalizationMinor: 1200000},
+			Revision: 2, ActivityTrusted: true, SourceStatus: "fresh"}}
+	card := marketquery.Card{Market: market, At: at}
+	publicJSON, err := json.Marshal(marketView(market, at))
+	if err != nil {
+		t.Fatal(err)
+	}
+	playerJSON, err := json.Marshal(playerMarketView(card))
+	if err != nil {
+		t.Fatal(err)
+	}
+	metricsJSON, err := json.Marshal(metricsView(marketquery.Metrics{Card: card}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var public, player, metrics map[string]any
+	for _, item := range []struct {
+		data []byte
+		out  *map[string]any
+	}{{publicJSON, &public}, {playerJSON, &player}, {metricsJSON, &metrics}} {
+		if err := json.Unmarshal(item.data, item.out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if public["heldForBuy"] != "4" || public["availableToBuy"] != "86" || public["serverTime"] != readAt.Format(time.RFC3339Nano) {
+		t.Fatalf("public availability = %#v", public)
+	}
+	if _, ok := public["availableToSell"]; ok {
+		t.Fatalf("public response exposed player shares: %#v", public)
+	}
+	if _, ok := public["hasActiveQuote"]; ok {
+		t.Fatalf("public response exposed player quote state: %#v", public)
+	}
+	if player["availableToSell"] != "7" || player["hasActiveQuote"] != true || player["availableToBuy"] != "86" {
+		t.Fatalf("player availability = %#v", player)
+	}
+	if metrics["reserveQuantity"] != "90" || metrics["availableToBuy"] != "86" {
+		t.Fatalf("metrics did not preserve actual reserve: %#v", metrics)
+	}
+}
+
 func schemaFields(name string, schemas map[string]openAPISchema) (map[string]bool, map[string]bool) {
 	required, properties := make(map[string]bool), make(map[string]bool)
 	var visit func(openAPISchema, map[string]bool)

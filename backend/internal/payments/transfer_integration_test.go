@@ -46,6 +46,35 @@ func settings(t *testing.T, s *Service, values map[string]string) {
 func user(id int64) economy.WalletRef { return economy.WalletRef{Kind: "user", ID: id} }
 func bot(id int64) economy.WalletRef  { return economy.WalletRef{Kind: "bot", ID: id} }
 
+func tradeHoldMarket(t *testing.T, s *Service) int64 {
+	t.Helper()
+	ctx := t.Context()
+	var applicationID, marketID int64
+	if err := s.db.QueryRow(ctx, `INSERT INTO listing_applications(owner_user_id,bot_id,draft,status,verification_status,
+ verification_requested_at,verification_decided_at,verification_reason)
+	 VALUES (2,1,'{}','approved','verified',now(),now(),'test') RETURNING id`).Scan(&applicationID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(ctx, `INSERT INTO markets(application_id,bot_id,ticker,base_price_minor,issued_quantity,reserve_quantity)
+ VALUES ($1,1,'QHOLD',100,100,100) RETURNING id`, applicationID).Scan(&marketID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(ctx, `INSERT INTO trading_markets(market_id,reserve_quantity) VALUES ($1,100)`, marketID); err != nil {
+		t.Fatal(err)
+	}
+	return marketID
+}
+
+func insertPaymentTradeHold(t *testing.T, s *Service, playerID, marketID int64, hold economy.Amount) {
+	t.Helper()
+	issuedAt := s.now().UTC().Truncate(time.Microsecond)
+	if _, err := s.db.Exec(t.Context(), `INSERT INTO trade_quotes(player_id,market_id,issued_at,expires_at,snapshot,state)
+	 VALUES ($1,$2,$3,$4,jsonb_build_object('side','buy','quantity','1','netMinor',$5::bigint::text),'active')`,
+		playerID, marketID, issuedAt, issuedAt.Add(time.Minute), hold); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func command(t *testing.T, s *Service, p identity.Principal, key string, in TransferInput) TransferCommand {
 	t.Helper()
 	q, err := s.QuoteTransfer(t.Context(), p, in)
@@ -155,6 +184,59 @@ func TestTransferReceipt(t *testing.T) {
  AND (SELECT locked_minor FROM wallets WHERE user_id=2)=20000`).Scan(&valid))
 	if !valid {
 		t.Fatal("unbalanced journal or market effect")
+	}
+}
+
+func TestUserBuyHoldsProtectTransfersAndPayments(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	settings(t, s, map[string]string{"transferRate": "0", "paymentRate": "0"})
+	_, err := s.db.Exec(ctx, `UPDATE wallets SET available_minor=1000,locked_minor=0 WHERE kind='user' AND owner_id=2;
+INSERT INTO wallets(kind,owner_id,available_minor) VALUES ('user',3,1000),('user',4,0)`)
+	must(t, err)
+	marketID := tradeHoldMarket(t, s)
+	insertPaymentTradeHold(t, s, 2, marketID, 400)
+	insertPaymentTradeHold(t, s, 3, marketID, 400)
+
+	input := TransferInput{Recipient: user(4), Amount: 600, Message: "test"}
+	quote, err := s.QuoteTransfer(ctx, player(2), input)
+	must(t, err)
+	if quote.Code != "" || quote.Available != 600 || quote.After != 0 {
+		t.Fatalf("transfer quote did not account for the hold: %+v", quote)
+	}
+	transfer, err := s.Transfer(ctx, player(2), TransferCommand{TransferInput: input,
+		RequestID: "held-transfer", Confirmation: quote.Confirmation, Confirmed: true})
+	must(t, err)
+	if transfer.Status != "confirmed" || transfer.Quote.After != 0 {
+		t.Fatalf("transfer could not spend the free balance: %+v", transfer)
+	}
+
+	created, err := s.CreatePaymentRequest(ctx, player(2), 1, CreatePaymentCommand{
+		RequestID: "held-payment-request", Payer: user(3), Purpose: "test", Amount: 600, ExpiresAt: s.now().Add(time.Hour),
+	})
+	must(t, err)
+	if created.Status != "confirmed" {
+		t.Fatal(created)
+	}
+	payment, err := s.Payment(ctx, player(3), created.Payment.ID)
+	must(t, err)
+	if payment.Quote == nil || payment.Quote.Available != 600 || payment.Quote.After != 0 {
+		t.Fatalf("payment quote did not account for the hold: %+v", payment)
+	}
+	paid, err := s.Pay(ctx, player(3), payment.ID, PayCommand{RequestID: "held-payment", ExpectedRevision: payment.Revision,
+		Confirmation: payment.Quote.Confirmation, Confirmed: true})
+	must(t, err)
+	if paid.Status != "confirmed" || paid.Quote.After != 0 {
+		t.Fatalf("payment could not spend the free balance: %+v", paid)
+	}
+
+	for playerID, want := range map[int64]economy.Amount{2: 400, 3: 400} {
+		wallet, err := economy.NewService(s.db, s.now).Wallet(ctx, player(playerID))
+		must(t, err)
+		if wallet.Available != 0 || wallet.Locked != 400 {
+			t.Fatalf("player %d spent held funds: %+v", playerID, wallet)
+		}
+		checkBalance(t, s, user(playerID), want)
 	}
 }
 

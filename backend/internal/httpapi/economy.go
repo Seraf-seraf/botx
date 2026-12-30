@@ -20,7 +20,7 @@ import (
 
 const admin = "/api/v1/admin/economy"
 
-func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Service, money *payments.Service) {
+func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Service, money *payments.Service, trades *trading.Service) {
 	for path, methods := range map[string]string{
 		"/api/v1/wallet": "GET", "/api/v1/wallet/history": "GET", "/api/v1/wallet/initial-grant": "POST",
 		"/api/v1/operations/{id}": "GET", "/api/v1/requests/{key}": "GET",
@@ -46,7 +46,7 @@ func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Se
 			}
 			var v any
 			if r.Method == "GET" {
-				v, err = readEconomy(r, svc, money, p, path)
+				v, err = readEconomy(r, svc, money, trades, p, path)
 			} else {
 				media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 				if e != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
@@ -119,14 +119,14 @@ func commandStatus(v any) int {
 	switch code {
 	case "":
 		return http.StatusOK
-	case "already_refunded", "stale", "quote_changed", "quote_expired", "quote_used", "payment_paid", "payment_canceled", "payment_expired", "permission_exists":
+	case "already_refunded", "stale", "quote_changed", "quote_active", "quote_capacity", "quote_canceled", "quote_expired", "quote_used", "rate_changed", "payment_paid", "payment_canceled", "payment_expired", "permission_exists":
 		return http.StatusConflict
 	default:
 		return http.StatusUnprocessableEntity
 	}
 }
 
-func readEconomy(r *http.Request, s *economy.Service, money *payments.Service, p identity.Principal, path string) (any, error) {
+func readEconomy(r *http.Request, s *economy.Service, money *payments.Service, trades *trading.Service, p identity.Principal, path string) (any, error) {
 	ctx := r.Context()
 	var id, cursor int64
 	if raw := r.PathValue("id"); raw != "" {
@@ -152,7 +152,14 @@ func readEconomy(r *http.Request, s *economy.Service, money *payments.Service, p
 		if r.URL.RawQuery != "" {
 			return nil, economy.ErrInvalid
 		}
-		return requeststatus.Lookup(ctx, s.ReadRequest, p, r.PathValue("key"))
+		result, err := requeststatus.Lookup(ctx, s.ReadRequest, p, r.PathValue("key"))
+		if err != nil {
+			return nil, err
+		}
+		if quote, ok := result.(trading.Quote); ok {
+			return trades.CurrentQuote(ctx, p, quote)
+		}
+		return result, nil
 	case admin:
 		return s.GetEconomy(ctx, p)
 	case admin + "/settings":

@@ -85,7 +85,7 @@ func checkToolCatalog(t *testing.T, issuer, audience, token string, status int) 
 		read, destructive, idempotent := true, false, true
 		switch tool.Name {
 		case "get_trade_quote":
-			read, idempotent = false, false
+			read = false
 		case "create_payment_request":
 			read = false
 		case "create_publication":

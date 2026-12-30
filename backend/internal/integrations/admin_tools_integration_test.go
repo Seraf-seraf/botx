@@ -269,7 +269,7 @@ func TestAdminMCPListingAndMarkets(t *testing.T) {
 
 func TestAdminMCPDelisting(t *testing.T) {
 	e := newAgentEnv(t, "admin")
-	q, err := e.trade.Quote(t.Context(), e.player, trading.Order{MarketID: 1, Side: "buy", Quantity: 2})
+	q, err := e.trade.IssueQuote(t.Context(), e.player, trading.IssueCommand{RequestID: "buy-quote", Order: trading.Order{MarketID: 1, Side: "buy", Quantity: 2}})
 	check(t, err)
 	purchase, err := e.trade.Execute(t.Context(), e.player, trading.TradeCommand{QuoteID: q.QuoteID, RequestID: "buy"})
 	check(t, err)
@@ -424,7 +424,7 @@ func TestAdminMCPSettingResets(t *testing.T) {
 	if q.Rate != active["transferRate"] || q.Fee != 50 {
 		t.Errorf("transfer quote differs from fee rules: %s (%d)", q.Rate, q.Fee)
 	}
-	trade, err := e.trade.Quote(t.Context(), e.player, trading.Order{MarketID: 1, Side: "buy", Quantity: 1})
+	trade, err := e.trade.Preview(t.Context(), e.player, trading.Order{MarketID: 1, Side: "buy", Quantity: 1})
 	check(t, err)
 	if trade.Code != "trading_disabled" || trade.TradeLimitMinor != nil {
 		t.Fatal("wrong trading defaults", trade.Code)

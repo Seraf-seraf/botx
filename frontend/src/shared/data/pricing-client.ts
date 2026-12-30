@@ -72,11 +72,17 @@ function availability(v: Record<string, unknown>, issued: string, held: string):
   if (!tradingStatus(v.tradingStatus) || !positiveInt64(v.marketRevision) || !instant(v.serverTime) ||
       typeof v.buyEnabled !== 'boolean' || typeof v.sellEnabled !== 'boolean' || !count(v.availableToBuy) ||
       (v.deadline !== undefined && !instant(v.deadline))) return false;
+  const reserved = v.heldForBuy === undefined ? '0' : v.heldForBuy;
+  if (!count(reserved) || BigInt(reserved) > BigInt(issued) - BigInt(held)) return false;
+  const playerFields = v.availableToSell !== undefined || v.hasActiveQuote !== undefined;
+  if (playerFields && (!count(v.availableToSell) || typeof v.hasActiveQuote !== 'boolean' ||
+      !count(v.ownQuantity) || BigInt(v.availableToSell) > BigInt(v.ownQuantity))) return false;
   const listed = v.tradingStatus === 'listed';
   const sale = v.tradingStatus === 'sell_only' && instant(v.deadline);
+  const freeShares = BigInt(issued) - BigInt(held) - BigInt(reserved);
   return v.tradingEnabled === (v.buyEnabled || v.sellEnabled) && (!v.buyEnabled || listed) &&
     (!v.sellEnabled || listed || sale) && (v.tradingStatus !== 'sell_only' || sale) &&
-    BigInt(v.availableToBuy) === (v.buyEnabled ? BigInt(issued) - BigInt(held) : 0n);
+    BigInt(v.availableToBuy) === (v.buyEnabled ? freeShares : 0n);
 }
 
 function published(v: unknown): v is PublishedMarket {

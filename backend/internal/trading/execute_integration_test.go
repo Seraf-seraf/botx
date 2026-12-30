@@ -17,10 +17,11 @@ import (
 
 func trade(t *testing.T, s *Service, p identity.Principal, key string, o Order) Receipt {
 	t.Helper()
-	q := quoted(t, s, p, o)
+	q := issueQuote(t, s, p, "trade-"+key, o)
 	r, err := s.Execute(t.Context(), p, TradeCommand{RequestID: key, QuoteID: q.QuoteID})
 	must(t, err)
-	if r.Status != "confirmed" || r.Receipt == nil || r.Receipt.Terms != q.Terms {
+	if r.Status != "confirmed" || r.Receipt == nil || r.Receipt.Terms != q.Terms || r.Receipt.ExecutionMode != "fixed" ||
+		r.Receipt.QuotedGrossMinor != q.GrossMinor || r.Receipt.QuotedFeeMinor != q.FeeMinor || r.Receipt.QuotedNetMinor != q.NetMinor {
 		t.Fatal(r)
 	}
 	return *r.Receipt
@@ -59,10 +60,10 @@ func TestExecuteAndRecover(t *testing.T) {
 	if _, err := s.Execute(ctx, player(3), c); !errors.Is(err, economy.ErrMissing) {
 		t.Error("foreign quote", err)
 	}
-	if _, err := s.Execute(ctx, p, TradeCommand{"start", q.QuoteID}); !errors.Is(err, economy.ErrConflict) {
+	if _, err := s.Execute(ctx, p, TradeCommand{RequestID: "start", QuoteID: q.QuoteID}); !errors.Is(err, economy.ErrConflict) {
 		t.Error("grant key reused", err)
 	}
-	set(q.IssuedAt.Add(15 * time.Second))
+	set(q.IssuedAt.Add(2 * time.Second))
 	settings(t, s, map[string]string{"rewardRate": "9"})
 	bought, err := s.Execute(ctx, p, c)
 	must(t, err)
@@ -84,7 +85,7 @@ func TestExecuteAndRecover(t *testing.T) {
 	if _, err = s.Lookup(ctx, player(3), c.RequestID); !errors.Is(err, economy.ErrMissing) {
 		t.Fatal(err)
 	}
-	if _, err = s.Execute(ctx, p, TradeCommand{c.RequestID, "incorrect"}); !errors.Is(err, economy.ErrConflict) {
+	if _, err = s.Execute(ctx, p, TradeCommand{RequestID: c.RequestID, QuoteID: "incorrect"}); !errors.Is(err, economy.ErrConflict) {
 		t.Fatal(err)
 	}
 	sold := trade(t, s, p, "sell", Order{1, "sell", 3})
@@ -112,18 +113,20 @@ func TestExecuteAcrossFiveMinuteBoundary(t *testing.T) {
 			open(t, s, id, "open")
 			first := trade(t, s, p, "initial", Order{id, "buy", 14})
 			set(first.ExecutedAt.Add(5*time.Minute - time.Second))
-			tooMany, err := s.Quote(ctx, p, Order{id, "sell", 15})
+			tooMany, err := s.Preview(ctx, p, Order{id, "sell", 15})
 			must(t, err)
 			if tooMany.Code != "insufficient_shares" || tooMany.PositionQuantity != 14 || tooMany.QuoteID != "" {
 				t.Fatal(tooMany)
 			}
+			set(first.ExecutedAt.Add(5*time.Minute - time.Second))
 			q := quoted(t, s, p, o)
-			set(q.IssuedAt.Add(9 * time.Second))
-			current := quoted(t, s, p, o)
-			if current.BeforePriceMinor != q.BeforePriceMinor || current.AfterPriceMinor != q.AfterPriceMinor || current.Terms != q.Terms {
+			set(q.IssuedAt.Add(2 * time.Second))
+			current, err := s.ActiveQuote(ctx, p, id)
+			must(t, err)
+			if current == nil || current.BeforePriceMinor != q.BeforePriceMinor || current.AfterPriceMinor != q.AfterPriceMinor || current.Terms != q.Terms {
 				t.Fatal("unchanged holdings and rate must preserve quoted prices")
 			}
-			c := TradeCommand{"confirm", q.QuoteID}
+			c := TradeCommand{RequestID: "confirm", QuoteID: q.QuoteID}
 			r, err := s.Execute(ctx, p, c)
 			must(t, err)
 			if r.Status != "confirmed" || r.Receipt == nil || r.Receipt.Terms != q.Terms || r.Receipt.ExecutedAt != s.now() {
@@ -152,17 +155,19 @@ func TestExecuteQuotedAmountAtLimit(t *testing.T) {
 	order := Order{1, "buy", 3}
 	first := trade(t, s, p, "initial", order)
 	set(first.ExecutedAt.Add(50 * time.Second))
-	limit := quoted(t, s, p, order).GrossMinor
+	limitPreview, err := s.Preview(ctx, p, order)
+	must(t, err)
+	limit := limitPreview.GrossMinor
 	settings(t, s, map[string]string{"tradeLimitMinor": strconv.FormatInt(int64(limit), 10)})
 	q := quoted(t, s, p, order)
 	set(q.ExpiresAt.Add(-time.Microsecond))
-	fresh, err := s.Quote(ctx, p, order)
+	fresh, err := s.ActiveQuote(ctx, p, 1)
 	must(t, err)
 	// A minute boundary alone no longer reprices the second purchase.
-	if fresh.Code != "" || fresh.GrossMinor != limit {
+	if fresh == nil || fresh.Code != "" || fresh.GrossMinor != limit {
 		t.Fatal(fresh)
 	}
-	r, err := s.Execute(ctx, p, TradeCommand{"at-limit", q.QuoteID})
+	r, err := s.Execute(ctx, p, TradeCommand{RequestID: "at-limit", QuoteID: q.QuoteID})
 	must(t, err)
 	if r.Receipt == nil || r.Receipt.Terms != q.Terms || r.Receipt.GrossMinor != limit {
 		t.Fatal(r)
@@ -176,7 +181,7 @@ func TestExecuteWithNoFreeReserve(t *testing.T) {
 	trade(t, s, p, "initial", Order{1, "buy", 3})
 	q := quoted(t, s, p, Order{1, "sell", 1})
 	adjustReserve(t, s, 0)
-	r, err := s.Execute(ctx, p, TradeCommand{"sell", q.QuoteID})
+	r, err := s.Execute(ctx, p, TradeCommand{RequestID: "sell", QuoteID: q.QuoteID})
 	must(t, err)
 	if r.Receipt == nil || r.Receipt.Terms != q.Terms {
 		t.Fatal(r)
@@ -199,7 +204,7 @@ func TestExecuteAfterRoundTripAtUnchangedTerms(t *testing.T) {
 	trade(t, s, player(3), "buy", Order{1, "buy", 1})
 	set(q.IssuedAt.Add(2 * time.Second))
 	trade(t, s, player(3), "sell", Order{1, "sell", 1})
-	r, err := s.Execute(ctx, p, TradeCommand{"confirm", q.QuoteID})
+	r, err := s.Execute(ctx, p, TradeCommand{RequestID: "confirm", QuoteID: q.QuoteID})
 	must(t, err)
 	if r.Status != "confirmed" || r.Receipt == nil || r.Receipt.Terms != q.Terms ||
 		r.Receipt.ReserveQuantity != q.ReserveQuantity-1 {
@@ -208,66 +213,125 @@ func TestExecuteAfterRoundTripAtUnchangedTerms(t *testing.T) {
 	checkTrades(t, s, 4)
 }
 
-func TestExecuteReconfirmation(t *testing.T) {
-	for _, reason := range []string{"expiry", "rate", "price", "limit", "pause"} {
-		t.Run(reason, func(t *testing.T) {
-			s, set := tradingFixture(t)
-			ctx, p := t.Context(), player(2)
-			q := quoted(t, s, p, Order{1, "buy", 3})
-			code := "quote_changed"
-			count := 0
-			switch reason {
-			case "expiry":
-				set(q.ExpiresAt)
-				code = "quote_expired"
-			case "rate":
-				settings(t, s, map[string]string{"buyRate": "0"})
-			case "price":
-				trade(t, s, player(3), "other", Order{1, "buy", 3})
-				count++
-			case "limit":
-				settings(t, s, map[string]string{"tradeLimitMinor": "100000"})
-			case "pause":
-				_, err := s.Suspend(ctx, admin(), 1, command("pause", 2))
-				must(t, err)
-				code = "market_suspended"
-			}
-			c := TradeCommand{RequestID: "first", QuoteID: q.QuoteID}
-			first, err := s.Execute(ctx, p, c)
-			must(t, err)
-			if first.Status != "rejected" || first.Code != code || first.Receipt != nil {
-				t.Fatal(first)
-			}
-			w, err := economy.NewService(s.db).Wallet(ctx, p)
-			must(t, err)
-			if w.Available != 328000 {
-				t.Fatal(w)
-			}
-			checkTrades(t, s, count)
-			if reason != "pause" {
-				next := first.Quote
-				if next == nil || next.QuoteID == "" || next.QuoteID == q.QuoteID || next.Order != q.Order ||
-					reason == "rate" && next.FeeMinor != 0 || reason == "price" && next.PriceMinor <= q.PriceMinor {
-					t.Fatal(next, q)
-				}
-				confirmed, err := s.Execute(ctx, p, TradeCommand{"accept", next.QuoteID})
-				must(t, err)
-				if confirmed.Status != "confirmed" || confirmed.Receipt.Terms != next.Terms {
-					t.Fatal(confirmed)
-				}
-			}
-			again, err := s.Execute(ctx, p, c)
-			must(t, err)
-			if !reflect.DeepEqual(again, first) {
-				t.Fatal(again, first)
-			}
-			other, err := s.Execute(ctx, p, TradeCommand{"again", q.QuoteID})
-			must(t, err)
-			if other.Code != "quote_used" {
-				t.Fatal(other)
-			}
-		})
+func TestExecuteFixedQuoteAfterMarketMoves(t *testing.T) {
+	s, set := tradingFixture(t)
+	ctx, p := t.Context(), player(2)
+	q := quoted(t, s, p, Order{1, "buy", 3})
+	set(q.IssuedAt.Add(time.Second))
+	other := trade(t, s, player(3), "other", Order{1, "buy", 3})
+	market, err := s.Preview(ctx, p, q.Order)
+	must(t, err)
+	set(q.IssuedAt.Add(2 * time.Second))
+	result, err := s.Execute(ctx, p, TradeCommand{RequestID: "fixed", QuoteID: q.QuoteID})
+	must(t, err)
+	if result.Status != "confirmed" || result.Receipt == nil || result.Receipt.ExecutionMode != "fixed" ||
+		result.Receipt.Terms != q.Terms || result.Receipt.GrossMinor != q.GrossMinor ||
+		result.Receipt.QuotedGrossMinor != q.GrossMinor || result.Receipt.QuotedFeeMinor != q.FeeMinor ||
+		result.Receipt.QuotedNetMinor != q.NetMinor || other.GrossMinor != q.GrossMinor || market.GrossMinor == q.GrossMinor {
+		t.Fatal(result, q, other, market)
 	}
+	checkTrades(t, s, 2)
+}
+
+func TestExecuteExpiredQuoteWithoutSlippageConsent(t *testing.T) {
+	s, set := tradingFixture(t)
+	ctx, p := t.Context(), player(2)
+	q := quoted(t, s, p, Order{1, "buy", 3})
+	set(q.ExpiresAt)
+	command := TradeCommand{RequestID: "expired-denied", QuoteID: q.QuoteID}
+	first, err := s.Execute(ctx, p, command)
+	must(t, err)
+	if first.Status != "rejected" || first.Code != "quote_expired" || first.Receipt != nil {
+		t.Fatal(first)
+	}
+	replay, err := s.Execute(ctx, p, command)
+	must(t, err)
+	if !reflect.DeepEqual(replay, first) {
+		t.Fatal(replay, first)
+	}
+	used, err := s.Execute(ctx, p, TradeCommand{RequestID: "later-consent", QuoteID: q.QuoteID, AllowSlippage: true})
+	must(t, err)
+	if used.Status != "rejected" || used.Code != "quote_used" || used.Receipt != nil {
+		t.Fatal(used)
+	}
+	wallet, err := economy.NewService(s.db).Wallet(ctx, p)
+	must(t, err)
+	if wallet.Available != 328000 {
+		t.Fatal(wallet)
+	}
+	checkTrades(t, s, 0)
+}
+
+func TestExecuteExpiredQuoteWithSlippageConsent(t *testing.T) {
+	s, set := tradingFixture(t)
+	ctx, p := t.Context(), player(2)
+	q := quoted(t, s, p, Order{1, "buy", 3})
+	set(q.IssuedAt.Add(time.Second))
+	trade(t, s, player(3), "other", Order{1, "buy", 3})
+	set(q.ExpiresAt)
+	expected, err := s.Preview(ctx, p, q.Order)
+	must(t, err)
+	if expected.Code != "" || expected.GrossMinor == q.GrossMinor {
+		t.Fatal("market terms did not move", expected, q)
+	}
+	command := TradeCommand{RequestID: "market-execution", QuoteID: q.QuoteID, AllowSlippage: true}
+	first, err := s.Execute(ctx, p, command)
+	must(t, err)
+	if first.Status != "confirmed" || first.Receipt == nil || first.Receipt.ExecutionMode != "market" ||
+		first.Receipt.Terms != expected.Terms || first.Receipt.GrossMinor != expected.GrossMinor ||
+		first.Receipt.QuotedGrossMinor != q.GrossMinor || first.Receipt.QuotedFeeMinor != q.FeeMinor ||
+		first.Receipt.QuotedNetMinor != q.NetMinor {
+		t.Fatal(first, expected, q)
+	}
+	replay, err := s.Execute(ctx, p, command)
+	must(t, err)
+	if !reflect.DeepEqual(replay, first) {
+		t.Fatal(replay, first)
+	}
+	used, err := s.Execute(ctx, p, TradeCommand{RequestID: "duplicate-market", QuoteID: q.QuoteID, AllowSlippage: true})
+	must(t, err)
+	if used.Status != "rejected" || used.Code != "quote_used" || used.Receipt != nil {
+		t.Fatal(used)
+	}
+	checkTrades(t, s, 2)
+}
+
+func TestExecuteMarketRateChanged(t *testing.T) {
+	s, set := tradingFixture(t)
+	ctx, p := t.Context(), player(2)
+	q := quoted(t, s, p, Order{1, "buy", 3})
+	settings(t, s, map[string]string{"buyRate": "0"})
+	set(q.ExpiresAt)
+	result, err := s.Execute(ctx, p, TradeCommand{RequestID: "market-rate-change", QuoteID: q.QuoteID, AllowSlippage: true})
+	must(t, err)
+	if result.Status != "rejected" || result.Code != "rate_changed" || result.Receipt != nil {
+		t.Fatal(result)
+	}
+	wallet, err := economy.NewService(s.db).Wallet(ctx, p)
+	must(t, err)
+	if wallet.Available != 328000 {
+		t.Fatal(wallet)
+	}
+	checkTrades(t, s, 0)
+}
+
+func TestExecuteSuspendedQuoteIsCanceled(t *testing.T) {
+	s, _ := tradingFixture(t)
+	ctx, p := t.Context(), player(2)
+	q := quoted(t, s, p, Order{1, "buy", 3})
+	_, err := s.Suspend(ctx, admin(), 1, command("pause", 2))
+	must(t, err)
+	result, err := s.Execute(ctx, p, TradeCommand{RequestID: "after-pause", QuoteID: q.QuoteID, AllowSlippage: true})
+	must(t, err)
+	if result.Status != "rejected" || result.Code != "quote_canceled" || result.Receipt != nil {
+		t.Fatal(result)
+	}
+	active, err := s.ActiveQuote(ctx, p, 1)
+	must(t, err)
+	if active != nil {
+		t.Fatal("suspended market retained active quote", active)
+	}
+	checkTrades(t, s, 0)
 }
 
 type attempt struct {
@@ -314,12 +378,12 @@ func raceTrades(t *testing.T, s *Service, a, b attempt, want string) {
 }
 
 func TestExecuteRaces(t *testing.T) {
-	for _, scenario := range []string{"same", "quote", "shares", "position", "wallet", "reserve"} {
+	for _, scenario := range []string{"same", "quote", "independent", "reserve"} {
 		t.Run(scenario, func(t *testing.T) {
 			s, _ := tradingFixture(t)
 			p := player(2)
 			prepare := func(p identity.Principal, key string, o Order) attempt {
-				return attempt{p, TradeCommand{key, quoted(t, s, p, o).QuoteID}}
+				return attempt{p, TradeCommand{RequestID: key, QuoteID: quoted(t, s, p, o).QuoteID}}
 			}
 			var a, b attempt
 			code := ""
@@ -332,19 +396,11 @@ func TestExecuteRaces(t *testing.T) {
 					b.command.RequestID = "two"
 					code = "quote_used"
 				}
-			case "shares":
-				open(t, s, approve(t, s, 2, "BOT", 24000, 1), "second")
-				a, b = prepare(p, "one", Order{2, "buy", 1}), prepare(player(3), "two", Order{2, "buy", 1})
-				code = "insufficient_reserve_shares"
-			case "position":
-				trade(t, s, p, "initial", Order{1, "buy", 1})
-				count++
-				a, b = prepare(p, "one", Order{1, "sell", 1}), prepare(p, "two", Order{1, "sell", 1})
-				code = "insufficient_shares"
-			case "wallet":
+			case "independent":
 				open(t, s, approve(t, s, 2, "BOT", 24000, 42), "second")
-				a, b = prepare(p, "one", Order{1, "buy", 6}), prepare(p, "two", Order{2, "buy", 6})
-				code = "insufficient_funds"
+				a, b = prepare(p, "one", Order{1, "buy", 1}), prepare(player(3), "two", Order{2, "buy", 1})
+				count = 2
+				code = "both"
 			case "reserve":
 				open(t, s, approve(t, s, 2, "BOT", 24000, 42), "second")
 				trade(t, s, p, "initial", Order{1, "buy", 3})
@@ -380,7 +436,7 @@ func TestExecuteRollback(t *testing.T) {
 	s, _ := tradingFixture(t)
 	ctx, p := t.Context(), player(2)
 	q := quoted(t, s, p, Order{1, "buy", 3})
-	c := TradeCommand{"buy", q.QuoteID}
+	c := TradeCommand{RequestID: "buy", QuoteID: q.QuoteID}
 	_, err := s.db.Exec(ctx, "ALTER TABLE market_fills RENAME TO unavailable")
 	must(t, err)
 	if _, err = s.Execute(ctx, p, c); !errors.Is(err, pricing.ErrActivity) {

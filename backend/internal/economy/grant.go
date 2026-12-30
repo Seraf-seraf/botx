@@ -22,13 +22,20 @@ func (s *Service) Wallet(ctx context.Context, p identity.Principal) (Wallet, err
 		return Wallet{}, identity.ErrForbidden
 	}
 	var w Wallet
-	err := s.db.QueryRow(ctx, `SELECT COALESCE(w.available_minor,0),COALESCE(w.locked_minor,0),g.id IS NOT NULL,
+	err := s.db.QueryRow(ctx, `SELECT COALESCE(w.available_minor-held.amount,0),COALESCE(w.locked_minor+held.amount,0),g.id IS NOT NULL,
  EXISTS(SELECT 1 FROM operations WHERE kind='reserve' AND status='confirmed') AND
  r.available_minor >= (cfg.values_json->>'startMinor')::bigint,COALESCE(g.id,0)
  FROM economy_settings cfg CROSS JOIN wallets r
+ CROSS JOIN (SELECT trade_buy_hold($1,$2) AS amount) held
  LEFT JOIN wallets w ON w.user_id=$1
  LEFT JOIN operations g ON g.actor_id=$1 AND g.kind='grant' AND g.status='confirmed'
- WHERE r.kind='system'`, p.ID).Scan(&w.Available, &w.Locked, &w.Granted, &w.Ready, &w.GrantID)
+ WHERE r.kind='system'`, p.ID, s.instant()).Scan(&w.Available, &w.Locked, &w.Granted, &w.Ready, &w.GrantID)
+	if err == nil && !w.Ready && !w.Granted && s.releaseCover != nil {
+		// A first grant can depend on cover that expired since the last sweep.
+		var snapshot Preview
+		snapshot, err = s.reserveSnapshot(ctx, Order{})
+		w.Ready = snapshot.StartCovered
+	}
 	return w, err
 }
 

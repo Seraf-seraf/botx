@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
@@ -22,7 +23,6 @@ type IntentInput struct {
 	QuoteID   string
 	Terms     any
 	ExpiresAt time.Time
-	quoteUsed bool
 	preview   func(context.Context, pgx.Tx) (any, error)
 }
 
@@ -58,12 +58,27 @@ func (s *Service) Decide(ctx context.Context, p identity.Principal, id int64, cm
 	return s.decide(ctx, p, id, cmd, confirm, s.executeIntentTx)
 }
 
+// DecideWithSlippage records the player's explicit Mini App choice for an
+// agent trade. MCP callers use Decide and cannot supply this choice.
+func (s *Service) DecideWithSlippage(ctx context.Context, p identity.Principal, id int64, cmd Command, allowSlippage bool) (Intent, error) {
+	execute := func(ctx context.Context, tx pgx.Tx, p identity.Principal, i Intent) (string, any, error) {
+		return s.executeIntentTxWithSlippage(ctx, tx, p, i, allowSlippage)
+	}
+	return s.decideWithSlippage(ctx, p, id, cmd, true, allowSlippage, execute)
+}
+
 func (s *Service) executeIntentTx(ctx context.Context, tx pgx.Tx, p identity.Principal, i Intent) (string, any, error) {
+	return s.executeIntentTxWithSlippage(ctx, tx, p, i, false)
+}
+
+func (s *Service) executeIntentTxWithSlippage(ctx context.Context, tx pgx.Tx, p identity.Principal, i Intent, allowSlippage bool) (string, any, error) {
 	if i.Audience == "admin" {
 		return s.executeAdminTx(ctx, tx, p, i)
 	}
 	if i.Audience == "client" && (i.Kind == "buy_shares" || i.Kind == "sell_shares") {
-		r, err := s.services.Trades.ExecuteAgentTx(ctx, tx, p, trading.TradeCommand{RequestID: i.RequestID, QuoteID: i.QuoteID})
+		r, err := s.services.Trades.ExecuteAgentTx(ctx, tx, p, trading.TradeCommand{
+			RequestID: i.RequestID, QuoteID: i.QuoteID, AllowSlippage: allowSlippage,
+		}, i.ConnectionID)
 		if errors.Is(err, economy.ErrConflict) {
 			return "rejected", map[string]string{"code": "idempotency_conflict"}, nil
 		}
@@ -80,6 +95,15 @@ func readIntent(row pgx.Row, now time.Time) (Intent, error) {
 	if err != nil {
 		return Intent{}, err
 	}
+	if i.Audience == "client" && (i.Kind == "buy_shares" || i.Kind == "sell_shares") && len(i.Terms) != 0 {
+		var quote trading.Quote
+		if json.Unmarshal(i.Terms, &quote) == nil {
+			quote.ServerTime = now.UTC().Truncate(time.Microsecond)
+			if terms, marshalErr := json.Marshal(quote); marshalErr == nil {
+				i.Terms = terms
+			}
+		}
+	}
 	return visibleIntent(i, now), nil
 }
 
@@ -87,8 +111,43 @@ func (s *Service) CreateIntent(ctx context.Context, a AgentAccess, cmd IntentInp
 	if !canUse(a.Principal, a.Audience) {
 		return Intent{}, identity.ErrForbidden
 	}
-	if !economy.ValidRequestID(cmd.RequestID) || cmd.Kind == "" || cmd.Target == "" {
+	tradeIntent := cmd.Kind == "buy_shares" || cmd.Kind == "sell_shares"
+	if !economy.ValidRequestID(cmd.RequestID) || cmd.Kind == "" || (cmd.Target == "" && cmd.QuoteID == "") ||
+		(a.Audience == "client" && tradeIntent && cmd.QuoteID == "") {
 		return Intent{}, economy.ErrInvalid
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Intent{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err = a.CheckTx(ctx, tx, a.Audience); err != nil {
+		return Intent{}, err
+	}
+	quoteUsed := false
+	if cmd.QuoteID != "" {
+		if a.Audience != "client" || (cmd.Kind != "buy_shares" && cmd.Kind != "sell_shares") || s.services.Trades == nil {
+			return Intent{}, identity.ErrForbidden
+		}
+		quote, used, quoteErr := s.services.Trades.AgentQuoteTx(ctx, tx, a.Principal, cmd.QuoteID, a.ConnectionID)
+		if quoteErr != nil {
+			return Intent{}, quoteErr
+		}
+		if quote.QuoteID != cmd.QuoteID || quote.MarketID <= 0 || quote.Side+"_shares" != cmd.Kind {
+			return Intent{}, economy.ErrInvalid
+		}
+		target := strconv.FormatInt(quote.MarketID, 10)
+		if cmd.Target != "" && cmd.Target != target {
+			return Intent{}, economy.ErrInvalid
+		}
+		cmd.Target = target
+		quoteUsed = quoteUsed || used
+		// State and serverTime returned by AgentQuoteTx describe the current
+		// read. The intent fingerprint stores the immutable issued snapshot.
+		quote.State = "active"
+		quote.ServerTime = quote.IssuedAt
+		cmd.ExpiresAt = quote.IssuedAt.Add(agentTradeIntentLifetime)
+		cmd.Terms = quote
 	}
 	terms, err := json.Marshal(cmd.Terms)
 	if err != nil || len(terms) == 0 || terms[0] != '{' {
@@ -101,14 +160,6 @@ func (s *Service) CreateIntent(ctx context.Context, a AgentAccess, cmd IntentInp
 		return Intent{}, err
 	}
 	hash := sha256.Sum256(raw)
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return Intent{}, err
-	}
-	defer tx.Rollback(ctx)
-	if err = a.CheckTx(ctx, tx, a.Audience); err != nil {
-		return Intent{}, err
-	}
 	now := s.now().UTC().Truncate(time.Microsecond)
 	load := func() (Intent, error) {
 		i, err := readIntent(tx.QueryRow(ctx, intentSelect+" AND i.request_id=$2", a.Principal.ID, cmd.RequestID), now)
@@ -134,7 +185,7 @@ func (s *Service) CreateIntent(ctx context.Context, a AgentAccess, cmd IntentInp
 		}
 	}
 	expired := !now.Before(cmd.ExpiresAt.Truncate(time.Microsecond))
-	if !expired && !cmd.quoteUsed {
+	if !expired && !quoteUsed {
 		_, err = tx.Exec(ctx, `INSERT INTO agent_intents(connection_id,user_id,request_id,kind,target,fingerprint,quote_id,terms,created_at,expires_at)
  VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8,$9,$10) ON CONFLICT DO NOTHING`,
 			a.ConnectionID, a.Principal.ID, cmd.RequestID, cmd.Kind, cmd.Target, hash[:], cmd.QuoteID, terms, now, cmd.ExpiresAt)
@@ -239,17 +290,21 @@ func (s *Service) AgentRequest(ctx context.Context, p identity.Principal, key st
 }
 
 func (s *Service) decide(ctx context.Context, p identity.Principal, id int64, cmd Command, confirm bool, execute intentAction) (Intent, error) {
+	return s.decideWithSlippage(ctx, p, id, cmd, confirm, false, execute)
+}
+
+func (s *Service) decideWithSlippage(ctx context.Context, p identity.Principal, id int64, cmd Command, confirm, allowSlippage bool, execute intentAction) (Intent, error) {
 	if !identity.Can(p, identity.DecideAgentIntents) {
 		return Intent{}, identity.ErrForbidden
 	}
-	if id <= 0 || cmd.ExpectedRevision <= 0 || !economy.ValidRequestID(cmd.RequestID) {
+	if id <= 0 || cmd.ExpectedRevision <= 0 || !economy.ValidRequestID(cmd.RequestID) || (allowSlippage && !confirm) {
 		return Intent{}, economy.ErrInvalid
 	}
 	kind := "intent_decline"
 	if confirm {
 		kind = "intent_confirm"
 	}
-	event, err := newAgentEvent(p.ID, cmd, id, kind, "")
+	event, err := newAgentDecisionEvent(p.ID, cmd, allowSlippage, id, kind)
 	if err != nil {
 		return Intent{}, err
 	}
@@ -270,6 +325,9 @@ func (s *Service) decide(ctx context.Context, p identity.Principal, id int64, cm
 	if !canUse(p, i.Audience) {
 		return Intent{}, identity.ErrForbidden
 	}
+	if allowSlippage && (i.Audience != "client" || (i.Kind != "buy_shares" && i.Kind != "sell_shares")) {
+		return Intent{}, economy.ErrInvalid
+	}
 	var replay Intent
 	if found, err := event.replay(ctx, tx, &replay); found || err != nil {
 		return replay, err
@@ -280,8 +338,14 @@ func (s *Service) decide(ctx context.Context, p identity.Principal, id int64, cm
 	now := s.now().UTC().Truncate(time.Microsecond)
 	switch decideIntent(before, cmd.ExpectedRevision, confirm, now) {
 	case decisionExpire:
+		if err = s.releaseIntentQuoteTx(ctx, tx, i); err != nil {
+			return Intent{}, err
+		}
 		i.Status = "expired"
 	case decisionDecline:
+		if err = s.releaseIntentQuoteTx(ctx, tx, i); err != nil {
+			return Intent{}, err
+		}
 		i.Status = "declined"
 	case decisionExecute:
 		status, receipt, err := execute(ctx, tx, p, i)
@@ -311,4 +375,11 @@ func (s *Service) decide(ctx context.Context, p identity.Principal, id int64, cm
 		return Intent{}, err
 	}
 	return i, nil
+}
+
+func (s *Service) releaseIntentQuoteTx(ctx context.Context, tx pgx.Tx, i Intent) error {
+	if i.Audience != "client" || (i.Kind != "buy_shares" && i.Kind != "sell_shares") || i.QuoteID == "" || s.services.Trades == nil {
+		return nil
+	}
+	return s.services.Trades.CancelAgentQuotesTx(ctx, tx, i.UserID, i.ConnectionID, i.QuoteID)
 }

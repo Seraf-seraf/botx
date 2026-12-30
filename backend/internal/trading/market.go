@@ -119,7 +119,8 @@ func (s *Service) changeMarket(ctx context.Context, p identity.Principal, kind s
 		return MarketResult{}, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = economy.LockTradePolicyTx(ctx, tx); err != nil {
+	policy, err := economy.LockTradePolicyTx(ctx, tx)
+	if err != nil {
 		return MarketResult{}, err
 	}
 	var r MarketResult
@@ -138,6 +139,17 @@ func (s *Service) changeMarket(ctx context.Context, p identity.Principal, kind s
 			return MarketResult{}, err
 		}
 		if r.Code == "" {
+			if before.Status != r.Market.Status && (r.Market.Status == "suspended" || r.Market.Status == "sell_only") {
+				b, err := readBook(ctx, tx, before.ID)
+				if err != nil {
+					return MarketResult{}, err
+				}
+				err = b.release(ctx, tx, policy.SellRate, `UPDATE trade_quotes SET state='canceled' WHERE market_id=$1
+ AND state IN ('active','released') AND ($2 OR snapshot->>'side'='buy') RETURNING id::text`, before.ID, r.Market.Status == "suspended")
+				if err != nil {
+					return MarketResult{}, err
+				}
+			}
 			r.Status = "confirmed"
 			r.Market.Revision++
 			if err = saveMarket(ctx, tx, p.ID, change, before, r); err != nil {

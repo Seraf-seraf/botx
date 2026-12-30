@@ -235,6 +235,10 @@ func playerMarketView(card marketquery.Card) marketDTO {
 	m := card.Market
 	view := marketView(m, card.At)
 	view.OwnQuantity = m.OwnQuantity
+	availableToSell := m.AvailableToSell
+	view.AvailableToSell = &availableToSell
+	hasActiveQuote := m.HasActiveQuote
+	view.HasActiveQuote = &hasActiveQuote
 	view.BuyoutReceiptID = m.BuyoutReceiptID
 	view.BuyoutPending = m.BuyoutPending
 	view.SellRate = m.SellRate
@@ -267,6 +271,8 @@ type marketDTO struct {
 	MarketRevision  int64               `json:"marketRevision,string,omitempty"`
 	Deadline        *time.Time          `json:"deadline,omitempty"`
 	OwnQuantity     *int64              `json:"ownQuantity,string,omitempty"`
+	AvailableToSell *int64              `json:"availableToSell,string,omitempty"`
+	HasActiveQuote  *bool               `json:"hasActiveQuote,omitempty"`
 	BuyoutReceiptID int64               `json:"buyoutReceiptId,string,omitempty"`
 	BuyoutPending   bool                `json:"buyoutPending,omitempty"`
 	SellRate        string              `json:"sellRate,omitempty"`
@@ -294,6 +300,7 @@ type publishedQuote struct {
 	TradingEnabled      bool           `json:"tradingEnabled"`
 	BuyEnabled          bool           `json:"buyEnabled"`
 	SellEnabled         bool           `json:"sellEnabled"`
+	HeldForBuy          int64          `json:"heldForBuy,string"`
 	AvailableToBuy      int64          `json:"availableToBuy,string"`
 }
 
@@ -316,6 +323,9 @@ func finiteDecimal(x *big.Rat) string {
 }
 
 func marketView(m pricing.Market, at time.Time) marketDTO {
+	if !m.ReadAt.IsZero() {
+		at = m.ReadAt
+	}
 	availability := m.Availability(at)
 	result := marketDTO{MarketID: m.ID, BotID: m.BotID, Username: m.Username, Ticker: m.Ticker,
 		Status: availability.Status, IssuedQuantity: m.IssuedQuantity,
@@ -333,6 +343,7 @@ func marketView(m pricing.Market, at time.Time) marketDTO {
 		N: q.N, Q: q.Q, T24h: q.T24h, U24h: q.U24h, DataStatus: availability.DataStatus,
 		SourceStatus: q.SourceStatus, ActivityTrusted: q.ActivityTrusted,
 		TradingEnabled: availability.TradingEnabled(), AvailableToBuy: availability.AvailableToBuy,
+		HeldForBuy: availability.HeldForBuy,
 		BuyEnabled: availability.BuyEnabled, SellEnabled: availability.SellEnabled}
 	if q.Version == pricing.AMMVersion && q.PrecisionVersion == pricing.AMMPrecision {
 		result.PricingModel = "amm"

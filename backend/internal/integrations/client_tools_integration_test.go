@@ -54,6 +54,7 @@ type clientEnv struct {
 	session              string
 	server               *httptest.Server
 	mcp                  *mcp.ClientSession
+	quoteSeq             atomic.Int64
 }
 
 func check(t *testing.T, err error) {
@@ -172,7 +173,10 @@ func agentEnvWithMarkets(t *testing.T, audience string, count int) *clientEnv {
 	t.Cleanup(e.server.Close)
 	iss := e.server.URL
 	const callback = "https://app.example/callback"
-	settings := config.Integrations{Issuer: iss, Secret: make([]byte, 32), Origins: []string{iss}, Clients: []config.OAuthClient{{ID: "agent", Audience: audience, RedirectURI: callback}}}
+	settings := config.Integrations{Issuer: iss, Secret: make([]byte, 32), Origins: []string{iss}, Clients: []config.OAuthClient{
+		{ID: "agent", Audience: audience, RedirectURI: callback},
+		{ID: "second-agent", Audience: audience, RedirectURI: callback},
+	}}
 	e.cfg = settings
 	actor := e.player
 	if audience == "admin" {
@@ -256,8 +260,8 @@ func (e *clientEnv) rejected(t *testing.T, name string, in object) {
 
 func (e *clientEnv) quote(t *testing.T, side string) object {
 	t.Helper()
-	q := e.call(t, "get_trade_quote", object{"marketId": "1", "side": side, "quantity": "2"})
-	if q["quoteId"] == nil || q["feeMinor"] == nil {
+	q := e.call(t, "get_trade_quote", object{"requestId": fmt.Sprintf("quote-%d", e.quoteSeq.Add(1)), "marketId": "1", "side": side, "quantity": "2"})
+	if q["quoteId"] == nil || q["feeMinor"] == nil || q["agent"] != true {
 		t.Fatal("expected executable quote", q["code"])
 	}
 	return q
@@ -266,6 +270,15 @@ func (e *clientEnv) quote(t *testing.T, side string) object {
 func (e *clientEnv) decide(t *testing.T, i object, action string, want int) object {
 	t.Helper()
 	return e.http(t, "POST", "/me/agent-intents/"+i["intentId"].(string)+"/"+action, object{"requestId": "decide-" + i["requestId"].(string), "expectedRevision": "1"}, want)
+}
+
+func (e *clientEnv) decideWithSlippage(t *testing.T, i object, action string, allowSlippage bool, want int) object {
+	t.Helper()
+	body := object{"requestId": "decide-" + i["requestId"].(string), "expectedRevision": "1"}
+	if allowSlippage {
+		body["allowSlippage"] = true
+	}
+	return e.http(t, "POST", "/me/agent-intents/"+i["intentId"].(string)+"/"+action, body, want)
 }
 
 func (e *clientEnv) count(t *testing.T, kind string, want int) {
@@ -281,6 +294,26 @@ func TestClientReadAndTops(t *testing.T) {
 	e := newClientEnv(t)
 	list, err := e.mcp.ListTools(t.Context(), nil)
 	check(t, err)
+	for _, name := range []string{"get_trade_quote", "buy_shares", "sell_shares"} {
+		tool := slices.IndexFunc(list.Tools, func(tool *mcp.Tool) bool { return tool.Name == name })
+		if tool < 0 {
+			t.Fatalf("missing %s schema", name)
+		}
+		schema, ok := list.Tools[tool].InputSchema.(map[string]any)
+		if !ok {
+			t.Fatalf("unexpected %s schema: %T", name, list.Tools[tool].InputSchema)
+		}
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("missing %s properties", name)
+		}
+		if _, hasConsent := properties["allowSlippage"]; hasConsent {
+			t.Fatalf("MCP %s can supply player-only slippage consent", name)
+		}
+		if _, hasRequestID := properties["requestId"]; !hasRequestID {
+			t.Fatalf("%s has no idempotency key", name)
+		}
+	}
 	var names []string
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
@@ -324,6 +357,38 @@ func TestClientReadAndTops(t *testing.T) {
 	e.rejected(t, "list_bot_connections", object{"botId": "1"})
 }
 
+func TestClientSlippageConsentIdempotency(t *testing.T) {
+	e := newClientEnv(t)
+	quote := e.quote(t, "buy")
+	intent := e.call(t, "buy_shares", object{"requestId": "consent", "quoteId": quote["quoteId"]})
+	e.clock.Add((3 * time.Second).Microseconds())
+	approved := e.decideWithSlippage(t, intent, "confirm", true, 200)
+	if approved["status"] != "confirmed" {
+		t.Fatal("approved market execution was not recorded", approved)
+	}
+	conflict := e.decideWithSlippage(t, intent, "confirm", false, 409)
+	if conflict["code"] != "idempotency_conflict" {
+		t.Fatal("changed consent reused the original decision key", conflict)
+	}
+	e.count(t, "buy", 1)
+}
+
+func TestClientRevocationReleasesAgentQuote(t *testing.T) {
+	e := newClientEnv(t)
+	quote := e.quote(t, "buy")
+	intent := e.call(t, "buy_shares", object{"requestId": "revoke-trade", "quoteId": quote["quoteId"]})
+	var connectionID int64
+	check(t, e.db.QueryRow(t.Context(), `SELECT connection_id FROM trade_quotes WHERE id=$1`, quote["quoteId"]).Scan(&connectionID))
+	e.http(t, "POST", fmt.Sprintf("/me/agent-connections/%d/revoke", connectionID), object{"requestId": "revoke-quote", "expectedRevision": "1"}, 200)
+	var quoteState, intentStatus string
+	check(t, e.db.QueryRow(t.Context(), `SELECT state FROM trade_quotes WHERE id=$1`, quote["quoteId"]).Scan(&quoteState))
+	check(t, e.db.QueryRow(t.Context(), `SELECT status FROM agent_intents WHERE id=$1`, intent["intentId"]).Scan(&intentStatus))
+	if quoteState != "canceled" || intentStatus != "rejected" {
+		t.Fatalf("revocation left quote or intent live: quote=%s intent=%s", quoteState, intentStatus)
+	}
+	e.count(t, "buy", 0)
+}
+
 func TestClientNewsBeforeListingOrPublication(t *testing.T) {
 	e := newClientEnv(t)
 	var id string
@@ -356,20 +421,34 @@ func TestClientBuyAndSell(t *testing.T) {
 		name := side + "_shares"
 		input := object{"quoteId": q["quoteId"], "requestId": side}
 		e.rejected(t, name, object{"quoteId": q["quoteId"], "requestId": side, "confirmed": true})
+		e.rejected(t, name, object{"quoteId": q["quoteId"], "requestId": side, "allowSlippage": true})
 		if side == "buy" {
 			e.rejected(t, "sell_shares", input)
 		}
 		pending := e.call(t, name, input)
-		if pending["status"] != "pending_confirmation" || pending["intentId"] == nil || pending["expiresAt"] != q["expiresAt"] {
+		quoteExpiry, err := time.Parse(time.RFC3339Nano, q["expiresAt"].(string))
+		check(t, err)
+		intentExpiry, err := time.Parse(time.RFC3339Nano, pending["expiresAt"].(string))
+		check(t, err)
+		if pending["status"] != "pending_confirmation" || pending["intentId"] == nil || intentExpiry.Sub(quoteExpiry) != 27*time.Second {
 			t.Fatal("unexpected intent", pending)
 		}
 		if repeat := e.call(t, name, input); !reflect.DeepEqual(pending, repeat) {
 			t.Fatal("duplicate intent")
 		}
 		e.count(t, side, 0)
+		e.clock.Add(time.Second.Microseconds())
 		saved := e.http(t, "GET", "/me/agent-intents/"+pending["intentId"].(string), nil, 200)
-		if !reflect.DeepEqual(saved["terms"], q) {
+		terms := saved["terms"].(object)
+		if terms["serverTime"] == q["serverTime"] {
+			t.Fatal("intent response did not refresh server time")
+		}
+		q["serverTime"] = terms["serverTime"]
+		if !reflect.DeepEqual(terms, q) {
 			t.Fatal("changed terms")
+		}
+		if repeat := e.call(t, name, input); !reflect.DeepEqual(pending, repeat) {
+			t.Fatal("intent retry extended its original decision deadline")
 		}
 		result := e.decide(t, pending, "confirm", 200)
 		if result["status"] != "confirmed" {
@@ -380,8 +459,9 @@ func TestClientBuyAndSell(t *testing.T) {
 		if repeat["status"] != "confirmed" || repeat["intentId"] != pending["intentId"] {
 			t.Fatal("intent receipt unavailable")
 		}
-		direct, err := e.trade.Execute(t.Context(), e.player, trading.TradeCommand{RequestID: side, QuoteID: q["quoteId"].(string)})
+		stored, err := e.trade.Lookup(t.Context(), e.player, side)
 		check(t, err)
+		direct := stored.(trading.Result)
 		if direct.Status != "confirmed" || direct.Receipt == nil || direct.Receipt.PriceBasis != "average" ||
 			fmt.Sprint(direct.Receipt.GrossMinor) != gross || fmt.Sprint(direct.Receipt.NetMinor) != net {
 			t.Fatal("domain receipt does not match approved AMM trade")
@@ -407,6 +487,79 @@ func TestClientBuyAndSell(t *testing.T) {
 	}
 }
 
+func TestClientTradeQuoteRequestIsIdempotent(t *testing.T) {
+	e := newClientEnv(t)
+	input := object{"requestId": "stable-quote", "marketId": "1", "side": "buy", "quantity": "2"}
+	first := e.call(t, "get_trade_quote", input)
+	if repeat := e.call(t, "get_trade_quote", input); !reflect.DeepEqual(first, repeat) {
+		t.Fatal("quote request retry changed its response")
+	}
+	e.clock.Add(time.Second.Microseconds())
+	recovered := e.call(t, "get_operation", object{"requestId": "stable-quote"})
+	if recovered["quoteId"] != first["quoteId"] || recovered["serverTime"] == first["serverTime"] || recovered["expiresAt"] != first["expiresAt"] {
+		t.Fatal("recovered quote did not refresh server time without extending its deadline", recovered)
+	}
+	changed := object{"requestId": "stable-quote", "marketId": "1", "side": "buy", "quantity": "3"}
+	e.rejected(t, "get_trade_quote", changed)
+	var count int
+	check(t, e.db.QueryRow(t.Context(), `SELECT count(*) FROM trade_quotes WHERE player_id=$1 AND state='active'`, e.player.ID).Scan(&count))
+	if count != 1 {
+		t.Fatal("idempotent retry created multiple active quotes", count)
+	}
+}
+
+func TestAgentQuoteCannotCrossConnections(t *testing.T) {
+	e := newClientEnv(t)
+	quote := e.quote(t, "buy")
+	oauth := integrations.NewOAuth(e.svc, e.cfg, identity.NewPolicy(nil))
+	verifier := oauth2.GenerateVerifier()
+	resource := e.server.URL + "/mcp/client"
+	callback := e.cfg.Clients[1].RedirectURI
+	handle, err := oauth.Begin(t.Context(), url.Values{
+		"client_id": {"second-agent"}, "redirect_uri": {callback}, "response_type": {"code"},
+		"resource": {resource}, "state": {"second-agent-state"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)}, "code_challenge_method": {"S256"},
+	})
+	check(t, err)
+	sessionHash := sha256.Sum256([]byte(e.session))
+	consent, err := oauth.Consent(t.Context(), e.player, sessionHash, "consent-second-agent", handle)
+	check(t, err)
+	redirect, err := url.Parse(consent.RedirectURI)
+	check(t, err)
+	ctx := context.WithValue(t.Context(), oauth2.HTTPClient, e.server.Client())
+	client := oauth2.Config{
+		ClientID: "second-agent", RedirectURL: callback,
+		Endpoint: oauth2.Endpoint{TokenURL: e.server.URL + "/oauth/token", AuthStyle: oauth2.AuthStyleInParams},
+	}
+	token, err := client.Exchange(ctx, redirect.Query().Get("code"), oauth2.VerifierOption(verifier), oauth2.SetAuthURLParam("resource", resource))
+	check(t, err)
+	access, err := oauth.Verify(ctx, "client", token.AccessToken)
+	check(t, err)
+	if access.ConnectionID == 0 {
+		t.Fatal("missing second connection")
+	}
+	_, err = e.svc.ClientTools().RequestTrade(ctx, access, "buy", integrations.AgentTradeCommand{RequestID: "cross-connection", QuoteID: quote["quoteId"].(string)})
+	if err != economy.ErrMissing {
+		t.Fatalf("quote crossed originating connection: %v", err)
+	}
+}
+
+func TestCanceledAgentQuoteCannotCreateIntent(t *testing.T) {
+	e := newClientEnv(t)
+	quote := e.quote(t, "buy")
+	oauth := integrations.NewOAuth(e.svc, e.cfg, identity.NewPolicy(nil))
+	access, err := oauth.Verify(t.Context(), "client", e.accessToken)
+	check(t, err)
+	tx, err := e.db.Begin(t.Context())
+	check(t, err)
+	defer tx.Rollback(t.Context())
+	check(t, e.trade.CancelAgentQuotesTx(t.Context(), tx, e.player.ID, access.ConnectionID, quote["quoteId"].(string)))
+	check(t, tx.Commit(t.Context()))
+	_, err = e.svc.ClientTools().RequestTrade(t.Context(), access, "buy", integrations.AgentTradeCommand{RequestID: "canceled-quote", QuoteID: quote["quoteId"].(string)})
+	if err != integrations.ErrQuoteUsed {
+		t.Fatalf("canceled quote created a pending intent: %v", err)
+	}
+}
+
 func TestClientStaleTrade(t *testing.T) {
 	e := newClientEnv(t)
 	for _, scenario := range []string{"decline", "expiry", "fee", "price"} {
@@ -418,16 +571,23 @@ func TestClientStaleTrade(t *testing.T) {
 		case "decline":
 			want = "declined"
 			e.decide(t, i, "decline", 200)
+			var state string
+			check(t, e.db.QueryRow(t.Context(), `SELECT state FROM trade_quotes WHERE id=$1`, quote["quoteId"]).Scan(&state))
+			if state != "canceled" {
+				t.Fatal("player decline kept quote reserve", state)
+			}
 		case "expiry":
 			want = "expired"
-			e.clock.Add((30 * time.Second).Microseconds())
+			e.clock.Add((3 * time.Second).Microseconds())
 			e.decide(t, i, "confirm", 422)
 		case "fee", "price":
-			want = "rejected"
+			e.clock.Add((3 * time.Second).Microseconds())
 			if scenario == "fee" {
+				want = "rejected"
 				e.settings(t, map[string]string{"buyRate": "3"})
 			} else {
-				q, err := e.trade.Quote(t.Context(), e.owner, trading.Order{MarketID: 1, Side: "buy", Quantity: 3})
+				want = "confirmed"
+				q, err := e.trade.IssueQuote(t.Context(), e.owner, trading.IssueCommand{RequestID: "move-quote", Order: trading.Order{MarketID: 1, Side: "buy", Quantity: 3}})
 				check(t, err)
 				r, err := e.trade.Execute(t.Context(), e.owner, trading.TradeCommand{RequestID: "move", QuoteID: q.QuoteID})
 				check(t, err)
@@ -435,12 +595,24 @@ func TestClientStaleTrade(t *testing.T) {
 					t.Fatal("change market price", r.Code)
 				}
 			}
-			action := e.decide(t, i, "confirm", 422)
-			if action["result"].(object)["code"] != "quote_changed" {
-				t.Fatal("no reconfirmation on condition change")
+			status := 200
+			if scenario == "fee" {
+				status = 422
+			}
+			action := e.decideWithSlippage(t, i, "confirm", true, status)
+			if scenario == "fee" {
+				if action["status"] != "rejected" || action["result"].(object)["code"] != "rate_changed" {
+					t.Fatal("fee change was hidden as price slippage", action)
+				}
+			} else if action["status"] != "confirmed" {
+				t.Fatal("player-approved market execution failed", action)
 			}
 		}
-		if saved := e.call(t, "buy_shares", input); saved["status"] != want {
+		if scenario == "decline" || scenario == "expiry" {
+			if saved := e.call(t, "buy_shares", input); saved["status"] != want {
+				t.Fatal(scenario, saved["status"])
+			}
+		} else if saved := e.call(t, "buy_shares", input); saved["status"] != want {
 			t.Fatal(scenario, saved["status"])
 		}
 		input["requestId"] = "retry-" + scenario
@@ -448,8 +620,8 @@ func TestClientStaleTrade(t *testing.T) {
 	}
 	var own int
 	check(t, e.db.QueryRow(t.Context(), "SELECT count(*) FROM trade_receipts WHERE player_id=2").Scan(&own))
-	if own != 0 {
-		t.Fatal("unapproved trade")
+	if own != 1 {
+		t.Fatal("unexpected agent trade count after one explicit market consent", own)
 	}
 }
 

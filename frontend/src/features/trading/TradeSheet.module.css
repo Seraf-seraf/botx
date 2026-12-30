@@ -59,7 +59,7 @@
 .summary > div { display: flex; justify-content: space-between; gap: var(--botx-space-8); }
 .summary > div:nth-child(4) { border-block-start: 1px solid var(--botx-border); padding-block-start: 12px; }
 .summary dt { color: var(--botx-muted); font: var(--botx-font-caption); }
-.summary dd { font: var(--botx-font-caption-bold); text-align: end; }
+.summary dd { flex-shrink: 0; max-inline-size: 64%; overflow-wrap: anywhere; font: var(--botx-font-caption-bold); text-align: end; }
 .action { display: grid; gap: 12px; margin-block-start: 12px; }
 .loss { color: var(--botx-red); }
 .feedback { display: grid; gap: var(--botx-space-8); }
@@ -103,3 +103,18 @@
 .trade .quantity > div > div { inline-size: 100%; background: var(--botx-surface); }
 .trade .quantity input { text-align: start; font: var(--botx-font-body); }
 .trade .quantity::after { content: attr(data-symbol); position: absolute; inset-inline-end: 104px; inset-block-end: 15px; color: var(--botx-muted); font: var(--botx-font-caption); pointer-events: none; }
+
+.warning {
+  margin-block: 12px;
+  border: 1px solid var(--botx-border);
+  border-radius: var(--botx-radius-12);
+  padding: 12px;
+  background: var(--botx-surface);
+  color: var(--botx-sub);
+  font: var(--botx-font-caption);
+}
+.quoteTimer {
+  margin-block: 12px;
+  color: var(--botx-sub);
+  font: var(--botx-font-caption-bold);
+}

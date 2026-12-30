@@ -50,7 +50,7 @@ func TestDelistReserveAndHistory(t *testing.T) {
 	if _, err := s.Delisting(ctx, player(2), 1, 0); !errors.Is(err, identity.ErrForbidden) {
 		t.Fatal(err)
 	}
-	q, err := s.Quote(ctx, player(2), Order{1, "buy", 1})
+	q, err := s.Preview(ctx, player(2), Order{1, "buy", 1})
 	must(t, err)
 	if q.Code != "sell_only" || q.QuoteID != "" {
 		t.Fatal(q)
@@ -185,13 +185,34 @@ func TestDelistBoundary(t *testing.T) {
 		ctx, p := t.Context(), player(2)
 		trade(t, s, p, "buy", Order{1, "buy", 1})
 		start := startDelisting(t, s, "start", 2)
-		set(start.Market.Deadline.Add(-time.Microsecond))
-		q := quoted(t, s, p, Order{1, "sell", 1})
+		issueAt := start.Market.Deadline.Add(-quoteLifetime)
+		if !early {
+			issueAt = issueAt.Add(time.Microsecond)
+		}
+		set(issueAt)
+		order := Order{1, "sell", 1}
+		var q Quote
 		if early {
-			r, err := s.Execute(ctx, p, TradeCommand{"early", q.QuoteID})
+			q = quoted(t, s, p, order)
+			if !q.ExpiresAt.Equal(*start.Market.Deadline) {
+				t.Fatal("sale quote does not expire by the buyout deadline", q, start.Market.Deadline)
+			}
+			set(start.Market.Deadline.Add(-time.Microsecond))
+			r, err := s.Execute(ctx, p, TradeCommand{RequestID: "early", QuoteID: q.QuoteID})
 			must(t, err)
-			if r.Status != "confirmed" {
+			if r.Status != "confirmed" || r.Receipt == nil {
 				t.Fatal(r)
+			}
+		} else {
+			q, err := s.IssueQuote(ctx, p, IssueCommand{RequestID: "late-quote", Order: order})
+			must(t, err)
+			if q.Code != "market_closed" || q.QuoteID != "" || q.State != "" {
+				t.Fatal("sale quote crossed the buyout deadline", q)
+			}
+		}
+		if early {
+			if active, err := s.ActiveQuote(ctx, p, 1); err != nil || active != nil {
+				t.Fatal("executed sale quote stayed active", active, err)
 			}
 		}
 		set(*start.Market.Deadline)
@@ -201,13 +222,6 @@ func TestDelistBoundary(t *testing.T) {
 			go func() { <-gate; done <- NewService(s.db, s.now).RunDue(ctx) }()
 		}
 		close(gate)
-		if !early {
-			r, err := s.Execute(ctx, p, TradeCommand{"late", q.QuoteID})
-			must(t, err)
-			if r.Code != "market_closed" {
-				t.Error("deadline sale", r)
-			}
-		}
 		must(t, <-done)
 		must(t, <-done)
 		d := delisting(t, s, "settled")

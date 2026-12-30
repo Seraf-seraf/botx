@@ -25,6 +25,34 @@ type BuyoutPosting struct {
 	Deficit     Amount
 }
 
+// AdjustSystemCoverTx moves the common reserve into or out of trade cover.
+// The caller owns the transaction and serializes the operation with the
+// economy policy lock. No ledger operation or posting is created.
+func AdjustSystemCoverTx(ctx context.Context, tx pgx.Tx, delta Amount) error {
+	if delta == 0 {
+		return nil
+	}
+	var id int64
+	var available, locked Amount
+	var revision int64
+	err := tx.QueryRow(ctx, `SELECT id,available_minor,locked_minor,revision FROM wallets
+ WHERE kind='system' AND owner_id=0 FOR UPDATE`).Scan(&id, &available, &locked, &revision)
+	if err != nil {
+		return err
+	}
+	nextAvailable, err := available.Sub(delta)
+	if err != nil {
+		return err
+	}
+	nextLocked, err := locked.Add(delta)
+	if err != nil || nextAvailable < 0 || nextLocked < 0 {
+		return ErrInvalid
+	}
+	_, err = tx.Exec(ctx, `UPDATE wallets SET available_minor=$2,locked_minor=$3,revision=$4
+ WHERE id=$1`, id, nextAvailable, nextLocked, revision+1)
+	return err
+}
+
 // PostTradeTx is the cash leg of an authorized, repriced order. The caller
 // owns the transaction, request replay and the locked market and position.
 func PostTradeTx(ctx context.Context, tx pgx.Tx, p identity.Principal, policy TradePolicy, trade Trade) (TradePosting, error) {
@@ -65,7 +93,15 @@ func PostTradeTx(ctx context.Context, tx pgx.Tx, p identity.Principal, policy Tr
 	if err != nil {
 		return TradePosting{}, err
 	}
-	return TradePosting{OperationID: r.OperationID, Balance: accounts[1].Available}, nil
+	held, err := tradeBuyHold(ctx, tx, p.ID, trade.ExecutedAt)
+	if err != nil {
+		return TradePosting{}, err
+	}
+	balance, err := accounts[1].Available.Sub(held)
+	if err != nil || balance < 0 {
+		return TradePosting{}, ErrInvalid
+	}
+	return TradePosting{OperationID: r.OperationID, Balance: balance}, nil
 }
 
 // PostBuyoutTx disburses one authorized sale to all holders or none. Order
@@ -150,6 +186,15 @@ func (l *ledger) postTrade(t Trade, initiator string, accounts []balance, deltas
 		after, err := a.Available.Add(change)
 		if err != nil || after < 0 {
 			return Result{}, ErrInvalid
+		}
+		if a.Kind == "user" && change < 0 {
+			held, err := tradeBuyHold(l.ctx, l.tx, a.Owner, t.ExecutedAt)
+			if err != nil {
+				return Result{}, err
+			}
+			if after < held {
+				return Result{}, ErrInvalid
+			}
 		}
 		a.Available = after
 	}

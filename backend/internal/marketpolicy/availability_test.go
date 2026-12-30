@@ -55,6 +55,24 @@ func TestAvailability(t *testing.T) {
 	}
 }
 
+func TestAvailabilityAccountsForActiveQuotes(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	m := Market{TradingStatus: "listed", TradingEnabled: true, ReserveQuantity: 39,
+		HeldForBuy: 4, AvailableToSell: 7,
+		Quote: &Quote{AsOf: at, SourceStatus: "fresh", ActivityTrusted: true}}
+	got := m.Availability(at, 30*time.Second, 30*time.Second)
+	want := Availability{Status: "open", DataStatus: "fresh", BuyEnabled: true, SellEnabled: true,
+		HeldForBuy: 4, AvailableToBuy: 35, AvailableToSell: 7}
+	if got != want {
+		t.Fatalf("availability with active quotes = %+v, want %+v", got, want)
+	}
+	m.HeldForBuy = 40
+	got = m.Availability(at, 30*time.Second, 30*time.Second)
+	if got.AvailableToBuy != 0 || got.BuyEnabled {
+		t.Fatalf("active quote holds exceeded reserve: %+v", got)
+	}
+}
+
 func TestSellOnlyDeadline(t *testing.T) {
 	deadline := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	m := Market{TradingStatus: "sell_only", TradingEnabled: true, ReserveQuantity: 39,

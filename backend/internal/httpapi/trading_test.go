@@ -32,8 +32,8 @@ func TestTradingOpenAPI(t *testing.T) {
 	}
 	const market = "/admin/markets/{id}/"
 	for right, paths := range map[string][]string{
-		"trades.read.self":  {"/portfolio", "/trades", "/trades/{id}"},
-		"trades.write.self": {"/trades", "/trade/quotes"},
+		"trades.read.self":  {"/portfolio", "/trades", "/trades/{id}", "/trade/quotes"},
+		"trades.write.self": {"/trades", "/trade/preview", "/trade/quotes", "/trade/quotes/cancel"},
 		"markets.trades":    {market + "trades", market + "events", market + "delisting"},
 		"markets.manage":    {market + "open", market + "suspend", market + "resume", market + "limits", market + "delisting/start", market + "delisting/finish"},
 	} {
@@ -55,7 +55,7 @@ func TestTradingOpenAPI(t *testing.T) {
 					t.Errorf("%s %s missing %s", method, path, code)
 				}
 			}
-			if method == "post" && (r.Body == nil || r.Responses["422"] == nil || path != "/trade/quotes" && r.Responses["409"] == nil) {
+			if method == "post" && (r.Body == nil || r.Responses["422"] == nil || path != "/trade/preview" && r.Responses["409"] == nil) {
 				t.Errorf("missing command body or rejection for %s", path)
 			}
 		}
@@ -66,7 +66,8 @@ func TestTradingMethods(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterTrading(mux, &identity.Service{}, nil)
 	for path, allow := range map[string]string{
-		"/trades": "GET, POST", "/portfolio": "GET", "/trades/1": "GET", "/trade/quotes": "POST",
+		"/trades": "GET, POST", "/portfolio": "GET", "/trades/1": "GET", "/trade/preview": "POST",
+		"/trade/quotes": "GET, POST", "/trade/quotes/cancel": "POST",
 		"/admin/markets/1/trades": "GET", "/admin/markets/1/open": "POST",
 	} {
 		w := httptest.NewRecorder()

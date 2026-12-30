@@ -47,13 +47,15 @@ type Market struct {
 	Deadline        *time.Time
 	TradingEnabled  bool
 	ReserveQuantity int64
+	HeldForBuy      int64
+	AvailableToSell int64
 	Quote           *Quote
 }
 
 type Availability struct {
-	Status, DataStatus      string
-	BuyEnabled, SellEnabled bool
-	AvailableToBuy          int64
+	Status, DataStatus                          string
+	BuyEnabled, SellEnabled                     bool
+	HeldForBuy, AvailableToBuy, AvailableToSell int64
 }
 
 func (a Availability) TradingEnabled() bool {
@@ -65,13 +67,17 @@ func (m Market) Availability(at time.Time, freshFor, slot time.Duration) Availab
 	if m.Quote == nil {
 		return Availability{Status: "awaiting_open"}
 	}
-	a := Availability{Status: "open", DataStatus: m.Quote.dataStatus(at, freshFor, slot)}
+	a := Availability{Status: "open", DataStatus: m.Quote.dataStatus(at, freshFor, slot),
+		HeldForBuy: m.HeldForBuy, AvailableToSell: m.AvailableToSell}
 	if !m.TradingEnabled || !m.Quote.ActivityTrusted {
 		return a
 	}
 	a.SellEnabled = TradeCode(m.TradingStatus, "sell", m.Deadline, at) == ""
 	if TradeCode(m.TradingStatus, "buy", m.Deadline, at) == "" {
-		a.AvailableToBuy = m.ReserveQuantity
+		a.AvailableToBuy = m.ReserveQuantity - m.HeldForBuy
+		if a.AvailableToBuy < 0 {
+			a.AvailableToBuy = 0
+		}
 		a.BuyEnabled = a.AvailableToBuy > 0
 	}
 	return a

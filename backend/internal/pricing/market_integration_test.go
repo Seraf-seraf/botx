@@ -69,10 +69,50 @@ func executeAMMFill(t *testing.T, s *Service, order Order, eventID string) Quote
 	must(t, err)
 	gross, _, err := AMMTrade(pair.Before, pair.After, order.QuantityDelta)
 	must(t, err)
-	quote, err := s.ApplyFillTx(t.Context(), tx, Fill{Order: order, EventID: eventID, GrossMinor: gross}, pair)
+	quote, err := s.ApplyFillTx(t.Context(), tx, Fill{Order: order, EventID: eventID, GrossMinor: gross,
+		AgreedBefore: pair.Before.Input, AgreedAfter: pair.After.Input}, pair)
 	must(t, err)
 	must(t, tx.Commit(t.Context()))
 	return quote
+}
+
+func TestCurrentForPlayerQuoteReservations(t *testing.T) {
+	s, set := marketFixture(t)
+	publish(t, s, 1)
+	executeAMMFill(t, s, Order{MarketID: 1, PlayerID: 1, QuantityDelta: 10}, "reservation-position")
+	_, err := s.pool.Exec(t.Context(), `INSERT INTO users(telegram_id,created_at) VALUES (30,now())`)
+	must(t, err)
+	_, err = s.pool.Exec(t.Context(), `INSERT INTO trading_markets(market_id,status,opening_revision,reserve_quantity)
+	 VALUES (1,'listed',1,90)`)
+	must(t, err)
+	_, err = s.pool.Exec(t.Context(), `INSERT INTO positions(market_id,player_id,quantity,cost_minor) VALUES (1,1,10,100000)`)
+	must(t, err)
+	at := s.now().Add(time.Second)
+	set(at)
+	_, err = s.pool.Exec(t.Context(), `INSERT INTO trade_quotes(player_id,market_id,issued_at,expires_at,snapshot,state)
+	 VALUES (1,1,$1,$2,'{"side":"sell","quantity":"3","netMinor":"1"}','active'),
+	        (2,1,$1,$2,'{"side":"buy","quantity":"7","netMinor":"1"}','active'),
+	        (3,1,$1,$3,'{"side":"buy","quantity":"90","netMinor":"1"}','active'),
+        (1,1,$1,$2,'{"side":"buy","quantity":"90"}','released')`, at.Add(-time.Second), at.Add(5*time.Second), at)
+	must(t, err)
+	market, err := s.current(t.Context(), 1, 1)
+	must(t, err)
+	if !market.ReadAt.Equal(at) || market.ReserveQuantity() != 90 || market.HeldForBuy != 7 || market.AvailableToSell != 7 || !market.HasActiveQuote {
+		t.Fatalf("player market quote availability = reserve %d held-buy %d available-sell %d active %t",
+			market.ReserveQuantity(), market.HeldForBuy, market.AvailableToSell, market.HasActiveQuote)
+	}
+	market, err = s.current(t.Context(), 1, 2)
+	must(t, err)
+	if market.HeldForBuy != 7 || market.AvailableToSell != 0 || !market.HasActiveQuote {
+		t.Fatalf("second player market quote availability = held-buy %d available-sell %d active %t",
+			market.HeldForBuy, market.AvailableToSell, market.HasActiveQuote)
+	}
+	market, err = s.current(t.Context(), 1, 3)
+	must(t, err)
+	if market.HeldForBuy != 7 || market.AvailableToSell != 0 || market.HasActiveQuote {
+		t.Fatalf("quote expiring at read time remained active: held-buy %d available-sell %d active %t",
+			market.HeldForBuy, market.AvailableToSell, market.HasActiveQuote)
+	}
 }
 
 func TestOpeningPublicationAndHistory(t *testing.T) {
@@ -302,7 +342,8 @@ func TestFillRollbackAndUntrustedHistory(t *testing.T) {
 	must(t, err)
 	gross, _, err := AMMTrade(pair.Before, pair.After, 1)
 	must(t, err)
-	_, err = s.ApplyFillTx(t.Context(), tx, Fill{Order: Order{1, 1, 1}, EventID: "rollback", GrossMinor: gross}, pair)
+	_, err = s.ApplyFillTx(t.Context(), tx, Fill{Order: Order{1, 1, 1}, EventID: "rollback", GrossMinor: gross,
+		AgreedBefore: pair.Before.Input, AgreedAfter: pair.After.Input}, pair)
 	must(t, err)
 	must(t, tx.Rollback(t.Context()))
 	if quote := current(t, s); quote.Revision != 1 || quote.T24h != 0 || !quote.ActivityTrusted {
@@ -338,7 +379,8 @@ func TestConcurrentTickAndRecovery(t *testing.T) {
 	must(t, err)
 	done := make(chan error, 1)
 	go func() { done <- s.tick(ctx) }()
-	filled, err := s.ApplyFillTx(ctx, tx, Fill{Order: order, EventID: "concurrent-buy", GrossMinor: gross}, pair)
+	filled, err := s.ApplyFillTx(ctx, tx, Fill{Order: order, EventID: "concurrent-buy", GrossMinor: gross,
+		AgreedBefore: pair.Before.Input, AgreedAfter: pair.After.Input}, pair)
 	must(t, err)
 	must(t, tx.Commit(ctx))
 	must(t, <-done)
@@ -434,7 +476,8 @@ func TestProjectionBoundToRevisionOrderAndTransaction(t *testing.T) {
 	must(t, err)
 	must(t, tx.Rollback(ctx))
 	tx = begin(t, s)
-	fill := Fill{Order: order, EventID: "bound-buy", GrossMinor: gross}
+	fill := Fill{Order: order, EventID: "bound-buy", GrossMinor: gross,
+		AgreedBefore: pair.Before.Input, AgreedAfter: pair.After.Input}
 	if _, err := s.ApplyFillTx(ctx, tx, fill, pair); !errors.Is(err, ErrConflict) {
 		t.Fatal("used old transaction", err)
 	}
@@ -468,11 +511,60 @@ func TestProjectionBoundToRevisionOrderAndTransaction(t *testing.T) {
 	must(t, err)
 	saleGross, _, err := AMMTrade(salePair.Before, salePair.After, saleOrder.QuantityDelta)
 	must(t, err)
-	sale, err := s.ApplyFillTx(ctx, tx, Fill{Order: saleOrder, EventID: "bound-sale", GrossMinor: saleGross}, salePair)
+	sale, err := s.ApplyFillTx(ctx, tx, Fill{Order: saleOrder, EventID: "bound-sale", GrossMinor: saleGross,
+		AgreedBefore: salePair.Before.Input, AgreedAfter: salePair.After.Input}, salePair)
 	must(t, err)
 	must(t, tx.Commit(ctx))
 	if sale.Q != 0 || sale.N != 0 || sale.LastGrowthAt == nil || !sale.LastGrowthAt.Equal(saved.AsOf) || sale.T24h != 2 || sale.U24h != 1 {
 		t.Fatal(sale)
+	}
+}
+
+func TestProjectAtAndFrozenFillUsesAgreedPair(t *testing.T) {
+	s, set := marketFixture(t)
+	ctx := t.Context()
+	opened := publish(t, s, 1)
+	order := Order{MarketID: 1, PlayerID: 1, QuantityDelta: 1}
+	agreedAt := opened.AsOf.Add(time.Second)
+	set(agreedAt.Add(10 * time.Second))
+	quoteTx := begin(t, s)
+	agreed, err := s.ProjectAt(ctx, quoteTx, order, agreedAt)
+	must(t, err)
+	if !agreed.Before.AsOf.Equal(agreedAt) || !agreed.After.AsOf.Equal(agreedAt) {
+		t.Fatalf("ProjectAt did not preserve the agreed instant: before=%s after=%s want=%s", agreed.Before.AsOf, agreed.After.AsOf, agreedAt)
+	}
+	if _, err := s.ProjectAt(ctx, quoteTx, order, time.Time{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("zero ProjectAt instant: %v", err)
+	}
+	must(t, quoteTx.Commit(ctx))
+	agreedGross, _, err := AMMTrade(agreed.Before, agreed.After, order.QuantityDelta)
+	must(t, err)
+
+	set(agreedAt.Add(time.Second))
+	executeAMMFill(t, s, Order{MarketID: 1, PlayerID: 2, QuantityDelta: 1}, "intervening-buy")
+	set(agreedAt.Add(2 * time.Second))
+	tx := begin(t, s)
+	currentPair, err := s.Project(ctx, tx, order)
+	must(t, err)
+	if currentPair.Before.Q == agreed.Before.Q {
+		t.Fatalf("market state did not move between quote and execution: agreed Q=%d current Q=%d", agreed.Before.Q, currentPair.Before.Q)
+	}
+	currentGross, _, err := AMMTrade(currentPair.Before, currentPair.After, order.QuantityDelta)
+	must(t, err)
+	if currentGross == agreedGross {
+		t.Fatalf("scenario did not distinguish frozen and current gross: both %d", agreedGross)
+	}
+	fill := Fill{Order: order, EventID: "frozen-buy", GrossMinor: currentGross,
+		AgreedBefore: agreed.Before.Input, AgreedAfter: agreed.After.Input}
+	if _, err := s.ApplyFillTx(ctx, tx, fill, currentPair); !errors.Is(err, ErrConflict) {
+		t.Fatalf("accepted gross from current projection instead of agreed pair: %v", err)
+	}
+	fill.GrossMinor = agreedGross
+	result, err := s.ApplyFillTx(ctx, tx, fill, currentPair)
+	must(t, err)
+	must(t, tx.Commit(ctx))
+	if result.Q != currentPair.After.Q || result.PriceMinor != currentPair.After.PriceMinor || result.Revision != currentPair.frame.revision+1 {
+		t.Fatalf("published quote did not use current execution projection: result=%+v current=%+v", result, currentPair.After)
 	}
 }
 

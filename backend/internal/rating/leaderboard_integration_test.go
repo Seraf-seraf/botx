@@ -56,7 +56,8 @@ func tenTrades(t *testing.T, s *Service) *trading.Service {
 	}
 	trades := trading.NewService(s.db, s.now)
 	for i := range 10 {
-		quote, err := trades.Quote(ctx, player(2), trading.Order{MarketID: 1, Side: "buy", Quantity: 1})
+		order := trading.Order{MarketID: 1, Side: "buy", Quantity: 1}
+		quote, err := trades.IssueQuote(ctx, player(2), trading.IssueCommand{RequestID: fmt.Sprintf("quote-buy-%d", i), Order: order})
 		must(t, err)
 		if quote.Code != "" {
 			t.Fatal(quote)
@@ -79,9 +80,11 @@ func TestThreeTopsIndependentOfTrading(t *testing.T) {
 	capture := func() (pricing.Market, trading.Quote, economy.Wallet) {
 		m, err := prices.Current(ctx, 1)
 		must(t, err)
-		q, err := trades.Quote(ctx, player(2), trading.Order{MarketID: 1, Side: "sell", Quantity: 1})
+		q, err := trades.IssueQuote(ctx, player(2), trading.IssueCommand{
+			RequestID: "pending-sale", Order: trading.Order{MarketID: 1, Side: "sell", Quantity: 1},
+		})
 		must(t, err)
-		if q.QuoteID == "" {
+		if q.QuoteID == "" || q.Code != "" {
 			t.Fatal(q)
 		}
 		w, err := e.Wallet(ctx, player(2))

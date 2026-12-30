@@ -110,8 +110,7 @@ type toolEffect uint8
 
 const (
 	toolRead   toolEffect = iota
-	toolQuote             // Each successful call persists a new executable quote.
-	toolAppend            // Creates a payment request once per requestId.
+	toolAppend            // Creates a record once per requestId.
 	toolChange            // Can overwrite state or lead to an irreversible transaction.
 )
 
@@ -119,7 +118,7 @@ func (effect toolEffect) annotations() *mcp.ToolAnnotations {
 	return &mcp.ToolAnnotations{
 		ReadOnlyHint:    effect == toolRead,
 		DestructiveHint: new(effect == toolChange),
-		IdempotentHint:  effect != toolQuote,
+		IdempotentHint:  true,
 		OpenWorldHint:   new(false),
 	}
 }
@@ -287,8 +286,8 @@ func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ra
 	addTool(srv, toolRead, "get_trade", "Чек сделки игрока.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
 		return c.Trades.Trade(ctx, a.Principal, in.ID)
 	})
-	addTool(srv, toolQuote, "get_trade_quote", "Рассчитать покупку (buy) или продажу (sell) целых акций. Котировка действует 30 секунд.", func(ctx context.Context, a integrations.AgentAccess, in trading.Order) (any, error) {
-		q, err := c.Trades.Quote(ctx, a.Principal, in)
+	addTool(srv, toolAppend, "get_trade_quote", "Зафиксировать расчёт покупки (buy) или продажи (sell) целых акций на 3 секунды. После срока сделка возможна только по согласию игрока на текущую рыночную цену.", func(ctx context.Context, a integrations.AgentAccess, in integrations.AgentTradeQuoteCommand) (any, error) {
+		q, err := c.IssueTradeQuote(ctx, a, in)
 		if err == nil && q.Code != "" {
 			return struct {
 				trading.Quote
@@ -298,7 +297,7 @@ func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ra
 		return q, err
 	})
 	for _, side := range []string{"buy", "sell"} {
-		addTool(srv, toolChange, side+"_shares", "Попросить игрока подтвердить конкретную котировку в Mini App. Проверить статус через get_operation.", func(ctx context.Context, a integrations.AgentAccess, in trading.TradeCommand) (any, error) {
+		addTool(srv, toolChange, side+"_shares", "Попросить игрока подтвердить котировку в Mini App. Цена гарантирована 3 секунды; после срока исполнение по рынку требует согласия игрока. Проверить статус через get_operation.", func(ctx context.Context, a integrations.AgentAccess, in integrations.AgentTradeCommand) (any, error) {
 			return c.RequestTrade(ctx, a, side, in)
 		})
 	}

@@ -138,8 +138,27 @@ func TestMarketWeek(t *testing.T) {
 	}
 	f.now = f.now.Add(7 * 24 * time.Hour)
 	f.publish()
-	q := f.call(f.player, "POST", "trade/quotes", `{"marketId":"1","side":"buy","quantity":"3"}`, 200)
-	f.call(f.player, "POST", "trades", fmt.Sprintf(`{"requestId":"buy","quoteId":"%s"}`, q["quoteId"]), 200)
+	quote := f.call(f.player, "POST", "trade/quotes", `{"requestId":"quote-denied","marketId":"1","side":"buy","quantity":"3"}`, 200)
+	expiresAt, err := time.Parse(time.RFC3339Nano, quote["expiresAt"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = expiresAt
+	denied := f.call(f.player, "POST", "trades", fmt.Sprintf(`{"requestId":"buy-denied","quoteId":"%s","allowSlippage":false}`, quote["quoteId"]), 409)
+	if denied["code"] != "quote_expired" || !reflect.DeepEqual(denied, f.get(f.player, "requests/buy-denied", 200)) || f.get(f.player, "trade/quotes?marketId=1", 200) != nil {
+		t.Fatal(denied)
+	}
+	quote = f.call(f.player, "POST", "trade/quotes", `{"requestId":"quote-market","marketId":"1","side":"buy","quantity":"3"}`, 200)
+	expiresAt, err = time.Parse(time.RFC3339Nano, quote["expiresAt"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = expiresAt
+	completed := f.call(f.player, "POST", "trades", fmt.Sprintf(`{"requestId":"buy","quoteId":"%s","allowSlippage":true}`, quote["quoteId"]), 200)
+	receipt := completed["receipt"].(map[string]any)
+	if receipt["executionMode"] != "market" || receipt["quotedGrossMinor"] != quote["grossMinor"] || receipt["quotedFeeMinor"] != quote["feeMinor"] || receipt["quotedNetMinor"] != quote["netMinor"] {
+		t.Fatal(completed)
+	}
 	want := make([]any, 7)
 	for i := range want {
 		want[i] = opening["priceMinor"]

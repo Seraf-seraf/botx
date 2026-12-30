@@ -4,7 +4,7 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {mobileScreens} from './mobile-layout';
 import {expect, test} from '@playwright/test';
 import type {Browser, Page, Response, Route} from '@playwright/test';
-import type {ExecutionQuote} from '../../src/shared/data/contracts';
+import type {ExecutionQuote, TradeResult} from '../../src/shared/data/contracts';
 import type {Session} from '../../src/shared/data/economy-client';
 import type {ListingRecord} from '../../src/shared/data/listing-contracts';
 import type {NewsArticle, NewsPage, NewsReceipt, PublicationEvent, PublicationRecord} from '../../src/shared/data/news-contracts';
@@ -146,8 +146,16 @@ async function portfolioFixture(owner: Account, player: Account): Promise<Regist
   await heading(owner.page, 'Мои боты');
   await click(owner.page, 'Назад');
   await heading(owner.page, 'Баланс');
-  const quote = await api<ExecutionQuote>(player, '/trade/quotes', {side: 'buy', marketId: bot.issue!.marketId, quantity: '1'});
-  expect(await api(player, '/trades', {requestId: randomUUID(), quoteId: quote.quoteId})).toMatchObject({status: 'confirmed'});
+  const quote = await api<ExecutionQuote>(player, '/trade/quotes', {
+    requestId: randomUUID(), side: 'buy', marketId: bot.issue!.marketId, quantity: '1',
+  });
+  expect(quote).toMatchObject({state: 'active', quoteId: expect.any(String)});
+  expect(Date.parse(quote.expiresAt!) - Date.parse(quote.issuedAt)).toBe(3_000);
+  const trade = await api<TradeResult>(player, '/trades', {
+    requestId: randomUUID(), quoteId: quote.quoteId, allowSlippage: false,
+  });
+  expect(trade).toMatchObject({status: 'confirmed', receipt: {quoteId: quote.quoteId, executionMode: 'fixed'}});
+  expect(await api<ExecutionQuote | null>(player, '/trade/quotes?marketId=' + bot.issue!.marketId)).toBeNull();
   return bot;
 }
 

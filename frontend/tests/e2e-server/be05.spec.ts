@@ -40,7 +40,11 @@ async function open(browser: Browser, id: number): Promise<Page> {
     contentType: 'application/javascript',
     body: 'window.Telegram = ' + JSON.stringify({WebApp: {initData: signedLaunch(id), platform: 'web'}}),
   }));
+  const walletResponse = page.waitForResponse((response: Response): boolean =>
+    response.url().endsWith('/api/v1/wallet') && response.request().method() === 'GET');
   await page.goto('/#/balance');
+  const wallet = await walletResponse;
+  expect(wallet.status(), await wallet.text()).toBe(200);
   await expect(page.getByRole('heading', {name: 'Баланс', exact: true})).toBeVisible();
   return page;
 }
@@ -108,7 +112,11 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
     WHERE ticker='NAVI' AND status='awaiting_open' AND s.revision IS NULL`)).toBe('1');
   const [player, admin] = await Promise.all([open(browser, playerId), open(browser, adminId)]);
   if (!previous) await capture(player, 'be05-T06');
+  const marketsResponse = player.waitForResponse((response: Response): boolean =>
+    new URL(response.url()).pathname.endsWith('/api/v1/markets') && response.request().method() === 'GET');
   await player.getByRole('link', {name: 'Биржа', exact: true}).click();
+  const markets = await marketsResponse;
+  expect(markets.status(), await markets.text()).toBe(200);
   await expect(player.getByRole('link', {name: /ORBIT/})).toBeVisible();
   if (!previous) await capture(player, 'be05-T01');
   await expect(player.getByText('NAVI')).toHaveCount(0);
@@ -123,9 +131,20 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
   });
   expect(quote).not.toHaveProperty('L');
   expect(quote).not.toHaveProperty('D');
-  const {ownQuantity, ...publicQuote} = quote;
+  const {ownQuantity, availableToSell, hasActiveQuote, serverTime, ...publicQuote} = quote;
   expect(ownQuantity).toBe('0');
+  expect(availableToSell).toBe('0');
+  expect(hasActiveQuote).toBe(false);
+  expect(quote.heldForBuy).toBe('0');
+  if (quote.tradingStatus === undefined) {
+    expect(serverTime).toBeUndefined();
+  } else {
+    if (!serverTime) throw Error('Missing player market server time');
+    expect(Date.parse(serverTime)).toBeGreaterThan(0);
+  }
   expect(metrics).not.toHaveProperty('ownQuantity');
+  expect(metrics).not.toHaveProperty('availableToSell');
+  expect(metrics).not.toHaveProperty('hasActiveQuote');
   expect(metrics).not.toHaveProperty('buyoutReceiptId');
   expect(metrics).toMatchObject({...publicQuote, K: '1.0005', reserveQuantity: '98',
     version: 'PriceStrategyV3', precisionVersion: 'rat-amm-v1', virtualSharesAtOpen: '200', spreadPercent: '10'});
@@ -139,7 +158,7 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
   await expect(player.getByRole('button', {name: 'Купить'})).toBeDisabled();
   await expect(player.getByRole('button', {name: 'Продать'})).toBeDisabled();
   await expect(admin.getByText(bc(quote.priceMinor), {exact: true})).toBeVisible();
-  await expect(admin.locator('time')).toHaveAttribute('datetime', quote.asOf);
+  await expect(admin.locator('time[datetime="' + quote.asOf + '"]')).toBeVisible();
   await expect(admin.getByText('1,0005')).toBeVisible();
   await expect(admin.getByText('PriceStrategyV3')).toBeVisible();
   await expect(admin.getByText('Разница цен покупки и продажи')).toBeVisible();

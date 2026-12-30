@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
@@ -32,6 +31,20 @@ type ClientTools struct {
 	Money    *payments.Service
 	News     *news.Service
 	Listings *listing.Service
+}
+
+const agentTradeIntentLifetime = 30 * time.Second
+
+type AgentTradeCommand struct {
+	RequestID string `json:"requestId"`
+	QuoteID   string `json:"quoteId"`
+}
+
+type AgentTradeQuoteCommand struct {
+	RequestID string `json:"requestId"`
+	MarketID  int64  `json:"marketId,string"`
+	Side      string `json:"side"`
+	Quantity  int64  `json:"quantity,string"`
 }
 
 func (s *Service) ClientTools() *ClientTools {
@@ -76,19 +89,41 @@ func action(i Intent) (AgentAction, error) {
 	return r, nil
 }
 
-func (c *ClientTools) RequestTrade(ctx context.Context, a AgentAccess, side string, input trading.TradeCommand) (AgentAction, error) {
+func (c *ClientTools) IssueTradeQuote(ctx context.Context, a AgentAccess, input AgentTradeQuoteCommand) (trading.Quote, error) {
+	if a.Audience != "client" || !identity.Can(a.Principal, identity.Trade) {
+		return trading.Quote{}, identity.ErrForbidden
+	}
+	tx, err := c.db.Begin(ctx)
+	if err != nil {
+		return trading.Quote{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err = a.CheckTx(ctx, tx, a.Audience); err != nil {
+		return trading.Quote{}, err
+	}
+	q, err := c.Trades.IssueAgentQuoteTx(ctx, tx, a.Principal, trading.IssueCommand{
+		RequestID: input.RequestID,
+		Order:     trading.Order{MarketID: input.MarketID, Side: input.Side, Quantity: input.Quantity},
+	}, a.ConnectionID)
+	if err != nil {
+		return trading.Quote{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return trading.Quote{}, err
+	}
+	return q, nil
+}
+
+func (c *ClientTools) RequestTrade(ctx context.Context, a AgentAccess, side string, input AgentTradeCommand) (AgentAction, error) {
 	if a.Audience != "client" || !identity.Can(a.Principal, identity.Trade) {
 		return AgentAction{}, identity.ErrForbidden
 	}
-	q, used, err := c.Trades.QuoteByID(ctx, a.Principal, input.QuoteID)
-	if err != nil {
-		return AgentAction{}, err
-	}
-	if q.Side != side {
+	if input.QuoteID == "" {
 		return AgentAction{}, economy.ErrInvalid
 	}
-	i, err := c.CreateIntent(ctx, a, IntentInput{RequestID: input.RequestID, Kind: side + "_shares", Target: strconv.FormatInt(q.MarketID, 10),
-		QuoteID: q.QuoteID, Terms: q, ExpiresAt: q.ExpiresAt, quoteUsed: used})
+	i, err := c.CreateIntent(ctx, a, IntentInput{
+		RequestID: input.RequestID, Kind: side + "_shares", QuoteID: input.QuoteID,
+	})
 	if err != nil {
 		return AgentAction{}, err
 	}
@@ -112,5 +147,12 @@ func (c *ClientTools) Operation(ctx context.Context, a AgentAccess, q OperationQ
 	if !errors.Is(err, economy.ErrMissing) {
 		return result, err
 	}
-	return requeststatus.Lookup(ctx, c.Wallet.ReadRequest, a.Principal, q.RequestID)
+	lookupResult, err := requeststatus.Lookup(ctx, c.Wallet.ReadRequest, a.Principal, q.RequestID)
+	if err != nil {
+		return nil, err
+	}
+	if quote, ok := lookupResult.(trading.Quote); ok {
+		return c.Trades.CurrentQuote(ctx, a.Principal, quote)
+	}
+	return lookupResult, nil
 }

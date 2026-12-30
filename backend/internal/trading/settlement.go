@@ -115,7 +115,9 @@ func (s *Service) Run(ctx context.Context) {
 func (s *Service) RunDue(ctx context.Context) error {
 	cutoff := s.instant()
 	var cursor int64
-	var failures error
+	failures := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		return s.ReleaseExpiredTx(ctx, tx, cutoff)
+	})
 	for {
 		rows, err := s.db.Query(ctx, `SELECT id,market_id,actor_id,reason FROM delisting_runs
  WHERE status IN ('scheduled','pending_reserve') AND deadline<=$1 AND id>$2 ORDER BY id LIMIT $3`, cutoff, cursor, settlementBatchSize)
@@ -149,11 +151,11 @@ func (s *Service) settle(ctx context.Context, tx pgx.Tx, job dueRun) error {
 	if err != nil {
 		return err
 	}
-	m, err := lockMarket(ctx, tx, job.MarketID)
+	book, err := s.prepareBook(ctx, tx, job.MarketID, 0, policy)
 	if err != nil {
 		return err
 	}
-	at := s.instant()
+	m, at := book.market, book.at
 	if m.Status != "sell_only" || m.RunID != job.ID || at.Before(*m.Deadline) {
 		return nil
 	}
@@ -251,7 +253,7 @@ func savePayouts(ctx context.Context, tx pgx.Tx, m Market, operationID int64, ca
  INSERT INTO trade_receipts(operation_id,market_id,player_id,side,quantity,price_minor,gross_minor,rate,fee_minor,net_minor,
  balance_minor,position_quantity,reserve_quantity,cost_minor,realized_minor,executed_at,price_basis)
 	SELECT $1,$2,p.player_id,'sell',p.quantity,a.price,a.gross,$3,a.fee,a.gross-a.fee,
-	 w.available_minor,0,$4,0,a.gross-a.fee-p.cost_minor,$5,'average'
+	 w.available_minor-trade_buy_hold(p.player_id,$5),0,$4,0,a.gross-a.fee-p.cost_minor,$5,'average'
 	FROM unnest($6::bigint[],$7::bigint[],$8::bigint[],$9::bigint[]) AS a(player_id,price,gross,fee)
  JOIN positions p ON p.player_id=a.player_id AND p.market_id=$2 JOIN wallets w ON w.user_id=p.player_id
  RETURNING id,player_id

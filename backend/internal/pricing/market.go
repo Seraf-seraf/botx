@@ -43,8 +43,9 @@ type Order struct {
 
 type Fill struct {
 	Order
-	EventID    string
-	GrossMinor economy.Amount
+	EventID                   string
+	GrossMinor                economy.Amount
+	AgreedBefore, AgreedAfter Input
 }
 
 type Holder struct {
@@ -256,10 +257,24 @@ func marketFrame(ctx context.Context, tx pgx.Tx, prior Quote, order Order, at ti
 // Project performs no HTTP requests or writes. The caller owns tx and the
 // decision whether to confirm the order at these unrounded prices.
 func (s *Service) Project(ctx context.Context, tx pgx.Tx, order Order) (TradeProjection, error) {
+	return s.projectAt(ctx, tx, order, nil)
+}
+
+// ProjectAt locks and projects one market using the supplied server instant.
+// The instant must be captured by the caller before it constructs the quote.
+func (s *Service) ProjectAt(ctx context.Context, tx pgx.Tx, order Order, at time.Time) (TradeProjection, error) {
+	if at.IsZero() {
+		return TradeProjection{}, ErrInvalid
+	}
+	at = at.UTC().Truncate(time.Microsecond)
+	return s.projectAt(ctx, tx, order, &at)
+}
+
+func (s *Service) projectAt(ctx context.Context, tx pgx.Tx, order Order, at *time.Time) (TradeProjection, error) {
 	if order.MarketID <= 0 || order.PlayerID <= 0 || order.QuantityDelta == 0 {
 		return TradeProjection{}, ErrInvalid
 	}
-	return s.project(ctx, tx, order, nil)
+	return s.project(ctx, tx, order, nil, at)
 }
 
 // ProjectBuyout prices a simultaneous exit of all locked positions. Each
@@ -283,13 +298,19 @@ func (s *Service) ProjectBuyout(ctx context.Context, tx pgx.Tx, marketID int64, 
 		}
 		order.QuantityDelta -= h.Quantity
 	}
-	return s.project(ctx, tx, order, holders)
+	return s.project(ctx, tx, order, holders, nil)
 }
 
-func (s *Service) project(ctx context.Context, tx pgx.Tx, order Order, holders []Holder) (TradeProjection, error) {
+func (s *Service) project(ctx context.Context, tx pgx.Tx, order Order, holders []Holder, at *time.Time) (TradeProjection, error) {
 	market, err := lockMarket(ctx, tx, order.MarketID)
 	if err != nil {
 		return TradeProjection{}, err
+	}
+	// Ordinary projections sample the clock only after waiting for the market
+	// lock. A frozen quote supplies the exact instant captured by its caller.
+	if at == nil {
+		instant := s.instant()
+		at = &instant
 	}
 	prior, err := loadQuote(ctx, tx, order.MarketID)
 	if err != nil {
@@ -298,7 +319,7 @@ func (s *Service) project(ctx context.Context, tx pgx.Tx, order Order, holders [
 	if prior.BasePriceMinor != market.BasePriceMinor || prior.IssuedQuantity != market.IssuedQuantity {
 		return TradeProjection{}, ErrActivity
 	}
-	f, err := marketFrame(ctx, tx, prior, order, s.instant())
+	f, err := marketFrame(ctx, tx, prior, order, *at)
 	if err != nil {
 		return TradeProjection{}, err
 	}
@@ -377,7 +398,7 @@ func (s *Service) ApplyFillTx(ctx context.Context, tx pgx.Tx, fill Fill, p Trade
 	if p.tx != tx || p.order != fill.Order || len(p.buyout) > 0 {
 		return Quote{}, ErrConflict
 	}
-	q, err = fillQuote(ctx, tx, p, fill.GrossMinor)
+	q, err = fillQuote(ctx, tx, p, fill.GrossMinor, &[2]Input{fill.AgreedBefore, fill.AgreedAfter})
 	if err != nil {
 		return Quote{}, err
 	}
@@ -389,7 +410,7 @@ func (s *Service) ApplyFillTx(ctx context.Context, tx pgx.Tx, fill Fill, p Trade
 	return q, saveQuote(ctx, tx, fill.MarketID, "fill", fill.EventID, &p.frame.input, q)
 }
 
-func fillQuote(ctx context.Context, tx pgx.Tx, p TradeProjection, gross economy.Amount) (Quote, error) {
+func fillQuote(ctx context.Context, tx pgx.Tx, p TradeProjection, gross economy.Amount, agreed *[2]Input) (Quote, error) {
 	prior, err := loadQuote(ctx, tx, p.order.MarketID)
 	if err != nil {
 		return Quote{}, err
@@ -398,15 +419,29 @@ func fillQuote(ctx context.Context, tx pgx.Tx, p TradeProjection, gross economy.
 	if prior.Revision != f.revision {
 		return Quote{}, ErrConflict
 	}
-	before, err := EvaluateAMM(f.input)
-	if err != nil {
-		return Quote{}, err
-	}
 	result, err := EvaluateAMM(p.after)
 	if err != nil {
 		return Quote{}, err
 	}
-	expected, _, err := AMMTrade(before, result, p.order.QuantityDelta)
+	var expected economy.Amount
+	if agreed == nil {
+		before, err := EvaluateAMM(f.input)
+		if err != nil {
+			return Quote{}, err
+		}
+		expected, _, err = AMMTrade(before, result, p.order.QuantityDelta)
+	} else {
+		before, err := EvaluateAMM(agreed[0])
+		if err != nil {
+			return Quote{}, ErrConflict
+		}
+		after, err := EvaluateAMM(agreed[1])
+		if err != nil || before.BasePriceMinor != f.input.BasePriceMinor || after.BasePriceMinor != f.input.BasePriceMinor ||
+			before.IssuedQuantity != f.input.IssuedQuantity || after.IssuedQuantity != f.input.IssuedQuantity {
+			return Quote{}, ErrConflict
+		}
+		expected, _, err = AMMTrade(before, after, p.order.QuantityDelta)
+	}
 	if err != nil || expected != gross {
 		return Quote{}, ErrConflict
 	}
@@ -444,7 +479,7 @@ func (s *Service) ApplyBuyoutTx(ctx context.Context, tx pgx.Tx, runID int64, gro
 	if gross <= 0 {
 		return Quote{}, ErrInvalid
 	}
-	q, err := fillQuote(ctx, tx, p, gross)
+	q, err := fillQuote(ctx, tx, p, gross, nil)
 	if err != nil {
 		return Quote{}, err
 	}

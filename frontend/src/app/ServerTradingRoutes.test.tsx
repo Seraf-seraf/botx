@@ -6,12 +6,11 @@ import {validQuote} from '../shared/data/trading-client';
 
 const scroll = HTMLElement.prototype.scrollTo;
 const issuedAt = '2026-12-27T13:16:00Z';
-const expiresAt = '2026-12-27T13:16:30Z';
+const expiresAt = '2026-12-27T13:16:03Z';
 const deadline = '2027-01-10T13:16:00Z';
 const marketId = '9007199254740993';
 const adminMarket = '/admin/markets/' + marketId;
 const quoteId = '00000000-0000-4000-8000-000000000001';
-const nextQuoteId = '00000000-0000-4000-8000-000000000002';
 const published = {
   marketId,
   botId: '4',
@@ -52,7 +51,9 @@ function quote(side: TradeSide, quantity: string = '3', price: string = '24800',
     side,
     quoteId: id,
     issuedAt,
+    serverTime: issuedAt,
     expiresAt,
+    state: 'active',
     marketRevision: '2',
     policyRevision: '3',
     version: 'PriceStrategyV3',
@@ -77,6 +78,10 @@ function receipt(side: TradeSide, price: string = '24800', id: string = quoteId)
     ...terms,
     id: '84',
     operationId: '155',
+    executionMode: 'fixed',
+    quotedGrossMinor: terms.grossMinor,
+    quotedFeeMinor: terms.feeMinor,
+    quotedNetMinor: terms.netMinor,
     executedAt: issuedAt,
     costMinor: side === 'buy' ? terms.netMinor : '0',
     realizedMinor: '0',
@@ -89,7 +94,7 @@ function receipt(side: TradeSide, price: string = '24800', id: string = quoteId)
 interface Call {
   path: string;
   method: string;
-  body: Record<string, string>;
+  body: Record<string, unknown>;
 }
 type Reply = (call: Call) => Response | Promise<Response>;
 function start(path: string, reply: Reply, admin = false, user = '1'): Call[] {
@@ -109,6 +114,13 @@ function start(path: string, reply: Reply, admin = false, user = '1'): Call[] {
     calls.push(call);
     if (call.path === '/wallet')
       return Response.json({availableMinor: '328000', lockedMinor: '0', granted: true, ready: true});
+    if (call.path.startsWith('/trade/quotes?marketId=')) return Response.json(null);
+    if (call.path === '/trade/preview') {
+      const response = await reply({...call, path: '/trade/quotes'});
+      const body = await response.json() as Record<string, unknown>;
+      return Response.json({...body, quoteId: undefined, expiresAt: undefined, state: undefined,
+        serverTime: new Date().toISOString()}, {status: response.status});
+    }
     if (call.path.includes('/history?range=')) {
       return Response.json({
         marketId,
@@ -126,6 +138,10 @@ function start(path: string, reply: Reply, admin = false, user = '1'): Call[] {
 async function click(name: string | RegExp): Promise<void> {
   fireEvent.click(await screen.findByRole('button', {name}));
 }
+async function fixPrice(): Promise<void> {
+  await click('Зафиксировать цену на 3 секунды');
+  expect(await screen.findByRole('button', {name: /Подтвердить (покупку|продажу)/})).toBeEnabled();
+}
 afterEach((): void => {
   HTMLElement.prototype.scrollTo = scroll;
   vi.useRealTimers();
@@ -139,29 +155,17 @@ it.each([
   ['buy', 'Купить', '26000', '858,00 BC', '2 422,00 BC'],
   ['sell', 'Продать', '24000', '648,00 BC', '3 928,00 BC'],
 ] as const)(
-  'requires renewed consent for %s and opens the exact personal receipt',
+  'executes the fixed %s quote and opens the personal receipt',
   async (side, action, price, net, balance): Promise<void> => {
-    const requests: Record<string, string>[] = [];
-    const completed = receipt(side, price, nextQuoteId);
+    const requests: Record<string, unknown>[] = [];
+    const completed = receipt(side, price);
     const calls = start('/asset/' + marketId, ({path, body}: Call): Response => {
       if (path === '/trade/quotes') {
-        expect(body).toEqual({marketId, side, quantity: '3'});
-        return Response.json(quote(side));
+        expect(body).toMatchObject({marketId, side, quantity: '3'});
+        return Response.json(quote(side, '3', price));
       }
       if (path === '/trades') {
         requests.push(body);
-        if (requests.length === 1)
-          return Response.json(
-            {
-              requestId: body.requestId,
-              kind: 'trade',
-              status: 'rejected',
-              createdAt: issuedAt,
-              code: 'quote_changed',
-              quote: quote(side, '3', price, nextQuoteId),
-            },
-            {status: 409},
-          );
         return Response.json({
           requestId: body.requestId,
           kind: 'trade',
@@ -183,16 +187,15 @@ it.each([
       return Response.json(published);
     });
     await click(action);
+    await fixPrice();
     await click(/Подтвердить (покупку|продажу)/);
-    expect(await screen.findByText(/Условия изменились/)).toBeInTheDocument();
-    expect(screen.getByText(net)).toBeInTheDocument();
+    expect(await screen.findByText(/Чек №84/)).toBeInTheDocument();
+    expect((await screen.findAllByText(net)).length).toBeGreaterThan(0);
     expect(requests).toHaveLength(1);
-    await click(/Подтвердить (покупку|продажу)/);
-    expect(await screen.findByText(/Чек №84 · Операция №155/)).toBeInTheDocument();
-    expect(screen.getByText('REAL · 3 шт.')).toBeInTheDocument();
+    expect(screen.getByText('REAL')).toBeInTheDocument();
+    expect((await screen.findAllByText((_, element): boolean => element?.textContent?.trim() === '3 шт.')).length).toBeGreaterThan(0);
     expect(screen.getByText(balance)).toBeInTheDocument();
-    expect(requests.map((request): string | undefined => request.quoteId)).toEqual([quoteId, nextQuoteId]);
-    expect(requests[0]?.requestId).not.toEqual(requests[1]?.requestId);
+    expect(requests[0]).toMatchObject({quoteId, allowSlippage: true});
     expect(calls.filter((call: Call): boolean => call.path === '/wallet').length).toBeGreaterThan(1);
     fireEvent.click(screen.getByRole('link', {name: 'В портфель'}));
     expect(await screen.findByRole('heading', {name: 'Портфель'})).toBeInTheDocument();
@@ -225,9 +228,9 @@ it('renders the complete 422 calculation, validates whole quantity and ignores s
   await act(async (): Promise<void> => {
     finish(Response.json(quote('buy')));
   });
-  expect(screen.getByText('Средняя цена')).toBeInTheDocument();
+  expect(screen.getByText('Средняя цена акции')).toBeInTheDocument();
   expect(screen.getByText('Цена после сделки')).toBeInTheDocument();
-  expect(screen.getByText('Разница цен покупки и продажи')).toBeInTheDocument();
+  expect(screen.getByText('Цена после сделки')).toBeInTheDocument();
   expect(screen.getByText(/Не хватает 539,20 BC/)).toBeInTheDocument();
   expect(screen.queryByRole('button', {name: 'Подтвердить покупку'})).toBeNull();
   expect(calls.filter((call: Call): boolean => call.path === '/trades')).toHaveLength(0);
@@ -258,7 +261,7 @@ it.each([
 
 it('shows the remaining shares on rejection and recalculates without selling automatically', async (): Promise<void> => {
   const calls = start('/asset/' + marketId + '/sell', ({body}: Call): Response => {
-    const q = {...quote('sell', body.quantity), positionQuantity: '2'};
+    const q = {...quote('sell', String(body.quantity)), positionQuantity: '2'};
     if (q.quantity === '2') return Response.json(q);
     return Response.json({
       ...q, quoteId: undefined, expiresAt: undefined, code: 'insufficient_shares',
@@ -267,25 +270,44 @@ it('shows the remaining shares on rejection and recalculates without selling aut
   });
   expect(await screen.findByRole('alert')).toHaveTextContent('Доступно для продажи: 2 шт.');
   await click('Указать 2 шт.');
+  expect(await screen.findByRole('button', {name: 'Зафиксировать цену на 3 секунды'})).toBeEnabled();
+  await fixPrice();
   expect(await screen.findByRole('button', {name: 'Подтвердить продажу'})).toBeEnabled();
   expect(screen.getByLabelText('Количество акций')).toHaveValue('2');
   expect(screen.queryByRole('alert')).toBeNull();
   expect(calls.some(({path}: Call): boolean => path === '/trades')).toBe(false);
 });
 
-it('expires at the server TTL and requires a fresh calculation before confirming', async (): Promise<void> => {
-  vi.useFakeTimers({toFake: ['setInterval', 'clearInterval', 'Date']});
+it('keeps the same quote after expiry and requires explicit market execution consent', async (): Promise<void> => {
+  vi.useFakeTimers({toFake: ['setInterval', 'clearInterval', 'Date', 'performance']});
   vi.setSystemTime(new Date('2029-01-03T00:00:00Z'));
-  const calls = start('/asset/' + marketId + '/buy', (): Response => Response.json(quote('buy')));
+  const completed = {
+    ...receipt('buy', '25000'),
+    executionMode: 'market',
+    quotedGrossMinor: '74400',
+    quotedFeeMinor: '7440',
+    quotedNetMinor: '81840',
+  };
+  const calls = start('/asset/' + marketId + '/buy', ({path, body}: Call): Response => {
+    if (path === '/trade/quotes') return Response.json(quote('buy'));
+    if (path === '/trades') return Response.json({requestId: body.requestId, kind: 'trade', status: 'confirmed',
+      createdAt: issuedAt, receipt: completed});
+    return Response.json(completed);
+  });
+  await fixPrice();
   expect(await screen.findByRole('button', {name: 'Подтвердить покупку'})).toBeEnabled();
   await act(async (): Promise<void> => {
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(3_100);
   });
   expect(screen.queryByRole('button', {name: 'Подтвердить покупку'})).toBeNull();
-  await click('Обновить расчёт');
-  expect(await screen.findByRole('button', {name: 'Подтвердить покупку'})).toBeEnabled();
-  expect(calls.filter((call: Call): boolean => call.path === '/trade/quotes')).toHaveLength(2);
+  expect(await screen.findByRole('button', {name: 'Исполнить по текущей цене'})).toBeEnabled();
+  expect(calls.filter((call: Call): boolean => call.path === '/trade/quotes')).toHaveLength(1);
   expect(calls.some((call: Call): boolean => call.path === '/trades')).toBe(false);
+  await click('Исполнить по текущей цене');
+  expect(await screen.findByText(/Чек №84/)).toBeInTheDocument();
+  const execution = calls.find((call: Call): boolean => call.path === '/trades');
+  expect(execution?.body).toMatchObject({quoteId, allowSlippage: true});
+  expect(calls.filter((call: Call): boolean => call.path === '/trade/quotes')).toHaveLength(1);
 });
 
 it('recovers the committed result by key without submitting a second order', async (): Promise<void> => {
@@ -294,7 +316,7 @@ it('recovers the committed result by key without submitting a second order', asy
   const calls = start('/asset/' + marketId + '/buy', ({path, body}: Call): Response => {
     if (path === '/trade/quotes') return Response.json(quote('buy'));
     if (path === '/trades') {
-      requestId = body.requestId!;
+      requestId = String(body.requestId);
       expect(JSON.stringify(sessionStorage)).not.toContain(quoteId);
       throw new Error('dropped response');
     }
@@ -302,6 +324,7 @@ it('recovers the committed result by key without submitting a second order', asy
       return Response.json({requestId, kind: 'trade', status: 'confirmed', createdAt: issuedAt, receipt: done});
     return Response.json(done);
   });
+  await fixPrice();
   await click('Подтвердить покупку');
   expect(await screen.findByText(/Чек №84/)).toBeInTheDocument();
   expect(calls.filter(({path}: Call): boolean => path === '/trades')).toHaveLength(1);
@@ -309,7 +332,7 @@ it('recovers the committed result by key without submitting a second order', asy
 });
 
 it('only repeats the same parameters and key on 404 while the original command is in memory', async (): Promise<void> => {
-  const orders: Record<string, string>[] = [];
+  const orders: Record<string, unknown>[] = [];
   start('/asset/' + marketId + '/buy', ({path, body}: Call): Response => {
     if (path === '/trade/quotes') return Response.json(quote('buy'));
     if (path === '/trades') {
@@ -326,6 +349,7 @@ it('only repeats the same parameters and key on 404 while the original command i
     if (path.startsWith('/requests/')) return Response.json({code: 'not_found'}, {status: 404});
     return Response.json(receipt('buy'));
   });
+  await fixPrice();
   await click('Подтвердить покупку');
   expect(await screen.findByText(/Чек №84/)).toBeInTheDocument();
   expect(orders).toHaveLength(2);
@@ -337,6 +361,7 @@ it('marks the old balance after returning from an order with no receipt', async 
     if (path === '/trade/quotes') return Response.json(quote('buy'));
     return Response.json({code: 'unavailable'}, {status: 503});
   });
+  await fixPrice();
   await click('Подтвердить покупку');
   await screen.findByRole('button', {name: 'Проверить результат'});
   await click('Назад');
@@ -398,8 +423,17 @@ it('distinguishes an empty position from the available shares and links to this 
   start('/asset/' + marketId, (): Response => Response.json({...published, ownQuantity: '0'}));
   expect(await screen.findByText('Ваши акции')).toBeInTheDocument();
   expect(screen.getByText('0 шт.')).toBeInTheDocument();
-  expect(screen.getByText('Доступно для покупки · 95 шт.')).toBeInTheDocument();
+  expect(screen.getByText('Доступно к покупке: 95 шт.')).toBeInTheDocument();
   expect(screen.getByRole('link', {name: /Новости @real_bot/})).toHaveAttribute('href', '#/news?botId=4&origin=%2Fasset%2F' + marketId);
+});
+
+it('shows one continuation action for an active personal quote', async (): Promise<void> => {
+  start('/asset/' + marketId, (): Response => Response.json({...published, ownQuantity: '0',
+    availableToSell: '0', hasActiveQuote: true}));
+  expect(await screen.findByRole('button', {name: 'Продолжить сделку'})).toBeEnabled();
+  expect(screen.queryByRole('button', {name: 'Купить'})).toBeNull();
+  expect(screen.queryByRole('button', {name: 'Продать'})).toBeNull();
+  expect(screen.getByText('У вас есть незавершённая котировка.')).toBeInTheDocument();
 });
 
 it('allows a sale but never a buy during sell-only and supports an aggregate operation with two players', async (): Promise<void> => {
@@ -425,7 +459,7 @@ it('allows a sale but never a buy during sell-only and supports an aggregate ope
   );
   expect(await screen.findByRole('button', {name: 'Купить'})).toBeDisabled();
   expect(screen.getByRole('button', {name: 'Продать'})).toBeEnabled();
-  expect(screen.getByText(/Доступно для покупки · 0/)).toBeInTheDocument();
+  expect(screen.getByText(/Доступно к покупке: 0/)).toBeInTheDocument();
   expect(screen.getByText(/комиссия продажи 7,5%/)).toBeInTheDocument();
   expect(screen.getByText('3 шт.')).toBeInTheDocument();
   expect(screen.getByText('744,00 BC')).toBeInTheDocument();
@@ -574,6 +608,10 @@ it('keeps the personal buyout receipt and history available after delisting', as
     ...receipt('sell', '24000'),
     quoteId: undefined,
     runId: '3',
+    executionMode: undefined,
+    quotedGrossMinor: undefined,
+    quotedFeeMinor: undefined,
+    quotedNetMinor: undefined,
     rate: '05',
     feeMinor: '3600',
     netMinor: '68400',
@@ -594,6 +632,7 @@ it.each(['submit', 'lookup'] as const)(
       if (path === '/trades' && step === 'lookup') throw Error('lost');
       return Response.json({code: 'unauthorized'}, {status: 401});
     });
+    await fixPrice();
     await click('Подтвердить покупку');
     expect(await screen.findByText(/Откройте приложение заново/)).toBeInTheDocument();
     await waitFor((): void => {
@@ -603,7 +642,8 @@ it.each(['submit', 'lookup'] as const)(
 );
 
 it('matches a wallet operation to the personal payout on a later receipt page', async (): Promise<void> => {
-  const payout = {...receipt('sell', '24000'), quoteId: undefined, runId: '3'};
+  const payout = {...receipt('sell', '24000'), quoteId: undefined, runId: '3', executionMode: undefined,
+    quotedGrossMinor: undefined, quotedFeeMinor: undefined, quotedNetMinor: undefined};
   const calls = start('/wallet/history', ({path}: Call): Response => {
     if (path === '/wallet/history')
       return Response.json({
@@ -624,7 +664,7 @@ it('matches a wallet operation to the personal payout on a later receipt page', 
   });
   fireEvent.click(await screen.findByRole('link', {name: /Мой чек по операции №155/}));
   expect(await screen.findByText(/Чек №84/)).toBeInTheDocument();
-  expect(screen.getByText('648,00 BC')).toBeInTheDocument();
+  expect((await screen.findAllByText('648,00 BC')).length).toBeGreaterThan(0);
   expect(calls.some(({path}: Call): boolean => path === '/trades/155')).toBe(false);
 });
 
@@ -668,34 +708,27 @@ it('does not present malformed gross or net as agreed terms', async (): Promise<
   expect(screen.queryByRole('button', {name: 'Подтвердить покупку'})).toBeNull();
 });
 
-it('accepts a leading zero in the fee on quotes, renewed consent and a recovered execution', async (): Promise<void> => {
-  const before = {...quote('buy'), rate: '05', feeMinor: '3720', netMinor: '78120'};
-  const updated = {...quote('buy', '3', '26000', nextQuoteId), rate: '05', feeMinor: '3900', netMinor: '81900'};
+it('accepts a leading zero in the fixed quote fee and recovers its execution', async (): Promise<void> => {
+  const fixed = {...quote('buy'), rate: '05', feeMinor: '3720', netMinor: '78120'};
   const completed = {
-    ...receipt('buy', '26000', nextQuoteId),
-    ...updated,
-    costMinor: '81900',
-    balanceMinor: '246100',
+    ...receipt('buy'),
+    ...fixed,
+    executionMode: 'fixed',
+    quotedGrossMinor: fixed.grossMinor,
+    quotedFeeMinor: fixed.feeMinor,
+    quotedNetMinor: fixed.netMinor,
+    costMinor: '78120',
+    balanceMinor: '249880',
     positionQuantity: '3',
     reserveQuantity: '92',
   };
   let requestId = '';
   const calls = start('/asset/' + marketId + '/buy', ({path, body}: Call): Response => {
-    if (path === '/trade/quotes') return Response.json(before);
+    if (path === '/trade/quotes') {
+      return Response.json(fixed);
+    }
     if (path === '/trades') {
-      requestId = body.requestId!;
-      if (body.quoteId === quoteId)
-        return Response.json(
-          {
-            requestId,
-            kind: 'trade',
-            status: 'rejected',
-            createdAt: issuedAt,
-            code: 'quote_changed',
-            quote: updated,
-          },
-          {status: 409},
-        );
+      requestId = String(body.requestId);
       throw Error('dropped response');
     }
     if (path === '/requests/' + requestId)
@@ -708,14 +741,12 @@ it('accepts a leading zero in the fee on quotes, renewed consent and a recovered
       });
     return Response.json(completed);
   });
-  expect(await screen.findByText('781,20 BC')).toBeInTheDocument();
-  await click('Подтвердить покупку');
-  expect(await screen.findByText(/Условия изменились/)).toBeInTheDocument();
-  expect(screen.getByText('819,00 BC')).toBeInTheDocument();
+  await fixPrice();
   await click('Подтвердить покупку');
   expect(await screen.findByText(/Чек №84/)).toBeInTheDocument();
-  expect(screen.getByText('39,00 BC')).toBeInTheDocument();
-  expect(calls.filter(({path}: Call): boolean => path === '/trades')).toHaveLength(2);
+  expect((await screen.findAllByText('781,20 BC')).length).toBeGreaterThan(0);
+  expect(screen.getByText('37,20 BC')).toBeInTheDocument();
+  expect(calls.filter(({path}: Call): boolean => path === '/trades')).toHaveLength(1);
   expect(calls.some(({path}: Call): boolean => path === '/requests/' + requestId)).toBe(true);
   expect(sessionStorage.length).toBe(0);
 });
@@ -899,5 +930,5 @@ it('shows approval in My bots and opens the live market from the historical list
   expect(screen.getByText('250,00 BC')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('link', {name: 'Текущий статус на бирже'}));
   expect(await screen.findByRole('button', {name: 'Купить'})).toBeEnabled();
-  expect(screen.getByText(/Доступно для покупки · 95/)).toBeInTheDocument();
+  expect(screen.getByText(/Доступно к покупке: 95/)).toBeInTheDocument();
 });

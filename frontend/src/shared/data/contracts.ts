@@ -326,6 +326,9 @@ export interface PublishedMarket extends MarketIdentity, MarketPoint {
   readonly buyEnabled?: boolean;
   readonly sellEnabled?: boolean;
   readonly availableToBuy?: string;
+  readonly heldForBuy?: string;
+  readonly availableToSell?: string;
+  readonly hasActiveQuote?: boolean;
   readonly ownQuantity?: string;
   readonly weekPricesMinor?: readonly string[];
   readonly buyoutPending?: boolean;
@@ -392,6 +395,9 @@ export interface ExecutionQuote extends TradeTerms {
   quoteId?: string;
   code?: string;
   issuedAt: string;
+  serverTime?: string;
+  state?: 'active' | 'executed' | 'released' | 'canceled' | 'rejected';
+  agent?: boolean;
   expiresAt?: string;
   deadline?: string;
   version?: string;
@@ -418,6 +424,10 @@ export interface PersonalReceipt extends TradeTerms {
   realizedMinor: string;
   positionQuantity: string;
   reserveQuantity: string;
+  executionMode?: 'fixed' | 'market';
+  quotedGrossMinor?: string;
+  quotedFeeMinor?: string;
+  quotedNetMinor?: string;
 }
 
 export interface TradeResult {

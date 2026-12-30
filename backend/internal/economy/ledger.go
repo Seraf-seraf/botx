@@ -20,12 +20,36 @@ var (
 	requestKey  = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 )
 
+// ReleaseCover synchronizes the physical system balance before spending it.
+type ReleaseCover func(context.Context, pgx.Tx, time.Time) error
+
 type Service struct {
+	releaseCover ReleaseCover
 	db           *pgxpool.Pool
 	beginCommand func(context.Context) (pgx.Tx, error)
+	now          func() time.Time
 }
 
-func NewService(db *pgxpool.Pool) *Service { return &Service{db: db, beginCommand: db.Begin} }
+func NewService(db *pgxpool.Pool, clocks ...func() time.Time) *Service {
+	now := time.Now
+	if len(clocks) > 0 && clocks[0] != nil {
+		now = clocks[0]
+	}
+	return &Service{db: db, beginCommand: db.Begin, now: now}
+}
+
+func (s Service) WithCoverRelease(release ReleaseCover) *Service {
+	s.releaseCover = release
+	return &s
+}
+
+func (s *Service) instant() time.Time {
+	now := s.now
+	if now == nil {
+		now = time.Now
+	}
+	return now().UTC().Truncate(time.Microsecond)
+}
 
 // WithCommandTx runs ledger commands in a savepoint. The caller commits the
 // financial result, audit and its own receipt together.
@@ -57,6 +81,7 @@ type ledger struct {
 	key, kind, reason   string
 	revision            int64
 	settings            json.RawMessage
+	at                  time.Time
 }
 
 // All current writes depend on one policy and one common reserve. Lock the
@@ -82,6 +107,7 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key, kind s
 	if err != nil {
 		return r, err
 	}
+	l.at = s.instant()
 	a := Actor{UserID: p.ID}
 	raw, old, err := a.Request(ctx, tx, key)
 	if err == nil {
@@ -95,6 +121,11 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key, kind s
 	}
 	if !errors.Is(err, ErrMissing) {
 		return r, err
+	}
+	if s.releaseCover != nil && (kind == "adjust" || kind == "grant" || kind == "issuance") {
+		if err = s.releaseCover(ctx, tx, l.at); err != nil {
+			return r, err
+		}
 	}
 	r, err = apply(l)
 	if err != nil {

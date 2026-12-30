@@ -9,13 +9,17 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/pricing"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Order struct {
 	MarketID int64  `json:"marketId,string"`
 	Side     string `json:"side"`
 	Quantity int64  `json:"quantity,string"`
+}
+
+type IssueCommand struct {
+	RequestID string `json:"requestId"`
+	Order
 }
 
 type Terms struct {
@@ -31,6 +35,9 @@ type Terms struct {
 
 type Quote struct {
 	Terms
+	State              string          `json:"state,omitempty"`
+	ServerTime         time.Time       `json:"serverTime"`
+	Agent              bool            `json:"agent,omitempty"`
 	QuoteID            string          `json:"quoteId,omitempty"`
 	Code               string          `json:"code,omitempty"`
 	IssuedAt           time.Time       `json:"issuedAt"`
@@ -53,9 +60,10 @@ type quoteRecord struct {
 	Quote
 	Before, After    pricing.Input
 	PrecisionVersion string
+	connectionID     int64
 }
 
-const quoteLifetime = 30 * time.Second
+const quoteLifetime = 3 * time.Second
 
 func (q Quote) expired(at time.Time) bool {
 	return !at.Before(q.ExpiresAt)
@@ -81,45 +89,53 @@ func calculate(o Order, before, after pricing.Projection, rate string) (Terms, e
 
 type preview struct {
 	quoteRecord
-	order      pricing.Order
-	pair       pricing.TradeProjection
-	reserveBC  economy.Amount
-	coverDelta economy.Amount
+	order       pricing.Order
+	pair        pricing.TradeProjection
+	freeReserve economy.Amount
+	coverDelta  economy.Amount
 }
 
-func (v preview) fundsCode(net economy.Amount) string {
-	switch {
-	case v.Side == "buy" && net > v.AvailableMinor:
-		return "insufficient_funds"
-	case v.Side == "sell" && net > v.reserveBC:
-		return "insufficient_reserve"
+func (t Terms) obligation(id string) obligation {
+	o := obligation{ID: id, Delta: t.Quantity, Cash: t.NetMinor}
+	if t.Side == "sell" {
+		o.Delta, o.Cash = -o.Delta, -o.Cash
 	}
-	return ""
+	return o
 }
 
-// Both preview and confirmation project the whole order at one instant.
-// Only the latter can pass the private projection to ApplyFillTx.
-func (s *Service) preview(ctx context.Context, tx pgx.Tx, playerID int64, o Order, m Market, policy economy.TradePolicy) (preview, error) {
+func (o Order) validate(p identity.Principal) error {
+	if !identity.Can(p, identity.ReadWallet) || !identity.Can(p, identity.ReadMarkets) {
+		return identity.ErrForbidden
+	}
+	if o.MarketID <= 0 || o.Quantity <= 0 || (o.Side != "buy" && o.Side != "sell") {
+		return economy.ErrInvalid
+	}
+	return nil
+}
+
+// A fixed fill uses current positions and the original cash terms.
+func (s *Service) project(ctx context.Context, tx pgx.Tx, playerID int64, o Order, b quoteBook, policy economy.TradePolicy, fixed *quoteRecord) (preview, error) {
+	m := b.market
 	var v preview
 	v.Quote = Quote{
-		Terms: Terms{Order: o, Ticker: m.Ticker}, IssuedAt: s.instant(),
+		Terms: Terms{Order: o, Ticker: m.Ticker}, IssuedAt: b.at, ServerTime: b.at,
 		MarketRevision: m.Revision, PolicyRevision: policy.Revision, ReserveQuantity: m.ReserveQuantity,
 		MaxOrderGrossMinor: m.MaxOrderGrossMinor, TradeLimitMinor: policy.LimitMinor, Deadline: m.Deadline,
 	}
 	if v.Code = m.tradeCode(policy, o.Side, 0, v.IssuedAt); v.Code != "" {
 		return v, nil
 	}
-	err := tx.QueryRow(ctx, `SELECT COALESCE(w.available_minor,0),COALESCE(p.quantity,0),r.locked_minor
+	err := tx.QueryRow(ctx, `SELECT COALESCE(w.available_minor,0)-trade_buy_hold($1,$3),COALESCE(p.quantity,0),r.available_minor
  FROM wallets r LEFT JOIN wallets w ON w.user_id=$1
- LEFT JOIN positions p ON p.player_id=$1 AND p.market_id=$2 WHERE r.kind='system'`, playerID, m.ID).Scan(
-		&v.AvailableMinor, &v.PositionQuantity, &v.reserveBC)
+ LEFT JOIN positions p ON p.player_id=$1 AND p.market_id=$2 WHERE r.kind='system'`, playerID, m.ID, b.at).Scan(
+		&v.AvailableMinor, &v.PositionQuantity, &v.freeReserve)
 	if err != nil {
 		return preview{}, err
 	}
 	v.order = pricing.Order{MarketID: m.ID, PlayerID: playerID, QuantityDelta: o.Quantity}
 	rate := policy.BuyRate
 	switch {
-	case o.Side == "buy" && o.Quantity > m.ReserveQuantity:
+	case o.Side == "buy" && (o.Quantity > m.ReserveQuantity || (fixed == nil && o.Quantity > m.ReserveQuantity-b.heldForBuy())):
 		v.Code = "insufficient_reserve_shares"
 		return v, nil
 	case o.Side == "sell" && o.Quantity > v.PositionQuantity:
@@ -129,7 +145,7 @@ func (s *Service) preview(ctx context.Context, tx pgx.Tx, playerID int64, o Orde
 		v.order.QuantityDelta = -o.Quantity
 		rate = policy.SellRate
 	}
-	v.pair, err = s.prices.Project(ctx, tx, v.order)
+	v.pair, err = s.prices.ProjectAt(ctx, tx, v.order, b.at)
 	if errors.Is(err, pricing.ErrInvalid) {
 		v.Code = "overflow"
 		return v, nil
@@ -137,79 +153,54 @@ func (s *Service) preview(ctx context.Context, tx pgx.Tx, playerID int64, o Orde
 	if err != nil {
 		return preview{}, err
 	}
+	if fixed != nil {
+		v.Terms, v.Before, v.After = fixed.Terms, fixed.Before, fixed.After
+		return v, nil
+	}
 	before, after := v.pair.Before, v.pair.After
-	v.IssuedAt = before.AsOf
 	v.Before, v.After = before.Input, after.Input
 	v.Version, v.PrecisionVersion = before.Version, before.PrecisionVersion
 	v.BeforePriceMinor, v.AfterPriceMinor = before.PriceMinor, after.PriceMinor
-	terms, coverDelta, err := calculate(o, before, after, rate)
+	terms, _, err := calculate(o, before, after, rate)
 	if err != nil {
 		v.Code = "overflow"
 		return v, nil
 	}
 	v.Terms = terms
-	v.coverDelta = coverDelta
 	v.SpreadPercent = pricing.AMMSpreadPercent
 	v.Ticker = m.Ticker
 	if v.Code = m.tradeCode(policy, o.Side, v.GrossMinor, v.IssuedAt); v.Code != "" {
 		return v, nil
 	}
-	if v.Code = v.fundsCode(v.NetMinor); v.Code == "" {
-		if v.Side == "sell" && -v.coverDelta < v.NetMinor {
-			v.Code = "insufficient_reserve"
-			return v, nil
-		}
-		v.ExpiresAt = v.IssuedAt.Add(quoteLifetime)
+	if o.Side == "buy" && v.NetMinor > v.AvailableMinor {
+		v.Code = "insufficient_funds"
 	}
 	return v, nil
 }
 
-func (r *quoteRecord) save(ctx context.Context, tx pgx.Tx, playerID int64) error {
-	return tx.QueryRow(ctx, `INSERT INTO trade_quotes(player_id,market_id,issued_at,expires_at,snapshot)
- VALUES ($1,$2,$3,$4,$5) RETURNING id::text`, playerID, r.MarketID, r.IssuedAt, r.ExpiresAt, r).Scan(&r.QuoteID)
+func (s *Service) propose(ctx context.Context, tx pgx.Tx, playerID int64, o Order, b quoteBook, policy economy.TradePolicy) (preview, error) {
+	if b.market.Status == "awaiting_open" {
+		return preview{}, economy.ErrMissing
+	}
+	if b.hasPlayer(playerID) {
+		return preview{quoteRecord: quoteRecord{Quote: Quote{Terms: Terms{Order: o, Ticker: b.market.Ticker}, Code: "quote_active", MarketRevision: b.market.Revision, PolicyRevision: policy.Revision, IssuedAt: b.at, ServerTime: b.at}}}, nil
+	}
+	v, err := s.project(ctx, tx, playerID, o, b, policy, nil)
+	if err != nil || v.Code != "" {
+		return v, err
+	}
+	if v.Deadline != nil && b.at.Add(quoteLifetime).After(*v.Deadline) {
+		v.Code = "market_closed"
+		return v, nil
+	}
+	v.coverDelta, v.Code, err = b.admit(v.Terms, policy.SellRate, v.freeReserve, false)
+	return v, err
 }
 
-type quoteReader interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}
-
-// QuoteByID returns the player's original terms without regenerating or
-// consuming the quote. ExecuteTx remains the owner of the final price check.
-func (s *Service) QuoteByID(ctx context.Context, p identity.Principal, id string) (Quote, bool, error) {
-	if !identity.Can(p, identity.ReadWallet) || !identity.Can(p, identity.ReadMarkets) {
-		return Quote{}, false, identity.ErrForbidden
-	}
-	r, used, err := storedQuote(ctx, s.db, p.ID, id)
-	return r.Quote, used, err
-}
-
-func storedQuote(ctx context.Context, tx quoteReader, playerID int64, id string) (quoteRecord, bool, error) {
-	var key pgtype.UUID
-	if key.Scan(id) != nil || key.String() != id {
-		return quoteRecord{}, false, economy.ErrInvalid
-	}
-	var r quoteRecord
-	var used bool
-	err := tx.QueryRow(ctx, `SELECT snapshot,consumed_by IS NOT NULL FROM trade_quotes WHERE player_id=$1 AND id=$2`,
-		playerID, key).Scan(&r, &used)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return quoteRecord{}, false, economy.ErrMissing
-	}
-	if err != nil {
-		return quoteRecord{}, false, err
-	}
-	r.QuoteID = id
-	return r, used, nil
-}
-
-// Quote does not reserve funds or shares. An unaffordable order still
-// returns the calculation and available balance, without an executable ID.
-func (s *Service) Quote(ctx context.Context, p identity.Principal, o Order) (Quote, error) {
-	if !identity.Can(p, identity.ReadWallet) || !identity.Can(p, identity.ReadMarkets) {
-		return Quote{}, identity.ErrForbidden
-	}
-	if o.MarketID <= 0 || o.Quantity <= 0 || o.Side != "buy" && o.Side != "sell" {
-		return Quote{}, economy.ErrInvalid
+// Preview never creates an executable reference or changes balances.
+func (s *Service) Preview(ctx context.Context, p identity.Principal, o Order) (Quote, error) {
+	if err := o.validate(p); err != nil {
+		return Quote{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
@@ -220,21 +211,87 @@ func (s *Service) Quote(ctx context.Context, p identity.Principal, o Order) (Quo
 	if err != nil {
 		return Quote{}, err
 	}
-	m, err := lockMarket(ctx, tx, o.MarketID)
+	b, err := s.prepareBook(ctx, tx, o.MarketID, p.ID, policy)
 	if err != nil {
 		return Quote{}, err
 	}
-	if m.Status == "awaiting_open" {
-		return Quote{}, economy.ErrMissing
-	}
-	v, err := s.preview(ctx, tx, p.ID, o, m, policy)
-	if err != nil || v.Code != "" {
-		return v.Quote, err
-	}
-	if err = v.save(ctx, tx, p.ID); err != nil {
+	v, err := s.propose(ctx, tx, p.ID, o, b, policy)
+	return v.Quote, err
+}
+
+func (s *Service) IssueQuote(ctx context.Context, p identity.Principal, c IssueCommand) (Quote, error) {
+	var q Quote
+	err := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		var err error
+		q, err = s.issue(ctx, tx, p, c, 0)
+		return err
+	})
+	if err != nil {
 		return Quote{}, err
 	}
-	if err = tx.Commit(ctx); err != nil {
+	return q, nil
+}
+
+func (s *Service) IssueAgentQuoteTx(ctx context.Context, tx pgx.Tx, p identity.Principal, c IssueCommand, connectionID int64) (Quote, error) {
+	if connectionID <= 0 {
+		return Quote{}, economy.ErrInvalid
+	}
+	return s.issue(ctx, tx, p, c, connectionID)
+}
+
+type issuedQuote struct {
+	Kind string `json:"kind"`
+	Quote
+}
+
+func (s *Service) issue(ctx context.Context, tx pgx.Tx, p identity.Principal, c IssueCommand, connectionID int64) (Quote, error) {
+	if err := c.validate(p); err != nil {
+		return Quote{}, err
+	}
+	if !identity.Can(p, identity.Trade) {
+		return Quote{}, identity.ErrForbidden
+	}
+	if !economy.ValidRequestID(c.RequestID) {
+		return Quote{}, economy.ErrInvalid
+	}
+	policy, err := economy.LockTradePolicyTx(ctx, tx)
+	if err != nil {
+		return Quote{}, err
+	}
+	result := issuedQuote{Kind: "trade_quote"}
+	input := struct {
+		IssueCommand
+		ConnectionID int64
+	}{c, connectionID}
+	hash, found, err := replay(ctx, tx, p.ID, c.RequestID, result.Kind, input, &result)
+	if err != nil {
+		return Quote{}, err
+	}
+	if found {
+		return s.currentQuote(ctx, tx, p.ID, result.Quote)
+	}
+	b, err := s.prepareBook(ctx, tx, c.MarketID, p.ID, policy)
+	if err != nil {
+		return Quote{}, err
+	}
+	v, err := s.propose(ctx, tx, p.ID, c.Order, b, policy)
+	if err != nil {
+		return Quote{}, err
+	}
+	if v.Code == "" {
+		v.State = "active"
+		v.Agent = connectionID != 0
+		v.connectionID = connectionID
+		v.ExpiresAt = v.IssuedAt.Add(quoteLifetime)
+		if err = v.save(ctx, tx, p.ID); err != nil {
+			return Quote{}, err
+		}
+		if err = economy.AdjustSystemCoverTx(ctx, tx, v.coverDelta); err != nil {
+			return Quote{}, err
+		}
+	}
+	result.Quote = v.Quote
+	if err = saveRequest(ctx, tx, p.ID, c.RequestID, hash, result); err != nil {
 		return Quote{}, err
 	}
 	return v.Quote, nil

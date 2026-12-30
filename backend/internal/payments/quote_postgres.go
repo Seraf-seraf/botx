@@ -6,8 +6,9 @@ func (c commandTx) readQuoteFacts(sender, recipient economy.WalletRef) (quoteFac
 	var facts quoteFacts
 	err := c.tx.QueryRow(c.ctx, `SELECT CASE WHEN $1::text='user' THEN EXISTS (SELECT 1 FROM users WHERE id=$2)
  ELSE EXISTS (SELECT 1 FROM bots WHERE id=$2) END,
- COALESCE((SELECT available_minor FROM wallets WHERE kind=$3 AND owner_id=$4),0)`,
-		recipient.Kind, recipient.ID, sender.Kind, sender.ID).Scan(&facts.recipientExists, &facts.available)
+ COALESCE((SELECT available_minor-CASE WHEN $3::text='user' THEN trade_buy_hold($4,$5) ELSE 0 END
+ FROM wallets WHERE kind=$3 AND owner_id=$4),0)`,
+		recipient.Kind, recipient.ID, sender.Kind, sender.ID, c.at).Scan(&facts.recipientExists, &facts.available)
 	return facts, err
 }
 

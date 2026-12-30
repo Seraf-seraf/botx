@@ -4,7 +4,9 @@ package trading
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,9 +43,25 @@ func tradingFixture(t *testing.T) (*Service, func(time.Time)) {
 
 func quoted(t *testing.T, s *Service, p identity.Principal, o Order) Quote {
 	t.Helper()
-	q, err := s.Quote(t.Context(), p, o)
+	q, err := s.IssueQuote(t.Context(), p, IssueCommand{RequestID: nextQuoteRequestID(), Order: o})
 	must(t, err)
-	if q.Code != "" || q.QuoteID == "" || q.Order != o {
+	if q.Code != "" || q.QuoteID == "" || q.Order != o || q.State != "active" {
+		t.Fatal(q)
+	}
+	return q
+}
+
+var quoteRequestSequence atomic.Int64
+
+func nextQuoteRequestID() string {
+	return fmt.Sprintf("test-quote-%d", quoteRequestSequence.Add(1))
+}
+
+func issueQuote(t *testing.T, s *Service, p identity.Principal, key string, o Order) Quote {
+	t.Helper()
+	q, err := s.IssueQuote(t.Context(), p, IssueCommand{RequestID: key, Order: o})
+	must(t, err)
+	if q.Code != "" || q.QuoteID == "" || q.Order != o || q.State != "active" {
 		t.Fatal(q)
 	}
 	return q
@@ -87,12 +105,27 @@ func TestQuoteBuy(t *testing.T) {
 	s, set := tradingFixture(t)
 	p := player(2)
 	o := Order{MarketID: 1, Side: "buy", Quantity: 3}
-	q := quoted(t, s, p, o)
+	preview, err := s.Preview(t.Context(), p, o)
+	must(t, err)
+	if preview.Code != "" || preview.State != "" || preview.QuoteID != "" || preview.ExpiresAt != (time.Time{}) {
+		t.Fatal("preview exposed a guarantee", preview)
+	}
+	if active, err := s.ActiveQuote(t.Context(), p, 1); err != nil || active != nil {
+		t.Fatal("preview created an active quote", active, err)
+	}
+	checkPreview(t, s, 0, 0, 328000)
+
+	q := issueQuote(t, s, p, "buy-quote", o)
 	if q.BeforePriceMinor != 24000 || q.AfterPriceMinor != 25811 || q.PriceMinor != 26133 || q.GrossMinor != 78400 || q.FeeMinor != 3920 ||
 		q.NetMinor != 82320 || q.AvailableMinor != 328000 || q.ReserveQuantity != 42 || q.PositionQuantity != 0 || q.Version != pricing.AMMVersion ||
 		q.PriceBasis != "average" || q.SpreadPercent != pricing.AMMSpreadPercent || q.Rate != "5" ||
-		q.IssuedAt != s.now() || q.ExpiresAt != s.now().Add(30*time.Second) {
+		q.IssuedAt != s.now() || q.ExpiresAt != s.now().Add(quoteLifetime) {
 		t.Fatal(q)
+	}
+	active, err := s.ActiveQuote(t.Context(), p, 1)
+	must(t, err)
+	if active == nil || !reflect.DeepEqual(*active, q) {
+		t.Fatal("issued quote was not recoverable", active, q)
 	}
 	if _, err := lookupQuote(t, s, player(3), q.QuoteID); !errors.Is(err, economy.ErrMissing) {
 		t.Fatal("foreign quote", err)
@@ -106,15 +139,39 @@ func TestQuoteBuy(t *testing.T) {
 		record.Before.AsOf != q.IssuedAt || record.After.AsOf != q.IssuedAt || record.PrecisionVersion == "" {
 		t.Fatal(record)
 	}
-	second := quoted(t, s, p, o)
-	if second.QuoteID == q.QuoteID {
-		t.Fatal("duplicate id")
+	set(q.IssuedAt.Add(time.Second))
+	repeated, err := s.IssueQuote(t.Context(), p, IssueCommand{RequestID: "buy-quote", Order: o})
+	must(t, err)
+	if repeated.QuoteID != q.QuoteID || repeated.IssuedAt != q.IssuedAt || repeated.ExpiresAt != q.ExpiresAt || repeated.State != "active" {
+		t.Fatal("quote replay changed its guarantee", repeated, q)
 	}
-	set(q.ExpiresAt)
+	second, err := s.IssueQuote(t.Context(), p, IssueCommand{RequestID: "second-quote", Order: o})
+	must(t, err)
+	if second.Code != "quote_active" || second.QuoteID != "" || second.State != "" {
+		t.Fatal("second active quote was accepted", second)
+	}
+	canceled, err := s.CancelQuote(t.Context(), p, q.QuoteID)
+	must(t, err)
+	if canceled.State != "canceled" || canceled.QuoteID != q.QuoteID {
+		t.Fatal(canceled)
+	}
+	if active, err = s.ActiveQuote(t.Context(), p, 1); err != nil || active != nil {
+		t.Fatal("canceled quote stayed active", active, err)
+	}
+	second = issueQuote(t, s, p, "retry-quote", o)
+	set(second.ExpiresAt)
+	if active, err = s.ActiveQuote(t.Context(), p, 1); err != nil || active != nil {
+		t.Fatal("expired quote stayed active", active, err)
+	}
 	record, err = lookupQuote(t, s, p, q.QuoteID)
 	must(t, err)
-	if !record.expired(s.now()) {
-		t.Fatal("expired quote remains executable")
+	if record.Quote.State != "canceled" {
+		t.Fatal("canceled quote state changed", record.Quote)
+	}
+	record, err = lookupQuote(t, s, p, second.QuoteID)
+	must(t, err)
+	if record.Quote.State != "active" || !record.expired(s.now()) {
+		t.Fatal("stored quote should be physically active but logically expired", record.Quote)
 	}
 	checkPreview(t, s, 2, 0, 328000)
 }
@@ -142,11 +199,11 @@ func TestQuoteDenials(t *testing.T) {
 	ctx := t.Context()
 	s, _ := tradingFixture(t)
 	o := Order{MarketID: 1, Side: "buy", Quantity: 3}
-	if _, err := s.Quote(ctx, identity.Principal{}, o); !errors.Is(err, identity.ErrForbidden) {
+	if _, err := s.Preview(ctx, identity.Principal{}, o); !errors.Is(err, identity.ErrForbidden) {
 		t.Error("anonymous", err)
 	}
 	for _, order := range []Order{{1, "transfer", 1}, {1, "buy", 0}, {1, "sell", -1}, {0, "sell", 1}} {
-		if _, err := s.Quote(ctx, player(2), order); !errors.Is(err, economy.ErrInvalid) {
+		if _, err := s.Preview(ctx, player(2), order); !errors.Is(err, economy.ErrInvalid) {
 			t.Error(order, err)
 		}
 	}
@@ -157,29 +214,30 @@ func TestQuoteDenials(t *testing.T) {
 	}{
 		{"sell", 1, "insufficient_shares"}, {"buy", 43, "insufficient_reserve_shares"}, {"buy", 14, "insufficient_funds"},
 	} {
-		q, err := s.Quote(ctx, player(2), Order{MarketID: 1, Side: tc.side, Quantity: tc.quantity})
+		q, err := s.Preview(ctx, player(2), Order{MarketID: 1, Side: tc.side, Quantity: tc.quantity})
 		must(t, err)
 		if q.QuoteID != "" || q.Code != tc.code || tc.code == "insufficient_funds" && q.NetMinor <= q.AvailableMinor {
 			t.Error(tc, q)
 		}
 	}
 	settings(t, s, map[string]string{"tradeLimitMinor": "78400"})
-	q := quoted(t, s, player(2), o)
+	q, err := s.Preview(ctx, player(2), o)
+	must(t, err)
 	if q.TradeLimitMinor == nil || *q.TradeLimitMinor != q.GrossMinor || q.NetMinor <= q.GrossMinor {
 		t.Fatal(q)
 	}
 	settings(t, s, map[string]string{"tradeLimitMinor": "78399"})
-	q, err := s.Quote(ctx, player(2), o)
+	q, err = s.Preview(ctx, player(2), o)
 	must(t, err)
 	if q.Code != "trade_limit" || q.QuoteID != "" {
 		t.Fatal(q)
 	}
 	_, err = s.Suspend(ctx, admin(), 1, command("suspend", 2))
 	must(t, err)
-	q, err = s.Quote(ctx, player(2), o)
+	q, err = s.Preview(ctx, player(2), o)
 	must(t, err)
 	if q.Code != "market_suspended" || q.QuoteID != "" {
 		t.Fatal(q)
 	}
-	checkPreview(t, s, 1, 0, 328000)
+	checkPreview(t, s, 0, 0, 328000)
 }

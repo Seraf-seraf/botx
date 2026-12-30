@@ -88,18 +88,40 @@ async function openMarket(admin: Account, marketId: string): Promise<void> {
 }
 
 async function preview({page, session}: Account, marketId: string): Promise<ExecutionQuote> {
-  const reply = await page.request.post('/api/v1/trade/quotes', {
+  const reply = await page.request.post('/api/v1/trade/preview', {
     headers: {authorization: 'Bearer ' + session.accessToken}, data: {marketId, side: 'buy', quantity: '1'},
   });
+  expect(reply.status()).toBe(200);
   const quote: ExecutionQuote = await reply.json();
-  expect(quote).toMatchObject({marketId, quoteId: expect.any(String), version: expect.any(String), positionQuantity: '0'});
+  expect(quote).toMatchObject({marketId, version: expect.any(String), positionQuantity: '0'});
+  expect(quote).not.toHaveProperty('quoteId');
   return quote;
 }
 
 async function checkTrading(player: Account, before: ExecutionQuote, finances: string): Promise<void> {
+  const headers = {authorization: 'Bearer ' + player.session.accessToken};
+  const existing = await player.page.request.get('/api/v1/trade/quotes?marketId=' + before.marketId, {headers});
+  expect(existing.status()).toBe(200);
+  expect(await existing.json()).toBeNull();
   const after = await preview(player, before.marketId);
-  expect(after.quoteId).not.toBe(before.quoteId);
-  expect(after).toEqual({...before, quoteId: after.quoteId, issuedAt: after.issuedAt, expiresAt: after.expiresAt});
+  expect(after).toMatchObject({
+    marketId: before.marketId,
+    ticker: before.ticker,
+    side: before.side,
+    quantity: before.quantity,
+    priceMinor: before.priceMinor,
+    grossMinor: before.grossMinor,
+    rate: before.rate,
+    feeMinor: before.feeMinor,
+    netMinor: before.netMinor,
+    marketRevision: before.marketRevision,
+    policyRevision: before.policyRevision,
+    beforePriceMinor: before.beforePriceMinor,
+    afterPriceMinor: before.afterPriceMinor,
+  });
+  const stillEmpty = await player.page.request.get('/api/v1/trade/quotes?marketId=' + before.marketId, {headers});
+  expect(stillEmpty.status()).toBe(200);
+  expect(await stillEmpty.json()).toBeNull();
   expect(financialState()).toBe(finances);
 }
 

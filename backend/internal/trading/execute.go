@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -15,8 +16,9 @@ import (
 )
 
 type TradeCommand struct {
-	RequestID string `json:"requestId"`
-	QuoteID   string `json:"quoteId"`
+	RequestID     string `json:"requestId"`
+	QuoteID       string `json:"quoteId"`
+	AllowSlippage bool   `json:"allowSlippage"`
 }
 
 type Receipt struct {
@@ -31,6 +33,10 @@ type Receipt struct {
 	PositionQuantity int64          `json:"positionQuantity,string"`
 	ReserveQuantity  int64          `json:"reserveQuantity,string"`
 	ExecutedAt       time.Time      `json:"executedAt"`
+	ExecutionMode    string         `json:"executionMode,omitempty"`
+	QuotedGrossMinor economy.Amount `json:"quotedGrossMinor,string"`
+	QuotedFeeMinor   economy.Amount `json:"quotedFeeMinor,string"`
+	QuotedNetMinor   economy.Amount `json:"quotedNetMinor,string"`
 }
 
 type Result struct {
@@ -40,7 +46,6 @@ type Result struct {
 	Code      string    `json:"code,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	Receipt   *Receipt  `json:"receipt,omitempty"`
-	Quote     *Quote    `json:"quote,omitempty"`
 }
 
 func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) (any, error) {
@@ -58,14 +63,25 @@ func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) 
 	if !IsTradingResult(kind) {
 		return economy.DecodeResult(p, raw)
 	}
-	return DecodeResult(p, kind, raw)
+	result, err := DecodeResult(p, kind, raw)
+	if q, ok := result.(Quote); ok && err == nil {
+		return s.CurrentQuote(ctx, p, q)
+	}
+	return result, err
 }
 
 func IsTradingResult(kind string) bool {
-	return kind == "trade" || strings.HasPrefix(kind, "market_")
+	return kind == "trade_quote" || kind == "trade" || strings.HasPrefix(kind, "market_")
 }
 
 func DecodeResult(p identity.Principal, kind string, raw json.RawMessage) (any, error) {
+	if kind == "trade_quote" {
+		var q issuedQuote
+		if err := json.Unmarshal(raw, &q); err != nil {
+			return nil, err
+		}
+		return q.Quote, nil
+	}
 	if kind == "trade" {
 		var r Result
 		if err := json.Unmarshal(raw, &r); err != nil {
@@ -89,7 +105,7 @@ func (s *Service) Execute(ctx context.Context, p identity.Principal, c TradeComm
 	var r Result
 	err := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var err error
-		r, err = s.executeTx(ctx, tx, p, c, false)
+		r, err = s.executeTx(ctx, tx, p, c, 0)
 		return err
 	})
 	if err != nil {
@@ -99,11 +115,14 @@ func (s *Service) Execute(ctx context.Context, p identity.Principal, c TradeComm
 }
 
 // ExecuteAgentTx commits a player-confirmed agent order with its Mini App decision.
-func (s *Service) ExecuteAgentTx(ctx context.Context, tx pgx.Tx, p identity.Principal, c TradeCommand) (Result, error) {
-	return s.executeTx(ctx, tx, p, c, true)
+func (s *Service) ExecuteAgentTx(ctx context.Context, tx pgx.Tx, p identity.Principal, c TradeCommand, connectionID int64) (Result, error) {
+	if connectionID <= 0 {
+		return Result{}, economy.ErrInvalid
+	}
+	return s.executeTx(ctx, tx, p, c, connectionID)
 }
 
-func (s *Service) executeTx(ctx context.Context, tx pgx.Tx, p identity.Principal, c TradeCommand, viaAgent bool) (Result, error) {
+func (s *Service) executeTx(ctx context.Context, tx pgx.Tx, p identity.Principal, c TradeCommand, connectionID int64) (Result, error) {
 	if !identity.Can(p, identity.ReadWallet) || !identity.Can(p, identity.ReadMarkets) {
 		return Result{}, identity.ErrForbidden
 	}
@@ -115,27 +134,31 @@ func (s *Service) executeTx(ctx context.Context, tx pgx.Tx, p identity.Principal
 		return Result{}, err
 	}
 	var r Result
-	hash, found, err := replay(ctx, tx, p.ID, c.RequestID, "trade", c, &r)
+	input := struct {
+		TradeCommand
+		ConnectionID int64
+	}{c, connectionID}
+	hash, found, err := replay(ctx, tx, p.ID, c.RequestID, "trade", input, &r)
 	if err != nil || found {
 		return r, err
 	}
-	prior, used, err := storedQuote(ctx, tx, p.ID, c.QuoteID)
+	prior, _, err := storedQuote(ctx, tx, p.ID, c.QuoteID)
 	if err != nil {
 		return Result{}, err
 	}
-	r = Result{RequestID: c.RequestID, Kind: "trade", Status: "rejected", Code: "quote_used", CreatedAt: s.instant()}
-	if !used {
-		// Attribute the posting only after checking the player's permissions and replay key.
-		if viaAgent {
-			p.Kind = "agent"
-		}
-		if err = s.confirm(ctx, tx, p, policy, prior, &r); err != nil {
+	if prior.connectionID != connectionID {
+		return Result{}, economy.ErrMissing
+	}
+	r = Result{RequestID: c.RequestID, Kind: "trade", Status: "rejected", CreatedAt: s.instant()}
+	switch prior.State {
+	case "canceled":
+		r.Code = "quote_canceled"
+	case "active", "released":
+		if err = s.confirm(ctx, tx, p, policy, prior, c.AllowSlippage, &r); err != nil {
 			return Result{}, err
 		}
-		_, err = tx.Exec(ctx, `UPDATE trade_quotes SET consumed_by=$2 WHERE id=$1`, c.QuoteID, c.RequestID)
-		if err != nil {
-			return Result{}, err
-		}
+	default:
+		r.Code = "quote_used"
 	}
 	if err = saveRequest(ctx, tx, p.ID, c.RequestID, hash, r); err != nil {
 		return Result{}, err
@@ -143,30 +166,87 @@ func (s *Service) executeTx(ctx context.Context, tx pgx.Tx, p identity.Principal
 	return r, nil
 }
 
-func (s *Service) confirm(ctx context.Context, tx pgx.Tx, p identity.Principal, policy economy.TradePolicy, prior quoteRecord, r *Result) error {
-	m, err := lockMarket(ctx, tx, prior.MarketID)
+func equalRate(a, b string) bool {
+	if a == b {
+		return true
+	}
+	x, ok := new(big.Rat).SetString(a)
+	y, valid := new(big.Rat).SetString(b)
+	return ok && valid && x.Cmp(y) == 0
+}
+
+func (s *Service) confirm(ctx context.Context, tx pgx.Tx, p identity.Principal, policy economy.TradePolicy, prior quoteRecord, allowSlippage bool, r *Result) error {
+	b, err := s.prepareBook(ctx, tx, prior.MarketID, p.ID, policy)
 	if err != nil {
 		return err
 	}
-	v, err := s.preview(ctx, tx, p.ID, prior.Order, m, policy)
+	r.CreatedAt = b.at
+	fixed := b.owners[p.ID] == prior.QuoteID
+	rate := policy.BuyRate
+	if prior.Side == "sell" {
+		rate = policy.SellRate
+	}
+	switch {
+	case !identity.Can(p, identity.Trade):
+		r.Code = "forbidden"
+	case !fixed && !allowSlippage:
+		r.Code = "quote_expired"
+	case !fixed && !equalRate(prior.Rate, rate):
+		r.Code = "rate_changed"
+	default:
+		r.Code = b.market.tradeCode(policy, prior.Side, 0, b.at)
+	}
+	if r.Code != "" {
+		return b.reject(ctx, tx, policy.SellRate, prior.QuoteID, r.RequestID)
+	}
+	mode := "market"
+	var original *quoteRecord
+	if fixed {
+		mode = "fixed"
+		original = &prior
+	}
+	// Remove the player's own hold before checking funds.
+	_, err = tx.Exec(ctx, `UPDATE trade_quotes SET state='executed',consumed_by=$2 WHERE id=$1`, prior.QuoteID, r.RequestID)
 	if err != nil {
 		return err
 	}
-	r.CreatedAt = v.IssuedAt
-	r.Code = v.confirmationCode(prior)
-	if r.Code == "" {
-		return s.fill(ctx, tx, p, prior.QuoteID, policy, v, r)
+	v, err := s.project(ctx, tx, p.ID, prior.Order, b, policy, original)
+	if err != nil {
+		return err
 	}
-	if v.Code == "" {
-		if err = v.save(ctx, tx, p.ID); err != nil {
+	if v.Code == "" && !fixed {
+		v.coverDelta, v.Code, err = b.admit(v.Terms, policy.SellRate, v.freeReserve, true)
+		if err != nil {
 			return err
 		}
 	}
-	r.Quote = &v.Quote
-	return nil
+	if v.Code != "" {
+		r.Code = v.Code
+		return b.reject(ctx, tx, policy.SellRate, prior.QuoteID, r.RequestID)
+	}
+	if fixed {
+		v.coverDelta, err = b.remove(map[string]bool{prior.QuoteID: true}, policy.SellRate, v.order.QuantityDelta)
+		if err != nil {
+			return err
+		}
+		policy.Revision = prior.PolicyRevision
+		if prior.Side == "buy" {
+			policy.BuyRate = prior.Rate
+		} else {
+			policy.SellRate = prior.Rate
+		}
+	}
+	if prior.connectionID != 0 {
+		p.Kind = "agent"
+	}
+	return s.fill(ctx, tx, p, prior, mode, policy, v, r)
 }
 
-func (s *Service) fill(ctx context.Context, tx pgx.Tx, p identity.Principal, quoteID string, policy economy.TradePolicy, v preview, result *Result) error {
+func (b *quoteBook) reject(ctx context.Context, tx pgx.Tx, rate, id, key string) error {
+	return b.release(ctx, tx, rate, `UPDATE trade_quotes SET state='rejected',consumed_by=$2 WHERE id=$1 RETURNING id::text`, id, key)
+}
+
+func (s *Service) fill(ctx context.Context, tx pgx.Tx, p identity.Principal, prior quoteRecord, mode string, policy economy.TradePolicy, v preview, result *Result) error {
 	// The market lock also excludes a concurrent first position for this player.
 	var cost economy.Amount
 	err := tx.QueryRow(ctx, `SELECT cost_minor FROM positions WHERE market_id=$1 AND player_id=$2 FOR UPDATE`, v.MarketID, p.ID).Scan(&cost)
@@ -175,8 +255,7 @@ func (s *Service) fill(ctx context.Context, tx pgx.Tx, p identity.Principal, quo
 	}
 	cost, realized, err := positionCost(v.Terms, v.PositionQuantity, cost)
 	if err != nil {
-		result.Code = "overflow"
-		return nil
+		return err
 	}
 	post, err := economy.PostTradeTx(ctx, tx, p, policy, economy.Trade{
 		RequestID: result.RequestID, Side: v.Side, Rate: v.Rate, Gross: v.GrossMinor, Fee: v.FeeMinor,
@@ -185,7 +264,8 @@ func (s *Service) fill(ctx context.Context, tx pgx.Tx, p identity.Principal, quo
 	if err != nil {
 		return err
 	}
-	r := Receipt{Terms: v.Terms, OperationID: post.OperationID, QuoteID: quoteID, ExecutedAt: v.IssuedAt, BalanceMinor: post.Balance,
+	r := Receipt{Terms: v.Terms, OperationID: post.OperationID, QuoteID: prior.QuoteID, ExecutionMode: mode,
+		QuotedGrossMinor: prior.GrossMinor, QuotedFeeMinor: prior.FeeMinor, QuotedNetMinor: prior.NetMinor, ExecutedAt: v.IssuedAt, BalanceMinor: post.Balance,
 		CostMinor: cost, RealizedMinor: realized,
 		PositionQuantity: v.PositionQuantity + v.order.QuantityDelta, ReserveQuantity: v.ReserveQuantity - v.order.QuantityDelta}
 	_, err = tx.Exec(ctx, `INSERT INTO positions(market_id,player_id,quantity,cost_minor) VALUES($1,$2,$3,$4)
@@ -198,7 +278,7 @@ func (s *Service) fill(ctx context.Context, tx pgx.Tx, p identity.Principal, quo
 	if err != nil {
 		return err
 	}
-	fill := pricing.Fill{Order: v.order, EventID: "trade:" + strconv.FormatInt(post.OperationID, 10), GrossMinor: r.GrossMinor}
+	fill := pricing.Fill{Order: v.order, EventID: "trade:" + strconv.FormatInt(post.OperationID, 10), GrossMinor: r.GrossMinor, AgreedBefore: v.Before, AgreedAfter: v.After}
 	published, err := s.prices.ApplyFillTx(ctx, tx, fill, v.pair)
 	if err != nil {
 		return err
@@ -228,8 +308,8 @@ func verifyIssue(ctx context.Context, tx pgx.Tx, id, reserve int64, q pricing.Qu
 
 func saveReceipt(ctx context.Context, tx pgx.Tx, playerID int64, r *Receipt) error {
 	return tx.QueryRow(ctx, `INSERT INTO trade_receipts(operation_id,quote_id,market_id,player_id,side,quantity,price_minor,
- gross_minor,rate,fee_minor,net_minor,balance_minor,position_quantity,reserve_quantity,executed_at,cost_minor,realized_minor,price_basis)
- VALUES ($1,NULLIF($2::text,'')::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
+ gross_minor,rate,fee_minor,net_minor,balance_minor,position_quantity,reserve_quantity,executed_at,cost_minor,realized_minor,price_basis,execution_mode)
+ VALUES ($1,NULLIF($2::text,'')::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
 		r.OperationID, r.QuoteID, r.MarketID, playerID, r.Side, r.Quantity, r.PriceMinor, r.GrossMinor, r.Rate, r.FeeMinor, r.NetMinor,
-		r.BalanceMinor, r.PositionQuantity, r.ReserveQuantity, r.ExecutedAt, r.CostMinor, r.RealizedMinor, r.PriceBasis).Scan(&r.ID)
+		r.BalanceMinor, r.PositionQuantity, r.ReserveQuantity, r.ExecutedAt, r.CostMinor, r.RealizedMinor, r.PriceBasis, r.ExecutionMode).Scan(&r.ID)
 }

@@ -269,7 +269,9 @@ export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, refresh
   const {deadline, serverTime} = quote;
   // The remaining server interval may have elapsed in transit.
   const sellUntil = deadline && serverTime ? requestedAt + (Date.parse(deadline) - Date.parse(serverTime)) : 0;
-  const canSell = quote.sellEnabled && (!sellOnly || (viewedAt < sellUntil && ended !== deadline));
+  const hasActiveQuote = quote.hasActiveQuote === true;
+  const canSell = hasActiveQuote || quote.sellEnabled && (quote.availableToSell === undefined || BigInt(quote.availableToSell) > 0n) &&
+    (!sellOnly || (viewedAt < sellUntil && ended !== deadline));
   useEffect((): (() => void) | undefined => {
     if (!deadline || !sellOnly || !canSell) return;
     const timer = window.setTimeout((): void => setEnded(deadline), Math.max(0, sellUntil - Date.now()));
@@ -312,12 +314,15 @@ export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, refresh
     {quote.buyoutReceiptId && <Link className={styles.compactLink} to={'/trades/' + quote.buyoutReceiptId}
       state={{fromTrading: true}}>Чек выкупа <Icon name="chevron-right" /></Link>}
     <div className={styles.actions}>
-      <Button disabled={!quote.buyEnabled} onClick={(): void => trade('buy')}>Купить</Button>
-      <Button disabled={!canSell} variant="secondary" onClick={(): void => trade('sell')}>Продать</Button>
+      {hasActiveQuote ? <Button onClick={(): void => trade('buy')}>Продолжить сделку</Button> : <>
+        <Button disabled={!quote.buyEnabled} onClick={(): void => trade('buy')}>Купить</Button>
+        <Button disabled={!canSell} variant="secondary" onClick={(): void => trade('sell')}>Продать</Button>
+      </>}
     </div>
     {quote.availableToBuy !== undefined && <p className={styles.compactCaption}>
-      Доступно для покупки · {BigInt(quote.availableToBuy).toLocaleString('ru-RU')} шт.
+      Доступно к покупке: {BigInt(quote.availableToBuy).toLocaleString('ru-RU')} шт.
     </p>}
+    {hasActiveQuote && <p className={styles.compactCaption} role="status">У вас есть незавершённая котировка.</p>}
     {!sellOnly && !quote.tradingEnabled && <p className={styles.disclaimer}>
       {quote.tradingStatus === 'suspended' ? 'Торги приостановлены.' : quote.tradingStatus === 'delisted' ? 'Рынок исключён из торгов.' :
         quote.tradingStatus === 'settled' ? 'Выкуп завершён.' : 'Покупка и продажа пока недоступны.'}

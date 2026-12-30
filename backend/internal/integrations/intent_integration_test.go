@@ -26,11 +26,27 @@ func testAgent(t *testing.T, o *OAuth) AgentAccess {
 	return a
 }
 
+func TestAgentDecisionFingerprintIncludesPlayerSlippageChoice(t *testing.T) {
+	cmd := Command{RequestID: "confirm", ExpectedRevision: 1}
+	legacy, err := newAgentEvent(2, cmd, 7, "intent_confirm", "")
+	must(t, err)
+	withoutConsent, err := newAgentDecisionEvent(2, cmd, false, 7, "intent_confirm")
+	must(t, err)
+	withConsent, err := newAgentDecisionEvent(2, cmd, true, 7, "intent_confirm")
+	must(t, err)
+	if legacy.fingerprint != withoutConsent.fingerprint {
+		t.Fatal("default false consent changed prior confirmation fingerprints")
+	}
+	if legacy.fingerprint == withConsent.fingerprint {
+		t.Fatal("player slippage choice is absent from confirmation fingerprint")
+	}
+}
+
 func TestAgentIntentAtomicDecision(t *testing.T) {
 	s, ctx := fixture(t), t.Context()
 	a := testAgent(t, testOAuth(t, s))
 	p := a.Principal
-	cmd := IntentInput{RequestID: "trade-command", Kind: "buy_shares", Target: "market-1", Terms: map[string]string{"quantity": "10"}, ExpiresAt: s.now().Add(30 * time.Second)}
+	cmd := IntentInput{RequestID: "trade-command", Kind: "test_action", Target: "market-1", Terms: map[string]string{"quantity": "10"}, ExpiresAt: s.now().Add(30 * time.Second)}
 	i, err := s.CreateIntent(ctx, a, cmd)
 	must(t, err)
 	if i.Status != "pending" || i.ConnectionID != a.ConnectionID || i.UserID != p.ID || i.ClientID != "agent" {
@@ -107,7 +123,7 @@ func TestAgentIntentDeclineExpiryRevocation(t *testing.T) {
 	a := testAgent(t, o)
 	p := a.Principal
 	create := func(key string) Intent {
-		i, err := s.CreateIntent(ctx, a, IntentInput{RequestID: key, Kind: "sell_shares", Target: "market-2", Terms: map[string]string{"quantity": "4"}, ExpiresAt: s.now().Add(30 * time.Second)})
+		i, err := s.CreateIntent(ctx, a, IntentInput{RequestID: key, Kind: "test_action", Target: "market-2", Terms: map[string]string{"quantity": "4"}, ExpiresAt: s.now().Add(30 * time.Second)})
 		must(t, err)
 		return i
 	}
@@ -186,7 +202,7 @@ func TestAgentIntentExpiresWhileLocked(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	i, err := s.CreateIntent(ctx, a, IntentInput{
-		RequestID: "trade", Kind: "buy_shares", Target: "market-1",
+		RequestID: "trade", Kind: "test_action", Target: "market-1",
 		Terms: map[string]string{"quantity": "10"}, ExpiresAt: expires,
 	})
 	must(t, err)
@@ -260,7 +276,7 @@ func TestAgentIntentDecisionTime(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s.now = func() time.Time { return start }
 			i, err := s.CreateIntent(ctx, a, IntentInput{
-				RequestID: tc.name, Kind: "buy_shares", Target: "market-1", Terms: map[string]string{"quantity": "10"}, ExpiresAt: deadline,
+				RequestID: tc.name, Kind: "test_action", Target: "market-1", Terms: map[string]string{"quantity": "10"}, ExpiresAt: deadline,
 			})
 			must(t, err)
 			current := tc.readAt

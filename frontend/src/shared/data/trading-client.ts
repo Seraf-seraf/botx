@@ -22,13 +22,14 @@ import type {
 import {ApiError} from './economy-client';
 import type {EconomyClient, Session} from './economy-client';
 import {tradingStatus, weeklyPrices} from './pricing-client';
+import {walletFee} from './wallet-values';
 import {count, decimal, instant, positiveInt64 as positive, record} from './wire-values';
 
 const storageKey = 'botx.pending.trading';
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const pageSize = 20;
 export type TradingOutcome = TradeResult | MarketResult;
-export type TradingCommand = {quote: ExecutionQuote} | MarketCommand;
+export type TradingCommand = {quote: ExecutionQuote; allowSlippage: boolean} | MarketCommand;
 interface Pending {
   userId: string;
   requestId: string;
@@ -47,7 +48,7 @@ function text(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
 }
 
-function terms(v: unknown): v is TradeTerms {
+function terms(v: unknown, allowZero = false): v is TradeTerms {
   if (
     !record(v) ||
     !positive(v.marketId) ||
@@ -60,9 +61,11 @@ function terms(v: unknown): v is TradeTerms {
     !count(v.netMinor)
   )
     return false;
-  if (v.priceMinor === '0')
-    return text(v.code) && v.rate === '' && (v.priceBasis === undefined || v.priceBasis === 'unit') &&
-      v.grossMinor === '0' && v.feeMinor === '0' && v.netMinor === '0';
+  if (v.priceMinor === '0') {
+    if (v.grossMinor !== '0' || v.feeMinor !== '0' || v.netMinor !== '0' || typeof v.rate !== 'string') return false;
+    if (!allowZero) return text(v.code) && v.rate === '' && (v.priceBasis === undefined || v.priceBasis === 'unit');
+    return v.priceBasis === undefined || v.priceBasis === 'unit' || v.priceBasis === 'average';
+  }
   const gross = BigInt(v.grossMinor);
   const fee = BigInt(v.feeMinor);
   if (v.priceBasis !== undefined && v.priceBasis !== 'unit' && v.priceBasis !== 'average') return false;
@@ -75,6 +78,7 @@ function terms(v: unknown): v is TradeTerms {
     typeof v.rate === 'string' &&
     /^\d+(\.\d+)?$/.test(v.rate) &&
     validPrice &&
+    (allowZero || walletFee(v.grossMinor, v.rate) === v.feeMinor) &&
     BigInt(v.netMinor) === (v.side === 'buy' ? gross + fee : gross - fee)
   );
 }
@@ -84,6 +88,10 @@ export function validQuote(v: unknown, historical = false): v is ExecutionQuote 
     !record(v) ||
     !terms(v) ||
     !instant(v.issuedAt) ||
+    (!historical && !instant(v.serverTime)) ||
+    (v.serverTime !== undefined && !instant(v.serverTime)) ||
+    (v.state !== undefined && !['active', 'executed', 'released', 'canceled', 'rejected'].includes(String(v.state))) ||
+    (v.agent !== undefined && typeof v.agent !== 'boolean') ||
     !positive(v.marketRevision) ||
     !positive(v.policyRevision) ||
     !count(v.availableMinor) ||
@@ -96,17 +104,21 @@ export function validQuote(v: unknown, historical = false): v is ExecutionQuote 
     (v.maxOrderGrossMinor !== undefined && !positive(v.maxOrderGrossMinor))
   )
     return false;
-  if (v.code !== undefined) return text(v.code) && v.quoteId === undefined && v.expiresAt === undefined;
+  if (v.code !== undefined) return text(v.code) && v.quoteId === undefined && v.expiresAt === undefined && v.state === undefined;
   const liveModel = v.version === 'PriceStrategyV3' && v.priceBasis === 'average' && v.spreadPercent === '10';
   const historicalModel = historical && (v.version === 'PriceStrategyV1' || v.version === 'PriceStrategyV2') &&
     (v.priceBasis === undefined || v.priceBasis === 'unit') && v.spreadPercent === undefined;
+  const preview = v.quoteId === undefined;
+  if (preview) return v.expiresAt === undefined && v.state === undefined && text(v.version) && (liveModel || historicalModel);
   return (
     text(v.quoteId) &&
     uuid.test(v.quoteId) &&
     instant(v.expiresAt) &&
     text(v.version) &&
     (liveModel || historicalModel) &&
-    Date.parse(v.expiresAt) - Date.parse(v.issuedAt) === 30_000 &&
+    (historical ? Date.parse(v.expiresAt) - Date.parse(v.issuedAt) === 30_000 ||
+      Date.parse(v.expiresAt) - Date.parse(v.issuedAt) === 3_000 :
+      Date.parse(v.expiresAt) - Date.parse(v.issuedAt) === 3_000 && v.state !== undefined) &&
     positive(v.priceMinor) &&
     positive(v.beforePriceMinor) &&
     positive(v.afterPriceMinor) &&
@@ -116,22 +128,21 @@ export function validQuote(v: unknown, historical = false): v is ExecutionQuote 
   );
 }
 
-function receipt(v: unknown): v is PersonalReceipt {
-  return (
-    record(v) &&
-    terms(v) &&
-    positive(v.id) &&
-    positive(v.operationId) &&
-    instant(v.executedAt) &&
-    count(v.balanceMinor) &&
-    count(v.costMinor) &&
-    integer(v.realizedMinor) &&
-    count(v.positionQuantity) &&
-    count(v.reserveQuantity) &&
-    (v.runId === undefined
-      ? text(v.quoteId) && uuid.test(v.quoteId)
-      : positive(v.runId) && v.side === 'sell' && v.quoteId === undefined)
-  );
+function receipt(v: unknown, historical = false): v is PersonalReceipt {
+  if (!record(v) || !terms(v, true) || !positive(v.id) || !positive(v.operationId) || !instant(v.executedAt) ||
+    !count(v.balanceMinor) || !count(v.costMinor) || !integer(v.realizedMinor) || !count(v.positionQuantity) ||
+    !count(v.reserveQuantity) || (v.executionMode !== undefined && v.executionMode !== 'fixed' && v.executionMode !== 'market') ||
+    (v.quotedGrossMinor !== undefined && !count(v.quotedGrossMinor)) ||
+    (v.quotedFeeMinor !== undefined && !count(v.quotedFeeMinor)) ||
+    (v.quotedNetMinor !== undefined && !count(v.quotedNetMinor))) return false;
+  const tradeReceipt = v.runId === undefined
+    ? text(v.quoteId) && uuid.test(v.quoteId)
+    : positive(v.runId) && v.side === 'sell' && v.quoteId === undefined;
+  if (!tradeReceipt) return false;
+  if (v.executionMode !== undefined && (v.runId !== undefined || walletFee(v.grossMinor, v.rate) !== v.feeMinor)) return false;
+  if (historical && v.executionMode === undefined) return true;
+  return v.runId !== undefined ||
+    (v.executionMode !== undefined && count(v.quotedGrossMinor) && count(v.quotedFeeMinor) && count(v.quotedNetMinor));
 }
 
 function valuation(v: unknown): v is Valuation {
@@ -296,6 +307,11 @@ function adminPath(id: string): string {
   return '/admin/markets/' + checked(id) + '/';
 }
 
+function normalizedRate(rate: string): string {
+  const [whole, fraction = ''] = rate.split('.');
+  return whole!.replace(/^0+(?=\d)/, '') + '.' + fraction.replace(/0+$/, '');
+}
+
 function sameOrder(a: TradeTerms, b: TradeTerms): boolean {
   return a.marketId === b.marketId && a.side === b.side && a.quantity === b.quantity && a.ticker === b.ticker;
 }
@@ -311,24 +327,23 @@ export function validResult(v: unknown, pending: Pending, historical = false): v
   const command = pending.command;
   if (v.kind === 'trade') {
     if (command && !('quote' in command)) return false;
-    const q = command?.quote;
+    const order = command?.quote;
     if (v.status === 'rejected')
       return (
-        v.receipt === undefined && (v.quote === undefined || (validQuote(v.quote, historical) && (!q || sameOrder(q, v.quote))))
+        v.receipt === undefined && (v.quote === undefined || (validQuote(v.quote, historical) && (!order || sameOrder(order, v.quote))))
       );
     const r = v.receipt;
-    return (
-      receipt(r) &&
-      !r.runId &&
-      (!q ||
-        (sameOrder(q, r) &&
-          q.quoteId === r.quoteId &&
-          q.priceBasis === r.priceBasis &&
-          q.priceMinor === r.priceMinor &&
-          q.rate === r.rate &&
-          q.feeMinor === r.feeMinor &&
-          q.netMinor === r.netMinor))
-    );
+    if (!receipt(r, historical) || r.runId || !order) return !order && receipt(r, historical) && !r.runId;
+    if (!sameOrder(order, r) || order.quoteId !== r.quoteId || normalizedRate(order.rate) !== normalizedRate(r.rate) ||
+      (r.executionMode !== undefined && (r.quotedGrossMinor !== order.grossMinor ||
+        r.quotedFeeMinor !== order.feeMinor || r.quotedNetMinor !== order.netMinor)))
+      return false;
+    if (!historical && r.executionMode === 'market' && !command.allowSlippage) return false;
+    if (r.executionMode === 'fixed' || historical && r.executionMode === undefined) {
+      return order.priceBasis === r.priceBasis && order.priceMinor === r.priceMinor &&
+        order.grossMinor === r.grossMinor && order.feeMinor === r.feeMinor && order.netMinor === r.netMinor;
+    }
+    return r.executionMode === 'market' && Boolean(command.allowSlippage);
   }
   return (
     text(v.kind) &&
@@ -383,11 +398,11 @@ export class TradingClient {
     return this.api.request(path, 'GET', undefined, {signal, keepSessionOnForbidden: true});
   }
 
-  async quote(marketId: string, side: TradeSide, quantity: string, signal: AbortSignal): Promise<ExecutionQuote> {
-    const order = {marketId: checked(marketId), side, quantity: checked(quantity)};
+  private async requestQuote(path: string, method: 'GET' | 'POST', body: object | undefined,
+    signal: AbortSignal, marketId: string, side: TradeSide, quantity: string): Promise<ExecutionQuote> {
     let v: unknown;
     try {
-      v = await this.api.request('/trade/quotes', 'POST', order, {signal, keepSessionOnForbidden: true});
+      v = await this.api.request(path, method, body, {signal, keepSessionOnForbidden: true});
     } catch (error: unknown) {
       if (!(error instanceof ApiError) || error.status !== 422 || !record(error.details) || !text(error.details.code))
         throw error;
@@ -397,15 +412,45 @@ export class TradingClient {
     return v;
   }
 
+  async preview(marketId: string, side: TradeSide, quantity: string, signal: AbortSignal): Promise<ExecutionQuote> {
+    const order = {marketId: checked(marketId), side, quantity: checked(quantity)};
+    return this.requestQuote('/trade/preview', 'POST', order, signal, marketId, side, quantity);
+  }
+
+  async issueQuote(marketId: string, side: TradeSide, quantity: string, requestId: string,
+    signal: AbortSignal): Promise<ExecutionQuote> {
+    if (!uuid.test(requestId)) invalid();
+    const order = {requestId, marketId: checked(marketId), side, quantity: checked(quantity)};
+    const quote = await this.requestQuote('/trade/quotes', 'POST', order, signal, marketId, side, quantity);
+    if (!quote.quoteId) invalid();
+    return quote;
+  }
+
+  async activeQuote(marketId: string, signal: AbortSignal): Promise<ExecutionQuote | undefined> {
+    const id = checked(marketId);
+    const v = await this.read('/trade/quotes?marketId=' + encodeURIComponent(id), signal);
+    if (v === null) return undefined;
+    if (!validQuote(v) || v.marketId !== id || v.state !== 'active') invalid();
+    return v;
+  }
+
+  async cancelQuote(quoteId: string, signal: AbortSignal): Promise<ExecutionQuote> {
+    if (!uuid.test(quoteId)) invalid();
+    const v = await this.api.request('/trade/quotes/cancel', 'POST', {quoteId},
+      {signal, keepSessionOnForbidden: true});
+    if (!validQuote(v) || v.quoteId !== quoteId || v.state !== 'canceled' && v.state !== 'released') invalid();
+    return v;
+  }
+
   async receipt(id: string, signal: AbortSignal): Promise<PersonalReceipt> {
     const v = await this.read('/trades/' + checked(id), signal);
-    return receipt(v) && v.id === id ? v : invalid();
+    return receipt(v, true) && v.id === id ? v : invalid();
   }
 
   async trades(cursor: string, marketId: string, signal: AbortSignal): Promise<TradingPage<PersonalReceipt>> {
     const v = await this.read('/trades' + cursorQuery(cursor, marketId), signal);
     if (
-      !page(v, cursor, receipt, (r: PersonalReceipt): string => r.id) ||
+      !page(v, cursor, (r: unknown): r is PersonalReceipt => receipt(r, true), (r: PersonalReceipt): string => r.id) ||
       (marketId && !v.items.every((r: PersonalReceipt): boolean => r.marketId === marketId))
     )
       invalid();
@@ -480,7 +525,7 @@ export class TradingClient {
     if (this.pending !== pending || !command) invalid();
     const options = {keepSessionOnForbidden: true};
     if ('quote' in command) {
-      return this.api.request('/trades', 'POST', {requestId, quoteId: command.quote.quoteId}, options);
+      return this.api.request('/trades', 'POST', {requestId, quoteId: command.quote.quoteId, allowSlippage: command.allowSlippage}, options);
     }
     const {marketId, action, ...params} = command;
     return this.api.request(adminPath(marketId) + action, 'POST', {...params, requestId}, options);
@@ -528,7 +573,7 @@ export class TradingClient {
 
   async submit(command: TradingCommand): Promise<TradingOutcome> {
     if (this.pending || this.running || !this.userId) invalid();
-    if ('quote' in command && (!validQuote(command.quote) || !command.quote.quoteId)) invalid();
+    if ('quote' in command && (!validQuote(command.quote) || !command.quote.quoteId || typeof command.allowSlippage !== 'boolean')) invalid();
     const ref = {userId: this.userId, requestId: crypto.randomUUID()};
     sessionStorage.setItem(storageKey, JSON.stringify(ref));
     this.pending = {...ref, command: structuredClone(command)};

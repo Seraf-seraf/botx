@@ -114,7 +114,8 @@ func TestPricingAPI(t *testing.T) {
 	order := pricing.Order{MarketID: 2, PlayerID: 1, QuantityDelta: 2}
 	projection, err := markets.Project(ctx, tx, order)
 	must(err)
-	_, err = markets.ApplyFillTx(ctx, tx, pricing.Fill{Order: order, EventID: "private-event", GrossMinor: 22284}, projection)
+	_, err = markets.ApplyFillTx(ctx, tx, pricing.Fill{Order: order, EventID: "private-event", GrossMinor: 22284,
+		AgreedBefore: projection.Before.Input, AgreedAfter: projection.After.Input}, projection)
 	must(err)
 	must(tx.Commit(ctx))
 	first := get(player, "markets/1", 200)

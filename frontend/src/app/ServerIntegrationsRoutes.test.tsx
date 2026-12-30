@@ -56,13 +56,16 @@ const terms = {marketId: '33', ticker: 'STUDY', side: 'buy', quantity: '3', pric
 function proposal() {
   const now = Date.now();
   const issuedAt = new Date(now).toISOString();
-  const expiresAt = new Date(now + 30000).toISOString();
+  const quoteExpiresAt = new Date(now + 3000).toISOString();
   return {id: '21', connectionId: '10', clientId: 'Portfolio', userId: '7', audience: 'client', kind: 'buy_shares',
-    target: '33', quoteId: terms.quoteId, requestId: 'agent-trade', terms: {...terms, issuedAt, expiresAt}, createdAt: issuedAt,
-    expiresAt, revision: '1', status: 'pending'};
+    target: '33', quoteId: terms.quoteId, requestId: 'agent-trade',
+    terms: {...terms, issuedAt, serverTime: issuedAt, expiresAt: quoteExpiresAt, state: 'active'}, createdAt: issuedAt,
+    expiresAt: new Date(now + 30000).toISOString(), revision: '1', status: 'pending'};
 }
-const receipt = {...terms, id: '98', operationId: '99', balanceMinor: '41', positionQuantity: '4',
-  reserveQuantity: '96', executedAt: date, costMinor: '600', realizedMinor: '0'};
+const receipt = {...terms, id: '98', operationId: '99', executionMode: 'fixed',
+  quotedGrossMinor: terms.grossMinor, quotedFeeMinor: terms.feeMinor, quotedNetMinor: terms.netMinor,
+  balanceMinor: '41', positionQuantity: '4', reserveQuantity: '96', executedAt: date,
+  costMinor: '600', realizedMinor: '0'};
 
 it('opens MCP from the profile without a bot and confirms the immutable quote once', async (): Promise<void> => {
   const current = proposal();
@@ -81,15 +84,15 @@ it('opens MCP from the profile without a bot and confirms the immutable quote on
   expect(screen.getByText('Переводы и голосование')).toBeInTheDocument();
   expect(screen.queryByText(/лимит|бюджет|администр/i)).toBeNull();
   await click(/Покупка.*STUDY/, 'link');
-  expect(await screen.findByText('4,59 BC')).toBeInTheDocument();
+  expect((await screen.findAllByText('4,59 BC')).length).toBeGreaterThan(0);
   expect(screen.getByText('0,09 BC')).toBeInTheDocument();
   expect(screen.getByText('Комиссия (2%)')).toBeInTheDocument();
-  expect(screen.getByText(/Действует до/)).toBeInTheDocument();
+  expect(screen.getByText(/Поручение действительно до/)).toBeInTheDocument();
   await click('Подтвердить сделку');
   expect(await screen.findByText('Покупка исполнена')).toBeInTheDocument();
-  expect(screen.getByText(/Чек №98 · Операция №99/)).toBeInTheDocument();
+  expect(screen.getByText(/Чек №98/)).toBeInTheDocument();
   expect(sent).toEqual([{path: intents + '/21/confirm', method: 'POST',
-    body: {expectedRevision: '1', requestId: expect.any(String)}}]);
+    body: {expectedRevision: '1', allowSlippage: true, requestId: expect.any(String)}}]);
 });
 
 it('does not execute a changed quote and opens a different proposal only by a new choice', async (): Promise<void> => {
@@ -110,11 +113,11 @@ it('does not execute a changed quote and opens a different proposal only by a ne
   await click('Подтвердить сделку');
   expect(await screen.findByText(/Нужно новое поручение/)).toBeInTheDocument();
   expect(screen.getByText('Новые условия')).toBeInTheDocument();
-  expect(screen.getByText('4,68 BC')).toBeInTheDocument();
+  expect((await screen.findAllByText('4,68 BC')).length).toBeGreaterThan(0);
   expect(screen.queryByRole('button', {name: 'Подтвердить сделку'})).toBeNull();
   await click('К поручениям');
   await click(/Покупка.*STUDY/, 'link');
-  expect(await screen.findByText('4,68 BC')).toBeInTheDocument();
+  expect((await screen.findAllByText('4,68 BC')).length).toBeGreaterThan(0);
   await click('Отклонить');
   expect(await screen.findByText('Поручение отклонено')).toBeInTheDocument();
   expect(sent).toEqual([intents + '/21/confirm', intents + '/22/decline']);
@@ -417,8 +420,8 @@ it('shows the signed-in administrator the exact economic proposal and receipt', 
     return Response.json({...item, revision: '2', decidedAt: date, status: 'confirmed',
       result: {status: 'confirmed', operationId: '901'}});
   }, '7', true);
-  expect(await screen.findByText('Сумма · 5,00 BC')).toBeInTheDocument();
-  expect(screen.getByText('Счёт · 2,00 BC → 7,00 BC')).toBeInTheDocument();
+  expect(await screen.findByText('Сумма: 5,00 BC')).toBeInTheDocument();
+  expect(screen.getByText('Счёт: 2,00 BC → 7,00 BC')).toBeInTheDocument();
   expect(screen.getByText('Итоги конкурса')).toBeInTheDocument();
   expect(screen.queryByText(/preview-only/)).toBeNull();
   await click('Подтвердить действие');

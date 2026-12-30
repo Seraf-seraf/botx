@@ -122,6 +122,16 @@ func writeAgent(r *http.Request, svc *integrations.Service, oauth *integrations.
 		}
 		return oauth.Consent(ctx, p, session, cmd.RequestID, cmd.Authorization)
 	}
+	if path == confirmIntent {
+		var input struct {
+			integrations.Command
+			AllowSlippage bool `json:"allowSlippage,omitempty"`
+		}
+		if !decodeIntegration(raw, &input, "requestId", "expectedRevision") {
+			return nil, economy.ErrInvalid
+		}
+		return svc.DecideWithSlippage(ctx, p, id, input.Command, input.AllowSlippage)
+	}
 	var cmd integrations.Command
 	if !decodeIntegration(raw, &cmd, "requestId", "expectedRevision") {
 		return nil, economy.ErrInvalid
@@ -129,5 +139,5 @@ func writeAgent(r *http.Request, svc *integrations.Service, oauth *integrations.
 	if path == revokeAgent {
 		return oauth.RevokeAgent(ctx, p, id, cmd)
 	}
-	return svc.Decide(ctx, p, id, cmd, path == confirmIntent)
+	return svc.Decide(ctx, p, id, cmd, false)
 }

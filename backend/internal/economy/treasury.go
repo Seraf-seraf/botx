@@ -78,6 +78,10 @@ type queryer interface {
 // Read both balances and the applicable policy in one statement, including
 // the case of an existing BE02 account with no wallet yet.
 func snapshot(ctx context.Context, q queryer, o Order) (Preview, error) {
+	return snapshotAt(ctx, q, o, time.Now().UTC().Truncate(time.Microsecond))
+}
+
+func snapshotAt(ctx context.Context, q queryer, o Order, at time.Time) (Preview, error) {
 	v := Preview{Order: o}
 	var day DailyTurnover
 	var exists bool
@@ -94,7 +98,7 @@ func snapshot(ctx context.Context, q queryer, o Order) (Preview, error) {
  totals.fees,totals.turnover,totals.transfers,totals.payments,totals.rewards,
  now(),totals.trades_day,totals.buy_day,totals.sell_day,totals.trade_fees_day,
  totals.transfers_day,totals.transfer_fees_day,totals.payment_fees_day,totals.reward_fees_day,totals.fees_day,
- COALESCE(t.available_minor,0),COALESCE(t.revision,0),
+ COALESCE(t.available_minor-CASE WHEN $1='user' THEN trade_buy_hold($2,$3) ELSE 0 END,0),COALESCE(t.revision,0),
  t.id IS NOT NULL OR ($1='user' AND EXISTS(SELECT 1 FROM users WHERE id=$2))
  FROM economy_settings cfg CROSS JOIN wallets w
  CROSS JOIN (SELECT COALESCE(sum(fee_minor),0)::text AS fees,
@@ -114,7 +118,7 @@ func snapshot(ctx context.Context, q queryer, o Order) (Preview, error) {
  FROM confirmed) totals
  LEFT JOIN operations init ON init.kind='reserve' AND init.status='confirmed'
  LEFT JOIN wallets t ON t.kind=$1 AND t.owner_id=$2
- WHERE w.kind='system'`, o.Target, o.Owner).Scan(
+ WHERE w.kind='system'`, o.Target, o.Owner, at.UTC()).Scan(
 		&v.Revision, &values, &v.Reserve, &v.Locked, &v.ReserveRevision, &v.Configured, &v.Initial, &v.Supply,
 		&v.Fees, &v.Turnover, &v.Transfers, &v.Payments, &v.Rewards,
 		&day.AsOf, &day.TradeTotal, &day.Buy, &day.Sell, &day.TradeFees, &day.TransferVolume,
@@ -213,24 +217,45 @@ func (s *Service) GetEconomy(ctx context.Context, p identity.Principal) (Summary
 	if !identity.Can(p, identity.ReadEconomy) {
 		return Summary{}, identity.ErrForbidden
 	}
-	v, err := snapshot(ctx, s.db, Order{})
+	v, err := s.reserveSnapshot(ctx, Order{})
 	return v.Summary, err
 }
 
 func (s *Service) Preview(ctx context.Context, p identity.Principal, o Order) (Preview, error) {
-	return preview(ctx, s.db, p, o)
-}
-
-// PreviewTx takes the same snapshot inside an existing confirmation request.
-func PreviewTx(ctx context.Context, tx pgx.Tx, p identity.Principal, o Order) (Preview, error) {
-	return preview(ctx, tx, p, o)
-}
-
-func preview(ctx context.Context, q queryer, p identity.Principal, o Order) (Preview, error) {
 	if err := o.validate(p); err != nil {
 		return Preview{}, err
 	}
-	return snapshot(ctx, q, o)
+	return s.reserveSnapshot(ctx, o)
+}
+
+func (s *Service) reserveSnapshot(ctx context.Context, o Order) (Preview, error) {
+	if s.releaseCover == nil {
+		return snapshotAt(ctx, s.db, o, s.instant())
+	}
+	tx, err := s.beginCommand(ctx)
+	if err != nil {
+		return Preview{}, err
+	}
+	defer tx.Rollback(ctx)
+	return s.reserveSnapshotTx(ctx, tx, o)
+}
+
+func (s *Service) reserveSnapshotTx(ctx context.Context, tx pgx.Tx, o Order) (Preview, error) {
+	at := s.instant()
+	if s.releaseCover != nil {
+		if err := s.releaseCover(ctx, tx, at); err != nil {
+			return Preview{}, err
+		}
+	}
+	return snapshotAt(ctx, tx, o, at)
+}
+
+// PreviewTx takes the same snapshot inside an existing confirmation request.
+func (s *Service) PreviewTx(ctx context.Context, tx pgx.Tx, p identity.Principal, o Order) (Preview, error) {
+	if err := o.validate(p); err != nil {
+		return Preview{}, err
+	}
+	return s.reserveSnapshotTx(ctx, tx, o)
 }
 
 func (s *Service) Submit(ctx context.Context, p identity.Principal, c TreasuryCommand) (Result, error) {
@@ -242,7 +267,7 @@ func (s *Service) Submit(ctx context.Context, p identity.Principal, c TreasuryCo
 	}
 	return s.execute(ctx, p, c.RequestID, c.Kind, c, func(l *ledger) (Result, error) {
 		l.reason = c.Reason
-		v, err := snapshot(ctx, l.tx, c.Order)
+		v, err := snapshotAt(ctx, l.tx, c.Order, l.at)
 		if err != nil {
 			return Result{}, err
 		}

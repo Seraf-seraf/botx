@@ -183,7 +183,8 @@ func TestBE05Open(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fill := Fill{Order: order, EventID: "be05-fixture", GrossMinor: gross}
+	fill := Fill{Order: order, EventID: "be05-fixture", GrossMinor: gross,
+		AgreedBefore: projection.Before.Input, AgreedAfter: projection.After.Input}
 	if _, err := service.ApplyFillTx(ctx, tx, fill, projection); err != nil {
 		t.Fatal(err)
 	}

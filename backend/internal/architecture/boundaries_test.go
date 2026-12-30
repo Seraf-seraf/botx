@@ -20,9 +20,10 @@ var ruleFiles = []string{
 	"integrations/intent_policy.go",
 	"payments/quote_policy.go",
 	"pricing/amm.go",
+	"pricing/cover.go",
 	"pricing/strategy.go",
 	"rating/admission.go",
-	"trading/confirmation.go",
+	"trading/coverage.go",
 }
 
 func inPackage(dep, root string) bool {
@@ -119,7 +120,7 @@ func TestImportRules(t *testing.T) {
 		{"payments/quote_postgres.go", "github.com/jackc/pgx/v5", false},
 		{"pricing/amm.go", "github.com/jackc/pgx/v5", true},
 		{"pricing/history.go", "github.com/jackc/pgx/v5", false},
-		{"trading/confirmation.go", internal + "trading/reserve", true},
+		{"trading/coverage.go", internal + "trading/reserve", true},
 		{"integrations/intent_policy.go", "database/sql/driver", true},
 		{"trading/reserve/initial.go", internal + "httpapi", true},
 	} {

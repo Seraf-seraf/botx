@@ -58,8 +58,11 @@ type EventPage struct {
 
 const ownReceipts = `SELECT r.market_id,r.side,r.quantity,m.ticker,r.price_minor,r.gross_minor,COALESCE(NULLIF(r.price_basis,'unit'),''),r.rate,r.fee_minor,r.net_minor,
  r.id,r.operation_id,COALESCE(r.quote_id::text,''),r.balance_minor,r.cost_minor,r.realized_minor,COALESCE(d.run_id,0),
- r.position_quantity,r.reserve_quantity,r.executed_at
+ r.position_quantity,r.reserve_quantity,r.executed_at,COALESCE(r.execution_mode,''),
+ COALESCE((q.snapshot->>'grossMinor')::bigint,0),COALESCE((q.snapshot->>'feeMinor')::bigint,0),
+ COALESCE((q.snapshot->>'netMinor')::bigint,0)
  FROM trade_receipts r JOIN markets m ON r.market_id=m.id
+ LEFT JOIN trade_quotes q ON r.quote_id=q.id AND r.execution_mode IS NOT NULL
  LEFT JOIN delisting_payouts d ON d.receipt_id=r.id WHERE r.player_id=$1 `
 
 func readReceipt(row pgx.CollectableRow) (Receipt, error) {

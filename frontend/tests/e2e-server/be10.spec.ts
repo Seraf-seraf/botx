@@ -2,8 +2,8 @@ import {execFileSync} from 'node:child_process';
 import {createHash, createHmac, randomBytes, randomUUID} from 'node:crypto';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {expect, test} from '@playwright/test';
-import type {Browser, Page, Response, Route} from '@playwright/test';
-import type {ExecutionQuote, PersonalReceipt} from '../../src/shared/data/contracts';
+import type {Browser, Page, Request, Response, Route} from '@playwright/test';
+import type {ExecutionQuote, PersonalReceipt, TradeResult} from '../../src/shared/data/contracts';
 import type {Session} from '../../src/shared/data/economy-client';
 import type {AgentIntent, BotConnection} from '../../src/shared/data/integrations-client';
 import type {RegisteredBot} from '../../src/shared/data/owner-contracts';
@@ -24,11 +24,12 @@ type Audience = 'client' | 'admin' | 'bot';
 interface Account {page: Page; session: Session}
 interface Agent {audience: Audience; token: string}
 interface Proposal {requestId: string; intentId: string; status: string}
+interface QuotedProposal extends Proposal {quote: ExecutionQuote}
 interface Checkpoint {
   botId: string;
   mask: string;
   playerConnection: string;
-  trade: Proposal;
+  trade: QuotedProposal;
   decisionId: string;
   receiptId: string;
   pendingId: string;
@@ -283,41 +284,86 @@ async function publishBotNews(owner: Account, reader: Account, admin: Account, m
   await capture(reader.page, 'bot-publication');
 }
 
-function order(agent: Agent, marketId: string, side: 'buy' | 'sell'): Proposal {
-  const quote = tool<ExecutionQuote>(agent, 'get_trade_quote', {marketId, side, quantity: '1'});
-  expect(quote).toMatchObject({ticker: 'ALTO', side, quantity: '1', quoteId: expect.any(String)});
+function order(agent: Agent, marketId: string, side: 'buy' | 'sell'): QuotedProposal {
+  const quote = tool<ExecutionQuote>(agent, 'get_trade_quote', {requestId: randomUUID(), marketId, side, quantity: '1'});
+  expect(quote).toMatchObject({ticker: 'ALTO', side, quantity: '1', state: 'active', quoteId: expect.any(String)});
+  expect(Date.parse(quote.expiresAt!) - Date.parse(quote.issuedAt)).toBe(3_000);
   const command = {requestId: randomUUID(), quoteId: quote.quoteId};
   const proposed = tool<Proposal>(agent, side + '_shares', command);
   expect(proposed).toMatchObject({...command, status: 'pending_confirmation'});
-  return proposed;
+  return {...proposed, quote};
 }
 
-async function tradeOnce(player: Account, agent: Agent, marketId: string): Promise<Pick<Checkpoint,
+async function directTrade(account: Account, marketId: string, side: 'buy' | 'sell', quantity: string): Promise<TradeResult> {
+  const quote = await api<ExecutionQuote>(account, '/trade/quotes', {
+    requestId: randomUUID(), marketId, side, quantity,
+  });
+  expect(quote).toMatchObject({state: 'active', quoteId: expect.any(String)});
+  expect(Date.parse(quote.expiresAt!) - Date.parse(quote.issuedAt)).toBe(3_000);
+  const result = await api<TradeResult>(account, '/trades', {
+    requestId: randomUUID(), quoteId: quote.quoteId, allowSlippage: false,
+  });
+  expect(result).toMatchObject({status: 'confirmed', receipt: {quoteId: quote.quoteId, executionMode: 'fixed'}});
+  return result;
+}
+
+async function tradeOnce(player: Account, mover: Account, agent: Agent, marketId: string): Promise<Pick<Checkpoint,
   'playerConnection' | 'trade' | 'decisionId' | 'receiptId' | 'pendingId'>> {
   const page = player.page;
   const access = tool<{connectionId: string; userId: string}>(agent, 'get_my_access');
   expect(access.userId).toBe(player.session.user.id);
   const before = operations();
   const trade = order(agent, marketId, 'buy');
+  expect(operations()).toBe(before);
+  const pendingIntent = await api<AgentIntent>(player, intents + '/' + trade.intentId);
+  expect(pendingIntent).toMatchObject({status: 'pending', audience: 'client', kind: 'buy_shares'});
+  expect(Date.parse(pendingIntent.expiresAt)).toBeGreaterThan(Date.parse(trade.quote.expiresAt!));
+  // The agent intent's decision window remains valid after its three-second reserve expires.
+  await page.waitForTimeout(3_100);
+  const expired = await api<ExecutionQuote | null>(player, '/trade/quotes?marketId=' + marketId);
+  expect(expired).toBeNull();
+  const stillPending = await api<AgentIntent>(player, intents + '/' + trade.intentId);
+  expect(stillPending.status).toBe('pending');
+  const moved = await directTrade(mover, marketId, 'buy', '10');
+  expect(moved.receipt?.executionMode).toBe('fixed');
+  const beforePlayerTrade = operations();
+  let browserQuoteRequests = 0;
+  const countQuoteRequests = (request: Request): void => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/api/v1/trade/quotes') && request.method() === 'POST') browserQuoteRequests++;
+  };
+  page.on('request', countQuoteRequests);
   await page.getByRole('link', {name: 'Профиль', exact: true}).click();
   await page.getByRole('link', {name: /Доступ агента/}).click();
-  await page.getByRole('link', {name: /Покупка · ALTO/}).click();
+  await page.getByRole('link', {name: /Покупка ALTO/}).click();
   await expect(page.getByText('К списанию', {exact: true})).toBeVisible();
+  await expect(page.getByText('Котировка истекла. Подтверждение выполнит сделку по текущей цене.', {exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Исполнить по текущей цене', exact: true})).toBeEnabled();
   expect(await page.locator('main').evaluate((main: HTMLElement): boolean => main.scrollWidth === main.clientWidth)).toBe(true);
-  expect(operations()).toBe(before);
   const attempts: string[] = [];
   const path = intents + '/' + trade.intentId + '/confirm';
   await page.route('**/api/v1' + path, async (route: Route): Promise<void> => {
-    attempts.push(route.request().postDataJSON().requestId);
+    const body = route.request().postDataJSON();
+    expect(body.allowSlippage).toBe(true);
+    attempts.push(body.requestId);
     // Drop the reply only after the actual transaction has committed.
     const committed = await route.fetch();
-    const outcome: {status: string; result?: {code?: string}} = await committed.json();
-    expect(committed.status(), outcome.result?.code ?? outcome.status).toBe(200);
+    const outcome: AgentIntent = await committed.json();
+    expect(committed.status(), outcome.audience === 'client' ? outcome.result?.status ?? outcome.status : outcome.status).toBe(200);
+    if (outcome.audience !== 'client' || !outcome.result?.receipt) throw Error('Trade intent did not return a receipt');
+    expect(outcome).toMatchObject({status: 'confirmed', result: {status: 'confirmed', receipt: {
+      executionMode: 'market', quoteId: trade.quote.quoteId,
+      quotedGrossMinor: trade.quote.grossMinor, quotedFeeMinor: trade.quote.feeMinor,
+      quotedNetMinor: trade.quote.netMinor,
+    }}});
+    expect(outcome.result?.receipt?.grossMinor).not.toBe(trade.quote.grossMinor);
     await route.abort('failed');
   });
-  await click(page, 'Подтвердить сделку');
+  await click(page, 'Исполнить по текущей цене');
   await expect(page.getByText('Результат операции пока неизвестен.')).toBeVisible();
   expect(attempts).toHaveLength(1);
+  expect(browserQuoteRequests).toBe(0);
+  page.off('request', countQuoteRequests);
   const decisionId = attempts[0]!;
   await page.goto('/#/balance');
   await page.reload();
@@ -328,12 +374,19 @@ async function tradeOnce(player: Account, agent: Agent, marketId: string): Promi
   const result: AgentIntent = await (await restored).json();
   expect(result).toMatchObject({id: trade.intentId, requestId: trade.requestId, status: 'confirmed'});
   const receipt = tool<{result: {receipt: PersonalReceipt}}>(agent, 'get_operation', {requestId: trade.requestId}).result.receipt;
+  expect(receipt).toMatchObject({executionMode: 'market', quoteId: trade.quote.quoteId,
+    quotedGrossMinor: trade.quote.grossMinor, quotedFeeMinor: trade.quote.feeMinor, quotedNetMinor: trade.quote.netMinor});
+  expect(receipt.grossMinor).not.toBe(trade.quote.grossMinor);
   expect(result.result).toMatchObject({receipt});
   expect(attempts).toHaveLength(1);
   const after = operations();
+  const [confirmedBefore, , fillsBefore] = beforePlayerTrade.split('|').map(Number);
+  const [confirmedAfter, , fillsAfter] = after.split('|').map(Number);
+  expect(confirmedAfter).toBe(confirmedBefore! + 1);
+  expect(fillsAfter).toBe(fillsBefore! + 1);
   const pending = order(agent, marketId, 'sell');
   await click(page, 'К поручениям');
-  await expect(page.getByRole('link', {name: /Продажа · ALTO/})).toBeVisible();
+  await expect(page.getByRole('link', {name: /Продажа ALTO/})).toBeVisible();
   await click(page, 'Отозвать доступ');
   await click(page, 'Отозвать доступ');
   await expect(page.getByRole('heading', {name: 'Доступ отозван'})).toBeVisible();
@@ -355,7 +408,7 @@ async function adjust(admin: Account, agent: Agent, playerId: string): Promise<P
   await page.goto(mcp);
   await page.getByRole('link', {name: /Скорректировать баланс/}).click();
   await expect(page.getByText(reason, {exact: true})).toBeVisible();
-  await expect(page.getByText('Сумма · −1,00 BC', {exact: true})).toBeVisible();
+  await expect(page.getByText('Сумма: −1,00 BC', {exact: true})).toBeVisible();
   expect(operations()).toBe(before);
   await click(page, 'Подтвердить действие');
   await expect(page.getByRole('heading', {name: 'Поручение выполнено'})).toBeVisible();
@@ -404,13 +457,13 @@ test('be10 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   await publishBotNews(owner, player, admin, moderator, bot.botId, botConnection.key);
   const agent = await consent(player.page, 'client');
   const before = operations().split('|').map(Number);
-  const trade = await tradeOnce(player, agent, market.marketId);
+  const trade = await tradeOnce(player, owner, agent, market.marketId);
   const adjustment = await adjust(admin, moderator, player.session.user.id);
   const payment = await charge(owner, player, bot.botId);
   const after = operations();
   const [confirmed, , fills, payments] = after.split('|').map(Number);
-  expect(confirmed).toBe(before[0]! + 3);
-  expect(fills).toBe(before[2]! + 1);
+  expect(confirmed).toBe(before[0]! + 4);
+  expect(fills).toBe(before[2]! + 2);
   expect(payments).toBe(before[3]! + 1);
   const state: Checkpoint = {botId: bot.botId, mask: botConnection.mask, ...trade, adjustment, ...payment, operations: after};
   writeFileSync(checkpoint, JSON.stringify(state), {mode: 0o600});
@@ -423,10 +476,10 @@ test('be10 restart', async ({browser}: {browser: Browser}): Promise<void> => {
   const owner = await open(browser, 200);
   await player.page.goto(mcp);
   await expect(player.page.getByText('Разрешения отозваны')).toBeVisible();
-  await player.page.getByRole('link', {name: /Покупка · ALTO/}).click();
+  await player.page.getByRole('link', {name: /Покупка ALTO/}).click();
   await expect(player.page.getByText('Чек №' + state.receiptId, {exact: false})).toBeVisible();
   const exact = await api<AgentIntent>(player, intents + '/' + state.trade.intentId + '/confirm',
-    {requestId: state.decisionId, expectedRevision: '1'});
+    {requestId: state.decisionId, expectedRevision: '1', allowSlippage: true});
   expect(exact).toMatchObject({status: 'confirmed', result: {receipt: {id: state.receiptId}}});
   await api(owner, intents + '/' + state.trade.intentId, undefined, 404);
   const fresh = await consent(player.page, 'client');

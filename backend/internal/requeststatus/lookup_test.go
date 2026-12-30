@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
@@ -33,6 +34,10 @@ func TestLookup(t *testing.T) {
 			want: economy.Result{Kind: "grant", OperationID: 3, Amount: 123}},
 		{name: "trade", actor: player, raw: `{"kind":"trade","status":"rejected","code":"quote_used"}`,
 			want: trading.Result{Kind: "trade", Status: "rejected", Code: "quote_used"}},
+		{name: "issued trade quote", actor: player, raw: `{"kind":"trade_quote","quoteId":"00000000-0000-4000-8000-000000000001","state":"active","serverTime":"2026-12-30T12:00:00Z"}`,
+			want: trading.Quote{QuoteID: "00000000-0000-4000-8000-000000000001", State: "active", ServerTime: time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)}},
+		{name: "trade receipt quoted amounts", actor: player, raw: `{"kind":"trade","requestId":"buy","status":"confirmed","receipt":{"executionMode":"market","quotedGrossMinor":"100","quotedFeeMinor":"5","quotedNetMinor":"105"}}`,
+			want: trading.Result{Kind: "trade", RequestID: "buy", Status: "confirmed", Receipt: &trading.Receipt{ExecutionMode: "market", QuotedGrossMinor: 100, QuotedFeeMinor: 5, QuotedNetMinor: 105}}},
 		{name: "transfer", actor: player, raw: `{"kind":"transfer","operationId":"4"}`,
 			want: payments.TransferResult{Kind: "transfer", OperationID: 4}},
 		{name: "payment", actor: player, raw: `{"kind":"payment","status":"confirmed"}`,

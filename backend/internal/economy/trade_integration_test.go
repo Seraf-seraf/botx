@@ -3,9 +3,36 @@
 package economy
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
+
+func tradeMarket(t *testing.T, s *Service, number int64) int64 {
+	t.Helper()
+	ctx := t.Context()
+	var botID, applicationID, marketID int64
+	must(t, s.db.QueryRow(ctx, `INSERT INTO bots(telegram_id,owner_user_id,username)
+ VALUES ($1,1,$2) RETURNING id`, 9000+number, fmt.Sprintf("hold_bot_%d", number)).Scan(&botID))
+	must(t, s.db.QueryRow(ctx, `INSERT INTO listing_applications(owner_user_id,bot_id,draft,status,verification_status,
+ verification_requested_at,verification_decided_at,verification_reason)
+ VALUES (1,$1,'{}','approved','verified',now(),now(),'test') RETURNING id`, botID).Scan(&applicationID))
+	must(t, s.db.QueryRow(ctx, `INSERT INTO markets(application_id,bot_id,ticker,base_price_minor,issued_quantity,reserve_quantity)
+ VALUES ($1,$2,$3,100,100,100) RETURNING id`, applicationID, botID, fmt.Sprintf("QHOLD%d", number)).Scan(&marketID))
+	_, err := s.db.Exec(ctx, `INSERT INTO trading_markets(market_id,reserve_quantity) VALUES ($1,100)`, marketID)
+	must(t, err)
+	return marketID
+}
+
+func insertTradeBuyHold(t *testing.T, s *Service, playerID, marketID int64, hold Amount, at, expiresAt time.Time) string {
+	t.Helper()
+	var id string
+	err := s.db.QueryRow(t.Context(), `INSERT INTO trade_quotes(player_id,market_id,issued_at,expires_at,snapshot,state)
+	 VALUES ($1,$2,$3,$4,jsonb_build_object('side','buy','quantity','1','netMinor',$5::bigint::text),'active') RETURNING id`,
+		playerID, marketID, at, expiresAt, hold).Scan(&id)
+	must(t, err)
+	return id
+}
 
 func TestTradePostings(t *testing.T) {
 	ctx := t.Context()
@@ -133,5 +160,189 @@ INSERT INTO wallets(kind,owner_id) VALUES ('user',2),('user',3)`)
 	must(t, s.db.QueryRow(ctx, `SELECT available_minor,locked_minor FROM wallets WHERE kind='system'`).Scan(&available, &locked))
 	if available != 0 || locked != 50 {
 		t.Fatal("short buyout changed reserve", available, locked)
+	}
+}
+
+func TestSystemCoverMovesWithoutLedgerEntries(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	fund(t, s, 1000)
+	var beforeOperations, beforePostings, beforeRevision int64
+	must(t, s.db.QueryRow(ctx, `SELECT count(*) FROM operations`).Scan(&beforeOperations))
+	must(t, s.db.QueryRow(ctx, `SELECT count(*) FROM postings`).Scan(&beforePostings))
+	must(t, s.db.QueryRow(ctx, `SELECT revision FROM wallets WHERE kind='system'`).Scan(&beforeRevision))
+
+	move := func(delta Amount) error {
+		t.Helper()
+		tx, err := s.db.Begin(ctx)
+		must(t, err)
+		defer tx.Rollback(ctx)
+		if _, err = LockTradePolicyTx(ctx, tx); err != nil {
+			return err
+		}
+		if err = AdjustSystemCoverTx(ctx, tx, delta); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	if err := move(300); err != nil {
+		t.Fatal(err)
+	}
+	if err := move(-125); err != nil {
+		t.Fatal(err)
+	}
+	if err := move(0); err != nil {
+		t.Fatal(err)
+	}
+	var available, locked Amount
+	var revision, operations, postings int64
+	must(t, s.db.QueryRow(ctx, `SELECT available_minor,locked_minor,revision FROM wallets WHERE kind='system'`).Scan(&available, &locked, &revision))
+	must(t, s.db.QueryRow(ctx, `SELECT count(*) FROM operations`).Scan(&operations))
+	must(t, s.db.QueryRow(ctx, `SELECT count(*) FROM postings`).Scan(&postings))
+	if available != 825 || locked != 175 || revision != beforeRevision+2 || operations != beforeOperations || postings != beforePostings {
+		t.Fatalf("cover movement changed unexpected state: available=%d locked=%d revision=%d operations=%d postings=%d",
+			available, locked, revision, operations, postings)
+	}
+	if err := move(826); err != ErrInvalid {
+		t.Fatalf("expected insufficient reserve error, got %v", err)
+	}
+	must(t, s.db.QueryRow(ctx, `SELECT available_minor,locked_minor FROM wallets WHERE kind='system'`).Scan(&available, &locked))
+	if available != 825 || locked != 175 {
+		t.Fatal("rejected cover move changed system balance", available, locked)
+	}
+	if err := move(-176); err != ErrInvalid {
+		t.Fatalf("expected insufficient locked cover error, got %v", err)
+	}
+}
+
+func TestTradeBuyHoldReducesWalletAndProtectsAdjustments(t *testing.T) {
+	ctx := t.Context()
+	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	s := NewService(fixture(t).db, func() time.Time { return at })
+	fund(t, s, 1200)
+	_, err := s.Submit(ctx, player(1), command(t, s, "fund-player", "adjust", 2, 1000))
+	must(t, err)
+	marketID := tradeMarket(t, s, 1)
+	insertTradeBuyHold(t, s, 2, marketID, 400, at, at.Add(3*time.Second))
+
+	wallet, err := s.Wallet(ctx, player(2))
+	must(t, err)
+	if wallet.Available != 600 || wallet.Locked != 400 {
+		t.Fatalf("wallet did not expose spendable and held balances: %+v", wallet)
+	}
+	tooMuch, err := s.Submit(ctx, player(1), command(t, s, "over-held", "adjust", 2, -601))
+	must(t, err)
+	if tooMuch.Status != "rejected" || tooMuch.Code != "insufficient_funds" {
+		t.Fatal("adjustment spent reserved funds", tooMuch)
+	}
+	direct, err := s.execute(ctx, player(1), "direct-over-held", "adjust", []any{int64(2), Amount(-601)}, func(l *ledger) (Result, error) {
+		return l.move("user", 2, -601, "test")
+	})
+	must(t, err)
+	if direct.Status != "rejected" || direct.Code != "insufficient_funds" {
+		t.Fatal("ledger move spent reserved funds", direct)
+	}
+	spent, err := s.Submit(ctx, player(1), command(t, s, "spend-free", "adjust", 2, -600))
+	must(t, err)
+	if spent.Status != "confirmed" {
+		t.Fatal("spend of the free balance was rejected", spent)
+	}
+	wallet, err = s.Wallet(ctx, player(2))
+	must(t, err)
+	if wallet.Available != 0 || wallet.Locked != 400 {
+		t.Fatalf("adjustment consumed the hold: %+v", wallet)
+	}
+
+	settings, err := s.GetSettings(ctx, player(1))
+	must(t, err)
+	_, err = s.ChangeSettings(ctx, player(1), Change{RequestID: "allow-user-issue", Revision: settings.Revision,
+		Values: map[string]string{"issueUser": "true"}, Confirmed: true, Reason: "test"})
+	must(t, err)
+	issued, err := s.Submit(ctx, player(1), command(t, s, "credit-held", "issuance", 2, 100))
+	must(t, err)
+	if issued.Status != "confirmed" {
+		t.Fatal("credit to a wallet with a hold was rejected", issued)
+	}
+	wallet, err = s.Wallet(ctx, player(2))
+	must(t, err)
+	if wallet.Available != 100 || wallet.Locked != 400 {
+		t.Fatalf("credit changed the logical hold: %+v", wallet)
+	}
+}
+
+func TestTradeBuyHoldExpiresAtExactBoundaryWithoutWorker(t *testing.T) {
+	ctx := t.Context()
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	now := start
+	base := fixture(t)
+	s := NewService(base.db, func() time.Time { return now })
+	_, err := s.db.Exec(ctx, `INSERT INTO wallets(kind,owner_id,available_minor) VALUES ('user',2,500)`)
+	must(t, err)
+	marketID := tradeMarket(t, s, 2)
+	insertTradeBuyHold(t, s, 2, marketID, 400, start, start.Add(3*time.Second))
+
+	now = start.Add(3*time.Second - time.Microsecond)
+	wallet, err := s.Wallet(ctx, player(2))
+	must(t, err)
+	if wallet.Available != 100 || wallet.Locked != 400 {
+		t.Fatalf("hold ended before its deadline: %+v", wallet)
+	}
+	now = start.Add(3 * time.Second)
+	wallet, err = s.Wallet(ctx, player(2))
+	must(t, err)
+	if wallet.Available != 500 || wallet.Locked != 0 {
+		t.Fatalf("hold remained after its exact deadline: %+v", wallet)
+	}
+	var state string
+	must(t, s.db.QueryRow(ctx, `SELECT state FROM trade_quotes WHERE player_id=2 AND market_id=$1`, marketID).Scan(&state))
+	if state != "active" {
+		t.Fatal("hold expiry unexpectedly depended on a background state transition", state)
+	}
+}
+
+func TestPostTradeBalanceExcludesOtherActiveBuyHolds(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	fund(t, s, 10_000)
+	_, err := s.Submit(ctx, player(1), command(t, s, "fund-player", "adjust", 2, 1000))
+	must(t, err)
+	settings, err := s.GetSettings(ctx, player(1))
+	must(t, err)
+	_, err = s.ChangeSettings(ctx, player(1), Change{RequestID: "enable-trading", Revision: settings.Revision,
+		Values: map[string]string{"tradeEnabled": "true", "buyRate": "0", "sellRate": "0"}, Confirmed: true, Reason: "test"})
+	must(t, err)
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	market1 := tradeMarket(t, s, 3)
+	market2 := tradeMarket(t, s, 4)
+	ownQuote := insertTradeBuyHold(t, s, 2, market1, 100, at, at.Add(time.Minute))
+	insertTradeBuyHold(t, s, 2, market2, 400, at, at.Add(time.Minute))
+
+	tx, err := s.db.Begin(ctx)
+	must(t, err)
+	defer tx.Rollback(ctx)
+	policy, err := LockTradePolicyTx(ctx, tx)
+	must(t, err)
+	_, err = tx.Exec(ctx, `UPDATE trade_quotes SET state='executed' WHERE id=$1`, ownQuote)
+	must(t, err)
+	post, err := PostTradeTx(ctx, tx, player(2), policy, Trade{
+		RequestID: "hold-aware-buy", Side: "buy", Rate: "0", Gross: 600, Fee: 0, Net: 600,
+		CoverDelta: 1, ExecutedAt: at,
+	})
+	must(t, err)
+	if post.Balance != 0 {
+		t.Fatalf("trade balance did not exclude other quote holds: %+v", post)
+	}
+	must(t, tx.Commit(ctx))
+
+	second, err := s.db.Begin(ctx)
+	must(t, err)
+	defer second.Rollback(ctx)
+	policy, err = LockTradePolicyTx(ctx, second)
+	must(t, err)
+	if _, err = PostTradeTx(ctx, second, player(2), policy, Trade{
+		RequestID: "over-held-buy", Side: "buy", Rate: "0", Gross: 1, Fee: 0, Net: 1,
+		CoverDelta: 1, ExecutedAt: at,
+	}); err != ErrInvalid {
+		t.Fatalf("trade spent a second active quote hold: %v", err)
 	}
 }

@@ -48,7 +48,7 @@ func (m Market) tradeCode(policy economy.TradePolicy, side string, gross economy
 		return "not_configured"
 	case !policy.Enabled:
 		return "trading_disabled"
-	case policy.LimitMinor != nil && gross > *policy.LimitMinor:
+	case policy.LimitMinor != nil && (*policy.LimitMinor == 0 || gross > *policy.LimitMinor):
 		return "trade_limit"
 	case m.MaxOrderGrossMinor != nil && gross > *m.MaxOrderGrossMinor:
 		return "market_limit"

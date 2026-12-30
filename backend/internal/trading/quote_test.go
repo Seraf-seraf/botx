@@ -72,7 +72,7 @@ func TestTradeRounding(t *testing.T) {
 
 func TestQuoteDeadline(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	q := Quote{IssuedAt: at, ExpiresAt: at.Add(30 * time.Second)}
+	q := Quote{IssuedAt: at, ExpiresAt: at.Add(quoteLifetime)}
 	if q.expired(q.ExpiresAt.Add(-time.Microsecond)) || !q.expired(q.ExpiresAt) || !q.expired(q.ExpiresAt.Add(time.Second)) {
 		t.Fatal("incorrect expiry boundary")
 	}

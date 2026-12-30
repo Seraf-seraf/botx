@@ -164,7 +164,7 @@ export function TradeSheet({quote, side, balance, held, fees, unknownTradeId, un
     if (!job.current) onClose();
   }
 
-  if (saleRefused) return <Sheet className={`${styles.screen} ${styles.refused}`} headingId={headingId} topTitle="BOTX" onClose={close}><div className={styles.body}><h2 id={headingId}>Не удалось продать</h2><p>Биржа временно не может выкупить акции.</p><dl className={styles.summary}><dt><strong>{quote.name} · {quote.symbol}</strong></dt><div><dt>Количество</dt><dd>{saleRefused.quantity} {quote.symbol}</dd></div><div><dt>К зачислению</dt><dd>{money(saleRefused.amount)}</dd></div><div><dt>Списано</dt><dd>0 {quote.symbol}</dd></div></dl><div className={styles.action}><Button onClick={onClose}>К акции</Button>{onPortfolio && <Button variant="secondary" onClick={onPortfolio}>К портфелю</Button>}</div></div></Sheet>;
+  if (saleRefused) return <Sheet className={`${styles.screen} ${styles.refused}`} headingId={headingId} topTitle="BOTX" onClose={close}><div className={styles.body}><h2 id={headingId}>Не удалось продать</h2><p>Биржа временно не может выкупить акции.</p><dl className={styles.summary}><dt><strong>{quote.name} {quote.symbol}</strong></dt><div><dt>Количество</dt><dd>{saleRefused.quantity} {quote.symbol}</dd></div><div><dt>К зачислению</dt><dd>{money(saleRefused.amount)}</dd></div><div><dt>Списано</dt><dd>0 {quote.symbol}</dd></div></dl><div className={styles.action}><Button onClick={onClose}>К акции</Button>{onPortfolio && <Button variant="secondary" onClick={onPortfolio}>К портфелю</Button>}</div></div></Sheet>;
 
   return (
     <Sheet className={`${styles.screen} ${styles.trade}`} headingId={headingId} topTitle="BOTX" closeDisabled={busy} onClose={close}>
@@ -229,7 +229,7 @@ export function TradeSheet({quote, side, balance, held, fees, unknownTradeId, un
 
 const rejection: Record<string, string> = {
   quote_changed: 'Условия изменились. Проверьте новую сумму.',
-  quote_expired: 'Срок истёк. Проверьте новый расчёт.',
+  quote_expired: 'Котировка истекла. Сделка не выполнена. Зафиксируйте цену заново.',
   quote_used: 'Расчёт уже использован. Сверьте историю сделок.',
   insufficient_funds: 'Недостаточно BC для покупки.',
   insufficient_shares: errorMessages.shares,
@@ -256,25 +256,25 @@ function quoteMessage(q: ExecutionQuote): string {
   return rejection[q.code ?? ''] ?? 'Сделка недоступна.';
 }
 
-export function Calculation({quote: q}: {quote: ExecutionQuote}): ReactElement {
+export function Calculation({quote: q, activeHold = q.state === 'active'}: {quote: ExecutionQuote; activeHold?: boolean}): ReactElement {
   const buying = q.side === 'buy';
+  const availableAfterHold = BigInt(q.availableMinor) - (buying && activeHold ? BigInt(q.netMinor) : 0n);
+  const sharesAfterHold = BigInt(q.positionQuantity) - (!buying && activeHold ? BigInt(q.quantity) : 0n);
   return <dl className={styles.summary}>
-    <div><dt>{q.priceBasis === 'average' ? 'Средняя цена' : 'Цена акции'}</dt><dd>{bc(q.priceMinor)}</dd></div>
-    {q.priceBasis === 'average' && <>
-      <div><dt>Цена после сделки</dt><dd>{bc(q.afterPriceMinor)}</dd></div>
-      {q.spreadPercent && <div><dt>Разница цен покупки и продажи</dt><dd>{q.spreadPercent.replace('.', ',')}%</dd></div>}
-    </>}
+    <div><dt>{q.priceBasis === 'average' ? 'Средняя цена акции' : 'Цена акции'}</dt><dd>{bc(q.priceMinor)}</dd></div>
+    {q.priceBasis === 'average' && <div><dt>Цена после сделки</dt><dd>{bc(q.afterPriceMinor)}</dd></div>}
     <div><dt>Стоимость акций</dt><dd>{bc(q.grossMinor)}</dd></div>
     <div><dt>Комиссия ({q.rate.replace('.', ',')}%)</dt><dd>{bc(q.feeMinor)}</dd></div>
     <div><dt>{buying ? 'К списанию' : 'К зачислению'}</dt><dd>{bc(q.netMinor)}</dd></div>
-    <div><dt>Доступно</dt><dd>{bc(q.availableMinor)}</dd></div>
-    {!q.code && <div><dt>Баланс после сделки</dt><dd>
-      {bc(String(BigInt(q.availableMinor) + BigInt(q.netMinor) * (buying ? -1n : 1n)))}
+    {buying && <div><dt>Баланс до резерва</dt><dd>{bc(q.availableMinor)}</dd></div>}
+    {activeHold && buying && <div><dt>Удержано</dt><dd>{bc(q.netMinor)}</dd></div>}
+    {buying && activeHold && <div><dt>Доступно после резерва</dt><dd>{bc(String(availableAfterHold))}</dd></div>}
+    {!q.code && buying && <div><dt>Баланс после сделки</dt><dd>
+      {bc(String(BigInt(q.availableMinor) - BigInt(q.netMinor)))}
     </dd></div>}
-    <div><dt>У вас</dt><dd>{q.positionQuantity} шт.</dd></div>
-    <div><dt>В резерве акций</dt><dd>{q.reserveQuantity} шт.</dd></div>
-    {q.tradeLimitMinor && <div><dt>Общий лимит</dt><dd>{bc(q.tradeLimitMinor)}</dd></div>}
-    {q.maxOrderGrossMinor && <div><dt>Лимит рынка</dt><dd>{bc(q.maxOrderGrossMinor)}</dd></div>}
+    {!buying && <div><dt>Доступно к продаже</dt><dd>{activeHold ? String(sharesAfterHold) : q.positionQuantity} шт.</dd></div>}
+    {q.tradeLimitMinor && <div><dt>Лимит сделки</dt><dd>{bc(q.tradeLimitMinor)}</dd></div>}
+    {q.maxOrderGrossMinor && <div><dt>Лимит выпуска</dt><dd>{bc(q.maxOrderGrossMinor)}</dd></div>}
   </dl>;
 }
 
@@ -285,17 +285,23 @@ interface PreviewState {
 }
 
 function previewState(quote: ExecutionQuote, requested: number, message = ''): PreviewState {
-  // Start counting at dispatch so network latency cannot extend consent.
-  const expiry = quote.expiresAt ? Date.parse(quote.expiresAt) : 0;
-  const end = quote.deadline ? Math.min(Date.parse(quote.deadline), expiry) : expiry;
-  return {quote, message, until: requested + end - Date.parse(quote.issuedAt)};
+  if (!quote.expiresAt || !quote.serverTime) return {quote, message, until: 0};
+  const expiry = Date.parse(quote.expiresAt);
+  const serverTime = Date.parse(quote.serverTime);
+  const end = quote.deadline ? Math.min(expiry, Date.parse(quote.deadline)) : expiry;
+  return {quote, message, until: requested + Math.max(0, end - serverTime)};
 }
 
 function requestError(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 403) return 'Недостаточно прав.';
-    if (error.status === 404) return 'Рынок или расчёт недоступен.';
-    if (error.status === 409) return 'Ключ уже использован. Сверьте историю сделок.';
+    if (error.status === 404) return 'Рынок или котировка недоступны.';
+    if (error.code === 'quote_capacity') return 'Резерв временно занят. Попробуйте зафиксировать цену позже.';
+    if (error.code === 'rate_changed') return 'Комиссия изменилась. Проверьте новый расчёт.';
+    if (error.code === 'quote_canceled') return 'Котировка отменена. Проверьте новый расчёт.';
+    if (error.code === 'quote_used') return 'Котировка уже исполнена. Проверьте историю сделок.';
+    if (error.code === 'quote_expired') return 'Котировка истекла. Сделка не выполнена.';
+    if (error.status === 409) return 'Условия сделки изменились. Проверьте расчёт.';
   }
   return 'Не удалось получить расчёт. Повторите запрос.';
 }
@@ -307,103 +313,277 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
   const [quantity, setQuantity] = useState(String(START_QUANTITY));
   const [attempt, setAttempt] = useState(0);
   const [preview, setPreview] = useState<PreviewState>();
-  const [now, setNow] = useState(0);
+  const [now, setNow] = useState((): number => performance.now());
   const [busy, setBusy] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const [unknown, setUnknown] = useState(source.trading.unresolved);
+  const [error, setError] = useState('');
+  const actionLock = useRef(false);
+  const cancelLock = useRef(false);
   const valid = positiveInt64(quantity);
   const q = preview?.quote;
-  const availableShares = q?.code === 'insufficient_shares' && q.positionQuantity !== '0' &&
-    q.positionQuantity !== quantity ? q.positionQuantity : undefined;
-  const remaining = Math.ceil(((preview?.until ?? 0) - now) / 1000);
+  const remaining = Math.max(0, Math.ceil(((preview?.until ?? 0) - now) / 1000));
+  const expired = Boolean(q?.quoteId) && (remaining === 0 || q?.state !== 'active');
+
+  const quantityLocked = busy || unknown || q?.agent;
+
   useEffect((): (() => void) | undefined => {
-    if (!valid || !positiveInt64(id)) return;
+    if (!valid || !positiveInt64(id) || canceling || unknown || source.trading.unresolved) return;
     const controller = new AbortController();
-    const {signal} = controller;
     const timer = window.setTimeout((): void => {
-      const dispatched = Date.now();
-      void source.trading.quote(id, side, quantity, signal).then((value: ExecutionQuote): void => {
-        if (signal.aborted) return;
-        setNow(Date.now());
-        setPreview(previewState(value, dispatched));
-      }).catch((error: unknown): void => {
-        if (!signal.aborted) setPreview({until: 0, message: requestError(error)});
-      });
+      const dispatched = performance.now();
+      void (async (): Promise<void> => {
+        try {
+          const active = await source.trading.activeQuote(id, controller.signal);
+          if (controller.signal.aborted) return;
+          if (active) {
+            if (active.marketId !== id) {
+              setPreview({until: 0, message: 'Активная котировка относится к другому рынку. Откройте её из списка рынков.'});
+              return;
+            }
+            if (active.side !== side) {
+              void navigate('/asset/' + active.marketId + '/' + active.side, {replace: true});
+              return;
+            }
+            setPreview(previewState(active, dispatched));
+            if (active.quantity !== quantity) setQuantity(active.quantity);
+            setNow(performance.now());
+            return;
+          }
+          const value = await source.trading.preview(id, side, quantity, controller.signal);
+          if (controller.signal.aborted) return;
+          setPreview({quote: value, until: 0});
+          setNow(performance.now());
+        } catch (requestFailure: unknown) {
+          if (!controller.signal.aborted) setPreview({until: 0, message: requestError(requestFailure)});
+        }
+      })();
     }, 180);
     return (): void => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [source, id, side, valid, quantity, attempt]);
+  }, [source, id, side, valid, quantity, attempt, canceling, unknown, navigate]);
 
   useEffect((): (() => void) | undefined => {
-    if (!q?.quoteId || !preview) return;
-    const refresh = (): void => setNow(Date.now());
-    const timer = window.setInterval(refresh, 250);
+    if (!q?.quoteId) return;
+    const timer = window.setInterval((): void => setNow(performance.now()), 250);
+    let pending: AbortController | undefined;
+    const refresh = (): void => {
+      pending?.abort();
+      if (document.visibilityState !== 'visible' || busy) return;
+      const controller = new AbortController();
+      pending = controller;
+      const dispatched = performance.now();
+      setNow(dispatched);
+      void source.trading.activeQuote(id, controller.signal).then((active: ExecutionQuote | undefined): void => {
+        if (controller.signal.aborted) return;
+        if (active) {
+          if (active.marketId !== id) {
+            setError('Активная котировка относится к другому рынку. Откройте её из списка рынков.');
+            return;
+          }
+          if (active.side !== side) {
+            void navigate('/asset/' + active.marketId + '/' + active.side, {replace: true});
+            return;
+          }
+          setPreview(previewState(active, dispatched));
+          if (active.quantity !== quantity) setQuantity(active.quantity);
+        } else {
+          setPreview((current: PreviewState | undefined): PreviewState | undefined => current?.quote?.quoteId === q.quoteId
+            ? {...current, quote: {...q, state: 'released'}, until: 0} : current);
+        }
+        setNow(performance.now());
+      }).catch((): void => setNow(performance.now()));
+    };
     document.addEventListener('visibilitychange', refresh);
     return (): void => {
+      pending?.abort();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [preview, q]);
+  }, [source, id, side, q, quantity, busy, navigate]);
+
+  async function cancelQuote(quoteId: string): Promise<void> {
+    if (cancelLock.current || actionLock.current || busy) return;
+    cancelLock.current = true;
+    setCanceling(true);
+    setError('');
+    try {
+      await source.trading.cancelQuote(quoteId, new AbortController().signal);
+      setPreview(undefined);
+      setAttempt((value: number): number => value + 1);
+    } catch (requestFailure: unknown) {
+      setError(requestError(requestFailure));
+      setPreview((current: PreviewState | undefined): PreviewState | undefined => current?.quote?.quoteId === quoteId
+        ? {...current, quote: {...current.quote, state: 'released'}, until: 0} : current);
+    } finally {
+      cancelLock.current = false;
+      setCanceling(false);
+    }
+  }
 
   function change(value: string): void {
-    if (quantity === value || busy) return;
+    if (quantity === value || quantityLocked) return;
+    setError('');
+    if (q?.quoteId) {
+      setQuantity(value);
+      if (!canceling) void cancelQuote(q.quoteId);
+      return;
+    }
     setPreview(undefined);
     setQuantity(value);
   }
 
-  async function submit(): Promise<void> {
-    const dispatched = Date.now();
-    if (busy || !preview || !q?.quoteId || q.quantity !== quantity || dispatched >= preview.until) {
-      setNow(dispatched);
-      return;
-    }
+  async function fixPrice(): Promise<void> {
+    if (!preview || !q || q.quoteId || q.code || !valid || busy || canceling || actionLock.current) return;
+    actionLock.current = true;
     setBusy(true);
+    setError('');
+    const dispatched = performance.now();
+    const requestId = crypto.randomUUID();
     try {
-      const result = await source.trade({quote: q});
+      const quote = await source.trading.issueQuote(id, side, quantity, requestId, new AbortController().signal);
+      setPreview(previewState(quote, dispatched));
+      setNow(performance.now());
+    } catch (requestFailure: unknown) {
+      try {
+        const active = await source.trading.activeQuote(id, new AbortController().signal);
+        if (active) {
+          if (active.marketId !== id) {
+            setError('Активная котировка относится к другому рынку. Откройте её из списка рынков.');
+          } else if (active.side !== side) {
+            void navigate('/asset/' + active.marketId + '/' + active.side, {replace: true});
+          } else {
+            setPreview(previewState(active, dispatched));
+            if (active.quantity !== quantity) {
+              setError('Есть котировка на ' + active.quantity + ' акций. Отмените её, чтобы выбрать другое количество.');
+            }
+            setNow(performance.now());
+          }
+        } else setError(requestError(requestFailure));
+      } catch {
+        setError(requestError(requestFailure));
+      }
+    } finally {
+      actionLock.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function submit(): Promise<void> {
+    if (busy || canceling || !q?.quoteId || q.quantity !== quantity || unknown || actionLock.current) return;
+    actionLock.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      if (q.marketId !== id || q.side !== side || q.quantity !== quantity) {
+        setError('Котировка относится к другим условиям. Отмените её и получите новый расчёт.');
+        return;
+      }
+      const result = await source.trade({quote: q, allowSlippage: true});
       if (result.kind !== 'trade') return;
       if (result.receipt) {
         void navigate('/trades/' + result.receipt.id, {replace: true});
         return;
       }
-      const message = rejection[result.code ?? ''] ?? 'Сделка отклонена.';
-      setNow(Date.now());
-      setPreview(result.quote ? previewState(result.quote, dispatched, result.quote.code ? '' : message) : {until: 0, message});
-    } catch (error: unknown) {
-      setPreview({until: 0, message: requestError(error)});
+      setError(rejection[result.code ?? ''] ?? 'Сделка не выполнена. Проверьте новый расчёт.');
+      setPreview(undefined);
+      setAttempt((value: number): number => value + 1);
+    } catch (requestFailure: unknown) {
+      if (source.trading.unresolved) {
+        setUnknown(true);
+        setError('Результат сделки пока неизвестен. Не отправляйте её повторно.');
+      } else {
+        setError(requestError(requestFailure));
+        setPreview(undefined);
+        setAttempt((value: number): number => value + 1);
+      }
     } finally {
+      actionLock.current = false;
       setBusy(false);
     }
   }
 
+  async function recover(): Promise<void> {
+    if (busy || actionLock.current) return;
+    actionLock.current = true;
+    setBusy(true);
+    try {
+      const result = await source.trade();
+      if (result.kind !== 'trade') return;
+      if (result.receipt) {
+        void navigate('/trades/' + result.receipt.id, {replace: true});
+        return;
+      }
+      setUnknown(false);
+      setError(rejection[result.code ?? ''] ?? 'Предыдущая сделка не выполнена.');
+      setAttempt((value: number): number => value + 1);
+    } catch {
+      setError('Результат пока неизвестен. Повторите проверку позже.');
+    } finally {
+      actionLock.current = false;
+      setBusy(false);
+    }
+  }
+
+  const availableShares = q?.code === 'insufficient_shares' && q.positionQuantity !== '0' && q.positionQuantity !== quantity
+    ? q.positionQuantity : undefined;
+  const canFix = Boolean(q && !q.code && !q.quoteId && valid && q.quantity === quantity && !busy && !canceling);
+  const canSubmit = Boolean(q?.quoteId && !q.agent && q.quantity === quantity && !busy && !canceling && !unknown);
+
   return <section className={styles.trade} aria-labelledby="trade-title">
-    <div className={styles.body} style={{paddingInline: 0}}>
+    <div className={styles.body}>
       <h1 id="trade-title">{buying ? 'Покупка' : 'Продажа'} {q?.ticker ?? 'акций'}</h1>
       <div className={styles.quantity}>
         <label htmlFor={input}>Количество акций</label>
         <div className={ui.stepper} style={{inlineSize: '100%', gridTemplateColumns: '48px minmax(0, 1fr) 48px'}}>
-          <button type="button" aria-label="Уменьшить количество" disabled={busy || !valid || quantity === '1'}
+          <button type="button" aria-label="Уменьшить количество" disabled={quantityLocked || !valid || quantity === '1'}
             onClick={(): void => change(String(BigInt(quantity) - 1n))}><Icon name="minus" size={22} /></button>
-          <input id={input} inputMode="numeric" value={quantity} disabled={busy} aria-invalid={!valid}
+          <input id={input} inputMode="numeric" value={quantity} disabled={quantityLocked} aria-invalid={!valid}
             onChange={(event): void => change(event.currentTarget.value)} />
-          <button type="button" aria-label="Увеличить количество" disabled={busy || quantity === '9223372036854775807'}
+          <button type="button" aria-label="Увеличить количество" disabled={quantityLocked || quantity === '9223372036854775807'}
             onClick={(): void => change(valid ? String(BigInt(quantity) + 1n) : '1')}><Icon name="plus" size={22} /></button>
         </div>
       </div>
+      {valid && !unknown && !q?.code && <div className={styles.warning} role="note">
+        {expired ? 'Цена могла измениться. Итоговая сумма будет известна после сделки.' : <>
+          {q?.quoteId ? 'Цена зафиксирована на 3 секунды.' : 'Цена пока не зафиксирована.'}
+          {' '}После окончания фиксации сделка пройдёт по текущей цене. Сумма может измениться.
+        </>}
+      </div>}
       {!valid ? <p role="alert">Введите целое число акций больше нуля.</p> :
-        !preview ? <p role="status">Получаем расчёт…</p> : <>
+        unknown ? <>
+          <p role="alert">{error || 'Результат сделки пока неизвестен. Не отправляйте её повторно.'}</p>
+          <div className={styles.action}>
+            <Button busy={busy} onClick={(): void => {void recover();}}>Проверить результат</Button>
+            <Button disabled={busy} variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>В портфель</Button>
+          </div>
+        </> : !preview ? <p role="status">Получаем расчёт…</p> : <>
           {preview.message && <p className={styles.reprice} role="alert">{preview.message}</p>}
-          {q && q.priceMinor !== '0' && <Calculation quote={q} />}
+          {error && <p className={styles.reprice} role="alert">{error}</p>}
+          {q && q.priceMinor !== '0' && <Calculation quote={q} activeHold={Boolean(q.quoteId) && !expired} />}
           {q?.deadline && <p className={styles.caption}>Продажи до {new Date(q.deadline).toLocaleString('ru-RU')}</p>}
           {q?.code && <p className={styles.loss} role="alert">{quoteMessage(q)}</p>}
-          {q?.quoteId && <p className={styles.caption}>{remaining > 0 ? 'Осталось ' + remaining + ' с' : 'Срок расчёта истёк.'}</p>}
+          {q?.quoteId && <p className={styles.quoteTimer} role="status">
+            {expired ? 'Срок фиксации истёк. Исполнение будет по текущей цене.' : `Цена зафиксирована. Осталось ${remaining} с.`}
+          </p>}
+          {canceling && <p className={styles.pending} role="status">Отменяем фиксацию цены…</p>}
           <div className={styles.action}>
-            {availableShares &&
-              <Button onClick={(): void => change(availableShares)}>Указать {availableShares} шт.</Button>}
-            {q?.quoteId && (remaining > 0 || busy) ? <Button busy={busy} onClick={(): void => {void submit();}}>
-              {buying ? 'Подтвердить покупку' : 'Подтвердить продажу'}
-            </Button> : <Button variant={availableShares ? 'secondary' : 'primary'}
-              onClick={(): void => {setPreview(undefined); setAttempt(attempt + 1);}}>Обновить расчёт</Button>}
-            <Button disabled={busy} variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>В портфель</Button>
+            {availableShares && <Button disabled={busy || canceling} variant="secondary"
+              onClick={(): void => change(availableShares)}>Указать {availableShares} шт.</Button>}
+            {q?.quoteId ? <>
+              {q.agent ? <Button variant="secondary" disabled={busy || canceling}
+                onClick={(): void => {void navigate('/integrations/mcp');}}>К поручениям</Button> : <Button busy={busy} disabled={!canSubmit} onClick={(): void => {void submit();}}>
+                {busy ? (buying ? 'Покупаем…' : 'Продаём…') : expired ? 'Исполнить по текущей цене' : buying ? 'Подтвердить покупку' : 'Подтвердить продажу'}
+              </Button>}
+              {!q.agent && <Button disabled={busy || canceling} variant="secondary" onClick={(): void => {void cancelQuote(q.quoteId!);}}>
+                {expired ? 'Вернуться к расчёту' : 'Отменить фиксацию'}
+              </Button>}
+            </> : <Button busy={busy} disabled={!canFix} onClick={(): void => {void fixPrice();}}>
+              {busy ? 'Фиксируем цену…' : 'Зафиксировать цену на 3 секунды'}
+            </Button>}
+            <Button disabled={busy || canceling} variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>В портфель</Button>
           </div>
         </>}
     </div>

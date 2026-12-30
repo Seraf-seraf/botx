@@ -224,14 +224,24 @@ func (o *OAuth) AgentConnections(ctx context.Context, p identity.Principal, curs
 // response can be recovered without a second code or domain operation.
 type agentEvent struct {
 	Command
-	ID          int64  `json:"id,string,omitempty"`
-	Kind        string `json:"kind"`
-	actorID     int64
-	fingerprint [sha256.Size]byte
+	ID            int64  `json:"id,string,omitempty"`
+	Kind          string `json:"kind"`
+	AllowSlippage bool   `json:"allowSlippage,omitempty"`
+	actorID       int64
+	fingerprint   [sha256.Size]byte
 }
 
 func newAgentEvent(actorID int64, cmd Command, id int64, kind, handle string) (agentEvent, error) {
 	e := agentEvent{Command: cmd, ID: id, Kind: kind, actorID: actorID}
+	return e.withFingerprint(handle)
+}
+
+func newAgentDecisionEvent(actorID int64, cmd Command, allowSlippage bool, id int64, kind string) (agentEvent, error) {
+	e := agentEvent{Command: cmd, ID: id, Kind: kind, AllowSlippage: allowSlippage, actorID: actorID}
+	return e.withFingerprint("")
+}
+
+func (e agentEvent) withFingerprint(handle string) (agentEvent, error) {
 	data, err := json.Marshal(e)
 	if err != nil {
 		return agentEvent{}, err
@@ -360,6 +370,11 @@ func (o *OAuth) change(ctx context.Context, p identity.Principal, cmd Command, i
 		default:
 			if _, err = tx.Exec(ctx, `UPDATE connections SET revoked_at=$2,updated_at=$2,revision=revision+1 WHERE id=$1`, id, now); err != nil {
 				return ConsentResult{}, err
+			}
+			if o.s.services.Trades != nil {
+				if err = o.s.services.Trades.CancelAgentQuotesTx(ctx, tx, before.OwnerID, before.ID, ""); err != nil {
+					return ConsentResult{}, err
+				}
 			}
 			if _, err = tx.Exec(ctx, `UPDATE agent_intents SET decided_at=$2,revision=revision+1,
  status=CASE WHEN expires_at<=$2 THEN 'expired' ELSE 'rejected' END,
