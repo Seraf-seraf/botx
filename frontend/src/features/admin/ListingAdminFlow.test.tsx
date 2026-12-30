@@ -235,6 +235,25 @@ it.each(['return', 'reject'])('sends one %s decision and shows the actual reason
   expect(screen.queryByText('В резерве')).toBeNull();
 });
 
+it('marks only the incorrect issue field and allows correction before approval', async () => {
+  scenario(pending);
+  const ticker = await screen.findByLabelText('Тикер');
+  const price = screen.getByLabelText(/Базовая цена акции/);
+  const quantity = screen.getByLabelText(/Количество акций/);
+  fill('Тикер', 'АРТ');
+  fill(/Базовая цена акции/, '1');
+  fill(/Количество акций/, '100');
+  expect(ticker).toHaveAttribute('aria-invalid', 'true');
+  expect(price).toHaveAttribute('aria-invalid', 'false');
+  expect(quantity).toHaveAttribute('aria-invalid', 'false');
+  expect(screen.getByRole('alert')).toHaveTextContent('Начните тикер с латинской буквы');
+  fill('Тикер', 'ART');
+  expect(screen.getByRole('button', {name: 'Одобрить листинг'})).toBeEnabled();
+  fill(/Базовая цена акции/, '0');
+  expect(price).toHaveAttribute('aria-invalid', 'true');
+  expect(quantity).toHaveAttribute('aria-invalid', 'false');
+});
+
 async function enterTerms(ticker: string, price: string, quantity: string): Promise<void> {
   await screen.findByLabelText('Тикер');
   fill('Тикер', ticker);

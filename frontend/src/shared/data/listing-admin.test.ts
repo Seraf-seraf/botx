@@ -1,7 +1,7 @@
 import {afterEach, expect, it, vi} from 'vitest';
 import {EconomyClient} from './economy-client';
 import {ListingClient} from './listing-client';
-import {listingTerms, positiveId} from './listing-contracts';
+import {positiveId, validateListingTerms} from './listing-contracts';
 
 const account = {id: '48', roles: ['admin', 'player']};
 const actorKey = 'botx.listing.admin.48';
@@ -12,15 +12,15 @@ afterEach(() => {
 });
 
 it('parses exact minor prices and rejects a non-ASCII ticker, imprecise input and overflowing issuance', () => {
-  expect(listingTerms(' abz1 ', '92233720368547758,07', '1')).toEqual({
+  expect(validateListingTerms(' abz1 ', '92233720368547758,07', '1').terms).toEqual({
     ticker: 'ABZ1', basePriceMinor: '9223372036854775807', issuedQuantity: '1',
     baseCapitalizationMinor: '9223372036854775807',
   });
-  expect(listingTerms('A', '0.01', '9223372036854775807')?.baseCapitalizationMinor).toBe('9223372036854775807');
-  expect(listingTerms('X', '100', '10000')?.baseCapitalizationMinor).toBe('100000000');
-  for (const ticker of ['3X', 'A B', 'ſX', 'Ä', 'ABCDEFGHIJKLMNOPQ']) expect(listingTerms(ticker, '1', '1')).toBeUndefined();
-  for (const value of ['0', '1.234', '1e2', '92233720368547758.08', '-100']) expect(listingTerms('X', value, '1')).toBeUndefined();
-  for (const quantity of ['0', '1.2', '9007199254740993']) expect(listingTerms('A', '100', quantity)).toBeUndefined();
+  expect(validateListingTerms('A', '0.01', '9223372036854775807').terms?.baseCapitalizationMinor).toBe('9223372036854775807');
+  expect(validateListingTerms('X', '100', '10000').terms?.baseCapitalizationMinor).toBe('100000000');
+  for (const ticker of ['3X', 'A B', 'ſX', 'Ä', 'ABCDEFGHIJKLMNOPQ']) expect(validateListingTerms(ticker, '1', '1').terms).toBeUndefined();
+  for (const value of ['0', '1.234', '1e2', '92233720368547758.08', '-100']) expect(validateListingTerms('X', value, '1').terms).toBeUndefined();
+  for (const quantity of ['0', '1.2', '9007199254740993']) expect(validateListingTerms('A', '100', quantity).terms).toBeUndefined();
   expect(positiveId('9223372036854775807')).toBe(true);
   for (const id of ['-2', '0', '03', '9223372036854775808']) expect(positiveId(id)).toBe(false);
 });

@@ -5,7 +5,7 @@ import type {AppDataSource, ListingApplication} from '../../shared/data/contract
 import {bc} from '../../shared/data/economy-client';
 import {listingMessage} from '../../shared/data/listing-client';
 import {reasonLengthError} from '../../shared/data/content-validation';
-import {adminApplication, listingTerms, statusLabels, validTicker, verificationLabels} from '../../shared/data/listing-contracts';
+import {adminApplication, statusLabels, validateListingTerms, verificationLabels} from '../../shared/data/listing-contracts';
 import type {AdminListingActions, ListingRecord} from '../../shared/data/listing-contracts';
 import {demoApproval, demoListingDefaults} from '../../shared/data/listing-demo-adapter';
 import {Button} from '../../shared/ui/Button';
@@ -95,7 +95,7 @@ function Moderation(props: Props): ReactElement {
   const approveButton = useRef<HTMLButtonElement>(null);
   const rejectButton = useRef<HTMLButtonElement>(null);
   const previousStage = useRef<Stage>('edit');
-  const terms = listingTerms(ticker, price, quantity);
+  const {terms, errors} = validateListingTerms(ticker, price, quantity);
   const demoInput = !server && terms && application ? demoApproval(application.id, terms) : undefined;
   const valid = server ? terms !== undefined && application?.managementVerification === 'verified' : Boolean(demoInput);
   const done = (): void => { void navigate('/admin/listings'); };
@@ -255,17 +255,22 @@ function Moderation(props: Props): ReactElement {
       {server && <details className={styles.history}><summary>Данные заявки</summary><ListingFacts record={props.record} /></details>}
       <label>Тикер<span className={styles.input}>
         <input value={ticker} onChange={(event) => setTicker(server ? event.target.value : event.target.value.toUpperCase())}
-          aria-invalid={Boolean(ticker && !validTicker(ticker))} />
+          aria-invalid={Boolean(errors.ticker)} />
       </span></label>
+      {errors.ticker && <span role="alert" className={styles.error}>{errors.ticker}</span>}
       <label>{server ? 'Базовая цена акции' : 'Начальная цена акции'}<span className={styles.input}>
-        <input inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} aria-invalid={Boolean(price && quantity && !terms)} />
+        <input inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} aria-invalid={Boolean(errors.price)} />
         <span className={styles.unit}>BC</span>
       </span></label>
+      {errors.price && <span role="alert" className={styles.error}>{errors.price}</span>}
       <label>Количество акций<span className={styles.input}>
-        <input inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} aria-invalid={Boolean(price && quantity && !terms)} />
+        <input inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} aria-invalid={Boolean(errors.quantity)} />
         <span className={styles.unit}>шт.</span>
       </span></label>
-      {!valid && (!server || ticker && price && quantity) && <p role="alert">Укажите доступный тикер, положительную цену и целое количество акций в пределах допустимого диапазона.</p>}
+      {errors.quantity && <span role="alert" className={styles.error}>{errors.quantity}</span>}
+      {errors.capital && <span role="alert" className={styles.error}>{errors.capital}</span>}
+      {!server && terms && !demoInput && <p role="alert">{terms.ticker !== demoListingDefaults.ticker
+        ? `Для этой заявки доступен тикер ${demoListingDefaults.ticker}.` : 'Уменьшите цену или количество акций.'}</p>}
       <div className={styles.card}>
         <span>{server ? 'Базовая капитализация' : 'Начальная капитализация'}</span>
         <h1>{server && terms ? bc(terms.baseCapitalizationMinor) : demoInput ? formatBc(demoInput.price * demoInput.quantity) : '— BC'}</h1>

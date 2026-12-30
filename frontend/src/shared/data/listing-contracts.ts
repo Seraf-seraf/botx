@@ -1,4 +1,5 @@
 import {descriptionError, exceedsLength, linkError, linkLengthError} from './content-validation';
+import {minorUnits} from './wallet-values';
 import type {ListingApplication, TradingStatus} from './contracts';
 import type {
   BotVerification, ListingDraftErrors, ListingDraftInput, ListingDraftResult, ManagementVerification,
@@ -202,8 +203,6 @@ export interface AdminListingActions {
 
 const maxInt64 = 9223372036854775807n;
 const maxIntegerDigits = String(maxInt64).length;
-const minorUnitsPerBc = 100n;
-const fractionalDigits = String(minorUnitsPerBc).length - 1;
 const maxTickerCharacters = 16;
 
 export function botUsernameError(value: string): string | undefined {
@@ -215,8 +214,7 @@ export function botUsernameError(value: string): string | undefined {
   return undefined;
 }
 
-export function validTicker(value: string): boolean {
-  const symbol = value.trim();
+function validTicker(symbol: string): boolean {
   return symbol.length <= maxTickerCharacters && /^[A-Za-z][A-Za-z0-9]*$/.test(symbol);
 }
 
@@ -225,23 +223,31 @@ export function positiveId(value: string): boolean {
     && BigInt(value) <= maxInt64;
 }
 
-/** Parse human BC amounts without rounding and check the whole initial issue. */
-export function listingTerms(symbol: string, price: string, count: string): ListingTerms | undefined {
+interface ListingTermsResult {
+  terms?: ListingTerms;
+  errors: Partial<Record<'ticker' | 'price' | 'quantity' | 'capital', string>>;
+}
+
+export function validateListingTerms(symbol: string, price: string, count: string): ListingTermsResult {
   const ticker = symbol.trim();
-  if (!validTicker(ticker) || !positiveId(count.trim())) return;
-  const amount = /^([0-9]+)(?:[.,]([0-9]+))?$/.exec(price.trim());
-  if (!amount) return;
-  const [, whole = '', fraction = ''] = amount;
-  if (whole.length > maxIntegerDigits - fractionalDigits || fraction.length > fractionalDigits) return;
-  const minor = BigInt(whole) * minorUnitsPerBc + BigInt(fraction.padEnd(fractionalDigits, '0'));
-  const capital = minor * BigInt(count.trim());
-  if (minor <= 0n || capital > maxInt64) return;
-  return {
+  const basePriceMinor = minorUnits(price);
+  const issuedQuantity = count.trim();
+  const errors: ListingTermsResult['errors'] = {};
+  if (symbol && !validTicker(ticker)) {
+    errors.ticker = `Начните тикер с латинской буквы. Всего до ${maxTickerCharacters} латинских букв и цифр.`;
+  }
+  if (price && !basePriceMinor) errors.price = 'Укажите цену больше нуля с точностью до сотых.';
+  if (count && !positiveId(issuedQuantity)) errors.quantity = 'Укажите целое число акций больше нуля.';
+  if (!basePriceMinor || !issuedQuantity || errors.quantity) return {errors};
+  const capital = BigInt(basePriceMinor) * BigInt(issuedQuantity);
+  if (capital > maxInt64) errors.capital = 'Слишком большая капитализация. Уменьшите цену или количество акций.';
+  if (!ticker || errors.ticker || errors.capital) return {errors};
+  return {errors, terms: {
     ticker: ticker.toUpperCase(),
-    basePriceMinor: String(minor),
-    issuedQuantity: count.trim(),
+    basePriceMinor,
+    issuedQuantity,
     baseCapitalizationMinor: String(capital),
-  };
+  }};
 }
 
 export const verificationLabels: Record<ManagementVerification, string> = {
