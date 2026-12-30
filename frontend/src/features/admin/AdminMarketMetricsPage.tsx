@@ -1,3 +1,4 @@
+import {MenuLink} from '../../shared/ui/MenuLink';
 import {MarketValue, QuoteUpdate, RatingSummary} from '../market/MarketMetricsPage';
 import {bc} from '../../shared/data/economy-client';
 import type {MarketDiagnostics} from '../../shared/data/admin-contracts';
@@ -94,12 +95,12 @@ export function ConnectedAdminMarket({market, viewedAt}: {market: MarketDiagnost
         <MarketValue label="Уникальные игроки" value={count(market.U24h)} />
       </div>
       {market.tradingStatus !== 'delisted' && <RatingSummary summary={market.voteSummary} viewedAt={viewedAt} />}
-      <Link to={'/admin/votes?marketId=' + market.marketId} state={{fromRating: true}} className={styles.navigationRow}>
-        <span>Голоса за {market.ticker} <Icon name="chevron-right" /></span>
-      </Link>
-      <Link to="/admin/settings/quotes" className={styles.navigationRow} state={{fromPricing: true}}>
-        <span>Криптокотировки <Icon name="chevron-right" /></span>
-      </Link>
+      <div>
+        <MenuLink to={'/admin/votes?marketId=' + market.marketId} state={{fromRating: true}}>
+          Голоса за {market.ticker}
+        </MenuLink>
+        <MenuLink to="/admin/settings/quotes" state={{fromPricing: true}}>Криптокотировки</MenuLink>
+      </div>
     </>}
   </section>;
 }

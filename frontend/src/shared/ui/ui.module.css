@@ -215,3 +215,24 @@
 .stepper input:disabled {
   color: var(--botx-muted);
 }
+.menuLink {
+  display: flex;
+  align-items: center;
+  gap: var(--botx-space-12);
+  min-height: 46px;
+  padding-inline-end: var(--botx-space-4);
+  font: var(--botx-font-caption);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+button.menuLink {
+  inline-size: 100%;
+  border: 0;
+  padding: 0 var(--botx-space-4) 0 0;
+  background: none;
+  text-align: start;
+}
+.menuLink [data-icon="chevron-right"] { margin-inline-start: auto; }
+.menuLink[data-leading-icon] [data-icon] { color: var(--botx-muted); }
+.menuLink:not([data-leading-icon]) { border-bottom: 1px solid var(--botx-border); }

@@ -1,3 +1,4 @@
+import {MenuLink} from '../shared/ui/MenuLink';
 import {QuotePrice, QuoteUpdate, RatingLink} from '../features/market/MarketMetricsPage';
 import {bc} from '../shared/data/economy-client';
 import type {AssetData} from '../shared/data/pricing-client';
@@ -5,7 +6,7 @@ import {daysPerWeek} from '../shared/data/contracts';
 import type {MarketPoint, MarketRange} from '../shared/data/contracts';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
-import {Link, useBlocker, useLocation, useNavigate} from 'react-router-dom';
+import {useBlocker, useLocation, useNavigate} from 'react-router-dom';
 import {historySince, PriceChart} from '../features/market/PriceChart';
 import {TradeSheet} from '../features/trading/TradeSheet';
 import type {AppSnapshot, OperationResult, PaymentResult, Quote, TradeOrder, TradeSide} from '../shared/data/contracts';
@@ -82,7 +83,7 @@ export function AssetPage({quote, snapshot, side, onBack, onRetryMarket, onTrade
   }
 
   if (quote.tradingStatus === 'delisted') {
-    return <article className={styles.compact}><h1>{quote.name}</h1><p className={styles.compactCaption}>{quote.symbol}</p><p className={styles.warning}>Акция исключена из торгов.</p><div className={styles.compactCard}><strong>Ваши акции</strong><div><span>Количество</span><strong>{held} {quote.symbol}</strong></div></div><Link className={styles.compactLink} to={`/asset/${encodeURIComponent(quote.symbol)}/history`}><Icon name="history" size={20} /> История операций <Icon name="chevron-right" /></Link><Button variant="secondary" onClick={() => void navigate('/')}>К бирже</Button><Button variant="secondary" onClick={() => void navigate('/portfolio')}>В портфель</Button></article>;
+    return <article className={styles.compact}><h1>{quote.name}</h1><p className={styles.compactCaption}>{quote.symbol}</p><p className={styles.warning}>Акция исключена из торгов.</p><div className={styles.compactCard}><strong>Ваши акции</strong><div><span>Количество</span><strong>{held} {quote.symbol}</strong></div></div><MenuLink icon="history" to={`/asset/${encodeURIComponent(quote.symbol)}/history`}>История операций</MenuLink><Button variant="secondary" onClick={() => void navigate('/')}>К бирже</Button><Button variant="secondary" onClick={() => void navigate('/portfolio')}>В портфель</Button></article>;
   }
 
   if (quote.tradingStatus === 'paused') {
@@ -117,8 +118,10 @@ export function AssetPage({quote, snapshot, side, onBack, onRetryMarket, onTrade
           <strong className={styles.compactPrice}>{formatBc(quote.price)}</strong>
           <div className={styles.compactCard}><strong>Ваши акции</strong><div><span>Количество</span><strong>{held} {quote.symbol}</strong></div><div><span>Стоимость</span><strong>{formatBc(held * quote.price)}</strong></div></div>
           <Button ref={sellButton} onClick={() => openTrade('sell')}>Продать</Button><Button disabled>Купить</Button>
-          <Link className={styles.compactLink} to={`/asset/${quote.symbol}/metrics`} state={{from: 'asset'}}><Icon name="chart-line" size={20} /> Показатели рынка <Icon name="chevron-right" /></Link>
-          <Link className={styles.compactLink} to={`/asset/${encodeURIComponent(quote.symbol)}/history`}><Icon name="history" size={20} /> История операций <Icon name="chevron-right" /></Link>
+          <div>
+            <MenuLink icon="chart-line" to={`/asset/${quote.symbol}/metrics`} state={{from: 'asset'}}>Показатели рынка</MenuLink>
+            <MenuLink icon="history" to={`/asset/${encodeURIComponent(quote.symbol)}/history`}>История операций</MenuLink>
+          </div>
         </>}
       </div>}
       <details open={!restricted || !!side} className={styles.details}>
@@ -164,8 +167,8 @@ export function AssetPage({quote, snapshot, side, onBack, onRetryMarket, onTrade
             <p>Ваши акции</p>
             <div><strong>{held} шт.</strong><strong>{formatBc(held * quote.price)}</strong></div>
           </section>
-          <Link className={styles.compactLink} to={`/asset/${quote.symbol}/metrics`} state={{from: 'asset'}}>Показатели акции <Icon name="chevron-right" /></Link>
-          {quote.tradingStatus === 'sell-only' && <Link className={styles.compactLink} to={`/asset/${encodeURIComponent(quote.symbol)}/history`}>История операций <Icon name="chevron-right" /></Link>}
+          <MenuLink to={`/asset/${quote.symbol}/metrics`} state={{from: 'asset'}}>Показатели акции</MenuLink>
+          {quote.tradingStatus === 'sell-only' && <MenuLink to={`/asset/${encodeURIComponent(quote.symbol)}/history`}>История операций</MenuLink>}
           {publishedMetadata && <section className={styles.description}><h2>О боте</h2><p>{publishedMetadata.description}</p></section>}
           {snapshot.news.bots.some((bot) => bot.id === quote.symbol) && <Button variant="secondary" onClick={() => void navigate(`/news/bots/${quote.symbol}?${new URLSearchParams({fromAsset: quote.symbol})}`)}>Новости {quote.name}</Button>}
           {!restricted && <div className={styles.actions}>
@@ -247,7 +250,7 @@ function Buyout({quote, canSell, refresh}: {
     <p className={styles.compactCaption}>Когда средств будет достаточно, BOTX автоматически выкупит остатки по единой цене.
       Сейчас действует комиссия продажи{rate}.</p>
     <Button onClick={refresh}>Проверить статус</Button>
-    <Link className={styles.compactLink} to="/balance">К балансу <Icon name="chevron-right" /></Link>
+    <MenuLink to="/balance">К балансу</MenuLink>
   </>;
   return <>
     <Holding quote={quote} />
@@ -312,8 +315,8 @@ export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, refresh
       </div>
     </>}
     {sellOnly ? <Buyout quote={quote} canSell={!!canSell} refresh={refresh} /> : <Holding quote={quote} />}
-    {quote.buyoutReceiptId && <Link className={styles.compactLink} to={'/trades/' + quote.buyoutReceiptId}
-      state={{fromTrading: true}}>Чек выкупа <Icon name="chevron-right" /></Link>}
+    {quote.buyoutReceiptId && <MenuLink to={'/trades/' + quote.buyoutReceiptId}
+      state={{fromTrading: true}}>Чек выкупа</MenuLink>}
     <div className={styles.actions}>
       {hasActiveQuote ? <Button onClick={(): void => trade('buy')}>Продолжить сделку</Button> : <>
         <Button disabled={!quote.buyEnabled} onClick={(): void => trade('buy')}>Купить</Button>
@@ -328,17 +331,21 @@ export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, refresh
       {quote.tradingStatus === 'suspended' ? 'Торги приостановлены.' : quote.tradingStatus === 'delisted' ? 'Рынок исключён из торгов.' :
         quote.tradingStatus === 'settled' ? 'Выкуп завершён.' : 'Покупка и продажа пока недоступны.'}
     </p>}
-    <Link className={styles.compactLink} state={{fromTrading: true}} to={'/trades?marketId=' + quote.marketId}>Мои сделки с {quote.ticker} <Icon name="chevron-right" /></Link>
-    {admin && <Link className={styles.compactLink} state={{fromTrading: true}} to={'/admin/markets/' + quote.marketId}>Управление торгами <Icon name="chevron-right" /></Link>}
-    <div className={styles.assetLinks}><Link className={styles.compactLink} state={{fromPricing: true}} to={'/asset/' + quote.marketId + '/metrics'}>
-      <Icon name="chart-line" size={20} /> Показатели рынка <Icon name="chevron-right" />
-    </Link><RatingLink quote={quote} />
-      <Link className={styles.compactLink} to={'/news?' + feed} state={{newsBack: true}}>
-        <Icon name="robot" size={20} /> Новости @{quote.username} <Icon name="chevron-right" />
-      </Link>
+    <div>
+      <MenuLink icon="history" state={{fromTrading: true}} to={'/trades?marketId=' + quote.marketId}>
+        Мои сделки с {quote.ticker}
+      </MenuLink>
+      {admin && <MenuLink icon="settings" state={{fromTrading: true}} to={'/admin/markets/' + quote.marketId}>
+        Управление торгами
+      </MenuLink>}
+      <MenuLink icon="chart-line" state={{fromPricing: true}} to={'/asset/' + quote.marketId + '/metrics'}>
+        Показатели рынка
+      </MenuLink>
+      <RatingLink quote={quote} />
+      <MenuLink icon="robot" to={'/news?' + feed} state={{newsBack: true}}>Новости @{quote.username}</MenuLink>
+      {admin && <MenuLink icon="chart-candle" state={{fromPricing: true}} to={'/admin/markets/' + quote.marketId + '/metrics'}>
+        Диагностика рынка
+      </MenuLink>}
     </div>
-    {admin && <Link className={styles.compactLink} state={{fromPricing: true}} to={'/admin/markets/' + quote.marketId + '/metrics'}>
-      Диагностика рынка <Icon name="chevron-right" />
-    </Link>}
   </article>;
 }

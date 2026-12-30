@@ -1,11 +1,11 @@
+import {MenuButton, MenuLink} from '../shared/ui/MenuLink';
 import {memo, useId, useState} from 'react';
 import type {ReactElement} from 'react';
-import {Link, useLocation} from 'react-router-dom';
+import {useLocation} from 'react-router-dom';
 import {useTelegram} from '../shared/telegram/useTelegram';
 import {Sheet, SheetClose} from '../shared/ui/Sheet';
 import {Icon} from '../shared/ui/Icon';
 import styles from './Pages.module.css';
-import newsStyles from '../features/news/NewsFeed.module.css';
 import ownerStyles from '../features/owner/OwnerDashboard.module.css';
 
 const achievements = [
@@ -21,20 +21,12 @@ const menu = [
 ] as const;
 
 function ProfileLinks({admin}: {admin: boolean}): ReactElement {
-  return <ul className={styles.profileMenu}>
-    <li><Link className={newsStyles.profileLink} to="/news" state={{newsBack: true}}>
-      <Icon name="receipt" size={20} />Новости<Icon name="chevron-right" size={18} />
-    </Link></li>
-    <li><Link className={newsStyles.profileLink} to="/owner/bots" state={{ownerBack: true}}>
-      <Icon name="briefcase" size={20} />Мои боты<Icon name="chevron-right" size={18} />
-    </Link></li>
-    <li><Link className={newsStyles.profileLink} to="/integrations/mcp">
-      <Icon name="settings" size={20} />Доступ агента (MCP)<Icon name="chevron-right" size={18} />
-    </Link></li>
-    {admin && <li><Link className={newsStyles.profileLink} to="/admin">
-      <Icon name="settings" size={20} />Администрирование<Icon name="chevron-right" size={18} />
-    </Link></li>}
-  </ul>;
+  return <div>
+    <MenuLink icon="receipt" to="/news" state={{newsBack: true}}>Новости</MenuLink>
+    <MenuLink icon="briefcase" to="/owner/bots" state={{ownerBack: true}}>Мои боты</MenuLink>
+    <MenuLink icon="settings" to="/integrations/mcp">Доступ агента (MCP)</MenuLink>
+    {admin && <MenuLink icon="settings" to="/admin">Администрирование</MenuLink>}
+  </div>;
 }
 
 export function ConnectedProfile({userId, admin}: {userId: string; admin: boolean}): ReactElement {
@@ -88,11 +80,7 @@ export const ProfilePage = memo(function ProfilePage(): ReactElement {
       <ul className={styles.profileMenu}>
         {menu.map(({title, icon, text}) => (
           <li key={icon}>
-            <button type="button" onClick={() => setInfo({title, text})}>
-              <Icon name={icon} size={20} />
-              {title}
-              <Icon name="chevron-right" size={18} />
-            </button>
+            <MenuButton icon={icon} onClick={() => setInfo({title, text})}>{title}</MenuButton>
           </li>
         ))}
       </ul>

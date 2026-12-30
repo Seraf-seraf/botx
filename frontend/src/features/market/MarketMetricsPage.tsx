@@ -1,3 +1,4 @@
+import {MenuLink} from '../../shared/ui/MenuLink';
 import {bc} from '../../shared/data/economy-client';
 import type {PublishedMarket, PublishedRating} from '../../shared/data/contracts';
 import type {ReactElement} from 'react';
@@ -85,9 +86,9 @@ export function RatingSummary({summary, viewedAt}: {summary: PublishedRating | u
 
 export function RatingLink({quote, fromMetrics = false}: {quote: PublishedMarket; fromMetrics?: boolean}): ReactElement {
   if (quote.tradingStatus === 'delisted') return <p className={styles.caption}>Оценки закрыты.</p>;
-  return <Link className={styles.ratingLink} state={{fromRating: true, fromMetrics}} to={'/asset/' + quote.marketId + '/vote'}>
-    <Icon name="star" size={20} /> Оценить бота <Icon name="chevron-right" />
-  </Link>;
+  return <MenuLink icon="star" state={{fromRating: true, fromMetrics}} to={'/asset/' + quote.marketId + '/vote'}>
+    Оценить бота
+  </MenuLink>;
 }
 
 export function ConnectedMarketMetrics({quote, viewedAt}: {quote: PublishedMarket; viewedAt: number}): ReactElement {

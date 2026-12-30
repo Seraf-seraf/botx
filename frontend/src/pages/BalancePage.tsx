@@ -1,3 +1,4 @@
+import {MenuButton} from '../shared/ui/MenuLink';
 import {bc} from '../shared/data/economy-client';
 import type {Wallet} from '../shared/data/economy-client';
 import {useRef, useState} from 'react';
@@ -108,11 +109,7 @@ export function BalanceMenu({hasWallet, admin}: {hasWallet: boolean; admin: bool
   const navigate = useNavigate();
   const entry = (path: string, label: string, icon: IconName): ReactElement => (
     <li>
-      <button type="button" onClick={(): void => {void navigate(path);}}>
-        <Icon name={icon} size={20} />
-        {label}
-        <Icon name="chevron-right" size={18} />
-      </button>
+      <MenuButton icon={icon} onClick={(): void => {void navigate(path);}}>{label}</MenuButton>
     </li>
   );
   return <ul className={styles.profileMenu}>

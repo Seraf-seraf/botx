@@ -1,3 +1,4 @@
+import {MenuLink} from '../../shared/ui/MenuLink';
 import type {MarketAction, MarketCommand, MarketEvent, MarketTrades, TradingMarket} from '../../shared/data/admin-contracts';
 import type {TradingPage} from '../../shared/data/contracts';
 import type {ServerSource} from '../../shared/data/server-source';
@@ -189,13 +190,17 @@ export function ConnectedMarketManagement({market: m, select}: {
     {m.status === 'listed' && <Button onClick={(): void => select('suspend')}>Приостановить торги</Button>}
     {(m.status === 'suspended' || m.status === 'sell_only') &&
       <Button onClick={(): void => select('resume')}>{m.status === 'sell_only' ? 'Отменить исключение' : 'Возобновить торги'}</Button>}
-    {m.status !== 'settled' && m.status !== 'delisted' && <Link className={styles.row} to={root + '/limits'}>Лимит сделки</Link>}
-    <Link className={styles.row} to={root + '/delisting'}>Исключение и выкуп</Link>
-    <Link className={styles.row} to={root + '/trades'}>Сделки рынка</Link>
-    <Link className={styles.row} to={root + '/events'}>История изменений</Link>
-    <Link className={styles.row} to={root + '/metrics'} state={{fromPricing: true}}>Диагностика рынка</Link>
-    <Link className={styles.row} to="/admin/settings/limits">Торговля и общие лимиты</Link>
-    {m.status !== 'awaiting_open' && <Link className={styles.row} to={'/asset/' + m.marketId} state={{fromPricing: true}}>Карточка на бирже</Link>}
+    <div>
+      {m.status !== 'settled' && m.status !== 'delisted' && <MenuLink to={root + '/limits'}>Лимит сделки</MenuLink>}
+      <MenuLink to={root + '/delisting'}>Исключение и выкуп</MenuLink>
+      <MenuLink to={root + '/trades'}>Сделки рынка</MenuLink>
+      <MenuLink to={root + '/events'}>История изменений</MenuLink>
+      <MenuLink to={root + '/metrics'} state={{fromPricing: true}}>Диагностика рынка</MenuLink>
+      <MenuLink to="/admin/settings/limits">Торговля и общие лимиты</MenuLink>
+      {m.status !== 'awaiting_open' && <MenuLink to={'/asset/' + m.marketId} state={{fromPricing: true}}>
+        Карточка на бирже
+      </MenuLink>}
+    </div>
   </section>;
 }
 

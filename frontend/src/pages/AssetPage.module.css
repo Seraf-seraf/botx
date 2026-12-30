@@ -13,10 +13,6 @@
   margin-block-start: -10px;
 }
 
-.paused h1 {
-  font: 700 28px / 38px Inter, system-ui, sans-serif;
-}
-
 .paused p {
   color: var(--botx-muted);
   font: var(--botx-font-caption);
@@ -67,7 +63,7 @@
   font: 700 20px / 27px Inter, system-ui, sans-serif;
 }
 
-.identity p, .change, .holdings p {
+.identity p, .change, .holdings p, .compactCaption, .compactCard span, .description p {
   color: var(--botx-muted);
   font: var(--botx-font-caption);
 }
@@ -112,8 +108,8 @@
 
 .holdings div + div { border-block-start: 1px solid var(--botx-border); }
 .holdings div span { color: var(--botx-muted); }
-.holdings div strong { text-align: end; font-size: clamp(11px, 3.6vw, 14px); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.holdings > p { padding-block-start: 8px; border-block-start: 1px solid var(--botx-border); color: var(--botx-muted); font: var(--botx-font-caption); }
+.compactCard div strong, .holdings div strong { text-align: end; font-size: clamp(11px, 3.6vw, 14px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.holdings > p { padding-block-start: 8px; border-block-start: 1px solid var(--botx-border); }
 
 .actions {
   display: grid;
@@ -143,17 +139,8 @@
   overflow-wrap: anywhere;
 }
 
-.compact h1 {
-  font: 700 28px / 38px Inter, system-ui, sans-serif;
-}
-
-.compactCaption, .compactCard span {
-  color: var(--botx-muted);
-  font: var(--botx-font-caption);
-}
-
 .compactPrice {
-  font: 700 28px / 38px Inter, system-ui, sans-serif;
+  font: var(--botx-font-heading);
 }
 
 .warning {
@@ -169,7 +156,7 @@
   padding-block-start: 4px;
 }
 
-.compactCard div, .compactLink {
+.compactCard div {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -179,31 +166,10 @@
 .compactCard > strong { padding-block-end: 4px; }
 .compactCard div { min-block-size: 40px; font: var(--botx-font-caption); }
 .compactCard div + div { border-block-start: 1px solid var(--botx-border); }
-.compactCard div span { color: var(--botx-muted); }
-.compactCard div strong { max-inline-size: 62%; text-align: end; font-size: clamp(11px, 3.6vw, 14px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.compactCard div strong { max-inline-size: 62%; }
 
-.compactLink {
-  min-height: 46px;
-  overflow-wrap: anywhere;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--botx-text);
-  text-decoration: none;
-  font: var(--botx-font-caption);
-}
-
-.compactLink + .compactLink { border-block-start: 1px solid var(--botx-border); }
-.assetLinks { display: grid; min-inline-size: 0; gap: 0; border-block-start: 1px solid var(--botx-border); }
-.assetLinks > :not(:first-child) { border-block-start: 1px solid var(--botx-border); }
 .description { border-block-start: 1px solid var(--botx-border); padding-block-start: 12px; }
 .description h2 { margin-block-end: 8px; font: var(--botx-font-caption-bold); }
-.description p { color: var(--botx-muted); font: var(--botx-font-caption); }
-
-.compactLink > [data-icon="chevron-right"] {
-  margin-inline-start: auto;
-  color: var(--botx-muted);
-}
 
 .details > summary:not([hidden]) {
   margin-block: 16px;

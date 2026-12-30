@@ -1,3 +1,4 @@
+import {MenuLink} from '../../shared/ui/MenuLink';
 import {useCallback} from 'react';
 import {useWalletData} from '../wallet/WalletPage';
 import type {ServerSource} from '../../shared/data/server-source';
@@ -125,7 +126,7 @@ export function ConnectedEconomy({source, setup = false}: {source: ServerSource;
         <Pair label="Оборот торгов" value={bc(day.tradeTotalMinor)} />
         <Pair label="Собрано комиссий" value={bc(day.feesTotalMinor)} />
       </Details>
-      <Row title="Оборот и комиссии" to="/admin/economy/turnover" />
+      <MenuLink to="/admin/economy/turnover">Оборот и комиссии</MenuLink>
       <Details title="Системный резерв">
         <Pair label="Всего" value={data.configured ? bc(String(BigInt(data.reserveMinor) + BigInt(data.lockedMinor))) : 'Не настроен'} />
         {data.configured && <>
@@ -142,26 +143,16 @@ export function ConnectedEconomy({source, setup = false}: {source: ServerSource;
         <Pair label="Оплаты услуг" value={bc(data.paymentsMinor)} />
         <Pair label="Награды" value={bc(data.rewardsMinor)} />
       </Details>
-      {!data.configured ? (
-        <Link className={styles.row} to="/admin/settings/reserve">
-          Настроить резерв
-        </Link>
-      ) : (
-        <>
-          <Link className={styles.row} to="/admin/economy/mint">
-            Эмиссия BC
-          </Link>
-          <Link className={styles.row} to="/admin/adjustments">
-            Корректировка
-          </Link>
-        </>
-      )}
-      <Link className={styles.row} to="/admin/permissions">Разрешения ботам</Link>
-      <Link className={styles.row} to="/admin/settings/limits">Торговля и общие лимиты</Link>
-      <Link className={styles.row} to="/admin/markets">Управление рынками</Link>
-      <Link className={styles.row} to="/admin/audit">
-        Журнал аудита
-      </Link>
+      <div>
+        {!data.configured ? <MenuLink to="/admin/settings/reserve">Настроить резерв</MenuLink> : <>
+          <MenuLink to="/admin/economy/mint">Эмиссия BC</MenuLink>
+          <MenuLink to="/admin/adjustments">Корректировка</MenuLink>
+        </>}
+        <MenuLink to="/admin/permissions">Разрешения ботам</MenuLink>
+        <MenuLink to="/admin/settings/limits">Торговля и общие лимиты</MenuLink>
+        <MenuLink to="/admin/markets">Управление рынками</MenuLink>
+        <MenuLink to="/admin/audit">Журнал аудита</MenuLink>
+      </div>
     </section>
   );
 }

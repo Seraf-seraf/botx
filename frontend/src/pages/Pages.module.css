@@ -191,29 +191,6 @@
   color: var(--botx-accent);
 }
 
-.profileMenu li + li {
-  border-block-start: 1px solid var(--botx-border);
-}
-
-.profileMenu button {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: var(--botx-space-12);
-  inline-size: 100%;
-  min-block-size: 46px;
-  border: 0;
-  padding: 0 4px 0 0;
-  background: none;
-  color: var(--botx-text);
-  text-align: start;
-  font: var(--botx-font-caption);
-}
-
-.profileMenu button span:last-child, .profileMenu li:nth-child(n+2) span {
-  color: var(--botx-muted);
-}
-
 .marketState, .emptyPortfolio {
   min-block-size: 100%;
 }
@@ -424,12 +401,11 @@
 }
 
 .signOut {
-  min-block-size: 46px;
-  padding: 8px 0;
+  min-block-size: var(--botx-space-48);
+  padding: 0;
   border: 0;
-  border-block-start: 1px solid var(--botx-border);
   color: var(--botx-red);
   background: none;
   text-align: start;
-  font: var(--botx-font-body);
+  font: var(--botx-font-caption);
 }
