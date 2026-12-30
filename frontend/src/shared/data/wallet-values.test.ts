@@ -5,8 +5,10 @@ it('parses BC in whole hundredths using either decimal separator', (): void => {
   expect(minorUnits('12,3')).toBe('1230');
   expect(minorUnits('12.30')).toBe('1230');
   expect(minorUnits('0,01')).toBe('1');
+  expect(minorUnits('00,50')).toBe('50');
+  expect(minorUnits('01')).toBe('100');
   expect(minorUnits('92233720368547758.07')).toBe('9223372036854775807');
-  for (const value of ['0', '01', '-1', '0.001', '1e2', '92233720368547758.08']) {
+  for (const value of ['0', '00,00', '-1', '0.001', '00,501', '1e2', '92233720368547758.08']) {
     expect(minorUnits(value)).toBeUndefined();
   }
 });

@@ -13,7 +13,8 @@ export function trimWalletText(value: string): string {
 }
 
 export function minorUnits(value: string): string | undefined {
-  const match = /^(0|[1-9]\d{0,16})(?:[.,](\d{1,2}))?$/.exec(value.trim());
+  const normalized = value.trim().replace(/^0+(?=\d)/, '');
+  const match = /^(0|[1-9]\d{0,16})(?:[.,](\d{1,2}))?$/.exec(normalized);
   if (!match) return;
   const amount = String(BigInt(match[1]!) * 100n + BigInt((match[2] ?? '').padEnd(2, '0')));
   return positiveInt64(amount) ? amount : undefined;
