@@ -5,7 +5,9 @@ test('transfers to QuestBot and follows the receipt and history after reload', a
   await page.getByRole('button', {name: 'Перевести BC'}).click();
   await page.getByLabel('Username или ID').fill('quest_bot');
   await page.getByRole('button', {name: /QuestBot.*Бот/}).click();
-  await expect(page.getByText('@quest_bot · Бот')).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Перевод BC'})).toBeVisible();
+  await expect(page.getByText('QuestBot', {exact: true})).toBeVisible();
+  await expect(page.getByText('Бот @quest_bot', {exact: true})).toBeVisible();
   await page.getByLabel('Получатель получит').fill('250');
   await page.getByLabel('Сообщение · необязательно').fill('Пополнение кошелька');
   await page.getByRole('button', {name: 'Продолжить'}).click();

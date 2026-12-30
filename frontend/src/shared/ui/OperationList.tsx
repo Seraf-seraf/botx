@@ -19,10 +19,10 @@ function formatDate(timestamp: number, now?: number): string {
   return `${label}, ${time.format(date)}`;
 }
 
-export function OperationList({operations, now, initialGrantId, hideEmpty = false}: {operations: readonly Operation[]; now?: number; initialGrantId?: string; hideEmpty?: boolean}): ReactElement | null {
+export function OperationList({operations, now, initialGrantId}: {operations: readonly Operation[]; now?: number; initialGrantId?: string | undefined}): ReactElement {
   const visible = operations.filter((operation) => !['transfer', 'reward', 'emission', 'adjustment'].includes(operation.kind) ||
     operation.sourceWalletId === USER_WALLET_ID || operation.destinationWalletId === USER_WALLET_ID);
-  if (!visible.length) return hideEmpty ? null : <p className={styles.empty}>История пока пуста.</p>;
+  if (!visible.length) return <p className={styles.empty}>История пока пуста.</p>;
   return (
     <ul className={styles.list}>
       {visible.map((operation) => {

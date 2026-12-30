@@ -9,7 +9,7 @@ import {parseTransferAmount} from '../../shared/data/wallet-operations';
 import {bc} from '../../shared/data/economy-client';
 import type {ServerSource} from '../../shared/data/server-source';
 import {minorUnits} from '../../shared/data/wallet-values';
-import {AmountField, WalletChooser, WalletScreen, balanceLabel, useWalletData, useWalletHome, walletError, walletName} from './WalletPage';
+import {AmountField, LockedBalance, WalletChooser, WalletScreen, balanceLabel, useWalletData, useWalletHome, walletError, walletName} from './WalletPage';
 import {ConnectedTransferResult, QuoteDetails, TransferRefusal} from './TransferResultPage';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
@@ -92,8 +92,10 @@ export function TransferFormPage({source, snapshot, backRef, onPendingChange}: {
   const zeroAmount = /^0+(?:[.,]0{1,2})?$/.test(amount.trim());
   const feeRate = new Intl.NumberFormat('ru-RU').format(snapshot.fees.transferBps / 100);
   return <div className={styles.page}>
-    <h1>Перевод {changedForm && recipient.kind === 'user' && recipient.label.endsWith('ия') ? `${recipient.label.slice(0, -1)}и` : recipient.label}</h1><p className={styles.caption}>{recipient.username}{!changedForm && ` · ${recipient.kind === 'user' ? 'Пользователь' : 'Бот'}`}</p>
-    {recipient.kind !== 'bot' && !changedForm && !funds && !invalidAmount && <Card className={styles.card ?? ''}><span className={styles.caption}>Доступно</span><strong className={styles.amount}>{formatBc(snapshot.balance)}</strong><span className={styles.caption}>Заблокировано · {formatBc(snapshot.transfer?.blockedMinor ?? 0)}</span></Card>}
+    <h1>Перевод BC</h1>
+    <strong>{recipient.label}</strong>
+    <p className={styles.caption}>{recipient.kind === 'user' ? 'Пользователь' : 'Бот'} {recipient.username}</p>
+    {recipient.kind !== 'bot' && !changedForm && !funds && !invalidAmount && <Card className={styles.card ?? ''}><span className={styles.caption}>Доступно</span><strong className={styles.amount}>{formatBc(snapshot.balance)}</strong><LockedBalance minor={snapshot.transfer?.blockedMinor} className={styles.caption} /></Card>}
     <label className={styles.field}>Получатель получит<span className={styles.inputWrap}><input ref={amountInput} inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} /><span className={styles.caption}>BC</span></span></label>
     {invalidAmount && <p role="alert" className={styles.error}>{zeroAmount ? 'Введи сумму больше нуля' : 'Введи сумму с не более чем двумя знаками после запятой'}</p>}
     {funds && <p role="alert" className={styles.error}>Для перевода не хватает {formatBc(funds.shortfallMinor)}</p>}
@@ -201,7 +203,7 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
           {!balanceError && <Card className={styles.card ?? ''}>
             <span className={styles.caption}>{bot.data ? '@' + bot.data.username + ' · Бот №' + botId : 'Личный кошелёк'}</span>
             <strong className={styles.amount}>{balanceLabel(!botId && source.balancePending)} {bc(funds.availableMinor)}</strong>
-            <span className={styles.caption}>Заблокировано · {bc(funds.lockedMinor)}</span>
+            <LockedBalance minor={funds.lockedMinor} className={styles.caption} />
           </Card>}
           {recipient ? <>
             <button type="button" className={styles.row} onClick={back}>

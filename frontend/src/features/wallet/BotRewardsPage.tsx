@@ -52,7 +52,7 @@ export function ConnectedBotWallet({source, botId}: BotScreenProps): ReactElemen
         <strong>@{data.username} · Бот №{botId}</strong>
         <span className={styles.caption}>{pending ? 'Последний подтверждённый баланс' : 'Доступно'}</span>
         <strong className={styles.amount}>{bc(data.availableMinor)}</strong>
-        <RewardPair label="Заблокировано" value={bc(data.lockedMinor)} />
+        {data.lockedMinor !== '0' && <RewardPair label="Заблокировано" value={bc(data.lockedMinor)} />}
       </Card>
       {pending ? <PendingDebitNotice source={source} debit={pending} kind="transfer" /> :
         <Button onClick={(): void => {void navigate('/transfers/new?botId=' + botId);}}>Перевести BC</Button>}

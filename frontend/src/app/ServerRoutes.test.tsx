@@ -51,13 +51,15 @@ it('retries the session check when the app regains network access', async (): Pr
     if (path.endsWith('/telegram'))
       return Response.json({accessToken: 'token', user: {id: '1', roles: ['player']}});
     if (path.endsWith('/wallet') && ++walletReads === 1) throw new TypeError('offline');
-    return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+    return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, grantId: '13', ready: true});
   });
   window.location.hash = '#/balance';
   render(<App />);
   expect(await screen.findByText('Баланс не обновлён.')).toBeInTheDocument();
   fireEvent(window, new Event('online'));
   expect(await screen.findByText(/123,00 BC/)).toBeInTheDocument();
+  expect(screen.queryByText(/Стартовое начисление|№13|Заблокировано/)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name: 'История операций'})).toBeInTheDocument();
   expect(walletReads).toBe(2);
 });
 
@@ -92,10 +94,11 @@ it('keeps the four primary sections in the tab bar and hides it inside administr
     if (path.includes('/portfolio')) return Response.json({
       items: [], valueMinor: '0', costMinor: '0', unrealizedMinor: '0', realizedMinor: '0', availableMinor: '12300',
     });
-    return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+    return Response.json({availableMinor: '12300', lockedMinor: '1205', granted: true, ready: true});
   });
   window.location.hash = '#/balance';
   render(<App />);
+  expect(await screen.findByText('Заблокировано 12,05 BC')).toBeVisible();
   const nav = {name: 'Разделы BOTX'};
   const tabs = within(await screen.findByRole('navigation', nav));
   expect(tabs.getAllByRole('link').map((link: HTMLElement): string | null => link.textContent))

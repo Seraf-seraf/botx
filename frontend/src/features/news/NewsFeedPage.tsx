@@ -48,7 +48,6 @@ export function NewsFeedPage({snapshot, source}: {snapshot: AppSnapshot; source:
   const title = bot ? `Новости ${bot.name}` : tab === 'following' ? 'Подписки' : tab === 'portfolio' ? 'Из портфеля' : 'Новости';
   return <div className={`${styles.page} ${confirmed ? styles.confirmedPage : ''}`}>
     <h1>{title}</h1>
-    {!bot && tab !== 'following' && snapshot.news.status === 'ready' && <p className={styles.muted}>{tab === 'portfolio' ? 'Публикации ботов, акции которых есть у тебя' : 'Обновления ботов и события экосистемы'}</p>}
     {!confirmed && <div className={styles.tabs} aria-label={bot ? 'Категория новостей' : 'Лента новостей'}>{tabs.map(([value, label]) => <button key={value} type="button" aria-pressed={(bot ? category : tab) === value} onClick={() => update(bot ? 'category' : 'tab', value!)}>{label}</button>)}</div>}
     {confirmed ? <>
       <div className={styles.notice}><strong>Ты подписан</strong><p>Новые публикации {bot.name} появятся в твоей ленте.</p></div>
@@ -57,10 +56,10 @@ export function NewsFeedPage({snapshot, source}: {snapshot: AppSnapshot; source:
     </> : snapshot.news.status === 'loading' ? <NewsSkeletons /> : snapshot.news.status === 'error' ?
       <div className={styles.feedback}><EmptyState icon="x" tone="negative" title="Не удалось загрузить новости" description="Проверь соединение и попробуй ещё раз. Выбранные фильтры сохранены."><Button onClick={() => void source.reloadNews()}>Повторить</Button></EmptyState></div> : <>
         {!bot && tab === 'all' && <button type="button" className={styles.navigation} onClick={() => setSheet(true)}><span>Все боты <Icon name="chevron-right" /></span><small>{selected.length ? selected.map((id) => snapshot.news.bots.find((item) => item.id === id)?.name).join(', ') : 'Выбрать ботов'}</small></button>}
-        {items.length ? items.map((item) => <PublicationCard key={item.publicationId} publication={item} bot={snapshot.news.bots.find((entry) => entry.id === item.botId)} summary={bot ? item.botSummary : tab === 'portfolio' ? item.portfolioSummary : undefined} />) : <div className={`${styles.feedback} ${styles.emptyFeedback}`}><EmptyState icon="briefcase" title="Здесь пока тихо" description={tab === 'following' ? 'Подпишись на ботов, чтобы видеть их обновления в этой ленте.' : 'Здесь пока нет публикаций.'}><div className={styles.actions}><Button onClick={() => setSheet(true)}>Найти ботов</Button><Button variant="secondary" onClick={() => update('tab', 'all')}>Все новости</Button></div></EmptyState></div>}
+        {items.length ? items.map((item) => <PublicationCard key={item.publicationId} publication={item} bot={snapshot.news.bots.find((entry) => entry.id === item.botId)} summary={bot ? item.botSummary : tab === 'portfolio' ? item.portfolioSummary : undefined} />) : <div className={`${styles.feedback} ${styles.emptyFeedback}`}><EmptyState icon="briefcase" title="Публикаций пока нет" description={tab === 'following' ? 'Подпишись на ботов, чтобы видеть их новости.' : undefined}><div className={styles.actions}><Button onClick={() => setSheet(true)}>Найти ботов</Button><Button variant="secondary" onClick={() => update('tab', 'all')}>Все новости</Button></div></EmptyState></div>}
         {!bot && tab === 'following' && items.length > 0 && <button type="button" className={styles.navigation} onClick={() => setSheet(true)}><span>Мои подписки <Icon name="chevron-right" /></span><small>{snapshot.news.bots.filter((item) => snapshot.news.subscribedBotIds.includes(item.id)).map((item) => item.name).join(', ')}</small></button>}
         {bot && category === 'all' && <><button type="button" className={styles.navigation} onClick={() => void navigate(`/asset/${bot.id}`, {state: {from: 'news'}})}><span>Страница {bot.name} <Icon name="chevron-right" /></span></button><Button busy={pending} onClick={() => void subscribe(!snapshot.news.subscribedBotIds.includes(bot.id))}>{snapshot.news.subscribedBotIds.includes(bot.id) ? 'Отписаться' : 'Подписаться'}</Button></>}
-        {!bot && tab === 'all' && <button type="button" className={styles.navigation} onClick={() => void navigate(`/news/system?${new URLSearchParams({origin: `${location.pathname}${location.search}`})}`, {state: {newsBack: true}})}><span>Новости BOTX <Icon name="chevron-right" /></span><small>Обновления биржи и важные объявления</small></button>}
+        {!bot && tab === 'all' && <button type="button" className={styles.navigation} onClick={() => void navigate(`/news/system?${new URLSearchParams({origin: `${location.pathname}${location.search}`})}`, {state: {newsBack: true}})}><span>Новости BOTX <Icon name="chevron-right" /></span></button>}
       </>}
     {error && <p role="alert">Не удалось сохранить подписку. Попробуй ещё раз.</p>}
     {sheet && <BotFilterSheet bots={snapshot.news.bots} selected={selected} onClose={() => setSheet(false)} onReset={() => { setSheet(false); const next = new URLSearchParams(location.search); next.delete('bots'); next.set('tab', 'all'); void navigate(`/news?${next}`); }} onApply={(ids) => {setSheet(false); if (ids.length === 1) { const back = new URLSearchParams(location.search); back.set('bots', ids[0]!); void navigate(`/news/bots/${ids[0]}?${new URLSearchParams({from: `?${back}`})}`); } else update('bots', ids.join(','));}} />}
@@ -96,9 +95,6 @@ export function ConnectedFeedHeader(): ReactElement {
   const title = feed === 'subscriptions' ? 'Подписки' : feed === 'portfolio' ? 'Из портфеля' : 'Новости';
   return <>
     <h1>{title}</h1>
-    {feed !== 'subscriptions' && <p className={styles.muted}>
-      {feed === 'portfolio' ? 'Публикации ботов, акции которых есть у тебя' : 'Обновления ботов и события экосистемы'}
-    </p>}
     <FeedTabs />
   </>;
 }
@@ -150,12 +146,12 @@ export function ConnectedFeed({items, system = false, botName, children}: {
     </button>}
     {!botName && filter}
     {items.map((item: NewsArticle): ReactElement => <PublicationCard key={item.publicationId} publication={item} />)}
-    {!items.length && <EmptyState icon="briefcase" title="Здесь пока тихо"
-      description={feed === 'subscriptions' && !botName ? 'Подпишись на ботов, чтобы видеть их обновления.' : 'Публикаций пока нет.'}>
+    {!items.length && <EmptyState icon="briefcase" title="Публикаций пока нет"
+      description={feed === 'subscriptions' && !botName ? 'Подпишись на ботов, чтобы видеть их новости.' : undefined}>
       {!system && !botName && <Button onClick={(): void => {
         void navigate('/news/bots?find=1&' + origin, {state: {newsBack: true}});
       }}>Найти ботов</Button>}
-      <Button onClick={allNews}>Все новости</Button>
+      <Button variant={system || botName ? 'primary' : 'secondary'} onClick={allNews}>Все новости</Button>
     </EmptyState>}
     {children}
     {botName && <>
@@ -173,7 +169,6 @@ export function ConnectedFeed({items, system = false, botName, children}: {
       onClick={(): void => open('/news/subscriptions')}>Мои подписки</Button>}
     {!system && <button className={styles.navigation} type="button" onClick={(): void => open('/news/system')}>
       <span>Новости BOTX <Icon name="chevron-right" /></span>
-      <small>Официальные объявления команды</small>
     </button>}
     <Button variant="secondary" onClick={(): void => {void navigate(pathname + search, {replace: true, state});}}>Обновить</Button>
   </section>;

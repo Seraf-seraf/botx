@@ -58,7 +58,7 @@ test('supports category selection, Escape, Telegram Back and responsive widths',
     await page.getByRole('button', {name: /Патчноут/}).click();
     await page.getByLabel('Заголовок').fill('Проверка');
     await pressTelegramBack(page);
-    await expect(page.getByText('Есть изменения')).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Выйти без сохранения'})).toBeVisible();
     await page.getByRole('button', {name: 'Продолжить писать'}).click();
     await expect(page.getByLabel('Заголовок')).toHaveValue('Проверка');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

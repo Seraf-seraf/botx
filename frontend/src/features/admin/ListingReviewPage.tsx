@@ -40,13 +40,14 @@ function DecisionResult({record}: {record: ListingRecord}): ReactElement {
         <h1>{heading}</h1>
         <p>{draft.name} · @{draft.username}</p>
         {market && <p>{trading && trading.status !== 'awaiting_open' ? tradingLabels[trading.status] :
-          'На момент одобрения весь выпуск в резерве. Торги ещё не открыты.'}</p>}
+          'Торги ещё не открыты.'}</p>}
         {moderation.reason && <p>{moderation.reason}</p>}
         {verification.reason && <p>{verification.reason}</p>}
       </div>
       <div className={styles.card}>
-        <div className={styles.row}><span>Статус</span><span>{statusLabels[status]}</span></div>
-        <div className={styles.row}><span>Управление</span><span>{verificationLabels[verification.status]}</span></div>
+        {heading !== verificationLabels[verification.status] ?
+          <div className={styles.row}><span>Управление</span><span>{verificationLabels[verification.status]}</span></div> :
+          <div className={styles.row}><span>Заявка</span><span>{statusLabels[status]}</span></div>}
         {market && (
           <>
             <div className={styles.row}><span>ID рынка</span><span>{market.id}</span></div>

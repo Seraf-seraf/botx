@@ -22,7 +22,7 @@ import {ServerSource} from '../shared/data/server-source';
 import {positiveInt64} from '../shared/data/wire-values';
 import {isPaymentRoute, PaymentRecovery, ServerPaymentsRoutes} from './ServerPaymentsRoutes';
 import {isTransferRoute, ServerTransfersRoutes, TransferRecovery} from './ServerTransfersRoutes';
-import {ConnectedBalance} from '../pages/BalancePage';
+import {BalanceMenu, ConnectedBalance} from '../pages/BalancePage';
 import {AppShell} from '../shared/ui/AppShell';
 import {MarketNavigation} from '../shared/ui/MarketNavigation';
 import styles from '../pages/Pages.module.css';
@@ -244,17 +244,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
           <Button variant="secondary" onClick={(): void => {void navigate('/admin/votes');}}>Голоса</Button>
           <Button variant="secondary" onClick={(): void => {void navigate('/admin/settings/quotes');}}>Криптокотировки</Button>
         </>}
-        {pathname === '/balance' && (
-          <>
-            <Button variant="secondary" onClick={(): void => {void navigate('/news');}}>Новости</Button>
-            <Button variant="secondary" onClick={(): void => {void navigate('/owner/bots');}}>Мои боты</Button>
-          </>
-        )}
-        {admin && pathname === '/balance' && (
-          <Button variant="secondary" onClick={() => void navigate('/admin')}>
-            Администрирование
-          </Button>
-        )}
+        {pathname === '/balance' && <BalanceMenu hasWallet={Boolean(state.wallet)} admin={admin} />}
         <Button variant="secondary" onClick={() => void source.logout().catch(() => undefined)}>
           Выйти
         </Button>

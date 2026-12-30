@@ -46,8 +46,8 @@ export function ConnectedAdminMarket({market, viewedAt}: {market: MarketDiagnost
   const count = (amount: string): string => BigInt(amount).toLocaleString('ru-RU');
   const date = (value: string): string => new Date(value).toLocaleString('ru-RU');
   return <section className={styles.page} style={{overflowWrap: 'anywhere'}}>
-    <h1>Рынок · {market.ticker}</h1>
-    <p>@{market.username} · №{market.marketId}</p>
+    <h1>Рынок {market.ticker}</h1>
+    <p>@{market.username} (рынок №{market.marketId})</p>
     {market.status === 'awaiting_open' ? <p className={styles.notice} role="status">Ожидает открытия. Котировки ещё нет.</p> :
       <QuoteUpdate quote={market} viewedAt={viewedAt} />}
     <Card className={styles.card ?? ''}>

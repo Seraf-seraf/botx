@@ -183,7 +183,7 @@ export function TreasuryForm({
           {done.createdAt && <p>Время · {new Date(done.createdAt).toLocaleString('ru-RU')}</p>}
         </Card>
         <Link className={view.primaryLink} to={'?audit=' + done.operationId} state={{fromReceipt: true}}>Событие аудита</Link>
-        <Button onClick={() => void navigate('/admin/economy')}>К обзору экономики</Button>
+        <Button variant="secondary" onClick={() => void navigate('/admin/economy')}>К обзору экономики</Button>
         <Button variant="secondary" onClick={() => void navigate('/admin/audit')}>
           Журнал аудита
         </Button>

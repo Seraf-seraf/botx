@@ -10,7 +10,7 @@ import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc} from '../../shared/ui/market';
 import {bc} from '../../shared/data/economy-client';
-import {walletName} from './WalletPage';
+import {LockedBalance, walletName} from './WalletPage';
 import {RewardPair} from './BotRewardsPage';
 import styles from './RewardExecution.module.css';
 
@@ -43,7 +43,7 @@ export function RewardWalletPage({snapshot}: {snapshot: AppSnapshot}): ReactElem
   const bot = snapshot.owner.bots.find((item) => item.botId === reward.botId);
   const time = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(reward.createdAt);
   const day = rewardDayKey(reward.createdAt) === rewardDayKey(snapshot.now) ? 'Сегодня' : new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', timeZone: 'Asia/Omsk'}).format(reward.createdAt);
-  return <div className={styles.page}><h1>Баланс</h1><Card className={styles.card ?? ''}><span className={styles.caption}>Доступно</span><strong className={styles.amount}>{formatBc(snapshot.balance)}</strong><span className={styles.caption}>Заблокировано · {formatBc(snapshot.transfer?.blockedMinor ?? 0)}</span></Card><div className={styles.notice}><strong>Новая награда</strong><span>{bot?.name ?? 'Бот'} начислил тебе {formatBc(reward.amountMinor)} за {reward.reason}.</span></div><button className={styles.row} onClick={() => void navigate(`/operations/${encodeURIComponent(reward.id)}`, {state: {walletOrigin: location.state?.origin}})}><span className={styles.rowTitle}>Квитанция награды <Icon name="chevron-right" /></span><span className={styles.caption}>+{formatBc(reward.amountMinor)} · {day}, {time}</span></button><button className={styles.row} onClick={() => void navigate('/wallet/history', {state: {origin: 'wallet', walletOrigin: location.state?.origin}})}>История операций <span className={styles.caption}>Перевод и награда</span></button><Button onClick={() => void navigate('/transfers/new', {state: {next: true, walletOrigin: location.state?.origin}})}>Перевести BC</Button></div>;
+  return <div className={styles.page}><h1>Баланс</h1><Card className={styles.card ?? ''}><span className={styles.caption}>Доступно</span><strong className={styles.amount}>{formatBc(snapshot.balance)}</strong><LockedBalance minor={snapshot.transfer?.blockedMinor} className={styles.caption} /></Card><div className={styles.notice}><strong>Новая награда</strong><span>{bot?.name ?? 'Бот'} начислил тебе {formatBc(reward.amountMinor)} за {reward.reason}.</span></div><button className={styles.row} onClick={() => void navigate(`/operations/${encodeURIComponent(reward.id)}`, {state: {walletOrigin: location.state?.origin}})}><span className={styles.rowTitle}>Квитанция награды <Icon name="chevron-right" /></span><span className={styles.caption}>+{formatBc(reward.amountMinor)} · {day}, {time}</span></button><button className={styles.row} onClick={() => void navigate('/wallet/history', {state: {origin: 'wallet', walletOrigin: location.state?.origin}})}>История операций <span className={styles.caption}>Перевод и награда</span></button><Button onClick={() => void navigate('/transfers/new', {state: {next: true, walletOrigin: location.state?.origin}})}>Перевести BC</Button></div>;
 }
 
 export function ConnectedRewardResult({receipt, leave}: {

@@ -195,7 +195,7 @@ it('opens a delisted market from the buyback receipt without trading or a pendin
   expect(screen.getByRole('button', {name: 'Продать'})).toBeDisabled();
   expect(screen.queryByRole('link', {name: /Оценить бота/})).toBeNull();
   fireEvent.click(screen.getByRole('link', {name: /Показатели рынка/}));
-  await screen.findByRole('heading', {name: 'Показатели рынка · QST'});
+  await screen.findByRole('heading', {name: 'Показатели QST'});
   expect(screen.getByText('Оценки закрыты.')).toBeInTheDocument();
   expect(screen.queryByText('Топ ещё не опубликован')).toBeNull();
   click('Назад');

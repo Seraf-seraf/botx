@@ -23,7 +23,7 @@ export function ConnectedBotRating({quote, vote, viewedAt, submit}: ConnectedRat
     submit({kind: 'set_vote', marketId: vote.marketId, value: selected, expectedRevision: vote.revision, previousValue: vote.value});
   };
   return <article className={styles.page} style={{overflowWrap: 'anywhere'}}>
-    <h1>Оценка · {quote.ticker}</h1>
+    <h1>Оценка {quote.ticker}</h1>
     <span className={styles.caption}>@{quote.username}</span>
     <RatingSummary summary={quote.voteSummary} viewedAt={viewedAt} />
     {vote.blocked ? <>

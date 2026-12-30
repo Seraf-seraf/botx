@@ -40,7 +40,15 @@ export function AdminEconomyPage({source}: Props): ReactElement {
     const denied = result.reason === 'denied';
     const loading = result.reason === 'loading';
     const empty = result.reason === 'empty';
-    return <section className={styles.page}><h1>{denied ? 'Недостаточно прав' : 'Экономика'}</h1><div className={styles.state} role={loading ? 'status' : undefined}><h2>{denied ? 'Доступ ограничен' : loading ? 'Загрузка данных' : empty ? 'Данные недоступны' : 'Не удалось загрузить'}</h2><p>{denied ? 'Для этого действия необходимо соответствующее полномочие.' : empty ? 'Экономические данные ещё не подготовлены.' : loading ? 'Подождите немного.' : 'Попробуй загрузить данные снова.'}</p></div>{!loading && <Button onClick={denied || empty ? () => { void navigate('/admin'); } : () => { void source.reloadAdmin('economy'); }}>{denied || empty ? 'К администрированию' : 'Повторить'}</Button>}</section>;
+    return <section className={styles.page}>
+      <h1>Экономика</h1>
+      <div className={styles.state} role={loading ? 'status' : undefined}>
+        <h2>{denied ? 'Доступ ограничен' : loading ? 'Загрузка данных' : empty ? 'Данные недоступны' : 'Не удалось загрузить'}</h2>
+      </div>
+      {!loading && <Button onClick={denied || empty ? () => { void navigate('/admin'); } : () => { void source.reloadAdmin('economy'); }}>
+        {denied || empty ? 'К администрированию' : 'Повторить'}
+      </Button>}
+    </section>;
   }
   const {view} = result;
   const {turnover} = view;

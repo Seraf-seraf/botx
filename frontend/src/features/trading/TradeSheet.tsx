@@ -374,7 +374,6 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
   return <section className={styles.trade} aria-labelledby="trade-title">
     <div className={styles.body} style={{paddingInline: 0}}>
       <h1 id="trade-title">{buying ? 'Покупка' : 'Продажа'} {q?.ticker ?? 'акций'}</h1>
-      <p className={styles.caption}>Расчёт действует 30 секунд.</p>
       <div className={styles.quantity}>
         <label htmlFor={input}>Количество акций</label>
         <div className={ui.stepper} style={{inlineSize: '100%', gridTemplateColumns: '48px minmax(0, 1fr) 48px'}}>

@@ -27,10 +27,10 @@ export function WalletPage({snapshot, source}: {snapshot: AppSnapshot; source: A
   return <div className={styles.page}>
     <h1>Баланс</h1>
     {snapshot.transfer?.status === 'error' ? <>
-      <div className={styles.center}><span className={`${styles.symbol} ${styles.negative}`}><Icon name="x" /></span><h2>Баланс не загрузился</h2><p className={styles.caption}>Не удалось получить актуальные данные кошелька.</p></div>
+      <div className={styles.center}><span className={`${styles.symbol} ${styles.negative}`}><Icon name="x" /></span><h2>Баланс не загрузился</h2></div>
       <Button onClick={() => { void source.reloadTransfer(); }}>Повторить</Button>
     </> : <>
-      <Card className={styles.card ?? ''}><span className={styles.caption}>{pending ? 'Последний подтверждённый баланс' : 'Доступно'}</span><strong className={styles.amount}>{formatBc(snapshot.balance)}</strong><span className={styles.caption}>{pending ? 'Обновляется после перевода' : `Заблокировано · ${formatBc(snapshot.transfer?.blockedMinor ?? 0)}`}</span></Card>
+      <Card className={styles.card ?? ''}><span className={styles.caption}>{pending ? 'Последний подтверждённый баланс' : 'Доступно'}</span><strong className={styles.amount}>{formatBc(snapshot.balance)}</strong>{pending ? <span className={styles.caption}>Обновляется после перевода</span> : <LockedBalance minor={snapshot.transfer?.blockedMinor} className={styles.caption} />}</Card>
       {pending ? <div className={historyStyles.pendingNotice}><strong>Результат ещё неизвестен</strong><span>Проверяем перевод {pending.label === 'maria' ? 'Марии' : pending.label} на {formatBc(pending.amountMinor)}. Номер {pending.number}.</span></div> : latest?.kind === 'transfer' && <><div className={historyStyles.successNotice}><strong>Перевод выполнен</strong><span>{latest.label === 'maria' ? 'Мария' : latest.label} {latest.recipientKind === 'bot' ? 'получил' : 'получила'} {formatBc(latest.amountMinor - (snapshot.operations.find((op) => op.id === latest.id)?.feeMinor ?? 0))}.</span></div><button className={styles.row} type="button" onClick={() => void navigate(`/transfers/${encodeURIComponent(latest.id)}`, {state: {walletOrigin: location.state?.origin}})}><span>Последняя операция <Icon name="chevron-right" /></span><span className={styles.caption}>−{formatBc(latest.amountMinor)} · {latest.label === 'maria' ? 'Марии' : latest.label}</span></button></>}
       <button className={styles.row} type="button" onClick={() => { void navigate('/wallet/history', {state: {origin: 'wallet', walletOrigin: location.state?.origin}}); }}><span>История операций <Icon name="chevron-right" /></span><span className={styles.caption}>{pending ? '1 операция ожидает результата' : latest ? `Сегодня · ${snapshot.walletHistory?.length} операция` : 'Переводы и награды'}</span></button>
       {pending ? <Button onClick={() => void navigate(`/transfers/${encodeURIComponent(pending.id)}`, {state: {walletOrigin: location.state?.origin}})}>Проверить статус</Button> : <Button onClick={() => { void navigate('/transfers/new', {state: {next: Boolean(latest), walletOrigin: location.state?.origin}}); }}>{latest ? 'Новый перевод' : 'Перевести BC'}</Button>}
@@ -45,6 +45,13 @@ export function useWalletHome(): '/wallet' | '/balance' {
 
 export function balanceLabel(pending: boolean): string {
   return pending ? 'Последний подтверждённый баланс' : 'Доступно';
+}
+
+export function LockedBalance({minor, className}: {
+  minor: string | number | undefined; className: string | undefined;
+}): ReactElement | null {
+  if (minor === undefined || minor === 0 || minor === '0') return null;
+  return <span className={className}>Заблокировано {typeof minor === 'string' ? bc(minor) : formatBc(minor)}</span>;
 }
 
 export function ConnectedWallet({source}: {source: ServerSource}): ReactElement {
@@ -62,7 +69,7 @@ export function ConnectedWallet({source}: {source: ServerSource}): ReactElement 
       <Card className={styles.card ?? ''}>
         <span className={styles.caption}>{balanceLabel(source.balancePending)}</span>
         <strong className={styles.amount}>{bc(wallet.availableMinor)}</strong>
-        <span className={styles.caption}>Заблокировано · {bc(wallet.lockedMinor)}</span>
+        <LockedBalance minor={wallet.lockedMinor} className={styles.caption} />
       </Card>
     ) : <>
       {error && <p role="alert">{error}</p>}
@@ -76,10 +83,6 @@ export function ConnectedWallet({source}: {source: ServerSource}): ReactElement 
       <span>Разрешения ботам <Icon name="chevron-right" /></span>
       <span className={styles.caption}>Лимиты переводов и отзыв доступа</span>
     </button>
-    <div className={styles.notice}>
-      <strong>Переводы внутри BOTX</strong>
-      <span>Отправляй BC пользователям и подключённым ботам.</span>
-    </div>
     {!pending && <Button onClick={(): void => open('/transfers/new')}>Перевести BC</Button>}
   </WalletScreen>;
 }

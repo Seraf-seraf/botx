@@ -183,7 +183,6 @@ export function OpenInvoicePage(): ReactElement {
   const valid = validId(id);
   return <WalletScreen back={(): void => {void navigate('/balance', {replace: true});}}>
     <h1>Открыть счёт</h1>
-    <p>Введите номер счёта или вставьте ссылку, которую передал поставщик. Перед оплатой проверьте условия.</p>
     <form className={fields.page} onSubmit={(event): void => {
       event.preventDefault();
       if (valid) void navigate('/payments/' + id, {replace: true});

@@ -271,7 +271,7 @@ it('opens an unlisted wallet through verification and the owner list, issues and
     });
     throw Error(path);
   });
-  await click('Продолжить без торгов');
+  await click('Открыть кошелёк бота');
   expect(await screen.findByText('12 500,00 BC')).toBeVisible();
   expect(screen.getByRole('button', {name: 'Перевести BC'})).toBeVisible();
   await click('Назад');

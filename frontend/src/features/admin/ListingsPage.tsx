@@ -45,7 +45,7 @@ function Queue({client}: {client: AdminListingClient}): ReactElement {
   const [filter, setFilter] = useState<ListingFilter>('all');
   return (
     <section className={styles.page}>
-      <header><h1>Листинг</h1><p>Заявки владельцев на размещение акций.</p></header>
+      <h1>Листинг</h1>
       <div className={styles.filters}>
         {filters.map(([key, title]) => (
           <button type="button" key={key} aria-pressed={key === filter} onClick={() => setFilter(key)}>{title}</button>

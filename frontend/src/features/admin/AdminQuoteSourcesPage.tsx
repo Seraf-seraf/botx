@@ -45,7 +45,7 @@ export function ConnectedQuoteSource({quote, viewedAt}: {quote: QuoteSourceInfo;
   return <section className={styles.page} style={{overflowWrap: 'anywhere'}}>
     <h1>Криптокотировки</h1>
     {quote.status !== 'fresh' && <p className={styles.notice} role="status">
-      {quote.status === 'stale' ? 'Данные устарели. Показана последняя полная пара.' : 'Данные Bybit пока недоступны. Применяется нейтральный коэффициент.'}
+      {quote.status === 'stale' ? 'Данные устарели. Используются последние доступные котировки.' : 'Данные Bybit пока недоступны. Применяется нейтральный коэффициент.'}
     </p>}
     <Card className={styles.card ?? ''}>
       <strong>{quote.provider}</strong>
@@ -64,6 +64,6 @@ export function ConnectedQuoteSource({quote, viewedAt}: {quote: QuoteSourceInfo;
       <MarketValue label="GRAM / USDT" value={percentage(quote.gramChangePercent)} />
       <MarketValue label="Время Bybit" value={dateTime.format(new Date(quote.gramAt))} />
     </Card>}
-    <small>Коэффициент одинаков для всех рынков. Сервер запрашивает обе котировки каждые 30 секунд.</small>
+    <small>Коэффициент общий для всех рынков. BOTX запрашивает обе котировки каждые 30 секунд.</small>
   </section>;
 }

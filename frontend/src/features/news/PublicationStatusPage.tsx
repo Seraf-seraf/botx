@@ -17,7 +17,21 @@ export function PublicationStatusPage({snapshot}: {snapshot: AppSnapshot}): Reac
   if (item?.draftRevision?.status === 'review') {
     return <RevisionSubmitted base={base} publicationId={publicationId} title={item.draft.title} />;
   }
-  return <section className={`${styles.page} ${reviewing ? styles.success : styles.neutral}`}><h1>{reviewing ? 'Публикация отправлена' : 'Публикация недоступна'}</h1><EmptyState icon={reviewing ? 'check' : 'help-circle'} title={reviewing ? 'На проверке' : 'Нет данных'} description={item?.draft.title ?? ''}><div className={styles.details}><strong>Публикация</strong><p><span>Бот</span><b>{bot?.name}</b></p><p><span>Автор</span><b>Алексей Морозов</b></p><p><span>Отправлена</span><b>{item && publicationDate(item.updatedAt)}</b></p><p><span>Статус</span><b>На проверке</b></p></div><p className={styles.muted}>Результат появится в списке твоих публикаций.</p><Button onClick={() => void navigate(base)}>К публикациям</Button></EmptyState></section>;
+  if (!reviewing) return <section className={styles.page}>
+    <h1>Публикация недоступна</h1>
+    <Button onClick={() => void navigate(base)}>К публикациям</Button>
+  </section>;
+  return <section className={`${styles.page} ${styles.success}`}>
+    <h1>Публикация отправлена</h1>
+    <EmptyState icon="check" title="На проверке" description={item.draft.title}>
+      <div className={styles.details}>
+        <p><span>Бот</span><b>{bot?.name}</b></p>
+        <p><span>Автор</span><b>Алексей Морозов</b></p>
+        <p><span>Отправлена</span><b>{publicationDate(item.updatedAt)}</b></p>
+      </div>
+      <Button onClick={() => void navigate(base)}>К публикациям</Button>
+    </EmptyState>
+  </section>;
 }
 
 function RevisionSubmitted({base, publicationId, title, children}: {

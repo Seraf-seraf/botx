@@ -37,7 +37,7 @@ test('subscription survives reload and remains isolated by session', async ({pag
   await page.getByRole('button', {name: 'К подпискам'}).click();
   await expect(page.getByText('Встречайте командные квесты')).toBeVisible();
   await page.goto('/?scenario=news-empty&session=subscription-b#/news?tab=following');
-  await expect(page.getByText('Здесь пока тихо')).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Публикаций пока нет'})).toBeVisible();
 });
 
 test('bot search supports selection and Escape restores focus', async ({page}) => {
@@ -89,7 +89,7 @@ test('supports Telegram Back, reduced motion and narrow screens', async ({page})
 
 test('empty feed recovers through bot search and subscribed state can be undone', async ({page}) => {
   await page.goto('/?scenario=news-empty&session=recover#/news');
-  await expect(page.getByText('Здесь пока тихо')).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Публикаций пока нет'})).toBeVisible();
   await page.getByRole('button', {name: 'Найти ботов'}).click();
   await page.getByRole('dialog').getByRole('button', {name: /QuestBot/}).click();
   await page.getByRole('button', {name: 'Подписаться', exact: true}).click();
@@ -98,7 +98,7 @@ test('empty feed recovers through bot search and subscribed state can be undone'
   await expect(page.getByRole('button', {name: 'Подписаться', exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Назад'}).click();
   await page.getByRole('button', {name: 'Подписки'}).click();
-  await expect(page.getByText('Здесь пока тихо')).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Публикаций пока нет'})).toBeVisible();
   await page.getByRole('button', {name: 'Все новости'}).click();
   await expect(page.getByText('Встречайте командные квесты')).toBeVisible();
 });

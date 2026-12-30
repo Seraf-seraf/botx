@@ -201,7 +201,7 @@ it.each(['Подписки', 'Портфель'])('returns from %s to all news, 
   start('/profile', (): Response => Response.json({items: []}));
   await click('Новости', 'link');
   await click(tab);
-  await screen.findByText('Здесь пока тихо');
+  await screen.findByText('Публикаций пока нет');
   expect(screen.getByRole('button', {name: tab})).toHaveAttribute('aria-pressed', 'true');
   await click('Назад');
   expect(await screen.findByRole('button', {name: 'Все'})).toHaveAttribute('aria-pressed', 'true');
@@ -268,7 +268,7 @@ it('finds and follows a bot before its first post, independently of the empty su
   await click(/StudyBot.*@study_bot/);
   await click('Показать публикации');
   expect(await screen.findByRole('heading', {name: 'Новости StudyBot'})).toBeInTheDocument();
-  expect(screen.getByText('Здесь пока тихо')).toBeInTheDocument();
+  expect(screen.getByText('Публикаций пока нет')).toBeInTheDocument();
   expect(document.querySelector('a[href*="/asset/"]')).toBeNull();
   await click('Подписаться на StudyBot');
   expect(await screen.findByText('Отписаться от StudyBot')).toBeInTheDocument();
@@ -374,7 +374,7 @@ it('keeps filters through a retry, an article, subscription and back, without a 
   expect(await screen.findByRole('link', {name: /StudyBot.*Уроки/})).toBeInTheDocument();
   expect(window.location.hash).toBe('#' + filter);
   await click('Портфель');
-  expect(await screen.findByText('Здесь пока тихо')).toBeInTheDocument();
+  expect(await screen.findByText('Публикаций пока нет')).toBeInTheDocument();
 });
 
 it('saves a returned revision and submits the previewed text once even if the answer is lost', async (): Promise<void> => {

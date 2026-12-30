@@ -309,8 +309,10 @@ export function ConnectedAgentAccess({userId, admin, client, submit, agents, int
       <Button variant="secondary" onClick={(): void => void navigate('/integrations/mcp', {replace: true})}>Повторить</Button>
     </div>}
     {intents && <>
-      <h2>Ожидают подтверждения</h2>
-      {pending.length ? pending.map(link) : <p>Нет ожидающих поручений на этой странице.</p>}
+      {pending.length ? <>
+        <h2>Ожидают подтверждения</h2>
+        {pending.map(link)}
+      </> : <p>Нет ожидающих поручений на этой странице.</p>}
       <Button variant="secondary" onClick={(): void => void navigate('/integrations/mcp', {replace: true})}>Обновить поручения</Button>
     </>}
     {active.map((a: AgentConnection): ReactElement => <div className={styles.group} key={a.id}>

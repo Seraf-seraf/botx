@@ -5,8 +5,8 @@ import styles from './States.module.css';
 
 interface EmptyStateProps {
   icon: IconName;
-  title: string;
-  description: string;
+  title?: string;
+  description?: string | undefined;
   children: ReactNode;
   tone?: 'neutral' | 'negative';
 }
@@ -15,8 +15,8 @@ export function EmptyState({icon, title, description, children, tone = 'neutral'
   return (
     <section className={styles.state} aria-label={title}>
       <span className={`${styles.stateIcon} ${styles[tone]}`}><Icon name={icon} size={32} /></span>
-      <h2>{title}</h2>
-      <p>{description}</p>
+      {title && <h2>{title}</h2>}
+      {description && <p>{description}</p>}
       {children}
     </section>
   );

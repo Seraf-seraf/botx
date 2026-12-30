@@ -135,7 +135,7 @@ async function verifyBot(owner: Account, admin: Account): Promise<string> {
   });
   await page.goto('/#/owner/applications/' + application.id + '/verification');
   await heading(page, 'Проверяем управление');
-  await expect(page.getByRole('button', {name: 'Продолжить без торгов'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Открыть кошелёк бота'})).toHaveCount(0);
   const verified = await api<{application: ListingRecord}>(admin, '/admin' + path, {
     expectedRevision: requested.application.revision, requestId: randomUUID(), decision: 'verified', telegramBotId: '80801',
     username, reason: 'Управление подтверждено',
@@ -146,7 +146,7 @@ async function verifyBot(owner: Account, admin: Account): Promise<string> {
   await click(page, 'Проверить статус');
   await heading(page, 'Управление подтверждено');
   await capture(page, 'verified');
-  await click(page, 'Продолжить без торгов');
+  await click(page, 'Открыть кошелёк бота');
   await heading(page, 'Кошелёк бота');
   await expect(page.getByText('Доступно', {exact: true})).toBeVisible();
   expect(await api(owner, botPath + botId + '/wallet')).toMatchObject({botId, availableMinor: '0', lockedMinor: '0'});
@@ -165,7 +165,8 @@ async function choose(page: Page, userId?: string): Promise<void> {
 async function checkPlayerWallet({page}: Account): Promise<void> {
   await page.goto('/#/wallet');
   await heading(page, 'Баланс');
-  await expect(page.getByText('Переводы внутри BOTX')).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Перевести BC'})).toBeEnabled();
+  await expect(page.getByText(/Заблокировано/)).toHaveCount(0);
   await expect(page).toHaveURL(/#\/wallet$/);
   await capture(page, 'R01');
   await click(page, 'История операций');

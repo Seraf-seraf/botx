@@ -45,12 +45,15 @@ export function AdminResource({scope, status, snapshot, source, onHome}: Props &
   if (status === 'loading') return <section className={`${styles.page} ${styles.resource}`}><h1>{scope === 'users' ? 'Пользователи' : scope === 'economy' ? 'Экономика' : 'Заявки'}</h1><div role="status" aria-label={scope === 'users' ? 'Загрузка пользователей' : 'Загрузка данных'} className={styles.skeletons}>{[1, 2].map((id) => <Card className={styles.skeleton ?? ''} key={id}><i /><i /><i /></Card>)}</div></section>;
   if (status === 'ready' && scope !== 'economy') return <section className={`${styles.page} ${styles.resource}`}><h1>{scope === 'users' ? 'Пользователи' : 'Заявки'}</h1><div className={styles.state}><p>Раздел пока недоступен</p></div><Button className={styles.action} onClick={home}>К администрированию</Button></section>;
   if (status === 'ready') return <section className={`${styles.page} ${styles.resource}`}><h1>Экономика</h1><Card className={styles.loaded ?? ''}><span>Комиссия покупки</span><strong>{(snapshot.fees.buyBps / 100).toLocaleString('ru-RU')}%</strong></Card></section>;
-  const denied = status === 'denied';
+  if (status === 'denied') return <section className={`${styles.page} ${styles.resource}`}>
+    <h1>Доступ ограничен</h1>
+    <Button className={styles.action} onClick={home}>К администрированию</Button>
+  </section>;
   const empty = status === 'empty';
-  const icon: IconName = denied ? 'help-circle' : empty ? 'briefcase' : 'x';
-  const title = denied ? 'Доступ ограничен' : empty ? 'Новых заявок нет' : 'Не удалось загрузить';
-  const description = denied ? 'Для этого действия необходимо соответствующее полномочие.' : empty ? 'Все поступившие заявки рассмотрены.' : 'Проверь соединение и попробуй снова.';
-  return <section className={`${styles.page} ${styles.resource}`}><h1>{denied ? 'Недостаточно прав' : scope === 'listings' ? 'Заявки' : scope === 'users' ? 'Пользователи' : 'Экономика'}</h1>
+  const icon: IconName = empty ? 'briefcase' : 'x';
+  const title = empty ? 'Новых заявок нет' : 'Не удалось загрузить';
+  const description = empty ? 'Все поступившие заявки рассмотрены.' : 'Проверь соединение и попробуй снова.';
+  return <section className={`${styles.page} ${styles.resource}`}><h1>{scope === 'listings' ? 'Заявки' : scope === 'users' ? 'Пользователи' : 'Экономика'}</h1>
     <div className={styles.state}><span className={`${styles.symbol} ${status === 'error' ? styles.negative : ''}`}><Icon name={icon} size={28} /></span><h2>{title}</h2><p>{description}</p></div>
     <Button className={styles.action} onClick={status === 'error' ? () => { void source.reloadAdmin(scope); } : home}>{status === 'error' ? 'Повторить' : 'К администрированию'}</Button>
   </section>;

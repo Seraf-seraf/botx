@@ -6,7 +6,7 @@ test('keeps QuestBot editing context, submits and reloads pending metadata', asy
   await page.getByRole('button', {name: 'Изменить сведения'}).click();
   await page.getByLabel('Описание').fill('Новая версия описания');
   await page.getByRole('button', {name: 'Назад'}).click();
-  await expect(page.getByText('Есть изменения')).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Выйти без сохранения'})).toBeVisible();
   await page.getByRole('button', {name: 'Продолжить редактирование'}).click();
   await expect(page.getByLabel('Описание')).toHaveValue('Новая версия описания');
   await page.getByRole('button', {name: 'Отправить изменения'}).click();
@@ -78,7 +78,7 @@ test('supports responsive layout, keyboard and Telegram Back with both motion se
     await expect(page.getByRole('heading', {name: 'Сведения о боте'})).toBeVisible();
     await page.getByLabel('Описание').fill('Изменённый текст');
     await page.evaluate(() => (window as unknown as {backClick: () => void}).backClick());
-    await expect(page.getByText('Есть изменения')).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Выйти без сохранения'})).toBeVisible();
     await page.getByRole('button', {name: 'Продолжить редактирование'}).click();
     await expect(page.getByLabel('Описание')).toHaveValue('Изменённый текст');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

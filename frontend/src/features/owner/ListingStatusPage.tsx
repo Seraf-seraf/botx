@@ -37,10 +37,10 @@ export function ListingStatusPage({source, application, backRef, onHeaderChange}
   };
   const row = (label: string, value: string): ReactElement => <div className={styles.row}><span>{label}</span><strong>{value}</strong></div>;
   const state = (title: string, body: string): ReactElement => <div className={styles.state}><span className={styles.symbol}><Icon name="check" size={28} /></span><h2>{title}</h2><p>{body}</p></div>;
-  const decision = <Card className={styles.card ?? ''}><strong>Решение по {item.applicationNumber ?? item.id}</strong>{item.status === 'revision' && row('Бот', item.name)}{!source.server && row('Модератор', item.moderator ?? '—')}{row('Дата', date(item.decisionAt))}</Card>;
+  const decision = <Card className={styles.card ?? ''}><strong>{item.applicationNumber ? 'Решение по заявке ' + item.applicationNumber : 'Решение'}</strong>{item.status === 'revision' && row('Бот', item.name)}{!source.server && row('Модератор', item.moderator ?? '—')}{row('Дата', date(item.decisionAt))}</Card>;
   if (item.status === 'revision' || item.status === 'rejected') {
     const returned = item.status === 'revision';
-    return <section className={`${styles.page} ${styles.forward}`}><h1>{returned ? 'Заявку нужно дополнить' : 'Заявка отклонена'}</h1>{returned ? <div className={`${styles.notice} ${styles.warning}`}><strong>{source.server ? 'Комментарий модератора' : 'Уточни описание'}</strong><span>{item.reason ?? '—'}</span></div> : <div className={`${styles.state} ${styles.rejected}`}><span className={styles.symbol}><Icon name="x" size={28} /></span><h2>Размещение отклонено</h2><p>{item.reason ?? '—'}</p></div>}{decision}{returned && <button type="button" className={styles.linkRow} onClick={edit}><span>Данные заявки<Icon name="chevron-right" /></span></button>}<div className={styles.actions}><Button onClick={returned ? edit : goList}>{returned ? 'Исправить заявку' : 'К моим ботам'}</Button>
+    return <section className={`${styles.page} ${styles.forward}`}><h1>{returned ? 'Заявку нужно дополнить' : 'Заявка отклонена'}</h1>{returned ? <div className={`${styles.notice} ${styles.warning}`}><strong>{source.server ? 'Комментарий модератора' : 'Уточни описание'}</strong><span>{item.reason ?? '—'}</span></div> : <div className={`${styles.state} ${styles.rejected}`}><span className={styles.symbol}><Icon name="x" size={28} /></span><p>{item.reason ?? '—'}</p></div>}{decision}{returned && <button type="button" className={styles.linkRow} onClick={edit}><span>Данные заявки<Icon name="chevron-right" /></span></button>}<div className={styles.actions}><Button onClick={returned ? edit : goList}>{returned ? 'Исправить заявку' : 'К моим ботам'}</Button>
       {source.server && returned && item.verification && item.verification.status !== 'verified' && (
         <Button variant="secondary" onClick={() => void navigate('/owner/applications/' + item.id + '/verification')}>
           Проверка управления
@@ -60,9 +60,8 @@ export function ListingStatusPage({source, application, backRef, onHeaderChange}
     const waiting = approved && (!live || live.status === 'awaiting_open');
     const onMarket = marketAvailable(live?.status);
     const reserve = live?.reserveQuantity ?? terms?.reserveQuantity;
-    const label = waiting ? 'Заявка одобрена' : live ? tradingLabels[live.status] : 'Торги открыты';
-    const note = waiting ? (source.server ? 'Торги ещё не открыты. Администратор откроет их отдельно.' :
-      'Параметры размещения сохранены. Торги ещё не открыты.') : item.name + ' · ' + item.username;
+    const label = waiting ? 'Торги ещё не открыты' : live ? tradingLabels[live.status] : 'Торги открыты';
+    const note = waiting ? 'Торги откроет администратор.' : item.username;
     return <section className={`${styles.page} ${styles.forward}`}>
       <h1>{item.name}{waiting ? ' одобрен' : !live || onMarket ? ' размещён' : ''}</h1>
       {state(label, note)}
@@ -92,8 +91,20 @@ export function ListingStatusPage({source, application, backRef, onHeaderChange}
       </div>
     </section>;
   }
-  if (item.status === 'pending') return <section className={`${styles.page} ${styles.forward}`}><h1>Заявка отправлена</h1>{state('На рассмотрении', `${item.name} · ${item.username}`)}<Card className={styles.card ?? ''}><strong>Заявка {item.applicationNumber ?? item.id}</strong>{row('Отправлена', date(item.submittedAt))}{row('Управление', item.managementVerification === 'verified' ? 'Подтверждено' : '—')}{row('Категория', item.draft?.category ?? '—')}</Card><p className={styles.muted}>Результат проверки появится здесь. Повторно отправлять заявку не нужно.</p>
+  if (item.status === 'pending') return <section className={`${styles.page} ${styles.forward}`}>
+    <h1>Заявка отправлена</h1>
+    {state('На рассмотрении', `${item.name} (${item.username})`)}
+    <Card className={styles.card ?? ''}>
+      <strong>{item.applicationNumber ? 'Заявка ' + item.applicationNumber : 'Данные заявки'}</strong>
+      {row('Отправлена', date(item.submittedAt))}
+      {row('Управление', item.managementVerification === 'verified' ? 'Подтверждено' : '—')}
+      {row('Категория', item.draft?.category ?? '—')}
+    </Card>
     {error && <p className={styles.error} role="alert">{error}</p>}
-    <div className={styles.actions}>{source.server && <Button busy={busy} onClick={() => void check()}>Проверить статус</Button>}<Button onClick={goList}>К моим ботам</Button></div></section>;
+    <div className={styles.actions}>
+      {source.server && <Button busy={busy} onClick={() => void check()}>Проверить статус</Button>}
+      <Button variant={source.server ? 'secondary' : 'primary'} onClick={goList}>К моим ботам</Button>
+    </div>
+  </section>;
   return <section className={styles.page}><h1>Заявка не отправлена</h1><div className={styles.actions}><Button onClick={() => { void navigate(`/owner/applications/${encodeURIComponent(item.id)}/review`); }}>Проверить заявку</Button><Button variant="secondary" onClick={goList}>К моим ботам</Button></div></section>;
 }

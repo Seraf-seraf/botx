@@ -75,7 +75,7 @@ export function ConnectedOwnerDashboard({bots, listingPending}: {bots: OwnedBot[
           {account ? undefined : name}
         </ApplicationLink>}
         {account && <>
-          <Button onClick={(): void => {void navigate(path, {state: {ownerBack: true}});}}>В кабинет бота</Button>
+          <Button variant="secondary" onClick={(): void => {void navigate(path, {state: {ownerBack: true}});}}>В кабинет бота</Button>
           <Button variant="secondary" onClick={(): void => {void navigate(path + '/wallet');}}>Кошелёк @{bot.username}</Button>
         </>}
       </Card>;

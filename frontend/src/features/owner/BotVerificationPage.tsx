@@ -94,8 +94,16 @@ export function BotVerificationPage({source, application, backRef, onHeaderChang
   const row = (label: string, value: string): ReactElement => <div className={styles.row}><span>{label}</span><strong>{value}</strong></div>;
   if (confirmExit) return <section className={styles.page}><h1>Сохранить изменения?</h1><p>Сохрани контакт и комментарий, чтобы продолжить позже.</p>{error && <><p className={styles.error} role="alert">{error}</p>{source.server && <Button variant="secondary" onClick={source.reloadOwner}>Обновить заявку</Button>}</>}<div className={styles.actions}><Button busy={busy} onClick={() => { void save(false); }}>Сохранить и выйти</Button><Button disabled={busy} variant="secondary" onClick={() => setConfirmExit(false)}>Продолжить</Button><Button disabled={busy} variant="secondary" onClick={goDestination}>Выйти без сохранения</Button></div></section>;
   if (showForm) return <section key="form" className={`${styles.page} ${verification?.status === 'verified' ? styles.back : styles.forward}`}><h1>Подтверди управление</h1>
-    <button type="button" className={`${styles.card} ${styles.botCard}`} onClick={goEdit}><div className={styles.identity}><span className={styles.robot}><Icon name="robot" size={32} /></span><div><strong>{item.name}</strong><small>{item.username}</small></div></div><strong className={styles.status}>{verification?.status === 'verified' ? 'Управление подтверждено' : verification?.status === 'failed' ? 'Управление не подтверждено' : 'Проверка не начата'}</strong><small>Владелец · {item.ownerName ?? '№' + item.ownerId}</small></button>
-    <div className={styles.notice}><strong>Проверка модератором</strong><span>{source.server ? 'Модератор BOTX свяжется с тобой в личных сообщениях Telegram и проверит управление ботом.' : 'Модератор свяжется с тобой и проверит, что ты управляешь ботом.'}</span></div>
+    <button type="button" className={`${styles.card} ${styles.botCard}`} onClick={goEdit}>
+      <div className={styles.identity}>
+        <span className={styles.robot}><Icon name="robot" size={32} /></span>
+        <div><strong>{item.name}</strong><small>{item.username}</small></div>
+      </div>
+      {verification?.status === 'verified' && <strong className={styles.status}>Управление подтверждено</strong>}
+      {verification?.status === 'failed' && <strong className={styles.failed}>Управление не подтверждено</strong>}
+      <small>Владелец · {item.ownerName ?? '№' + item.ownerId}</small>
+    </button>
+    <div className={styles.notice}><span>{source.server ? 'Модератор BOTX проверит управление ботом в личных сообщениях Telegram.' : 'Модератор свяжется с тобой и проверит, что ты управляешь ботом.'}</span></div>
     <label className={styles.field}>Контакт в Telegram<input value={contact} disabled={busy} onChange={(event) => { setContact(event.target.value); draftRequestId.current = undefined; }} /></label>
     <label className={styles.field}>Комментарий<textarea value={comment} disabled={busy} onChange={(event) => { setComment(event.target.value); draftRequestId.current = undefined; }} /></label>
     {error && <><p className={styles.error} role="alert">{error}</p>{source.server && <Button variant="secondary" onClick={source.reloadOwner}>Обновить заявку</Button>}</>}
@@ -103,12 +111,20 @@ export function BotVerificationPage({source, application, backRef, onHeaderChang
   </section>;
   if (verification.status === 'failed') return <section key="failed" className={`${styles.page} ${styles.forward}`}><h1>Нужно подтверждение</h1><div className={styles.warning}><strong>Управление не подтверждено</strong><span>{verification.reason}</span></div><div className={styles.card}><strong>{item.name}</strong>{row('Заявка', item.applicationNumber ?? '—')}{row('Проверено', date(verification.checkedAt))}</div><div className={styles.actions}><Button onClick={() => setEditing(true)}>Дополнить данные</Button></div></section>;
   const verified = verification.status === 'verified';
-  return <section key={verification.status} className={`${styles.page} ${styles.forward}`}><h1>{verified ? 'Управление подтверждено' : 'Проверяем управление'}</h1><div className={styles.state}><span className={`${styles.symbol} ${verified ? styles.success : ''}`}><Icon name={verified ? 'check' : 'history'} size={28} /></span><h2>{verified ? 'Проверка пройдена' : 'Проверка началась'}</h2><p>{verified ? botPath ? `Для ${item.name} доступен кошелёк. Заявку на листинг можно отправить позже.` : `Можешь отправить заявку ${item.name} на листинг.` : `Модератор проверит управление ${item.name} и сообщит результат здесь.`}</p></div>
+  return <section key={verification.status} className={`${styles.page} ${styles.forward}`}>
+    <h1>{verified ? 'Управление подтверждено' : 'Проверяем управление'}</h1>
+    <div className={styles.state}>
+      <span className={`${styles.symbol} ${verified ? styles.success : ''}`}>
+        <Icon name={verified ? 'check' : 'history'} size={28} />
+      </span>
+      <p>{verified ? botPath ? 'Кошелёк бота доступен без листинга.' : 'Можно отправить заявку на листинг.' :
+        'Результат проверки появится здесь.'}</p>
+    </div>
     <div className={styles.card}><strong>{verified ? 'Проверка' : 'Запрос'}</strong>{!verified && row('Номер', item.applicationNumber ?? '—')}{row('Бот', item.username)}{verified ? <>{!source.server && row('Модератор', verification.moderator ?? '—')}{row('Подтверждено', date(verification.checkedAt))}</> : <>{row('Отправлен', date(verification.requestedAt))}{row('Контакт', verification.contact)}</>}</div>
     {error && <><p className={styles.error} role="alert">{error}</p>{source.server && <Button variant="secondary" onClick={source.reloadOwner}>Обновить заявку</Button>}</>}<div className={styles.actions}>
       {verified ? <>
         {botPath && <Button variant="secondary" onClick={(): void => void navigate(botPath + '/wallet')}>
-          Продолжить без торгов
+          Открыть кошелёк бота
         </Button>}
         <Button onClick={(): void => void navigate(`/owner/applications/${encodeURIComponent(item.id)}/review`)}>
           Проверить заявку

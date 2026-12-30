@@ -176,6 +176,8 @@ test('after restart', async ({browser}) => {
   await expect(a.getByText(/50\s000,00 BC/)).toBeVisible();
   const c = await open(browser, 400);
   await expect(c.getByText(/42\s001,00 BC/)).toBeVisible();
+  await expect(c.getByText(/Стартовое начисление/)).toHaveCount(0);
+  await capture(c, 'balance-granted');
   await click(c, 'История операций');
   await expect(c.getByText(/Корректировка ·/)).toBeVisible();
   await expect(c.getByText(/Стартовое начисление ·/)).toBeVisible();

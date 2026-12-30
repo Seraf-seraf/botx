@@ -194,7 +194,7 @@ async function verify(owner: Page, admin: Page, id: string, accept: boolean): Pr
   if (accept) {
     await expect(owner.getByText(verificationNote)).toHaveCount(0);
     await capture(owner, 'O31-verified');
-    const actions = owner.getByRole('button', {name: /^(Продолжить без торгов|Проверить заявку|В кабинет бота)$/});
+    const actions = owner.getByRole('button', {name: /^(Открыть кошелёк бота|Проверить заявку|В кабинет бота)$/});
     await expect(actions).toHaveCount(3);
     const aligned = await actions.evaluateAll((buttons: Element[]): boolean => {
       const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--botx-space-8'));

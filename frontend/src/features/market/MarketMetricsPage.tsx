@@ -37,7 +37,11 @@ const minuteMs = 60_000;
 export function quoteTime(value: string, viewedAt: number): string {
   const age = Math.max(0, Math.floor((viewedAt - Date.parse(value)) / minuteMs));
   const relative = age === 0 ? 'только что' : age < 60 ? age + ' мин назад' : Math.floor(age / 60) + ' ч назад';
-  return marketTime.format(new Date(value)) + ' · ' + relative;
+  return marketTime.format(new Date(value)) + ' (' + relative + ')';
+}
+
+export function priceTime(quote: PublishedMarket, viewedAt: number): string {
+  return quote.dataStatus === 'fresh' ? quoteTime(quote.asOf, viewedAt) : marketTime.format(new Date(quote.asOf));
 }
 
 export const marketNotice = {
@@ -49,7 +53,7 @@ export const marketNotice = {
 
 export function QuoteUpdate({quote, viewedAt}: {quote: PublishedMarket; viewedAt: number}): ReactElement {
   return <div className={styles.caption}>
-    <time dateTime={quote.asOf}>Обновлено {quoteTime(quote.asOf, viewedAt)}</time>
+    <time dateTime={quote.asOf}>Цена на {priceTime(quote, viewedAt)}</time>
     {quote.dataStatus !== 'fresh' && <p role="status" style={{color: '#ffc55b'}}>{marketNotice[quote.dataStatus]}</p>}
   </div>;
 }
@@ -74,7 +78,7 @@ export function RatingSummary({summary, viewedAt}: {summary: PublishedRating | u
       <MarketValue label="Оценок" value={summary.n} />
       <MarketValue label="Место" value={summary.rank ? '#' + summary.rank : 'Без места'} />
       {!summary.rank && <span className={styles.caption}>Для места в топе нужны три оценки.</span>}
-      <time className={styles.caption} dateTime={summary.publishedAt}>Срез · {quoteTime(summary.publishedAt, viewedAt)}</time>
+      <time className={styles.caption} dateTime={summary.publishedAt}>Срез на {quoteTime(summary.publishedAt, viewedAt)}</time>
     </> : <span className={styles.caption}>Топ ещё не опубликован</span>}
     <span className={styles.caption}>Топ обновляется каждые 15 минут. Оценки не влияют на цену акции.</span>
   </Card>;
@@ -99,7 +103,7 @@ export function ConnectedMarketMetrics({quote, viewedAt}: {quote: PublishedMarke
     ['Ликвидность L', quote.L.replace('.', ',')],
   ] as const;
   return <article className={styles.page} style={{overflowWrap: 'anywhere'}}>
-    <h1>Показатели рынка · {quote.ticker}</h1>
+    <h1>Показатели {quote.ticker}</h1>
     <span className={styles.caption}>Цена акции</span>
     <QuotePrice amount={quote.priceMinor} className={styles.price ?? ''} />
     <QuoteUpdate quote={quote} viewedAt={viewedAt} />

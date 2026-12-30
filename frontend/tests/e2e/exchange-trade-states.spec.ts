@@ -68,21 +68,21 @@ test('initial grant waiting and granted states survive reload', async ({page}) =
   await page.goto('/?scenario=initial-grant-pending&session=grant-pending#/balance');
   await expect(page.getByText('Стартовое начисление пока недоступно.')).toBeVisible();
   await expect(page.getByText('История пока пуста.')).toBeVisible();
-  await expect(page.getByText('Заблокировано · 0 BC')).toHaveCount(0);
+  await expect(page.getByText(/Заблокировано/)).toHaveCount(0);
   await page.getByRole('button', {name: 'Проверить начисление'}).click();
   await expect(page.getByText('0 BC', {exact: true})).toBeVisible();
   await page.reload();
   await expect(page.getByText('Стартовое начисление пока недоступно.')).toBeVisible();
-  await expect(page.getByText('Заблокировано · 0 BC')).toHaveCount(0);
+  await expect(page.getByText(/Заблокировано/)).toHaveCount(0);
   await page.goto('/?scenario=initial-grant-granted&session=grant-granted#/balance');
   await expect(page.getByText('50 000 BC', {exact: true})).toBeVisible();
   await expect(page.getByText('Стартовое начисление')).toBeVisible();
-  await expect(page.getByText('Заблокировано · 0 BC')).toHaveCount(0);
+  await expect(page.getByText(/Заблокировано/)).toHaveCount(0);
   await page.reload();
   await expect(page.getByText('50 000 BC', {exact: true})).toBeVisible();
-  await expect(page.getByText('Заблокировано · 0 BC')).toHaveCount(0);
+  await expect(page.getByText(/Заблокировано/)).toHaveCount(0);
   await page.goto('/?session=grant-blocked-check#/balance');
-  await expect(page.getByText('Заблокировано · 120 BC')).toBeVisible();
+  await expect(page.getByText('Заблокировано 120 BC')).toBeVisible();
 });
 
 test('sale requires a new confirmation after the execution price changes', async ({page}) => {
@@ -97,6 +97,7 @@ test('sale requires a new confirmation after the execution price changes', async
 
 test('initial grant shares the balance history with later operations and preserves the daily bonus', async ({page}) => {
   await page.goto('/?scenario=initial-grant-granted&session=grant-history#/balance');
+  await expect(page.getByText('История операций', {exact: true})).toHaveCount(1);
   await expect(page.getByText('Стартовое начисление', {exact: true})).toBeVisible();
   await expect(page.getByText('История пока пуста.')).toHaveCount(0);
   await page.getByRole('button', {name: /Ежедневный бонус/}).click();

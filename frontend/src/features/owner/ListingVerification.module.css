@@ -10,9 +10,8 @@
 .robot { display: grid; place-items: center; width: 40px; height: 40px; }
 .status { color: var(--botx-green); }
 .notice, .warning { display: flex; flex-direction: column; gap: var(--botx-space-8); padding: var(--botx-space-16); border-radius: var(--botx-radius-12); background: var(--botx-bluebg); font: var(--botx-font-caption); }
-.notice strong { color: var(--botx-accent); }
 .warning { background: var(--botx-surface); }
-.warning strong { color: #ffc55b; }
+.warning strong, .failed { color: #ffc55b; }
 .field { display: flex; flex-direction: column; gap: var(--botx-space-8); color: var(--botx-sub); font: var(--botx-font-caption-bold); }
 .field input, .field textarea { width: 100%; min-width: 0; min-height: 48px; padding: var(--botx-space-12); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-10); background: var(--botx-surface); color: var(--botx-text); font: var(--botx-font-body); }
 .field textarea { min-height: 112px; padding: var(--botx-space-16); resize: vertical; }

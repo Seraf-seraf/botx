@@ -39,7 +39,7 @@ test('discard returns to the decision for the same publication', async ({page}) 
     await page.getByRole('button', {name: scenario === 'publication-returned' ? 'Исправить публикацию' : 'Редактировать'}).click();
     await page.getByLabel('Текст', {exact: true}).fill('Несохранённое изменение');
     await page.getByRole('button', {name: 'Назад'}).click();
-    await expect(page.getByText('Есть изменения')).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Выйти без сохранения'})).toBeVisible();
     await page.getByRole('button', {name: 'Выйти без сохранения'}).click();
     await expect(page.getByRole('heading', {name: scenario === 'publication-returned' ? 'Нужны изменения' : 'Публикация доступна'})).toBeVisible();
     await expect(page.getByText('Несохранённое изменение')).toHaveCount(0);
@@ -245,7 +245,7 @@ test('locks editor input and navigation while a draft save is pending', async ({
   await expect(page.getByLabel('Текст', {exact: true})).toHaveValue('Текст до сохранения');
   await page.getByLabel('Текст', {exact: true}).fill('Изменение, ожидающее сохранения');
   await page.getByRole('button', {name: 'Назад'}).click();
-  await expect(page.getByText('Есть изменения')).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Выйти без сохранения'})).toBeVisible();
   await page.evaluate(async () => {
     await new Promise<void>((held) => {
       void navigator.locks.request('botx.demo.v2', async () => {

@@ -313,7 +313,7 @@ async function beforeFirstPost(page: Page): Promise<void> {
   await capture(page, 'directory');
   await click(page, 'Показать публикации');
   await heading(page, 'Новости StudyBot');
-  await expect(page.getByText('Здесь пока тихо')).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Публикаций пока нет'})).toBeVisible();
   await expect(page.locator('a[href*="/asset/"]')).toHaveCount(0);
   await click(page, 'Подписаться на StudyBot');
   await click(page, 'Отписаться от StudyBot');
@@ -368,7 +368,7 @@ async function feeds(page: Page, state: State): Promise<void> {
   await heading(page, 'Новости StudyBot');
   await expect(posts).toHaveCount(1);
   await click(page, 'События');
-  await expect(page.getByText('Здесь пока тихо')).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Публикаций пока нет'})).toBeVisible();
   await expect(posts).toHaveCount(0);
   await click(page, 'Патчноуты');
   await expect(posts).toHaveAttribute('data-publication-id', state.publicationId);

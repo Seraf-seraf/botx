@@ -30,7 +30,7 @@ function ProfileLinks({admin}: {admin: boolean}): ReactElement {
       <Icon name="briefcase" size={20} />Мои боты<Icon name="chevron-right" size={18} />
     </Link></li>
     <li><Link className={newsStyles.profileLink} to="/integrations/mcp">
-      <Icon name="settings" size={20} />Доступ агента · MCP<Icon name="chevron-right" size={18} />
+      <Icon name="settings" size={20} />Доступ агента (MCP)<Icon name="chevron-right" size={18} />
     </Link></li>
     {admin && <li><Link className={newsStyles.profileLink} to="/admin">
       <Icon name="settings" size={20} />Администрирование<Icon name="chevron-right" size={18} />
@@ -43,8 +43,9 @@ export function ConnectedProfile({userId, admin}: {userId: string; admin: boolea
   return <div className={`${styles.page} ${styles.profile}`}>
     <h1>Профиль</h1>
     <div className={styles.profileName}>
-      <strong>{profile.name || 'Игрок'} · BOTX №{userId}</strong>
-      <span className={styles.caption}>{admin ? 'Игрок и администратор' : 'Игрок'}</span>
+      <strong>{profile.name || 'Игрок'}</strong>
+      <span className={styles.caption}>BOTX №{userId}</span>
+      {admin && <span className={styles.caption}>Администратор</span>}
     </div>
     <ProfileLinks admin={admin} />
   </div>;

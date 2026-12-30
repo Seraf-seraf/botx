@@ -1,4 +1,4 @@
-import {marketNotice, quoteTime} from '../features/market/MarketMetricsPage';
+import {marketNotice, priceTime, quoteTime} from '../features/market/MarketMetricsPage';
 import {PriceChart} from '../features/market/PriceChart';
 import {bc} from '../shared/data/economy-client';
 import type {MarketOrder, MarketPageData, PublishedMarket, RankedMarket} from '../shared/data/contracts';
@@ -104,7 +104,7 @@ function QuoteDetail({quote, top, viewedAt}: {
       <strong className={rows.amount}>{price}</strong>
       {trend && <span className={rows[trend.tone]}>{trend.label} за 7 дней</span>}
       {'asOf' in quote && <>
-        <time dateTime={quote.asOf}>{quoteTime(quote.asOf, viewedAt)}</time>
+        <time dateTime={quote.asOf}>{priceTime(quote, viewedAt)}</time>
         {quote.dataStatus !== 'fresh' && <span style={{color: '#ffc55b'}}>{marketNotice[quote.dataStatus]}</span>}
       </>}
     </span>
@@ -143,7 +143,7 @@ export function ConnectedMarketPage({admin, balance, search, cursor, onSearch, o
       </button>
     </div>
     {data?.publishedAt && <time className={styles.caption} dateTime={data.publishedAt}>
-      Срез · {quoteTime(data.publishedAt, viewedAt)}
+      Срез на {quoteTime(data.publishedAt, viewedAt)}
     </time>}
     {children}
     {data && (data.publishedAt === null ?
