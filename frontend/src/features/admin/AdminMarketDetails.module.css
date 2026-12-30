@@ -6,6 +6,12 @@
 .pair span { color: var(--botx-muted); }
 .pair strong { text-align: right; overflow-wrap: anywhere; }
 .pair > span, .pair > strong { flex: 1 1 0; min-width: 0; }
+.calculation { composes: card; font-variant-numeric: tabular-nums; }
+.calculation .pair { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(60%); }
+.precision { border-top: 1px solid var(--botx-border); font: var(--botx-font-caption); }
+.precision summary { padding-block: 12px; color: var(--botx-accent); cursor: pointer; }
+.precision .pair { grid-template-columns: max-content minmax(0, 1fr); }
+.precision .pair + .pair { margin-top: 8px; }
 .navigationRow { display: grid; gap: 8px; padding: 16px; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); font: var(--botx-font-body); text-decoration: none; }
 .navigationRow > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .navigationRow small { color: var(--botx-muted); font: var(--botx-font-caption); }

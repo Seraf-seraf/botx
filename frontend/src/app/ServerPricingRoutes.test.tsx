@@ -188,6 +188,34 @@ it('blocks administrative diagnostics for a player without querying the admin AP
   expect(calls).toHaveLength(0);
 });
 
+it('keeps long pricing factors compact and exposes their original decimals on request', async (): Promise<void> => {
+  start('/admin/markets/' + marketId + '/metrics', (): Response => Response.json({
+    ...quote, basePriceMinor: '10000', baseCapitalizationMinor: '1000000', reserveQuantity: '95',
+    version: 'PriceStrategyV2', precisionVersion: 'rat-decay-v2', snapshotId: '11',
+    H: '0.053254437869822485207101', K: '0.98776', A: '-0.12345', S: '0.4489182597976291169557',
+    D: '1.22445912989881455847785', L: '1.234449999999999999999999', Lwindow: '1.29995', windowStart: asOf,
+  }), true);
+  expect(await screen.findByText('PriceStrategyV2')).toBeVisible();
+  expect(screen.getByText('≈0,0533')).toBeVisible();
+  expect(screen.getByText('≈0,4489')).toBeVisible();
+  expect(screen.getByText('Множитель спроса D').parentElement).toHaveTextContent('≈1,2245');
+  expect(screen.getByText('≈0,9878')).toBeVisible();
+  expect(screen.getByText('≈−0,1235')).toBeVisible();
+  expect(screen.getByText('≈1,2344')).toBeVisible();
+  expect(screen.getByText('≈1,3000')).toBeVisible();
+  const toggle = screen.getByText('Точные значения');
+  expect(screen.getByText('1,22445912989881455847785')).not.toBeVisible();
+  fireEvent.click(toggle);
+  for (const exact of [
+    '0,053254437869822485207101', '0,98776', '-0,12345', '0,4489182597976291169557',
+    '1,22445912989881455847785', '1,234449999999999999999999', '1,29995',
+  ]) {
+    expect(screen.getByText(exact)).toBeVisible();
+  }
+  fireEvent.click(toggle);
+  expect(screen.getByText('1,22445912989881455847785')).not.toBeVisible();
+});
+
 it('shows actual calculation and provider values and clears diagnostics when permission is revoked', async (): Promise<void> => {
   let revoked = false;
   start('/admin/markets/' + marketId + '/metrics', (uri: URL): Response => {
@@ -202,6 +230,7 @@ it('shows actual calculation and provider values and clears diagnostics when per
   }, true);
   expect(await screen.findByText('PriceStrategyV1')).toBeInTheDocument();
   expect(screen.getByText('1,125')).toBeInTheDocument();
+  expect(screen.queryByText('Точные значения')).toBeNull();
   fireEvent.click(screen.getByRole('link', {name: /Криптокотировки/}));
   expect(await screen.findByText('Bybit')).toBeInTheDocument();
   expect(screen.getByText(/обе котировки каждые 30 секунд/)).toBeInTheDocument();

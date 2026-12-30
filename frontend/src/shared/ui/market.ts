@@ -15,6 +15,21 @@ const decimal = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 1, maximu
 const plurals = new Intl.PluralRules('ru-RU');
 
 const MINOR_PER_BC = 100n;
+const coefficientDigits = 4;
+
+export function formatCoefficient(value: string): string {
+  const [whole = '', fraction = ''] = value.split('.');
+  if (fraction.length <= coefficientDigits) return value.replace('.', ',');
+  const kept = fraction.slice(0, coefficientDigits);
+  const rest = fraction.slice(coefficientDigits);
+  if (!/[1-9]/.test(rest)) return whole + ',' + kept;
+
+  // Read the rounding digit before any conversion to floating point.
+  const magnitude = BigInt(whole.replace('-', '') + kept) + (rest.charAt(0) >= '5' ? 1n : 0n);
+  const digits = magnitude.toString().padStart(coefficientDigits + 1, '0');
+  const sign = whole.startsWith('-') && magnitude !== 0n ? '−' : '';
+  return '≈' + sign + digits.slice(0, -coefficientDigits) + ',' + digits.slice(-coefficientDigits);
+}
 
 export function formatBcInput(amount: number): string {
   const value = BigInt(amount);

@@ -5,7 +5,7 @@ import {Link} from 'react-router-dom';
 import type {Quote} from '../../shared/data/contracts';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
-import {formatBc, pluralCount} from '../../shared/ui/market';
+import {formatBc, formatCoefficient, pluralCount} from '../../shared/ui/market';
 import styles from './MarketDetails.module.css';
 
 const integer = new Intl.NumberFormat('ru-RU');
@@ -100,7 +100,7 @@ export function ConnectedMarketMetrics({quote, viewedAt}: {quote: PublishedMarke
     ['Сделки за 24 ч', integer.format(BigInt(quote.T24h))],
     ['Игроки за 24 ч', integer.format(BigInt(quote.U24h))],
     ['Оборот за 24 ч', bc(quote.turnoverMinor)],
-    ['Ликвидность L', quote.L.replace('.', ',')],
+    ['Ликвидность L', formatCoefficient(quote.L)],
   ] as const;
   return <article className={styles.page} style={{overflowWrap: 'anywhere'}}>
     <h1>Показатели {quote.ticker}</h1>

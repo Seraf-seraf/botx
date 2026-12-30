@@ -5,6 +5,7 @@ import {useNavigate} from 'react-router-dom';
 import type {AppDataSource} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
+import {formatCoefficient} from '../../shared/ui/market';
 import styles from './AdminMarketDetails.module.css';
 
 const dateTime = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit'});
@@ -49,7 +50,7 @@ export function ConnectedQuoteSource({quote, viewedAt}: {quote: QuoteSourceInfo;
     </p>}
     <Card className={styles.card ?? ''}>
       <strong>{quote.provider}</strong>
-      <MarketValue label="Модификатор K" value={quote.K.replace('.', ',')} />
+      <MarketValue label="Модификатор K" value={formatCoefficient(quote.K)} />
       {quote.status !== 'unavailable' && <>
         <MarketValue label="Снимок" value={quote.snapshotId} />
         <MarketValue label="Последнее обновление" value={quoteTime(quote.lastSuccessAt, viewedAt)} />
