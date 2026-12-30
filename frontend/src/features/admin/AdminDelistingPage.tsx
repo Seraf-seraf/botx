@@ -85,7 +85,7 @@ export function ConnectedDelisting({data: d, select}: {data: Delisting; select: 
     </Card>
     {c && <Card className={styles.card ?? ''}>
       <strong>{d.status === 'pending_reserve' ? 'Предварительный расчёт' : 'Общий расчёт'}</strong>
-      <p>{c.quantity} шт. × {bc(c.priceMinor)} · {bc(c.grossMinor)}</p>
+      <p>{c.priceBasis === 'average' ? `${c.quantity} шт. · средняя цена ${bc(c.priceMinor)}` : `${c.quantity} шт.`} · {bc(c.grossMinor)}</p>
       <p>Комиссия {c.rate.replace('.', ',')}% · {bc(c.feeMinor)}</p>
       <p>К выплате · {bc(c.netMinor)}</p>
     </Card>}
@@ -94,7 +94,7 @@ export function ConnectedDelisting({data: d, select}: {data: Delisting; select: 
       <Link to="/admin/economy" className={styles.action}>Открыть системный резерв</Link>
     </>}
     {d.items.map((p: Payout): ReactElement => <Card key={p.receiptId} className={styles.card ?? ''}>
-      <strong>Игрок №{p.playerId} · {p.quantity} шт.</strong>
+      <strong>Игрок №{p.playerId} · {p.quantity} шт.{p.priceBasis === 'average' && p.priceMinor ? ` · средняя ${bc(p.priceMinor)}` : ''}</strong>
       <p>Стоимость · {bc(p.grossMinor)} · Комиссия · {bc(p.feeMinor)}</p>
       <p>Выплачено · {bc(p.netMinor)} · Чек №{p.receiptId}</p>
     </Card>)}

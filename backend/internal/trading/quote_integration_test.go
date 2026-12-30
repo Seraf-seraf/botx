@@ -62,6 +62,10 @@ func lookupQuote(t *testing.T, s *Service, p identity.Principal, id string) (quo
 }
 
 func checkPreview(t *testing.T, s *Service, wantQuotes int, wantHeld int64, wantBalance economy.Amount) {
+	checkPreviewLedger(t, s, wantQuotes, wantHeld, wantBalance, 3, 0)
+}
+
+func checkPreviewLedger(t *testing.T, s *Service, wantQuotes int, wantHeld int64, wantBalance economy.Amount, wantOperations, wantReceipts int) {
 	t.Helper()
 	ctx := t.Context()
 	m, err := s.prices.Current(ctx, 1)
@@ -74,7 +78,7 @@ func checkPreview(t *testing.T, s *Service, wantQuotes int, wantHeld int64, want
  (SELECT count(*) FROM trade_receipts),COALESCE((SELECT quantity FROM positions WHERE player_id=2 AND market_id=1),0),
  reserve_quantity FROM trading_markets WHERE market_id=1`).Scan(&count, &ops, &receipts, &quantity, &reserve))
 	if count != wantQuotes || wallet.Available != wantBalance || quantity != wantHeld || reserve != 42-wantHeld ||
-		m.Quote.Q != wantHeld || !m.Quote.ActivityTrusted || ops != 3 || receipts != 0 {
+		m.Quote.Q != wantHeld || !m.Quote.ActivityTrusted || ops != wantOperations || receipts != wantReceipts {
 		t.Fatal(count, wallet, quantity, reserve, m.Quote, ops, receipts)
 	}
 }
@@ -84,8 +88,9 @@ func TestQuoteBuy(t *testing.T) {
 	p := player(2)
 	o := Order{MarketID: 1, Side: "buy", Quantity: 3}
 	q := quoted(t, s, p, o)
-	if q.BeforePriceMinor != 24000 || q.AfterPriceMinor != 31279 || q.PriceMinor != 31279 || q.GrossMinor != 93837 || q.FeeMinor != 9384 ||
-		q.NetMinor != 103221 || q.AvailableMinor != 328000 || q.ReserveQuantity != 42 || q.PositionQuantity != 0 || q.Version != "PriceStrategyV2" ||
+	if q.BeforePriceMinor != 24000 || q.AfterPriceMinor != 25811 || q.PriceMinor != 26133 || q.GrossMinor != 78400 || q.FeeMinor != 3920 ||
+		q.NetMinor != 82320 || q.AvailableMinor != 328000 || q.ReserveQuantity != 42 || q.PositionQuantity != 0 || q.Version != pricing.AMMVersion ||
+		q.PriceBasis != "average" || q.SpreadPercent != pricing.AMMSpreadPercent || q.Rate != "5" ||
 		q.IssuedAt != s.now() || q.ExpiresAt != s.now().Add(30*time.Second) {
 		t.Fatal(q)
 	}
@@ -97,7 +102,7 @@ func TestQuoteBuy(t *testing.T) {
 	}
 	record, err := lookupQuote(t, s, p, q.QuoteID)
 	must(t, err)
-	if !reflect.DeepEqual(record.Quote, q) || record.Before.N != 0 || record.After.N != 1 || record.After.Q != 3 || record.After.U24h != 1 ||
+	if !reflect.DeepEqual(record.Quote, q) || record.Before.N != 0 || record.After.N != 1 || record.After.Q != 3 ||
 		record.Before.AsOf != q.IssuedAt || record.After.AsOf != q.IssuedAt || record.PrecisionVersion == "" {
 		t.Fatal(record)
 	}
@@ -115,31 +120,22 @@ func TestQuoteBuy(t *testing.T) {
 }
 
 func TestQuoteFullExit(t *testing.T) {
-	ctx := t.Context()
 	s, _ := tradingFixture(t)
-	tx, err := s.db.Begin(ctx)
-	must(t, err)
-	defer tx.Rollback(ctx)
-	order := pricing.Order{MarketID: 1, PlayerID: 2, QuantityDelta: 3}
-	pair, err := s.prices.Project(ctx, tx, order)
-	must(t, err)
-	_, err = s.prices.ApplyFillTx(ctx, tx, pricing.Fill{Order: order, EventID: "fixture", GrossMinor: 93837}, pair)
-	must(t, err)
-	_, err = tx.Exec(ctx, `INSERT INTO positions(market_id,player_id,quantity,cost_minor) VALUES(1,2,3,103221);
- UPDATE trading_markets SET reserve_quantity=39 WHERE market_id=1`)
-	must(t, err)
-	must(t, tx.Commit(ctx))
+	bought := trade(t, s, player(2), "full-exit-buy", Order{MarketID: 1, Side: "buy", Quantity: 3})
+	if bought.GrossMinor != 78400 || bought.FeeMinor != 3920 || bought.NetMinor != 82320 {
+		t.Fatal(bought)
+	}
 	q := quoted(t, s, player(2), Order{MarketID: 1, Side: "sell", Quantity: 3})
-	if q.BeforePriceMinor != 31279 || q.AfterPriceMinor != 24000 || q.PriceMinor != 24000 || q.GrossMinor != 72000 || q.FeeMinor != 7200 ||
-		q.NetMinor != 64800 || q.PositionQuantity != 3 || q.ReserveQuantity != 39 {
+	if q.BeforePriceMinor != 25811 || q.AfterPriceMinor != 24000 || q.PriceMinor != 23644 || q.GrossMinor != 70933 || q.FeeMinor != 3547 ||
+		q.NetMinor != 67386 || q.PositionQuantity != 3 || q.ReserveQuantity != 39 || q.PriceBasis != "average" {
 		t.Fatal(q)
 	}
 	record, err := lookupQuote(t, s, player(2), q.QuoteID)
 	must(t, err)
-	if record.Before.N != 1 || record.After.N != 0 || record.After.Q != 0 || record.After.U24h != 1 {
+	if record.Before.N != 1 || record.After.N != 0 || record.After.Q != 0 {
 		t.Fatal(record)
 	}
-	checkPreview(t, s, 1, 3, 328000)
+	checkPreviewLedger(t, s, 2, 3, 245680, 4, 1)
 }
 
 func TestQuoteDenials(t *testing.T) {
@@ -167,12 +163,12 @@ func TestQuoteDenials(t *testing.T) {
 			t.Error(tc, q)
 		}
 	}
-	settings(t, s, map[string]string{"tradeLimitMinor": "93837"})
+	settings(t, s, map[string]string{"tradeLimitMinor": "78400"})
 	q := quoted(t, s, player(2), o)
 	if q.TradeLimitMinor == nil || *q.TradeLimitMinor != q.GrossMinor || q.NetMinor <= q.GrossMinor {
 		t.Fatal(q)
 	}
-	settings(t, s, map[string]string{"tradeLimitMinor": "93836"})
+	settings(t, s, map[string]string{"tradeLimitMinor": "78399"})
 	q, err := s.Quote(ctx, player(2), o)
 	must(t, err)
 	if q.Code != "trade_limit" || q.QuoteID != "" {

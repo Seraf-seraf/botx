@@ -52,7 +52,7 @@ export function ConnectedTradeReceipt({receipt: r}: {receipt: PersonalReceipt}):
     <p className={styles.caption}>Чек №{r.id} · Операция №{r.operationId}<br />{new Date(r.executedAt).toLocaleString('ru-RU')}</p>
     <Card className={styles.summary ?? ''}>
       <dl>
-        <div><dt>Цена акции</dt><dd>{bc(r.priceMinor)}</dd></div>
+        <div><dt>{r.priceBasis === 'average' ? 'Средняя цена' : 'Цена акции'}</dt><dd>{bc(r.priceMinor)}</dd></div>
         <div><dt>Стоимость акций</dt><dd>{bc(r.grossMinor)}</dd></div>
         <div><dt>Комиссия ({r.rate.replace('.', ',')}%)</dt><dd>{bc(r.feeMinor)}</dd></div>
         <div className={styles.total}><dt>{buying ? 'Списано' : 'Зачислено'}</dt><dd>{bc(r.netMinor)}</dd></div>

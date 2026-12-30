@@ -17,7 +17,7 @@ export default defineConfig({
   },
   webServer: {
     command: 'npx vite preview --host 127.0.0.1 --port 4176 --strictPort --outDir "$BOTX_TEST_DIST"',
-    url: 'http://127.0.0.1:4176',
+    wait: {stdout: /Local:\s+http:\/\/127\.0\.0\.1:4176\//},
     reuseExistingServer: false,
   },
 });

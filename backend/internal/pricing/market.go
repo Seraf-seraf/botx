@@ -112,15 +112,103 @@ func (s *Service) OpenTx(ctx context.Context, tx pgx.Tx, id int64) (Quote, error
 	if err != nil {
 		return Quote{}, err
 	}
-	in.SnapshotID, in.K = snap.ID, snap.K
-	in.Window = Window{T0: in.AsOf, S0: integer(0), LWindow: integer(1)}
-	in.Peak = &DemandBand{Base: DecayAnchor{At: in.AsOf, Strength: integer(0)}}
-	p, err := evaluateVolume(in)
+	if err := AMMValidateMaximum(in); err != nil {
+		return Quote{}, err
+	}
+	in.SnapshotID, in.K, in.U24h = snap.ID, snap.K, a.players
+	p, err := EvaluateAMM(in)
 	if err != nil {
 		return Quote{}, err
 	}
 	q = Quote{Projection: p, Revision: 1, SourceStatus: snap.Status, ActivityTrusted: true}
 	return q, saveQuote(ctx, tx, id, "open", "open", nil, q)
+}
+
+// UpgradeOpenMarketsTx appends one V3 publication for each active market that
+// still points at an older strategy. Earlier quote_history rows and fills
+// remain immutable. A repeated startup migration skips markets already on V3.
+func (s *Service) UpgradeOpenMarketsTx(ctx context.Context, tx pgx.Tx) error {
+	rows, err := tx.Query(ctx, `SELECT market_id FROM trading_markets
+ WHERE status IN ('listed','suspended','sell_only') ORDER BY market_id`)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.upgradeOpenMarketTx(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) upgradeOpenMarketTx(ctx context.Context, tx pgx.Tx, id int64) error {
+	market, err := lockMarket(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	var status string
+	var marketReserve int64
+	if err := tx.QueryRow(ctx, `SELECT status,reserve_quantity FROM trading_markets WHERE market_id=$1 FOR UPDATE`, id).Scan(&status, &marketReserve); err != nil {
+		return err
+	}
+	if status == "settled" || status == "delisted" {
+		return nil
+	}
+	prior, err := loadQuote(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	var held, holders int64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(quantity),0)::bigint,count(*)::bigint FROM positions
+ WHERE market_id=$1 AND quantity>0`, id).Scan(&held, &holders); err != nil {
+		return err
+	}
+	if prior.BasePriceMinor != market.BasePriceMinor || prior.IssuedQuantity != market.IssuedQuantity ||
+		prior.Q != held || prior.N != holders || marketReserve != market.IssuedQuantity-held {
+		return ErrActivity
+	}
+	previous, err := activityAt(ctx, tx, id, 0, prior.AsOf)
+	if err != nil {
+		return err
+	}
+	if !previous.matches(prior) {
+		return ErrActivity
+	}
+	if prior.Version == AMMVersion && prior.PrecisionVersion == AMMPrecision {
+		return nil
+	}
+	at := s.instant()
+	if at.Before(prior.AsOf) {
+		return ErrConflict
+	}
+	active, err := activityAt(ctx, tx, id, 0, at)
+	if err != nil {
+		return err
+	}
+	snapshot, err := readSnapshot(ctx, tx, at)
+	if err != nil {
+		return err
+	}
+	in := Input{AsOf: at, BasePriceMinor: market.BasePriceMinor, IssuedQuantity: market.IssuedQuantity,
+		N: holders, Q: held, U24h: active.players, SnapshotID: snapshot.ID, K: snapshot.K}
+	if _, err := AMMCover(in); err != nil {
+		return err
+	}
+	if err := AMMValidateMaximum(in); err != nil {
+		return err
+	}
+	p, err := EvaluateAMM(in)
+	if err != nil {
+		return err
+	}
+	quote := Quote{Projection: p, Revision: prior.Revision + 1, T24h: active.trades,
+		TurnoverMinor: active.turnover, LastGrowthAt: prior.LastGrowthAt,
+		SourceStatus: snapshot.Status, ActivityTrusted: true}
+	return saveQuote(ctx, tx, id, "tick", "amm-v3-cutover", &prior.Input, quote)
 }
 
 func loadQuote(ctx context.Context, tx pgx.Tx, marketID int64) (Quote, error) {
@@ -137,6 +225,9 @@ func loadQuote(ctx context.Context, tx pgx.Tx, marketID int64) (Quote, error) {
 }
 
 func marketFrame(ctx context.Context, tx pgx.Tx, prior Quote, order Order, at time.Time) (frame, error) {
+	if prior.Version != AMMVersion || prior.PrecisionVersion != AMMPrecision {
+		return frame{}, ErrConflict
+	}
 	if at.Before(prior.AsOf) {
 		return frame{}, ErrConflict
 	}
@@ -157,9 +248,8 @@ func marketFrame(ctx context.Context, tx pgx.Tx, prior Quote, order Order, at ti
 	if err != nil {
 		return frame{}, err
 	}
-	in := advanceVolume(prior.Projection, at)
-	in.U24h = a.players
-	in.K, in.SnapshotID = snap.K, snap.ID
+	in := Input{AsOf: at, BasePriceMinor: prior.BasePriceMinor, IssuedQuantity: prior.IssuedQuantity,
+		N: prior.N, Q: prior.Q, U24h: a.players, K: snap.K, SnapshotID: snap.ID}
 	return frame{input: in, activity: a, revision: prior.Revision, lastGrowth: prior.LastGrowthAt, source: snap.Status}, nil
 }
 
@@ -175,23 +265,38 @@ func (s *Service) Project(ctx context.Context, tx pgx.Tx, order Order) (TradePro
 // ProjectBuyout prices a simultaneous exit of all locked positions. Each
 // holder participates in U, while N and Q become zero in a single step.
 func (s *Service) ProjectBuyout(ctx context.Context, tx pgx.Tx, marketID int64, holders []Holder) (TradeProjection, error) {
-	if len(holders) == 0 {
+	if marketID <= 0 || len(holders) == 0 {
 		return TradeProjection{}, ErrInvalid
 	}
 	order := Order{MarketID: marketID}
+	seen := make(map[int64]struct{}, len(holders))
 	for _, h := range holders {
+		if h.PlayerID <= 0 || h.Quantity <= 0 {
+			return TradeProjection{}, ErrInvalid
+		}
+		if _, ok := seen[h.PlayerID]; ok {
+			return TradeProjection{}, ErrInvalid
+		}
+		seen[h.PlayerID] = struct{}{}
+		if order.QuantityDelta < -int64(^uint64(0)>>1)+h.Quantity {
+			return TradeProjection{}, ErrInvalid
+		}
 		order.QuantityDelta -= h.Quantity
 	}
 	return s.project(ctx, tx, order, holders)
 }
 
 func (s *Service) project(ctx context.Context, tx pgx.Tx, order Order, holders []Holder) (TradeProjection, error) {
-	if _, err := lockMarket(ctx, tx, order.MarketID); err != nil {
+	market, err := lockMarket(ctx, tx, order.MarketID)
+	if err != nil {
 		return TradeProjection{}, err
 	}
 	prior, err := loadQuote(ctx, tx, order.MarketID)
 	if err != nil {
 		return TradeProjection{}, err
+	}
+	if prior.BasePriceMinor != market.BasePriceMinor || prior.IssuedQuantity != market.IssuedQuantity {
+		return TradeProjection{}, ErrActivity
 	}
 	f, err := marketFrame(ctx, tx, prior, order, s.instant())
 	if err != nil {
@@ -227,21 +332,12 @@ func (s *Service) project(ctx context.Context, tx pgx.Tx, order Order, holders [
 			after.U24h++
 		}
 	}
-	after.Held = nil
-	if after.Q > after.Peak.To {
-		after.Peak = after.Peak.extend(after.Q, after.AsOf)
-	} else if after.Q > 0 && !after.Peak.contains(after.Q) {
-		after.Held, err = earlierBand(ctx, tx, order.MarketID, after.Q)
-		if err != nil {
-			return TradeProjection{}, err
-		}
-	}
 	p := TradeProjection{tx: tx, order: order, frame: f, after: after, buyout: slices.Clone(holders)}
-	p.Before, err = evaluateVolume(f.input)
+	p.Before, err = EvaluateAMM(f.input)
 	if err != nil {
 		return TradeProjection{}, err
 	}
-	p.After, err = evaluateVolume(after)
+	p.After, err = EvaluateAMM(after)
 	if err != nil {
 		return TradeProjection{}, err
 	}
@@ -302,9 +398,17 @@ func fillQuote(ctx context.Context, tx pgx.Tx, p TradeProjection, gross economy.
 	if prior.Revision != f.revision {
 		return Quote{}, ErrConflict
 	}
-	result, err := evaluateVolume(p.after)
+	before, err := EvaluateAMM(f.input)
 	if err != nil {
 		return Quote{}, err
+	}
+	result, err := EvaluateAMM(p.after)
+	if err != nil {
+		return Quote{}, err
+	}
+	expected, _, err := AMMTrade(before, result, p.order.QuantityDelta)
+	if err != nil || expected != gross {
+		return Quote{}, ErrConflict
 	}
 	turnover, err := f.activity.turnover.Add(gross)
 	if err != nil {
@@ -319,12 +423,25 @@ func fillQuote(ctx context.Context, tx pgx.Tx, p TradeProjection, gross economy.
 
 // ApplyBuyoutTx publishes one fill quote. The run groups all participant
 // deltas for activity and preserves the complete personal holding history.
-func (s *Service) ApplyBuyoutTx(ctx context.Context, tx pgx.Tx, runID int64, unit economy.Amount, p TradeProjection) (Quote, error) {
-	if p.tx != tx || len(p.buyout) == 0 || runID <= 0 || unit <= 0 {
+func (s *Service) ApplyBuyoutTx(ctx context.Context, tx pgx.Tx, runID int64, grossByPlayer map[int64]economy.Amount, p TradeProjection) (Quote, error) {
+	if p.tx != tx || len(p.buyout) == 0 || runID <= 0 || len(grossByPlayer) != len(p.buyout) {
 		return Quote{}, ErrConflict
 	}
-	gross, err := unit.Mul(-p.order.QuantityDelta)
-	if err != nil {
+	gross := economy.Amount(0)
+	playerGross := make([]int64, len(p.buyout))
+	for i, holder := range p.buyout {
+		amount, ok := grossByPlayer[holder.PlayerID]
+		if !ok || amount < 0 {
+			return Quote{}, ErrConflict
+		}
+		var err error
+		gross, err = gross.Add(amount)
+		if err != nil {
+			return Quote{}, ErrInvalid
+		}
+		playerGross[i] = int64(amount)
+	}
+	if gross <= 0 {
 		return Quote{}, ErrInvalid
 	}
 	q, err := fillQuote(ctx, tx, p, gross)
@@ -337,8 +454,8 @@ func (s *Service) ApplyBuyoutTx(ctx context.Context, tx pgx.Tx, runID int64, uni
 	}
 	event := "buyout:" + strconv.FormatInt(runID, 10)
 	_, err = tx.Exec(ctx, `INSERT INTO market_fills(event_id,market_id,player_id,executed_at,quantity_delta,gross_minor,run_id)
- SELECT $1||':'||player_id::text,$2,player_id,$3,-quantity,quantity*$4,$5
- FROM unnest($6::bigint[],$7::bigint[]) AS holders(player_id,quantity)`, event, p.order.MarketID, q.AsOf, unit, runID, ids, quantities)
+ SELECT $1||':'||player_id::text,$2,player_id,$3,-quantity,gross,$4
+ FROM unnest($5::bigint[],$6::bigint[],$7::bigint[]) AS holders(player_id,quantity,gross)`, event, p.order.MarketID, q.AsOf, runID, ids, quantities, playerGross)
 	if err != nil {
 		return Quote{}, err
 	}

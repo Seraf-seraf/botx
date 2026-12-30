@@ -97,7 +97,18 @@ func (l *ledger) move(kind string, owner int64, amount Amount, reason string) (R
 		if err != nil {
 			return Result{}, err
 		}
-		_, err = l.tx.Exec(l.ctx, `INSERT INTO postings(operation_id,wallet_id,delta_minor,before_minor,after_minor) VALUES($1,$2,$3,$4,$5)`, r.OperationID, a.ID, delta, a.Available-delta, a.Available)
+		after := a.Available
+		if a.Kind == "system" {
+			after, err = after.Add(a.Locked)
+			if err != nil {
+				return Result{}, err
+			}
+		}
+		before, err := after.Sub(delta)
+		if err != nil {
+			return Result{}, err
+		}
+		_, err = l.tx.Exec(l.ctx, `INSERT INTO postings(operation_id,wallet_id,delta_minor,before_minor,after_minor) VALUES($1,$2,$3,$4,$5)`, r.OperationID, a.ID, delta, before, after)
 		if err != nil {
 			return Result{}, err
 		}

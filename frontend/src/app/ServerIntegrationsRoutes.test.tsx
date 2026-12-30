@@ -50,7 +50,8 @@ const agent = {id: '10', clientId: 'Portfolio', audience: 'client', scopes: ['cl
   revision: '1', createdAt: date, updatedAt: date};
 const terms = {marketId: '33', ticker: 'STUDY', side: 'buy', quantity: '3', priceMinor: '150', grossMinor: '450',
   rate: '2', feeMinor: '9', netMinor: '459', quoteId: '00000000-0000-4000-8000-000000000033',
-  version: 'v1', marketRevision: '2', policyRevision: '4', beforePriceMinor: '150', afterPriceMinor: '151',
+  version: 'PriceStrategyV3', priceBasis: 'average', spreadPercent: '10', marketRevision: '2', policyRevision: '4',
+  beforePriceMinor: '150', afterPriceMinor: '151',
   availableMinor: '500', positionQuantity: '1', reserveQuantity: '99'};
 function proposal() {
   const now = Date.now();
@@ -195,6 +196,19 @@ it('never revives a pending decision for a new connection to the same agent', as
   window.location.hash = '#' + card;
   expect(await screen.findByText('Подключение отозвано')).toBeInTheDocument();
   expect(screen.queryByRole('button', {name: 'Подтвердить сделку'})).toBeNull();
+});
+
+it('keeps a completed V2 agent trade readable with its historical unit price', async (): Promise<void> => {
+  const pending = proposal();
+  const old = {...pending, status: 'confirmed',
+    terms: {...pending.terms, version: 'PriceStrategyV2', priceBasis: undefined, spreadPercent: undefined},
+    result: {kind: 'trade', status: 'confirmed', requestId: pending.requestId, createdAt: date,
+      receipt: {...receipt, priceBasis: undefined}}};
+  start(card, (path): Response => path === intents + '/21' ? Response.json(old) : Response.json({items: []}));
+  expect(await screen.findByRole('heading', {name: 'Поручение выполнено'})).toBeInTheDocument();
+  expect(await screen.findByText('Покупка исполнена')).toBeInTheDocument();
+  expect(screen.getByText('Цена акции')).toBeInTheDocument();
+  expect(screen.queryByText('Средняя цена')).toBeNull();
 });
 
 const botConnection = {id: '22', ownerId: '7', botId: id, audience: 'http', mask: 'bxk.••••AAAAAA',

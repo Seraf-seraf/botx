@@ -3,7 +3,6 @@ package trading
 import (
 	"context"
 	"errors"
-	"math/big"
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
@@ -24,6 +23,7 @@ type Terms struct {
 	Ticker     string         `json:"ticker"`
 	PriceMinor economy.Amount `json:"priceMinor,string"`
 	GrossMinor economy.Amount `json:"grossMinor,string"`
+	PriceBasis string         `json:"priceBasis,omitempty"`
 	Rate       string         `json:"rate"`
 	FeeMinor   economy.Amount `json:"feeMinor,string"`
 	NetMinor   economy.Amount `json:"netMinor,string"`
@@ -36,6 +36,7 @@ type Quote struct {
 	IssuedAt           time.Time       `json:"issuedAt"`
 	ExpiresAt          time.Time       `json:"expiresAt,omitzero"`
 	Version            string          `json:"version,omitempty"`
+	SpreadPercent      string          `json:"spreadPercent,omitempty"`
 	MarketRevision     int64           `json:"marketRevision,string"`
 	PolicyRevision     int64           `json:"policyRevision,string"`
 	BeforePriceMinor   economy.Amount  `json:"beforePriceMinor,string"`
@@ -60,27 +61,30 @@ func (q Quote) expired(at time.Time) bool {
 	return !at.Before(q.ExpiresAt)
 }
 
-// Compare exact expressions before choosing the executable cent price.
-// BE05 has rounded each unit once. Present that exact amount to BE03 in BC.
-func calculate(o Order, before, after pricing.Projection, rate string) (Terms, error) {
-	unit := before.PriceMinor
-	cmp := before.ComparePrice(after)
-	if o.Side == "buy" && cmp < 0 || o.Side == "sell" && cmp > 0 {
-		unit = after.PriceMinor
+// Commission applies to the whole package. Its rounded average price is
+// for display and never determines the amount posted to the wallets.
+func calculate(o Order, before, after pricing.Projection, rate string) (Terms, economy.Amount, error) {
+	delta := o.Quantity
+	if o.Side == "sell" {
+		delta = -delta
 	}
-	price := big.NewRat(int64(unit), 100).FloatString(2)
-	c, err := economy.Calculate(o.Side, price, o.Quantity, rate)
+	gross, coverDelta, err := pricing.AMMTrade(before, after, delta)
 	if err != nil {
-		return Terms{}, err
+		return Terms{}, 0, err
 	}
-	return Terms{Order: o, PriceMinor: c.Unit, GrossMinor: c.Base, Rate: c.Rate, FeeMinor: c.Fee, NetMinor: c.Total}, nil
+	c, err := economy.CalculateGross(o.Side, gross, o.Quantity, rate)
+	if err != nil {
+		return Terms{}, 0, err
+	}
+	return Terms{Order: o, PriceMinor: c.Unit, GrossMinor: c.Base, PriceBasis: "average", Rate: c.Rate, FeeMinor: c.Fee, NetMinor: c.Total}, coverDelta, nil
 }
 
 type preview struct {
 	quoteRecord
-	order     pricing.Order
-	pair      pricing.TradeProjection
-	reserveBC economy.Amount
+	order      pricing.Order
+	pair       pricing.TradeProjection
+	reserveBC  economy.Amount
+	coverDelta economy.Amount
 }
 
 func (v preview) fundsCode(net economy.Amount) string {
@@ -105,7 +109,7 @@ func (s *Service) preview(ctx context.Context, tx pgx.Tx, playerID int64, o Orde
 	if v.Code = m.tradeCode(policy, o.Side, 0, v.IssuedAt); v.Code != "" {
 		return v, nil
 	}
-	err := tx.QueryRow(ctx, `SELECT COALESCE(w.available_minor,0),COALESCE(p.quantity,0),r.available_minor
+	err := tx.QueryRow(ctx, `SELECT COALESCE(w.available_minor,0),COALESCE(p.quantity,0),r.locked_minor
  FROM wallets r LEFT JOIN wallets w ON w.user_id=$1
  LEFT JOIN positions p ON p.player_id=$1 AND p.market_id=$2 WHERE r.kind='system'`, playerID, m.ID).Scan(
 		&v.AvailableMinor, &v.PositionQuantity, &v.reserveBC)
@@ -138,17 +142,23 @@ func (s *Service) preview(ctx context.Context, tx pgx.Tx, playerID int64, o Orde
 	v.Before, v.After = before.Input, after.Input
 	v.Version, v.PrecisionVersion = before.Version, before.PrecisionVersion
 	v.BeforePriceMinor, v.AfterPriceMinor = before.PriceMinor, after.PriceMinor
-	terms, err := calculate(o, before, after, rate)
+	terms, coverDelta, err := calculate(o, before, after, rate)
 	if err != nil {
 		v.Code = "overflow"
 		return v, nil
 	}
 	v.Terms = terms
+	v.coverDelta = coverDelta
+	v.SpreadPercent = pricing.AMMSpreadPercent
 	v.Ticker = m.Ticker
 	if v.Code = m.tradeCode(policy, o.Side, v.GrossMinor, v.IssuedAt); v.Code != "" {
 		return v, nil
 	}
 	if v.Code = v.fundsCode(v.NetMinor); v.Code == "" {
+		if v.Side == "sell" && -v.coverDelta < v.NetMinor {
+			v.Code = "insufficient_reserve"
+			return v, nil
+		}
 		v.ExpiresAt = v.IssuedAt.Add(quoteLifetime)
 	}
 	return v, nil

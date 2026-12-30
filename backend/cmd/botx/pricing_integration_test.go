@@ -114,7 +114,7 @@ func TestPricingAPI(t *testing.T) {
 	order := pricing.Order{MarketID: 2, PlayerID: 1, QuantityDelta: 2}
 	projection, err := markets.Project(ctx, tx, order)
 	must(err)
-	_, err = markets.ApplyFillTx(ctx, tx, pricing.Fill{Order: order, EventID: "private-event", GrossMinor: 24680}, projection)
+	_, err = markets.ApplyFillTx(ctx, tx, pricing.Fill{Order: order, EventID: "private-event", GrossMinor: 22284}, projection)
 	must(err)
 	must(tx.Commit(ctx))
 	first := get(player, "markets/1", 200)
@@ -122,10 +122,10 @@ func TestPricingAPI(t *testing.T) {
 		t.Fatal(first)
 	}
 	q := get(other, "markets/2", 200)
-	if q["N"] != "1" || q["Q"] != "2" || q["T24h"] != "1" || q["U24h"] != "1" || q["L"] != "1.125" || q["turnoverMinor"] != "24680" || q["activityTrusted"] != true {
+	if q["N"] != "1" || q["Q"] != "2" || q["T24h"] != "1" || q["U24h"] != "1" || q["pricingModel"] != "amm" || q["spreadPercent"] != "10" || q["virtualSharesAtOpen"] != "200" || q["turnoverMinor"] != "22284" || q["activityTrusted"] != true {
 		t.Fatal(q)
 	}
-	for _, field := range []string{"K", "H", "S", "D", "playerId", "ownerId", "positions", "reserveQuantity", "lastGrowthAt"} {
+	for _, field := range []string{"K", "H", "L", "S", "D", "playerId", "ownerId", "positions", "reserveQuantity", "lastGrowthAt"} {
 		if _, ok := q[field]; ok {
 			t.Errorf("private %s: %v", field, q)
 		}
@@ -154,8 +154,16 @@ func TestPricingAPI(t *testing.T) {
 		}
 	}
 	diagnostics := get(admin, "admin/markets/2/metrics", 200)
-	if diagnostics["priceMinor"] != q["priceMinor"] || diagnostics["K"] != "1.0005" || diagnostics["Lwindow"] != "1" || diagnostics["snapshotId"] != "1" || diagnostics["reserveQuantity"] != "98" || diagnostics["lastGrowthAt"] == nil || diagnostics["version"] != "PriceStrategyV2" || diagnostics["S"] == nil || diagnostics["D"] == nil || diagnostics["H"] == nil {
+	if diagnostics["priceMinor"] != q["priceMinor"] || diagnostics["K"] != "1.0005" || diagnostics["snapshotId"] != "1" ||
+		diagnostics["lastGrowthAt"] != q["asOf"] ||
+		diagnostics["reserveQuantity"] != "98" || diagnostics["pricingModel"] != "amm" || diagnostics["version"] != "PriceStrategyV3" ||
+		diagnostics["precisionVersion"] != "rat-amm-v1" || diagnostics["virtualSharesAtOpen"] != "200" || diagnostics["spreadPercent"] != "10" {
 		t.Fatal(diagnostics)
+	}
+	for _, key := range []string{"L", "Lwindow", "windowStart", "H", "A", "S", "D"} {
+		if _, found := diagnostics[key]; found {
+			t.Errorf("unexpected AMM field %s", key)
+		}
 	}
 	if v := get(admin, source, 200); v["status"] != "stale" || v["K"] != "1.0005" || v["btcChangePercent"] != "5" || v["gramChangePercent"] != "-2" || v["lastSuccessAt"] == nil {
 		t.Fatal(v)

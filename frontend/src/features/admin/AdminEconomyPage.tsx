@@ -130,11 +130,12 @@ export function ConnectedEconomy({source, setup = false}: {source: ServerSource;
       <Row title="Оборот и комиссии" to="/admin/economy/turnover" />
       <Card className={panel.card ?? ''}>
         <h2>Системный резерв</h2>
-        <strong>{data.configured ? bc(data.reserveMinor) : 'Не настроен'}</strong>
+        <strong>{data.configured ? bc(String(BigInt(data.reserveMinor) + BigInt(data.lockedMinor))) : 'Не настроен'}</strong>
         {data.configured && (
           <>
             <p>Начальный резерв · {bc(data.initialMinor)}</p>
-            <p>Заблокировано · {bc(data.lockedMinor)}</p>
+            <p>Свободно · {bc(data.reserveMinor)}</p>
+            <p>На выкуп акций · {bc(data.lockedMinor)}</p>
             <p>
               {data.startCovered
                 ? 'Средств на стартовое начисление достаточно'

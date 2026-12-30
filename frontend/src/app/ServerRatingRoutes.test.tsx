@@ -9,8 +9,9 @@ const asOf = '2026-12-27T13:16:30Z';
 const publishedAt = '2026-12-27T13:15:00Z';
 const voteSummary = {score: '3.38', rank: '1', n: '3', publishedAt};
 const ranked = {marketId, botId: '4', ticker: 'REAL', username: 'real_bot', priceMinor: '250', T24h: '10', U24h: '3', voteSummary};
-const quote = {...ranked, status: 'open', revision: '2', asOf, issuedQuantity: '100', capitalizationMinor: '25000',
-  turnoverMinor: '12500', N: '2', Q: '5', L: '1.25', activityTrusted: true, sourceStatus: 'fresh',
+const quote = {...ranked, status: 'open', revision: '2', asOf, issuedQuantity: '100', pricingModel: 'amm',
+  virtualSharesAtOpen: '200', spreadPercent: '10', capitalizationMinor: '25000',
+  turnoverMinor: '12500', N: '2', Q: '5', activityTrusted: true, sourceStatus: 'fresh',
   dataStatus: 'fresh', tradingEnabled: false};
 const own = {marketId, revision: '0', blocked: false};
 const saved = {...own, id: '18', revision: '1', value: 5, updatedAt: asOf};
@@ -175,7 +176,8 @@ it('keeps the ranking, search and direction across paging and a round trip throu
 });
 
 it('opens a delisted market from the buyback receipt without trading or a pending rating', async (): Promise<void> => {
-  const closed = {...quote, marketId: '1', ticker: 'QST', tradingStatus: 'delisted', marketRevision: '11', serverTime: asOf,
+  const closed = {...quote, marketId: '1', ticker: 'QST', pricingModel: undefined, virtualSharesAtOpen: undefined,
+    spreadPercent: undefined, tradingStatus: 'delisted', marketRevision: '11', serverTime: asOf,
     buyEnabled: false, sellEnabled: false, availableToBuy: '0', N: '0', Q: '0', voteSummary: undefined};
   const calls = start('/trades/5', ({url}: Call): Response => {
     if (url.pathname.endsWith('/trades/5')) return Response.json({marketId: '1', ticker: 'QST', id: '5', operationId: '8',
@@ -185,8 +187,8 @@ it('opens a delisted market from the buyback receipt without trading or a pendin
     if (url.pathname.endsWith('/markets/1/history')) return Response.json({marketId: '1', range: '1d', asOf, points: [closed]});
     if (url.pathname.endsWith('/markets/1')) return Response.json(closed);
     if (url.pathname.endsWith('/markets/1/metrics')) return Response.json({...closed, basePriceMinor: '250',
-      baseCapitalizationMinor: '25000', reserveQuantity: '100', version: 'PriceStrategyV1', precisionVersion: 'rat-decay-v1',
-      snapshotId: '11', H: '0', K: '1', D: '1', S: '0', A: '0', Lwindow: '1.125', windowStart: asOf});
+      baseCapitalizationMinor: '25000', reserveQuantity: '100', version: 'PriceStrategyV2', precisionVersion: 'rat-decay-v2',
+      snapshotId: '11', K: '1'});
     return failure(404);
   }, true);
   fireEvent.click(await screen.findByRole('link', {name: 'К рынку QST'}));
@@ -197,10 +199,15 @@ it('opens a delisted market from the buyback receipt without trading or a pendin
   fireEvent.click(screen.getByRole('link', {name: /Показатели рынка/}));
   await screen.findByRole('heading', {name: 'Показатели QST'});
   expect(screen.getByText('Оценки закрыты.')).toBeInTheDocument();
+  expect(screen.getByText('Доступно к покупке').parentElement).toHaveTextContent('0');
+  expect(screen.queryByText('Разница цен покупки и продажи')).toBeNull();
   expect(screen.queryByText('Топ ещё не опубликован')).toBeNull();
   click('Назад');
   fireEvent.click(await screen.findByRole('link', {name: /Диагностика рынка/}));
-  await screen.findByText('PriceStrategyV1');
+  await screen.findByText('PriceStrategyV2');
+  expect(screen.queryByText('Автоматический маркетмейкер')).toBeNull();
+  expect(screen.queryByText('Разница цен покупки и продажи')).toBeNull();
+  expect(screen.queryByText('Покупок не было')).toBeNull();
   expect(screen.queryByText('Топ ещё не опубликован')).toBeNull();
   expect(calls.some(({url}: Call): boolean => url.pathname.endsWith('/vote'))).toBe(false);
 });
@@ -451,17 +458,17 @@ it('opens an administrative market rating, returns from its votes and keeps trad
   const calls = start('/admin/markets/' + marketId + '/metrics', ({url}: Call): Response => {
     if (url.pathname.endsWith('/votes')) return Response.json({items: [adminVote]});
     return Response.json({...quote, basePriceMinor: '10000', baseCapitalizationMinor: '1000000', reserveQuantity: '95',
-      version: 'PriceStrategyV1', precisionVersion: 'rat-decay-v1', snapshotId: '11', H: '0.1', K: '1.0005',
-      D: '1.03', S: '0.06', A: '0.02', Lwindow: '1.125', windowStart: asOf});
+      version: 'PriceStrategyV3', precisionVersion: 'rat-amm-v1', snapshotId: '11', K: '1.0005',
+      pricingModel: 'amm', virtualSharesAtOpen: '200', spreadPercent: '10'});
   }, true);
   await screen.findByText('Рейтинг игроков');
   expect(screen.getByText('3,38 из 5')).toBeInTheDocument();
-  expect(screen.getByText('1,25')).toBeInTheDocument();
+  expect(screen.getByText('1,0005')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('link', {name: /Голоса за REAL/}));
   await screen.findByRole('link', {name: /REAL/});
   expect(calls.at(-1)?.url.searchParams.get('marketId')).toBe(marketId);
   click('Назад');
-  await screen.findByText('PriceStrategyV1');
+  await screen.findByText('Автоматический маркетмейкер');
 });
 
 it('ignores a late response from the previous sort and rejects mixed generations', async (): Promise<void> => {

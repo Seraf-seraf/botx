@@ -61,18 +61,25 @@ function terms(v: unknown): v is TradeTerms {
   )
     return false;
   if (v.priceMinor === '0')
-    return text(v.code) && v.rate === '' && v.grossMinor === '0' && v.feeMinor === '0' && v.netMinor === '0';
+    return text(v.code) && v.rate === '' && (v.priceBasis === undefined || v.priceBasis === 'unit') &&
+      v.grossMinor === '0' && v.feeMinor === '0' && v.netMinor === '0';
   const gross = BigInt(v.grossMinor);
   const fee = BigInt(v.feeMinor);
+  if (v.priceBasis !== undefined && v.priceBasis !== 'unit' && v.priceBasis !== 'average') return false;
+  const price = BigInt(v.priceMinor);
+  const quantity = BigInt(v.quantity);
+  const validPrice = v.priceBasis === 'average'
+    ? (2n * price - 1n) * quantity <= 2n * gross && 2n * gross < (2n * price + 1n) * quantity
+    : price * quantity === gross;
   return (
     typeof v.rate === 'string' &&
     /^\d+(\.\d+)?$/.test(v.rate) &&
-    BigInt(v.priceMinor) * BigInt(v.quantity) === gross &&
+    validPrice &&
     BigInt(v.netMinor) === (v.side === 'buy' ? gross + fee : gross - fee)
   );
 }
 
-export function validQuote(v: unknown): v is ExecutionQuote {
+export function validQuote(v: unknown, historical = false): v is ExecutionQuote {
   if (
     !record(v) ||
     !terms(v) ||
@@ -90,11 +97,15 @@ export function validQuote(v: unknown): v is ExecutionQuote {
   )
     return false;
   if (v.code !== undefined) return text(v.code) && v.quoteId === undefined && v.expiresAt === undefined;
+  const liveModel = v.version === 'PriceStrategyV3' && v.priceBasis === 'average' && v.spreadPercent === '10';
+  const historicalModel = historical && (v.version === 'PriceStrategyV1' || v.version === 'PriceStrategyV2') &&
+    (v.priceBasis === undefined || v.priceBasis === 'unit') && v.spreadPercent === undefined;
   return (
     text(v.quoteId) &&
     uuid.test(v.quoteId) &&
     instant(v.expiresAt) &&
     text(v.version) &&
+    (liveModel || historicalModel) &&
     Date.parse(v.expiresAt) - Date.parse(v.issuedAt) === 30_000 &&
     positive(v.priceMinor) &&
     positive(v.beforePriceMinor) &&
@@ -175,7 +186,7 @@ function market(v: unknown): v is TradingMarket {
 }
 
 function payout(v: unknown): v is Payout {
-  return (
+  if (
     record(v) &&
     positive(v.playerId) &&
     positive(v.receiptId) &&
@@ -184,7 +195,16 @@ function payout(v: unknown): v is Payout {
     count(v.feeMinor) &&
     count(v.netMinor) &&
     BigInt(v.grossMinor) - BigInt(v.feeMinor) === BigInt(v.netMinor)
-  );
+  ) {
+    if (v.priceBasis === undefined || v.priceBasis === 'unit') return v.priceMinor === undefined ||
+      positive(v.priceMinor) && BigInt(v.priceMinor) * BigInt(v.quantity) === BigInt(v.grossMinor);
+    if (v.priceBasis !== 'average' || !positive(v.priceMinor)) return false;
+    const price = BigInt(v.priceMinor);
+    const quantity = BigInt(v.quantity);
+    const gross = BigInt(v.grossMinor);
+    return (2n * price - 1n) * quantity <= 2n * gross && 2n * gross < (2n * price + 1n) * quantity;
+  }
+  return false;
 }
 
 function delisting(v: unknown, id: string, cursor: string): v is Delisting {
@@ -210,7 +230,7 @@ function delisting(v: unknown, id: string, cursor: string): v is Delisting {
       c.side !== 'sell' ||
       !positive(c.beforePriceMinor) ||
       !positive(c.afterPriceMinor) ||
-      !text(c.version) ||
+      !text(c.version) || (c.priceBasis === 'average' && c.version !== 'PriceStrategyV3') ||
       !instant(c.calculatedAt))
   )
     return false;
@@ -280,7 +300,7 @@ function sameOrder(a: TradeTerms, b: TradeTerms): boolean {
   return a.marketId === b.marketId && a.side === b.side && a.quantity === b.quantity && a.ticker === b.ticker;
 }
 
-export function validResult(v: unknown, pending: Pending): v is TradingOutcome {
+export function validResult(v: unknown, pending: Pending, historical = false): v is TradingOutcome {
   if (
     !record(v) ||
     v.requestId !== pending.requestId ||
@@ -294,7 +314,7 @@ export function validResult(v: unknown, pending: Pending): v is TradingOutcome {
     const q = command?.quote;
     if (v.status === 'rejected')
       return (
-        v.receipt === undefined && (v.quote === undefined || (validQuote(v.quote) && (!q || sameOrder(q, v.quote))))
+        v.receipt === undefined && (v.quote === undefined || (validQuote(v.quote, historical) && (!q || sameOrder(q, v.quote))))
       );
     const r = v.receipt;
     return (
@@ -303,6 +323,7 @@ export function validResult(v: unknown, pending: Pending): v is TradingOutcome {
       (!q ||
         (sameOrder(q, r) &&
           q.quoteId === r.quoteId &&
+          q.priceBasis === r.priceBasis &&
           q.priceMinor === r.priceMinor &&
           q.rate === r.rate &&
           q.feeMinor === r.feeMinor &&
@@ -497,7 +518,7 @@ export class TradingClient {
           result = await this.reconcile(pending);
         }
       } else result = await this.reconcile(pending);
-      if (!validResult(result, pending)) invalid();
+      if (!validResult(result, pending, !pending.command)) invalid();
       this.clear(pending);
       return result;
     } finally {

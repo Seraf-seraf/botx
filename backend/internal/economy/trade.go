@@ -11,6 +11,7 @@ import (
 type Trade struct {
 	RequestID, Side, Rate string
 	Gross, Fee, Net       Amount
+	CoverDelta            Amount
 	ExecutedAt            time.Time
 }
 
@@ -39,12 +40,14 @@ func PostTradeTx(ctx context.Context, tx pgx.Tx, p identity.Principal, policy Tr
 	delta := trade.Net
 	switch trade.Side {
 	case "buy":
-		if trade.Rate != policy.BuyRate || trade.Net-trade.Gross != trade.Fee {
+		difference, err := trade.Net.Sub(trade.Gross)
+		if err != nil || trade.Rate != policy.BuyRate || difference != trade.Fee || trade.CoverDelta <= 0 {
 			return TradePosting{}, ErrInvalid
 		}
 		delta = -delta
 	case "sell":
-		if trade.Rate != policy.SellRate || trade.Gross-trade.Net != trade.Fee {
+		difference, err := trade.Gross.Sub(trade.Net)
+		if err != nil || trade.Rate != policy.SellRate || difference != trade.Fee || trade.CoverDelta >= 0 {
 			return TradePosting{}, ErrInvalid
 		}
 	default:
@@ -68,7 +71,8 @@ func PostTradeTx(ctx context.Context, tx pgx.Tx, p identity.Principal, policy Tr
 // PostBuyoutTx disburses one authorized sale to all holders or none. Order
 // limits and voluntary trading switches do not alter a mandatory buyout.
 func PostBuyoutTx(ctx context.Context, tx pgx.Tx, policy TradePolicy, actorID int64, reason string, trade Trade, payments map[int64]Amount) (BuyoutPosting, error) {
-	if !policy.Configured || trade.Side != "sell" || trade.Rate != policy.SellRate || trade.Gross <= 0 || trade.Fee < 0 || trade.Net < 0 || trade.Gross-trade.Net != trade.Fee {
+	difference, err := trade.Gross.Sub(trade.Net)
+	if !policy.Configured || trade.Side != "sell" || trade.Rate != policy.SellRate || trade.Gross <= 0 || trade.Fee < 0 || trade.Net < 0 || err != nil || difference != trade.Fee || trade.CoverDelta >= 0 {
 		return BuyoutPosting{}, ErrInvalid
 	}
 	ids := make([]int64, 0, len(payments))
@@ -87,11 +91,18 @@ func PostBuyoutTx(ctx context.Context, tx pgx.Tx, policy TradePolicy, actorID in
 	if len(accounts) != len(ids)+1 || accounts[0].Kind != "system" {
 		return BuyoutPosting{}, ErrInvalid
 	}
-	if available := accounts[0].Available; available < trade.Net {
-		return BuyoutPosting{Deficit: trade.Net - available}, nil
+	systemDelta, err := (-trade.Net).Sub(trade.CoverDelta)
+	if err != nil {
+		return BuyoutPosting{}, err
+	}
+	systemAfter, err := accounts[0].Available.Add(systemDelta)
+	if err != nil {
+		return BuyoutPosting{}, err
+	}
+	if systemAfter < 0 {
+		return BuyoutPosting{Deficit: -systemAfter}, nil
 	}
 	deltas := make([]Amount, len(accounts))
-	deltas[0] = -trade.Net
 	left := trade.Net
 	for i, a := range accounts[1:] {
 		amount := payments[a.Owner]
@@ -105,6 +116,7 @@ func PostBuyoutTx(ctx context.Context, tx pgx.Tx, policy TradePolicy, actorID in
 		return BuyoutPosting{}, ErrInvalid
 	}
 	l := ledger{tx: tx, ctx: ctx, actor: actorID, key: trade.RequestID, kind: trade.Side, revision: policy.Revision, reason: reason}
+	deltas[0] = -trade.Net
 	r, err := l.postTrade(trade, "admin", accounts, deltas)
 	return BuyoutPosting{OperationID: r.OperationID}, err
 }
@@ -112,25 +124,45 @@ func PostBuyoutTx(ctx context.Context, tx pgx.Tx, policy TradePolicy, actorID in
 // The common reserve receives the entire purchase and funds only the net
 // sale proceeds. The fee is metadata on that same operation.
 func (l *ledger) postTrade(t Trade, initiator string, accounts []balance, deltas []Amount) (Result, error) {
-	r := Result{Status: "confirmed", Amount: t.Gross, Fee: t.Fee, Total: t.Net}
-	if err := l.recordAs(&r, initiator, &t.Rate, &t.ExecutedAt); err != nil {
-		return Result{}, err
+	if len(accounts) == 0 || len(deltas) != len(accounts) {
+		return Result{}, ErrInvalid
+	}
+	// Deltas are movements between wallets. Moving BC into or out of
+	// buyout cover only changes the split inside the system wallet.
+	if t.CoverDelta != 0 && accounts[0].Kind != "system" {
+		return Result{}, ErrInvalid
 	}
 	ids := make([]int64, len(accounts))
 	for i := range accounts {
 		a := &accounts[i]
-		after, err := a.Available.Add(deltas[i])
+		ids[i] = a.ID
+		change := deltas[i]
+		if a.Kind == "system" {
+			locked, err := a.Locked.Add(t.CoverDelta)
+			if err != nil || locked < 0 {
+				return Result{}, ErrInvalid
+			}
+			change, err = change.Sub(t.CoverDelta)
+			if err != nil {
+				return Result{}, err
+			}
+		}
+		after, err := a.Available.Add(change)
 		if err != nil || after < 0 {
 			return Result{}, ErrInvalid
 		}
-		ids[i] = a.ID
 		a.Available = after
 	}
+	r := Result{Status: "confirmed", Amount: t.Gross, Fee: t.Fee, Total: t.Net}
+	if err := l.recordAs(&r, initiator, &t.Rate, &t.ExecutedAt); err != nil {
+		return Result{}, err
+	}
 	_, err := l.tx.Exec(l.ctx, `WITH moved AS (
- UPDATE wallets w SET available_minor=w.available_minor+d.delta,revision=revision+1
+ UPDATE wallets w SET available_minor=w.available_minor+(d.delta-CASE WHEN w.kind='system' THEN $4::bigint ELSE 0 END),
+ locked_minor=w.locked_minor+CASE WHEN w.kind='system' THEN $4::bigint ELSE 0 END,revision=revision+1
  FROM unnest($2::bigint[],$3::bigint[]) AS d(id,delta) WHERE w.id=d.id
- RETURNING w.id,d.delta,w.available_minor
+ RETURNING w.id,d.delta,w.available_minor+CASE WHEN w.kind='system' THEN w.locked_minor ELSE 0 END AS balance
  ) INSERT INTO postings(operation_id,wallet_id,delta_minor,before_minor,after_minor)
- SELECT $1,id,delta,available_minor-delta,available_minor FROM moved`, r.OperationID, ids, deltas)
+ SELECT $1,id,delta,balance-delta,balance FROM moved`, r.OperationID, ids, deltas, t.CoverDelta)
 	return r, err
 }

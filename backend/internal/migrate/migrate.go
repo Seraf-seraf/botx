@@ -85,9 +85,18 @@ func Check(ctx context.Context, p *pgxpool.Pool) error {
 	return nil
 }
 
-func Apply(ctx context.Context, p *pgxpool.Pool) error { return apply(ctx, p, sqlFiles) }
+// Apply initializes databases without published markets.
+func Apply(ctx context.Context, p *pgxpool.Pool) error {
+	return ApplyWithMarkets(ctx, p, nil)
+}
 
-func apply(ctx context.Context, p *pgxpool.Pool, src fs.FS) error {
+// ApplyWithMarkets publishes the new quotes in the same transaction that
+// funds their buyback. The command supplies the pricing implementation.
+func ApplyWithMarkets(ctx context.Context, p *pgxpool.Pool, upgrade func(context.Context, pgx.Tx) error) error {
+	return apply(ctx, p, sqlFiles, upgrade)
+}
+
+func apply(ctx context.Context, p *pgxpool.Pool, src fs.FS, upgrade func(context.Context, pgx.Tx) error) error {
 	files, err := readFiles(src)
 	if err != nil {
 		return err
@@ -115,6 +124,15 @@ func apply(ctx context.Context, p *pgxpool.Pool, src fs.FS) error {
 		f := files[i]
 		if _, err := tx.Exec(ctx, f.sql); err != nil {
 			return fmt.Errorf("migration %d failed", i+1)
+		}
+		if f.name == "0017_amm.sql" {
+			var published bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM market_price_state)").Scan(&published); err != nil {
+				return errors.New("cannot check published markets")
+			}
+			if published && (upgrade == nil || upgrade(ctx, tx) != nil) {
+				return errors.New("AMM quote migration failed")
+			}
 		}
 		if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations(version,name,checksum,applied_at) VALUES ($1,$2,$3,clock_timestamp())", i+1, f.name, f.checksum); err != nil {
 			return fmt.Errorf("record migration %d failed", i+1)

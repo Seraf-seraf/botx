@@ -64,7 +64,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, cfg.MigrationTimeout)
 	defer cancel()
-	return migrate.Apply(ctx, pool)
+	return migrate.ApplyWithMarkets(ctx, pool, pricing.NewService(pool, time.Now).UpgradeOpenMarketsTx)
 }
 
 func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, token string) error {

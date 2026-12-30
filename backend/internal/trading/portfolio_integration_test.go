@@ -24,24 +24,24 @@ func TestPortfolioCost(t *testing.T) {
 	}
 	first := trade(t, s, p, "two", Order{1, "buy", 2})
 	second := trade(t, s, p, "one", Order{1, "buy", 1})
-	if first.CostMinor != 67877 || second.CostMinor != 102284 {
+	if first.CostMinor != 54212 || second.CostMinor != 82322 {
 		t.Error(first, second)
 	}
 	partial := trade(t, s, p, "partial", Order{1, "sell", 1})
-	// 102284 / 3 rounds to 34095 minor. The final two shares keep 68189.
-	if partial.CostMinor != 68189 || partial.RealizedMinor != partial.NetMinor-34095 {
+	// 82322 / 3 rounds to 27441 minor. The final two shares keep 54881.
+	if partial.CostMinor != 54881 || partial.RealizedMinor != partial.NetMinor-27441 {
 		t.Error(partial)
 	}
 	pf, err := s.Portfolio(ctx, p, 0)
 	must(t, err)
-	if len(pf.Items) != 1 || pf.Items[0].Quantity != 2 || pf.Items[0].CostMinor != 68189 ||
-		pf.Items[0].ValueMinor != 61706 || pf.Items[0].UnrealizedMinor != -6483 || pf.Items[0].SharePercent != "100.00" ||
-		pf.Items[0].IssuePercent != "4.76" || pf.Items[0].ReturnPercent == nil || *pf.Items[0].ReturnPercent != "-9.51" ||
-		pf.UnrealizedMinor != "-6483" || pf.RealizedMinor != fmt.Sprint(partial.RealizedMinor) {
+	if len(pf.Items) != 1 || pf.Items[0].Quantity != 2 || pf.Items[0].CostMinor != 54881 ||
+		pf.Items[0].ValueMinor != 50370 || pf.Items[0].UnrealizedMinor != -4511 || pf.Items[0].SharePercent != "100.00" ||
+		pf.Items[0].IssuePercent != "4.76" || pf.Items[0].ReturnPercent == nil || *pf.Items[0].ReturnPercent != "-8.22" ||
+		pf.UnrealizedMinor != "-4511" || pf.RealizedMinor != fmt.Sprint(partial.RealizedMinor) {
 		t.Error(pf)
 	}
 	closed := trade(t, s, p, "exit", Order{1, "sell", 2})
-	if closed.CostMinor != 0 || closed.RealizedMinor != closed.NetMinor-68189 {
+	if closed.CostMinor != 0 || closed.RealizedMinor != closed.NetMinor-54881 {
 		t.Error(closed)
 	}
 	released := fmt.Sprint(closed.RealizedMinor + partial.RealizedMinor)
@@ -67,13 +67,13 @@ func TestPortfolioValue(t *testing.T) {
 	_, err := economy.NewService(s.db).EnsureInitialGrant(ctx, p, "start")
 	must(t, err)
 	r := trade(t, s, p, "buy", Order{1, "buy", 17})
-	if r.PriceMinor != 24800 {
+	if r.PriceMinor != 21164 || r.GrossMinor != 359790 || r.NetMinor != 377780 {
 		t.Fatal(r)
 	}
 	pf, err := s.Portfolio(ctx, p, 0)
 	must(t, err)
-	if len(pf.Items) != 1 || pf.Items[0].ValueMinor != 421600 || pf.ValueMinor != "421600" ||
-		pf.Items[0].IssuePercent != "17.00" || pf.Items[0].CostMinor != 463760 || pf.Items[0].SharePercent != "100.00" {
+	if len(pf.Items) != 1 || pf.Items[0].PriceMinor != 22029 || pf.Items[0].ValueMinor != 374493 || pf.ValueMinor != "374493" ||
+		pf.Items[0].IssuePercent != "17.00" || pf.Items[0].CostMinor != 377780 || pf.Items[0].SharePercent != "100.00" {
 		t.Fatal(pf)
 	}
 }

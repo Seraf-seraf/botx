@@ -143,7 +143,7 @@ func TestTradingAPI(t *testing.T) {
 		t.Fatal(v)
 	}
 	q := post(player, quotes, buy, 200)
-	if q["priceMinor"] != "31279" || q["rate"] != "10" || q["grossMinor"] != "93837" || q["feeMinor"] != "9384" || q["netMinor"] != "103221" ||
+	if q["priceBasis"] != "average" || q["priceMinor"] != "26133" || q["rate"] != "5" || q["grossMinor"] != "78400" || q["feeMinor"] != "3920" || q["netMinor"] != "82320" ||
 		q["availableMinor"] != "9007199255000001" || stamp(q["expiresAt"]).Sub(stamp(q["issuedAt"])) != 30*time.Second {
 		t.Fatal(q)
 	}
@@ -152,7 +152,7 @@ func TestTradingAPI(t *testing.T) {
 	}
 	post(other, "trades", confirm("attempt", q), 404)
 	post(player, "trades", confirm("grant", q), 409)
-	const limit = `{"requestId":"lower","expectedRevision":"2","reason":"policy","maxOrderGrossMinor":"93836"}`
+	const limit = `{"requestId":"lower","expectedRevision":"2","reason":"policy","maxOrderGrossMinor":"78399"}`
 	post(admin, market+"limits", limit, 200)
 	if v := post(admin, market+"limits", strings.Replace(limit, "lower", "concurrent", 1), 409); v["code"] != "stale" {
 		t.Fatal(v)
@@ -178,8 +178,8 @@ func TestTradingAPI(t *testing.T) {
 	body := confirm("buy", fresh)
 	completed := post(player, "trades", body, 200)
 	r := completed["receipt"].(map[string]any)
-	if completed["status"] != "confirmed" || r["balanceMinor"] != "9007199254896780" || r["positionQuantity"] != "3" || r["reserveQuantity"] != "39" ||
-		r["netMinor"] != fresh["netMinor"] || r["quoteId"] != fresh["quoteId"] || stamp(r["executedAt"]).Before(stamp(fresh["issuedAt"])) {
+	if completed["status"] != "confirmed" || r["balanceMinor"] != "9007199254917681" || r["positionQuantity"] != "3" || r["reserveQuantity"] != "39" ||
+		r["priceBasis"] != "average" || r["grossMinor"] != "78400" || r["netMinor"] != fresh["netMinor"] || r["quoteId"] != fresh["quoteId"] || stamp(r["executedAt"]).Before(stamp(fresh["issuedAt"])) {
 		t.Fatal(completed)
 	}
 	trade := "trades/" + r["id"].(string)
@@ -215,7 +215,7 @@ func TestTradingAPI(t *testing.T) {
 	start := post(admin, market+"delisting/start", `{"requestId":"start","reason":"close","expectedRevision":"6"}`, 200)
 	d := get(admin, market+"delisting", 200)
 	m := get(player, "markets/1", 200)
-	if m["sellRate"] != "10" || m["buyoutPending"] == true || m["ownQuantity"] != "3" {
+	if m["sellRate"] != "5" || m["buyoutPending"] == true || m["ownQuantity"] != "3" {
 		t.Fatal("wrong buyout terms", m)
 	}
 	if d["status"] != "scheduled" || d["reason"] != "close" || m["availableToBuy"] != "0" || m["buyEnabled"] != false || m["sellEnabled"] != true || m["tradingStatus"] != "sell_only" ||
@@ -227,7 +227,7 @@ func TestTradingAPI(t *testing.T) {
 	}
 	post(player, quotes, buy, 422)
 	sale := post(player, quotes, strings.Replace(buy, "buy", "sell", 1), 200)
-	if sale["deadline"] != m["deadline"] || sale["netMinor"] != "64800" {
+	if sale["deadline"] != m["deadline"] || sale["priceBasis"] != "average" || sale["grossMinor"] != "70933" || sale["netMinor"] != "67386" {
 		t.Fatal(sale)
 	}
 	post(player, "trades", confirm("sale", sale), 200)
@@ -247,7 +247,7 @@ func TestTradingAPI(t *testing.T) {
 	must(trading.NewService(pool, clock).RunDue(ctx))
 	settled := get(admin, market+"delisting", 200)
 	details := settled["items"].([]any)
-	if settled["status"] != "settled" || len(details) != 2 || settled["calculation"].(map[string]any)["netMinor"] != "129600" {
+	if settled["status"] != "settled" || len(details) != 2 || settled["calculation"].(map[string]any)["netMinor"] != "139957" {
 		t.Fatal(settled)
 	}
 	for i, token := range []string{player, other} {
@@ -259,7 +259,7 @@ func TestTradingAPI(t *testing.T) {
 		path := "trades/" + share["receiptId"].(string)
 		get(admin, path, 404)
 		receipt := get(token, path, 200)
-		if receipt["operationId"] != settled["operationId"] || receipt["netMinor"] != "64800" || receipt["netMinor"] != share["netMinor"] ||
+		if receipt["operationId"] != settled["operationId"] || receipt["priceBasis"] != "average" || receipt["netMinor"] != []string{"69979", "69978"}[i] || receipt["netMinor"] != share["netMinor"] ||
 			receipt["runId"] == nil || receipt["balanceMinor"] == nil || share["balanceMinor"] != nil || receipt["items"] != nil || receipt["playerId"] != nil {
 			t.Fatal(receipt, share)
 		}

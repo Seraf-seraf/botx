@@ -305,6 +305,9 @@ export interface MarketPoint {
 
 export interface PublishedMarket extends MarketIdentity, MarketPoint {
   readonly status: 'open';
+  readonly pricingModel?: 'amm';
+  readonly virtualSharesAtOpen?: string;
+  readonly spreadPercent?: string;
   readonly voteSummary?: PublishedRating;
   readonly capitalizationMinor: string;
   readonly turnoverMinor: string;
@@ -312,7 +315,6 @@ export interface PublishedMarket extends MarketIdentity, MarketPoint {
   readonly Q: string;
   readonly T24h: string;
   readonly U24h: string;
-  readonly L: string;
   readonly activityTrusted: boolean;
   readonly sourceStatus: SourceStatus;
   readonly dataStatus: SourceStatus | 'untrusted';
@@ -383,6 +385,7 @@ export interface TradeTerms {
   rate: string;
   feeMinor: string;
   netMinor: string;
+  readonly priceBasis?: 'unit' | 'average';
 }
 
 export interface ExecutionQuote extends TradeTerms {
@@ -392,6 +395,7 @@ export interface ExecutionQuote extends TradeTerms {
   expiresAt?: string;
   deadline?: string;
   version?: string;
+  spreadPercent?: string;
   marketRevision: string;
   policyRevision: string;
   beforePriceMinor: string;

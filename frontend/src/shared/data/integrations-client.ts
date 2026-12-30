@@ -225,10 +225,11 @@ function validIntent(v: unknown, user: Session['user']): v is AgentIntent {
     return user.roles.includes('admin') && v.terms.requestId === v.requestId && adminTerms(v.kind, v.target, v.terms);
   }
   const q = v.terms;
-  if (v.audience !== 'client' || !validQuote(q) || !q.quoteId || q.quoteId !== v.quoteId ||
+  const historical = v.status !== 'pending';
+  if (v.audience !== 'client' || !validQuote(q, historical) || !q.quoteId || q.quoteId !== v.quoteId ||
     v.kind !== q.side + '_shares' || v.target !== q.marketId || q.expiresAt !== v.expiresAt) return false;
   if (v.status === 'confirmed' || record(v.result) && v.result.quote !== undefined) {
-    return validTradingResult(v.result, {userId: user.id, requestId: v.requestId, command: {quote: q}}) &&
+    return validTradingResult(v.result, {userId: user.id, requestId: v.requestId, command: {quote: q}}, historical) &&
       v.result.status === (v.status === 'confirmed' ? 'confirmed' : 'rejected');
   }
   return true;

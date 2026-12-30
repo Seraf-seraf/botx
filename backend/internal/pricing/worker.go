@@ -23,12 +23,24 @@ func currentTick(at time.Time) time.Time {
 func nextTick(at time.Time) time.Time { return currentTick(at).Add(tickInterval) }
 
 func tickMarket(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
-	if _, err := lockMarket(ctx, tx, id); err != nil {
+	market, err := lockMarket(ctx, tx, id)
+	if err != nil {
 		return err
+	}
+	var status string
+	err = tx.QueryRow(ctx, `SELECT status FROM trading_markets WHERE market_id=$1 FOR UPDATE`, id).Scan(&status)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if status == "settled" || status == "delisted" {
+		return nil
 	}
 	prior, err := loadQuote(ctx, tx, id)
 	if err != nil {
 		return err
+	}
+	if prior.BasePriceMinor != market.BasePriceMinor || prior.IssuedQuantity != market.IssuedQuantity {
+		return ErrActivity
 	}
 	if !at.After(prior.AsOf) {
 		return nil
@@ -37,7 +49,7 @@ func tickMarket(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
 	if err != nil {
 		return err
 	}
-	p, err := evaluateVolume(f.input)
+	p, err := EvaluateAMM(f.input)
 	if err != nil {
 		return err
 	}
@@ -51,8 +63,10 @@ func (s *Service) tick(ctx context.Context) error {
 	var cursor int64
 	var failures error
 	for {
-		rows, err := s.pool.Query(ctx, `SELECT market_id FROM market_price_state
- WHERE market_id>$1 ORDER BY market_id LIMIT $2`, cursor, tickBatchMarkets)
+		rows, err := s.pool.Query(ctx, `SELECT s.market_id FROM market_price_state s
+LEFT JOIN trading_markets t USING(market_id)
+WHERE s.market_id>$1 AND COALESCE(t.status,'') NOT IN ('settled','delisted')
+ ORDER BY s.market_id LIMIT $2`, cursor, tickBatchMarkets)
 		if err != nil {
 			return errors.Join(failures, err)
 		}

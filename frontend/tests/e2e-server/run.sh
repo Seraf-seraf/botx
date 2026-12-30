@@ -167,7 +167,7 @@ func TestBE05Open(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Close the first minute but leave time before the first demand step.
+	// Leave a visible interval between the opening, the fill and live ticks.
 	at := time.Now().UTC().Add(-2 * time.Minute)
 	service := NewService(pool, func() time.Time { return at })
 	if _, err := service.OpenTx(ctx, tx, order.MarketID); err != nil {
@@ -179,7 +179,11 @@ func TestBE05Open(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fill := Fill{Order: order, EventID: "be05-fixture", GrossMinor: 24000}
+	gross, _, err := AMMTrade(projection.Before, projection.After, order.QuantityDelta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fill := Fill{Order: order, EventID: "be05-fixture", GrossMinor: gross}
 	if _, err := service.ApplyFillTx(ctx, tx, fill, projection); err != nil {
 		t.Fatal(err)
 	}

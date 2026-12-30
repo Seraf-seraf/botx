@@ -346,6 +346,13 @@ func TestClientBuyAndSell(t *testing.T) {
 	e := newClientEnv(t)
 	for _, side := range []string{"buy", "sell"} {
 		q := e.quote(t, side)
+		gross, net := "51630", "54212"
+		if side == "sell" {
+			gross, net = "46712", "44376"
+		}
+		if q["priceBasis"] != "average" || q["grossMinor"] != gross || q["netMinor"] != net {
+			t.Fatal("wrong AMM quote", q)
+		}
 		name := side + "_shares"
 		input := object{"quoteId": q["quoteId"], "requestId": side}
 		e.rejected(t, name, object{"quoteId": q["quoteId"], "requestId": side, "confirmed": true})
@@ -375,8 +382,9 @@ func TestClientBuyAndSell(t *testing.T) {
 		}
 		direct, err := e.trade.Execute(t.Context(), e.player, trading.TradeCommand{RequestID: side, QuoteID: q["quoteId"].(string)})
 		check(t, err)
-		if direct.Status != "confirmed" || direct.Receipt == nil {
-			t.Fatal("domain receipt missing")
+		if direct.Status != "confirmed" || direct.Receipt == nil || direct.Receipt.PriceBasis != "average" ||
+			fmt.Sprint(direct.Receipt.GrossMinor) != gross || fmt.Sprint(direct.Receipt.NetMinor) != net {
+			t.Fatal("domain receipt does not match approved AMM trade")
 		}
 		e.count(t, side, 1)
 		history, err := e.trade.AdminTrades(t.Context(), e.admin, direct.Receipt.MarketID, 0)

@@ -68,7 +68,7 @@ func TestExecuteAndRecover(t *testing.T) {
 	must(t, err)
 	b := bought.Receipt
 	if bought.Status != "confirmed" || b == nil || b.ID == 0 || b.OperationID == 0 || b.QuoteID != q.QuoteID || b.Terms != q.Terms ||
-		b.BalanceMinor != 224779 || b.PositionQuantity != 3 || b.ReserveQuantity != 39 || b.ExecutedAt != s.now() {
+		b.BalanceMinor != 245680 || b.PositionQuantity != 3 || b.ReserveQuantity != 39 || b.ExecutedAt != s.now() {
 		t.Fatal(bought, b)
 	}
 	s.db.Reset()
@@ -88,7 +88,7 @@ func TestExecuteAndRecover(t *testing.T) {
 		t.Fatal(err)
 	}
 	sold := trade(t, s, p, "sell", Order{1, "sell", 3})
-	if sold.PriceMinor != 24000 || sold.BalanceMinor != 289579 || sold.PositionQuantity != 0 || sold.ReserveQuantity != 42 {
+	if sold.PriceMinor != 23644 || sold.BalanceMinor != 313066 || sold.PositionQuantity != 0 || sold.ReserveQuantity != 42 {
 		t.Fatal(sold)
 	}
 	m, err := s.prices.Current(ctx, 1)
@@ -99,7 +99,7 @@ func TestExecuteAndRecover(t *testing.T) {
 	checkTrades(t, s, 2)
 }
 
-func TestExecuteDuringDemandDecay(t *testing.T) {
+func TestExecuteAcrossFiveMinuteBoundary(t *testing.T) {
 	for _, o := range []Order{{1, "buy", 3}, {1, "sell", 1}, {1, "sell", 14}} {
 		t.Run(fmt.Sprintf("%s-%d", o.Side, o.Quantity), func(t *testing.T) {
 			ctx, p := t.Context(), player(2)
@@ -120,8 +120,8 @@ func TestExecuteDuringDemandDecay(t *testing.T) {
 			q := quoted(t, s, p, o)
 			set(q.IssuedAt.Add(9 * time.Second))
 			current := quoted(t, s, p, o)
-			if current.BeforePriceMinor == q.BeforePriceMinor {
-				t.Fatal("expected demand to decay between preview and confirmation")
+			if current.BeforePriceMinor != q.BeforePriceMinor || current.AfterPriceMinor != q.AfterPriceMinor || current.Terms != q.Terms {
+				t.Fatal("unchanged holdings and rate must preserve quoted prices")
 			}
 			c := TradeCommand{"confirm", q.QuoteID}
 			r, err := s.Execute(ctx, p, c)
@@ -170,27 +170,26 @@ func TestExecuteQuotedAmountAtLimit(t *testing.T) {
 	checkTrades(t, s, 2)
 }
 
-func TestExecuteRechecksReserveAtQuotedPrice(t *testing.T) {
-	s, set := tradingFixture(t)
+func TestExecuteWithNoFreeReserve(t *testing.T) {
+	s, _ := tradingFixture(t)
 	ctx, p := t.Context(), player(2)
-	first := trade(t, s, p, "initial", Order{1, "buy", 3})
-	set(first.ExecutedAt.Add(5*time.Minute - time.Second))
+	trade(t, s, p, "initial", Order{1, "buy", 3})
 	q := quoted(t, s, p, Order{1, "sell", 1})
-	set(q.IssuedAt.Add(9 * time.Second))
-	fresh := quoted(t, s, p, q.Order)
-	if fresh.NetMinor >= q.NetMinor {
-		t.Fatal(fresh, q)
-	}
-	adjustReserve(t, s, fresh.NetMinor)
+	adjustReserve(t, s, 0)
 	r, err := s.Execute(ctx, p, TradeCommand{"sell", q.QuoteID})
 	must(t, err)
-	if r.Code != "quote_changed" || r.Receipt != nil || r.Quote == nil || r.Quote.Terms != fresh.Terms {
+	if r.Receipt == nil || r.Receipt.Terms != q.Terms {
 		t.Fatal(r)
 	}
-	checkTrades(t, s, 1)
+	summary, err := economy.NewService(s.db).GetEconomy(ctx, admin())
+	must(t, err)
+	if summary.Locked != 49171 || summary.Reserve != 74667-49171-q.NetMinor {
+		t.Fatal(summary)
+	}
+	checkTrades(t, s, 2)
 }
 
-func TestExecuteRechecksRoundTripDuringDecay(t *testing.T) {
+func TestExecuteAfterRoundTripAtUnchangedTerms(t *testing.T) {
 	s, set := tradingFixture(t)
 	ctx, p := t.Context(), player(2)
 	first := trade(t, s, player(3), "initial", Order{1, "buy", 3})
@@ -202,11 +201,11 @@ func TestExecuteRechecksRoundTripDuringDecay(t *testing.T) {
 	trade(t, s, player(3), "sell", Order{1, "sell", 1})
 	r, err := s.Execute(ctx, p, TradeCommand{"confirm", q.QuoteID})
 	must(t, err)
-	if r.Code != "quote_changed" || r.Receipt != nil || r.Quote == nil || r.Quote.PriceMinor == q.PriceMinor ||
-		r.Quote.ReserveQuantity != q.ReserveQuantity || r.Quote.QuoteID == "" {
+	if r.Status != "confirmed" || r.Receipt == nil || r.Receipt.Terms != q.Terms ||
+		r.Receipt.ReserveQuantity != q.ReserveQuantity-1 {
 		t.Fatal(r)
 	}
-	checkTrades(t, s, 3)
+	checkTrades(t, s, 4)
 }
 
 func TestExecuteReconfirmation(t *testing.T) {
@@ -301,7 +300,11 @@ func raceTrades(t *testing.T, s *Service, a, b attempt, want string) {
 	if left.r.Receipt == nil || left.r.Status != "confirmed" {
 		t.Fatal(left.r, right.r)
 	}
-	if want == "" {
+	if want == "both" {
+		if right.r.Status != "confirmed" || right.r.Receipt == nil || left.r.Receipt.OperationID == right.r.Receipt.OperationID {
+			t.Fatal(left.r, right.r)
+		}
+	} else if want == "" {
 		if !reflect.DeepEqual(left.r, right.r) {
 			t.Fatal("different receipts", left.r, right.r)
 		}
@@ -346,10 +349,10 @@ func TestExecuteRaces(t *testing.T) {
 				open(t, s, approve(t, s, 2, "BOT", 24000, 42), "second")
 				trade(t, s, p, "initial", Order{1, "buy", 3})
 				trade(t, s, player(3), "initial", Order{2, "buy", 3})
-				count += 2
-				adjustReserve(t, s, 64800)
+				count = 4
+				adjustReserve(t, s, 0)
 				a, b = prepare(p, "one", Order{1, "sell", 3}), prepare(player(3), "two", Order{2, "sell", 3})
-				code = "insufficient_reserve"
+				code = "both"
 			}
 			raceTrades(t, s, a, b, code)
 			checkTrades(t, s, count)
@@ -405,7 +408,7 @@ func TestExecuteRollback(t *testing.T) {
 }
 
 // Cases without independent demand. Each starts with the same unused market,
-// K=1, 240 BC per share, a 10% fee on each side and two 3,280 BC wallets.
+// K=1, 240 BC per share, a 5% fee on each side and two 3,280 BC wallets.
 func TestExecuteRoundTrips(t *testing.T) {
 	type leg struct {
 		playerID int64
@@ -417,11 +420,11 @@ func TestExecuteRoundTrips(t *testing.T) {
 		delay         time.Duration
 		first, second economy.Amount
 	}{
-		{"single", []leg{{2, 3}, {2, -3}}, 0, -38421, 0},
-		{"split", []leg{{2, 1}, {2, 1}, {2, 1}, {2, -1}, {2, -1}, {2, -1}}, 0, -24977, 0},
-		{"coordinated", []leg{{2, 3}, {3, 3}, {2, -3}, {3, -3}}, 0, -18768, -40226},
-		{"next minute", []leg{{2, 3}, {2, -3}}, time.Minute, -38421, 0},
-		{"expired activity", []leg{{2, 3}, {2, -3}}, 24 * time.Hour, -38421, 0},
+		{"single", []leg{{2, 3}, {2, -3}}, 0, -14934, 0},
+		{"split", []leg{{2, 1}, {2, 1}, {2, 1}, {2, -1}, {2, -1}, {2, -1}}, 0, -14936, 0},
+		{"coordinated", []leg{{2, 3}, {3, 3}, {2, -3}, {3, -3}}, 0, -9750, -21267},
+		{"next minute", []leg{{2, 3}, {2, -3}}, time.Minute, -14934, 0},
+		{"expired activity", []leg{{2, 3}, {2, -3}}, 24 * time.Hour, -14934, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -448,13 +451,13 @@ func TestExecuteRoundTrips(t *testing.T) {
 			}
 			after, err := ledger.GetEconomy(ctx, admin())
 			must(t, err)
-			if tc.first+tc.second >= 0 || observed+after.Reserve != before.Supply || after.Reserve-before.Reserve != -(tc.first+tc.second) {
+			if tc.first+tc.second >= 0 || after.Locked != 0 || observed+after.Reserve != before.Supply || after.Reserve-before.Reserve != -(tc.first+tc.second) {
 				t.Fatal(observed, before, after)
 			}
 			m, err := s.prices.Current(ctx, 1)
 			must(t, err)
 			q := m.Quote
-			if q.N != 0 || q.Q != 0 || q.K.RatString() != "1" || q.PriceMinor != 24000 || q.S.Sign() != 0 ||
+			if q.N != 0 || q.Q != 0 || q.K.RatString() != "1" || q.PriceMinor != 24000 ||
 				tc.delay == 24*time.Hour && (q.T24h != 1 || q.U24h != 1) {
 				t.Fatal(q)
 			}
@@ -463,8 +466,8 @@ func TestExecuteRoundTrips(t *testing.T) {
 	}
 }
 
-// Reproducible external demand from the V2 formula. Start with an empty
-// 100 BC market and K=1. The first buyer takes ten shares. Nine independent
+// Start with an empty 400-share market at 40 BC and K=1.
+// The first buyer takes ten shares. Nine independent
 // players buy ten each in the next minute, then the first buyer exits.
 func TestExecuteIndependentDemand(t *testing.T) {
 	ctx := t.Context()
@@ -476,8 +479,8 @@ func TestExecuteIndependentDemand(t *testing.T) {
 		must(t, s.db.QueryRow(ctx, "INSERT INTO users(telegram_id,created_at) VALUES($1,now()) RETURNING id", telegramID).Scan(&p.ID))
 		players = append(players, p)
 	}
-	id := approve(t, s, 1, "QST", 10000, 10000)
-	settings(t, s, map[string]string{"tradeEnabled": "true", "startMinor": "250000"})
+	id := approve(t, s, 1, "QST", 4000, 400)
+	settings(t, s, map[string]string{"tradeEnabled": "true", "startMinor": "70000"})
 	fund(t, s, 1000000)
 	open(t, s, id, "open")
 	opened := s.now()
@@ -500,21 +503,19 @@ func TestExecuteIndependentDemand(t *testing.T) {
 		}
 	}
 
-	// At entry S=113/220, H=9/169. At exit the 90 remaining shares
-	// give L=13/10, S=1719/2275, H=117/517. The unit price in minor
-	// units is 824248120/47047 before rounding.
+	// The package covers Q=0..10 on entry and Q=90..100 on exit.
 	set(opened.Add(90 * time.Second))
 	sold := trade(t, s, players[0], "sell", Order{id, "sell", 10})
-	if first.PriceMinor != 13371 || first.GrossMinor != 133710 || first.FeeMinor != 13371 || first.NetMinor != 147081 ||
-		sold.PriceMinor != 17520 || sold.GrossMinor != 175200 || sold.FeeMinor != 17520 || sold.NetMinor != 157680 ||
-		sold.RealizedMinor != 10599 || sold.ReserveQuantity != 9910 {
+	if first.PriceMinor != 4253 || first.GrossMinor != 42532 || first.FeeMinor != 2127 || first.NetMinor != 44659 ||
+		sold.PriceMinor != 4893 || sold.GrossMinor != 48933 || sold.FeeMinor != 2447 || sold.NetMinor != 46486 ||
+		sold.RealizedMinor != 1827 || sold.ReserveQuantity != 310 {
 		t.Fatal(first, sold)
 	}
 	debit, err := ledger.Receipt(ctx, players[0], first.OperationID)
 	must(t, err)
 	credit, err := ledger.Receipt(ctx, players[0], sold.OperationID)
 	must(t, err)
-	if debit.Amount != -147081 || debit.After != 102919 || credit.Amount != 157680 || credit.After != 260599 ||
+	if debit.Amount != -44659 || debit.After != 25341 || credit.Amount != 46486 || credit.After != 71827 ||
 		debit.Amount+credit.Amount != sold.RealizedMinor {
 		t.Fatal(debit, credit)
 	}
@@ -522,18 +523,20 @@ func TestExecuteIndependentDemand(t *testing.T) {
 	must(t, err)
 	q := m.Quote
 	if q.N != 9 || q.Q != 90 || q.T24h != 11 || q.U24h != 10 || q.K.RatString() != "1" ||
-		q.Window.LWindow.RatString() != "9/8" || q.L.RatString() != "13/10" || q.A.RatString() != "24221/100100" ||
-		q.S.RatString() != "1719/2275" || q.H.RatString() != "117/517" {
+		q.PriceMinor != 5078 {
 		t.Fatal(q)
 	}
 	summary, err := ledger.GetEconomy(ctx, admin())
 	must(t, err)
-	observed := summary.Reserve
+	if summary.Locked != 405634 {
+		t.Fatal(summary)
+	}
+	observed := summary.Reserve + summary.Locked
 	for i, p := range players {
 		pf, err := s.Portfolio(ctx, p, 0)
 		must(t, err)
 		if i == 0 {
-			if pf.AvailableMinor != credit.After || len(pf.Items) != 0 || pf.RealizedMinor != "10599" {
+			if pf.AvailableMinor != credit.After || len(pf.Items) != 0 || pf.RealizedMinor != "1827" {
 				t.Fatal(pf)
 			}
 		} else if len(pf.Items) != 1 || pf.Items[0].Quantity != 10 {

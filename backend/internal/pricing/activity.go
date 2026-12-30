@@ -21,14 +21,6 @@ func (a activity) matches(q Quote) bool {
 	return q.T24h == a.trades && q.U24h == a.players && q.TurnoverMinor == a.turnover
 }
 
-// HasFillAfterTx reports whether a trade executed strictly after the quote was issued.
-func HasFillAfterTx(ctx context.Context, tx pgx.Tx, marketID int64, issuedAt time.Time) (bool, error) {
-	var traded bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (
- SELECT 1 FROM market_fills WHERE market_id=$1 AND executed_at>$2)`, marketID, issuedAt).Scan(&traded)
-	return traded, err
-}
-
 func activityAt(ctx context.Context, tx pgx.Tx, marketID, playerID int64, at time.Time) (activity, error) {
 	var a activity
 	err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE run_id IS NULL)+count(DISTINCT run_id),count(DISTINCT player_id),

@@ -4,6 +4,7 @@ package trading
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -42,24 +43,10 @@ func twoHolders(t *testing.T) (*Service, func(time.Time), MarketResult) {
 	return s, set, startDelisting(t, s, "start", 2)
 }
 
-func replenish(t *testing.T, s *Service, amount economy.Amount) {
-	t.Helper()
-	ctx := t.Context()
-	e := economy.NewService(s.db)
-	o := economy.Order{Kind: "adjust", Target: "user", Owner: 1, Amount: -amount}
-	v, err := e.Preview(ctx, admin(), o)
-	must(t, err)
-	r, err := e.Submit(ctx, admin(), economy.TreasuryCommand{Order: o, RequestID: "return", Reason: "reserve", Confirmed: true, Confirmation: v.Confirmation})
-	must(t, err)
-	if r.Status != "confirmed" {
-		t.Fatal(r)
-	}
-}
-
 func TestDelistReserveAndHistory(t *testing.T) {
 	s, set, start := twoHolders(t)
 	ctx := t.Context()
-	adjustReserve(t, s, 250000)
+	adjustReserve(t, s, 0)
 	if _, err := s.Delisting(ctx, player(2), 1, 0); !errors.Is(err, identity.ErrForbidden) {
 		t.Fatal(err)
 	}
@@ -75,14 +62,9 @@ func TestDelistReserveAndHistory(t *testing.T) {
 		t.Fatal("moved deadline", replay)
 	}
 	must(t, s.RunDue(ctx))
-	delisting(t, s, "scheduled")
-	set(*start.Market.Deadline)
-	must(t, s.RunDue(ctx))
-	d := delisting(t, s, "pending_reserve")
-	if d.DeficitMinor != 9200 || d.OperationID != 0 || len(d.Items) != 0 || d.Calculation == nil ||
-		d.Calculation.GrossMinor != 288000 || d.Calculation.FeeMinor != 28800 || d.Calculation.NetMinor != 259200 ||
-		d.Calculation.PriceMinor != 24000 || d.Calculation.Quantity != 12 {
-		t.Fatal(d, d.Calculation)
+	d := delisting(t, s, "scheduled")
+	if d.OperationID != 0 || len(d.Items) != 0 || d.Calculation != nil {
+		t.Fatal("settlement ran before the deadline", d)
 	}
 	denied, err := s.FinishDelisting(ctx, admin(), 1, command("early", d.Market.Revision))
 	must(t, err)
@@ -90,24 +72,34 @@ func TestDelistReserveAndHistory(t *testing.T) {
 		t.Fatal(denied)
 	}
 	checkTrades(t, s, 2)
-	for id, n := range map[int64]int64{2: 5, 3: 7} {
-		pf, err := s.Portfolio(ctx, player(id), 0)
-		must(t, err)
-		if len(pf.Items) != 1 || pf.Items[0].Quantity != n || !pf.Items[0].BuyoutPending {
-			t.Fatal(pf)
-		}
-		card, err := s.prices.CurrentForPlayer(ctx, player(id), 1)
-		must(t, err)
-		if !card.BuyoutPending || card.OwnQuantity == nil || *card.OwnQuantity != n || card.BuyoutReceiptID != 0 {
-			t.Fatal(card)
-		}
+	set(*start.Market.Deadline)
+	d = delisting(t, s, "scheduled")
+	if d.OperationID != 0 || len(d.Items) != 0 || d.Calculation != nil {
+		t.Fatal("settlement ran before RunDue", d)
 	}
-	replenish(t, s, 9200)
+	must(t, s.RunDue(ctx))
 	s.db.Reset()
 	s = NewService(s.db, s.now)
 	must(t, s.RunDue(ctx))
 	must(t, s.RunDue(ctx))
 	d = delisting(t, s, "settled")
+	if d.DeficitMinor != 0 || d.OperationID == 0 || len(d.Items) != 2 || d.Calculation == nil ||
+		d.Calculation.GrossMinor != 319200 || d.Calculation.FeeMinor != 15960 || d.Calculation.NetMinor != 303240 ||
+		d.Calculation.PriceMinor != 26600 || d.Calculation.PriceBasis != "average" || d.Calculation.Quantity != 12 {
+		t.Fatal(d, d.Calculation)
+	}
+	for _, id := range []int64{2, 3} {
+		pf, err := s.Portfolio(ctx, player(id), 0)
+		must(t, err)
+		if len(pf.Items) != 0 {
+			t.Fatal(pf)
+		}
+		card, err := s.prices.CurrentForPlayer(ctx, player(id), 1)
+		must(t, err)
+		if card.BuyoutPending || card.OwnQuantity == nil || *card.OwnQuantity != 0 {
+			t.Fatal(card)
+		}
+	}
 	if d.Market.Status != "settled" || d.Market.ReserveQuantity != 42 || d.DeficitMinor != 0 || d.OperationID == 0 || len(d.Items) != 2 ||
 		d.SettledAt == nil || *d.SettledAt != s.now() {
 		t.Fatal(d)
@@ -120,18 +112,21 @@ func TestDelistReserveAndHistory(t *testing.T) {
 	e := economy.NewService(s.db)
 	summary, err := e.GetEconomy(ctx, admin())
 	must(t, err)
-	if summary.Supply != 1000000 || summary.Reserve != 0 {
+	if summary.Supply != 1000000 || summary.Reserve != 32760 {
 		t.Fatal(summary)
 	}
 	for _, item := range d.Items {
 		id := item.PlayerID
 		p := player(id)
 		n := map[int64]int64{2: 5, 3: 7}[id]
-		want, fee := economy.Amount(n*21600), economy.Amount(n*2400)
+		gross, fee := economy.Amount(n*26600), economy.Amount(n*1330)
+		want := gross - fee
 		personal, err := s.Trade(ctx, p, item.ReceiptID)
 		must(t, err)
 		if personal.RunID != start.Market.RunID || personal.OperationID != d.OperationID || personal.Quantity != n ||
-			personal.NetMinor != want || item.NetMinor != want || personal.PriceMinor != 24000 || personal.PositionQuantity != 0 || personal.CostMinor != 0 {
+			personal.GrossMinor != gross || personal.NetMinor != want || personal.PriceBasis != "average" || item.NetMinor != want ||
+			item.GrossMinor != gross || item.FeeMinor != fee || item.PriceMinor != 26600 || item.PriceBasis != "average" ||
+			personal.PriceMinor != 26600 || personal.PositionQuantity != 0 || personal.CostMinor != 0 {
 			t.Error(personal, item)
 		}
 		entry, err := e.Receipt(ctx, p, d.OperationID)
@@ -159,8 +154,10 @@ func TestDelistReserveAndHistory(t *testing.T) {
 	}
 	market, err := s.prices.Current(ctx, 1)
 	must(t, err)
-	if market.Quote.Q != 0 || market.Quote.N != 0 || market.Quote.U24h != 2 || market.Quote.T24h != 1 ||
-		market.Quote.TurnoverMinor != 288000 || !market.Quote.ActivityTrusted {
+	var turnover economy.Amount
+	must(t, s.db.QueryRow(ctx, "SELECT COALESCE(sum(gross_minor),0)::bigint FROM market_fills WHERE market_id=1 AND executed_at >= $1", s.now().Add(-24*time.Hour)).Scan(&turnover))
+	if market.Quote.Q != 0 || market.Quote.N != 0 || market.Quote.T24h == 0 ||
+		market.Quote.TurnoverMinor != turnover || !market.Quote.ActivityTrusted {
 		t.Error(market.Quote)
 	}
 	finish, err := s.FinishDelisting(ctx, admin(), 1, command("finish", d.Market.Revision))
@@ -170,8 +167,9 @@ func TestDelistReserveAndHistory(t *testing.T) {
 	}
 	history, err := s.AdminTrades(ctx, admin(), 1, 0)
 	must(t, err)
-	if history.Count != 3 || len(history.Items) != 3 || history.Items[0].Players != 2 || history.Items[0].NetMinor != 259200 ||
-		history.Items[0].RunID != start.Market.RunID || history.Items[0].Initiator != "admin" || history.SellMinor != "259200" {
+	if history.Count != 3 || len(history.Items) != 3 || history.Items[0].Players != 2 || history.Items[0].GrossMinor != 319200 ||
+		history.Items[0].PriceMinor != 26600 || history.Items[0].PriceBasis != "average" || history.Items[0].FeeMinor != 15960 || history.Items[0].NetMinor != 303240 ||
+		history.Items[0].RunID != start.Market.RunID || history.Items[0].Initiator != "admin" || history.SellMinor != "303240" {
 		t.Fatal(history)
 	}
 	own, err := s.Trades(ctx, player(2), 1, 0)
@@ -251,30 +249,45 @@ func TestDelistCancellation(t *testing.T) {
 	checkTrades(t, s, 0)
 }
 
-func TestDelistRollbackAndReprice(t *testing.T) {
+func TestDelistRollbackAndRetry(t *testing.T) {
 	s, set, start := twoHolders(t)
 	ctx := t.Context()
-	adjustReserve(t, s, 250000)
+	adjustReserve(t, s, 0)
 	set(*start.Market.Deadline)
-	must(t, s.RunDue(ctx))
-	delisting(t, s, "pending_reserve")
-	settings(t, s, map[string]string{"sellRate": "0"})
-	replenish(t, s, 9200)
-	must(t, s.RunDue(ctx))
-	shortage := delisting(t, s, "pending_reserve")
-	if shortage.DeficitMinor != 28800 || shortage.Calculation.FeeMinor != 0 {
-		t.Fatal(shortage)
-	}
-	settings(t, s, map[string]string{"sellRate": "10"})
 	_, err := s.db.Exec(ctx, `CREATE TRIGGER reject_payout BEFORE INSERT ON delisting_payouts FOR EACH STATEMENT EXECUTE FUNCTION reject_ledger_edit()`)
 	must(t, err)
 	if err = s.RunDue(ctx); err == nil {
 		t.Fatal("missing storage failure")
 	}
 	checkTrades(t, s, 2)
-	delisting(t, s, "pending_reserve")
+	d := delisting(t, s, "scheduled")
+	if d.OperationID != 0 || len(d.Items) != 0 || d.Calculation != nil {
+		t.Fatal("failed settlement left partial state", d)
+	}
+	var available, locked economy.Amount
+	must(t, s.db.QueryRow(ctx, "SELECT available_minor,locked_minor FROM wallets WHERE kind='system'").Scan(&available, &locked))
+	if available != 0 || locked != 336000 {
+		t.Fatal("failed payout changed system reserve", available, locked)
+	}
 	_, err = s.db.Exec(ctx, "DROP TRIGGER reject_payout ON delisting_payouts")
 	must(t, err)
 	must(t, s.RunDue(ctx))
-	delisting(t, s, "settled")
+	s.db.Reset()
+	s = NewService(s.db, s.now)
+	must(t, s.RunDue(ctx))
+	d = delisting(t, s, "settled")
+	if d.OperationID == 0 || d.DeficitMinor != 0 || len(d.Items) != 2 || d.Calculation == nil ||
+		d.Calculation.GrossMinor != 319200 || d.Calculation.FeeMinor != 15960 || d.Calculation.NetMinor != 303240 {
+		t.Fatal(d)
+	}
+	must(t, s.db.QueryRow(ctx, "SELECT available_minor,locked_minor FROM wallets WHERE kind='system'").Scan(&available, &locked))
+	if available != 32760 || locked != 0 {
+		t.Fatal("buyout did not release covered reserve", available, locked)
+	}
+	var payoutCount, operationCount int
+	must(t, s.db.QueryRow(ctx, `SELECT count(*) FROM delisting_payouts WHERE run_id=$1`, start.Market.RunID).Scan(&payoutCount))
+	must(t, s.db.QueryRow(ctx, `SELECT count(*) FROM operations WHERE request_id=$1`, fmt.Sprintf("delisting:%d", start.Market.RunID)).Scan(&operationCount))
+	if payoutCount != 2 || operationCount != 1 {
+		t.Fatal("retry duplicated a payout", payoutCount, operationCount)
+	}
 }

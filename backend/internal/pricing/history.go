@@ -3,6 +3,7 @@ package pricing
 import (
 	"context"
 	"errors"
+	"math/big"
 	"strings"
 	"time"
 
@@ -80,41 +81,35 @@ const (
 	maxSeriesSpan   = 30 * 24 * time.Hour
 )
 
-// restore reconstructs the exact price expression, which is not part of
-// the stored JSON. Reject a version we cannot reproduce.
+// restore verifies AMM prices against their inputs. Immutable prices from the
+// previous strategies are retained as stored and are never recalculated.
 func restore(q Quote) (Quote, error) {
-	var p Projection
-	var err error
-	switch {
-	case q.Version == volumeVersion && q.PrecisionVersion == precisionVersion:
-		p, err = evaluateVolume(q.Input)
-	case q.Version == legacyVersion && (q.PrecisionVersion == precisionVersion || q.PrecisionVersion == previousPrecision):
-		p, err = evaluateInput(q.Input, q.PrecisionVersion)
-	default:
+	if q.Version == AMMVersion && q.PrecisionVersion == AMMPrecision {
+		p, err := EvaluateAMM(q.Input)
+		if err != nil || p.PriceMinor != q.PriceMinor || p.CapitalizationMinor != q.CapitalizationMinor {
+			return Quote{}, ErrInvalid
+		}
+		q.Projection = p
+		return q, nil
+	}
+	if q.Version != "PriceStrategyV1" && q.Version != "PriceStrategyV2" ||
+		q.PrecisionVersion != "rat-decay-v1" && q.PrecisionVersion != "rat-decay-v2" ||
+		q.AsOf.IsZero() || q.PriceMinor <= 0 || q.BasePriceMinor <= 0 || q.IssuedQuantity <= 0 ||
+		!validHoldings(q.N, q.Q, q.IssuedQuantity) || q.K == nil || q.SnapshotID < 0 {
 		return Quote{}, ErrInvalid
 	}
-	if err != nil || p.PriceMinor != q.PriceMinor || p.CapitalizationMinor != q.CapitalizationMinor {
+	capitalization, err := q.PriceMinor.Mul(q.IssuedQuantity)
+	if err != nil || capitalization != q.CapitalizationMinor {
 		return Quote{}, ErrInvalid
 	}
-	q.Projection = p
+	q.K = new(big.Rat).Set(q.K)
+	q.Projection = Projection{Input: q.Input, Version: q.Version, PrecisionVersion: q.PrecisionVersion,
+		PriceMinor: q.PriceMinor, CapitalizationMinor: q.CapitalizationMinor}
 	return q, nil
 }
 
 // Each increase in the maximum saves the preceding range in before_input,
 // atomically with the fill. The current range is already in the locked quote.
-func earlierBand(ctx context.Context, tx pgx.Tx, id, quantity int64) (*DemandBand, error) {
-	var band DemandBand
-	err := tx.QueryRow(ctx, `SELECT before_input->'Peak' FROM quote_history
- WHERE market_id=$1 AND event_kind='fill'
- AND (quote->>'Q')::bigint > (before_input->'Peak'->>'To')::bigint
- AND (before_input->'Peak'->>'To')::bigint >= $2
- ORDER BY (before_input->'Peak'->>'To')::bigint LIMIT 1`, id, quantity).Scan(&band)
-	if err != nil || !band.contains(quantity) {
-		return nil, errors.Join(ErrActivity, err)
-	}
-	return &band, nil
-}
-
 func saveQuote(ctx context.Context, tx pgx.Tx, id int64, kind, eventID string, before *Input, q Quote) error {
 	_, err := tx.Exec(ctx, `INSERT INTO quote_history
  (market_id,revision,event_kind,event_id,as_of,price_minor,snapshot_id,before_input,quote)

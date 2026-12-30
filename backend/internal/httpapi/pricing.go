@@ -19,13 +19,12 @@ import (
 )
 
 const (
-	marketsPath     = "/api/v1/markets"
-	marketPath      = marketsPath + "/{id}"
-	marketHistory   = marketPath + "/history"
-	marketMetrics   = "/api/v1/admin/markets/{id}/metrics"
-	quoteSource     = "/api/v1/admin/quote-source"
-	maxSearchRunes  = 65 // Telegram username with the optional @ prefix
-	componentDigits = 24
+	marketsPath    = "/api/v1/markets"
+	marketPath     = marketsPath + "/{id}"
+	marketHistory  = marketPath + "/history"
+	marketMetrics  = "/api/v1/admin/markets/{id}/metrics"
+	quoteSource    = "/api/v1/admin/quote-source"
+	maxSearchRunes = 65 // Telegram username with the optional @ prefix
 )
 
 var (
@@ -276,6 +275,9 @@ type marketDTO struct {
 }
 
 type publishedQuote struct {
+	PricingModel        string         `json:"pricingModel,omitempty"`
+	VirtualSharesAtOpen string         `json:"virtualSharesAtOpen,omitempty"`
+	SpreadPercent       string         `json:"spreadPercent,omitempty"`
 	WeekPricesMinor     []string       `json:"weekPricesMinor,omitempty"`
 	Revision            int64          `json:"revision,string"`
 	AsOf                time.Time      `json:"asOf"`
@@ -286,7 +288,6 @@ type publishedQuote struct {
 	Q                   int64          `json:"Q,string"`
 	T24h                int64          `json:"T24h,string"`
 	U24h                int64          `json:"U24h,string"`
-	L                   string         `json:"L"`
 	SourceStatus        string         `json:"sourceStatus"`
 	DataStatus          string         `json:"dataStatus"`
 	ActivityTrusted     bool           `json:"activityTrusted"`
@@ -309,12 +310,6 @@ type historyDTO struct {
 	Points   []pointDTO `json:"points"`
 }
 
-// Components are for display. K and the provider percentages have a finite
-// decimal expansion, so keep every digit of those values.
-func component(x *big.Rat) string {
-	return strings.TrimRight(strings.TrimRight(x.FloatString(componentDigits), "0"), ".")
-}
-
 func finiteDecimal(x *big.Rat) string {
 	n, _ := x.FloatPrec()
 	return x.FloatString(n)
@@ -335,25 +330,27 @@ func marketView(m pricing.Market, at time.Time) marketDTO {
 	result.publishedQuote = &publishedQuote{Revision: q.Revision, AsOf: q.AsOf, PriceMinor: q.PriceMinor,
 		WeekPricesMinor:     m.WeekPricesMinor,
 		CapitalizationMinor: q.CapitalizationMinor, TurnoverMinor: q.TurnoverMinor,
-		N: q.N, Q: q.Q, T24h: q.T24h, U24h: q.U24h, L: component(q.L), DataStatus: availability.DataStatus,
+		N: q.N, Q: q.Q, T24h: q.T24h, U24h: q.U24h, DataStatus: availability.DataStatus,
 		SourceStatus: q.SourceStatus, ActivityTrusted: q.ActivityTrusted,
 		TradingEnabled: availability.TradingEnabled(), AvailableToBuy: availability.AvailableToBuy,
 		BuyEnabled: availability.BuyEnabled, SellEnabled: availability.SellEnabled}
+	if q.Version == pricing.AMMVersion && q.PrecisionVersion == pricing.AMMPrecision {
+		result.PricingModel = "amm"
+		result.VirtualSharesAtOpen = pricing.AMMVirtualSharesAtOpen(q.IssuedQuantity)
+		result.SpreadPercent = pricing.AMMSpreadPercent
+	}
 	return result
 }
 
 type diagnostics struct {
-	Version          string     `json:"version"`
-	PrecisionVersion string     `json:"precisionVersion"`
-	SnapshotID       int64      `json:"snapshotId,string,omitempty"`
-	H                string     `json:"H"`
-	K                string     `json:"K"`
-	D                string     `json:"D"`
-	S                string     `json:"S"`
-	A                string     `json:"A"`
-	LWindow          string     `json:"Lwindow"`
-	WindowStart      time.Time  `json:"windowStart"`
-	LastGrowthAt     *time.Time `json:"lastGrowthAt,omitempty"`
+	PricingModel        string     `json:"pricingModel,omitempty"`
+	VirtualSharesAtOpen string     `json:"virtualSharesAtOpen,omitempty"`
+	SpreadPercent       string     `json:"spreadPercent,omitempty"`
+	Version             string     `json:"version"`
+	PrecisionVersion    string     `json:"precisionVersion"`
+	SnapshotID          int64      `json:"snapshotId,string,omitempty"`
+	K                   string     `json:"K"`
+	LastGrowthAt        *time.Time `json:"lastGrowthAt,omitempty"`
 }
 
 type metricsDTO struct {
@@ -372,8 +369,12 @@ func metricsView(metrics marketquery.Metrics) metricsDTO {
 	if q := m.Quote; q != nil {
 		result.diagnostics = &diagnostics{
 			Version: q.Version, PrecisionVersion: q.PrecisionVersion, SnapshotID: q.SnapshotID,
-			H: component(q.H), K: finiteDecimal(q.K), D: component(q.D), S: component(q.S), A: component(q.A),
-			LWindow: component(q.Window.LWindow), WindowStart: q.Window.T0, LastGrowthAt: q.LastGrowthAt,
+			K: finiteDecimal(q.K), LastGrowthAt: q.LastGrowthAt,
+		}
+		if q.Version == pricing.AMMVersion && q.PrecisionVersion == pricing.AMMPrecision {
+			result.PricingModel = "amm"
+			result.VirtualSharesAtOpen = pricing.AMMVirtualSharesAtOpen(q.IssuedQuantity)
+			result.SpreadPercent = pricing.AMMSpreadPercent
 		}
 	}
 	return result

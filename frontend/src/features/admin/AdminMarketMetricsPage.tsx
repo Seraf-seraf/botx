@@ -44,29 +44,22 @@ export function AdminMarketMetricsPage({source, reserveOnly = false, priceOnly =
 
 function QuoteCalculation({market}: {market: Extract<MarketDiagnostics, {status: 'open'}>}): ReactElement {
   const date = (value: string): string => new Date(value).toLocaleString('ru-RU');
-  const factors = [
-    ['H', market.version === 'PriceStrategyV1' ? 'Держатели H' : 'Влияние объёма H'],
-    ['K', 'Криптовалюты K'],
-    ['A', 'Изменение спроса A'],
-    ['S', 'Накопленный спрос S'],
-    ['D', 'Множитель спроса D'],
-    ['L', 'Ликвидность L'],
-    ['Lwindow', 'L в начале минуты'],
-  ] as const;
-  const rows = factors.map(([key, label]) => ({key, label, value: formatCoefficient(market[key])}));
-  const rounded = rows.filter(({value}) => value.startsWith('≈'));
+  const modifier = formatCoefficient(market.K);
+  const precise = modifier.startsWith('≈');
+  const amm = market.pricingModel === 'amm';
   return <Card className={styles.calculation ?? ''}>
     <strong>Расчёт котировки</strong>
-    <Pair label="Стратегия" value={market.version} />
-    <Pair label="Точность" value={market.precisionVersion} />
+    {amm && <Pair label="Модель" value="Автоматический маркетмейкер" />}
+    <Pair label="Версия расчёта" value={market.version} />
     <Pair label="Ревизия" value={market.revision} />
-    <Pair label="Снимок Bybit" value={market.snapshotId ?? 'Пока нет'} />
-    {rows.map(({key, label, value}) => <Pair key={key} label={label} value={value} />)}
-    <Pair label="Начало минуты" value={date(market.windowStart)} />
-    <Pair label="Последняя покупка" value={market.lastGrowthAt ? date(market.lastGrowthAt) : 'Покупок не было'} />
-    {rounded.length > 0 && <details className={styles.precision}>
+    <Pair label="Влияние курса K" value={modifier} />
+    {amm && <Pair label="Разница цен покупки и продажи" value={market.spreadPercent + '%'} />}
+    {amm && <Pair label="Глубина расчёта" value={market.virtualSharesAtOpen} />}
+    {market.snapshotId && <Pair label="Снимок Bybit" value={market.snapshotId} />}
+    {market.lastGrowthAt && <Pair label="Последняя покупка" value={date(market.lastGrowthAt)} />}
+    {precise && <details className={styles.precision}>
       <summary>Точные значения</summary>
-      {rounded.map(({key}) => <Pair key={key} label={key === 'Lwindow' ? 'L нач.' : key} value={market[key].replace('.', ',')} />)}
+      <Pair label="K" value={market.K.replace('.', ',')} />
     </details>}
   </Card>;
 }

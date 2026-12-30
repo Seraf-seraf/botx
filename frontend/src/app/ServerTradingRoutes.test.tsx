@@ -2,6 +2,7 @@ import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {App} from './App';
 import type {ExecutionQuote, PersonalReceipt, TradeSide} from '../shared/data/contracts';
+import {validQuote} from '../shared/data/trading-client';
 
 const scroll = HTMLElement.prototype.scrollTo;
 const issuedAt = '2026-12-27T13:16:00Z';
@@ -18,6 +19,9 @@ const published = {
   username: 'real_bot',
   status: 'open',
   revision: '2',
+  pricingModel: 'amm',
+  virtualSharesAtOpen: '200',
+  spreadPercent: '10',
   asOf: issuedAt,
   issuedQuantity: '100',
   priceMinor: '24800',
@@ -27,7 +31,6 @@ const published = {
   Q: '5',
   T24h: '10',
   U24h: '3',
-  L: '1.25',
   activityTrusted: true,
   sourceStatus: 'stale',
   dataStatus: 'stale',
@@ -52,7 +55,9 @@ function quote(side: TradeSide, quantity: string = '3', price: string = '24800',
     expiresAt,
     marketRevision: '2',
     policyRevision: '3',
-    version: 'PriceStrategyV1',
+    version: 'PriceStrategyV3',
+    priceBasis: 'average',
+    spreadPercent: '10',
     beforePriceMinor: price,
     afterPriceMinor: price,
     priceMinor: price,
@@ -191,6 +196,7 @@ it.each([
     expect(calls.filter((call: Call): boolean => call.path === '/wallet').length).toBeGreaterThan(1);
     fireEvent.click(screen.getByRole('link', {name: 'В портфель'}));
     expect(await screen.findByRole('heading', {name: 'Портфель'})).toBeInTheDocument();
+    expect(screen.getByText('Оценка по текущим котировкам')).toBeInTheDocument();
     expect(screen.getByText(balance)).toBeInTheDocument();
   },
 );
@@ -219,9 +225,18 @@ it('renders the complete 422 calculation, validates whole quantity and ignores s
   await act(async (): Promise<void> => {
     finish(Response.json(quote('buy')));
   });
+  expect(screen.getByText('Средняя цена')).toBeInTheDocument();
+  expect(screen.getByText('Цена после сделки')).toBeInTheDocument();
+  expect(screen.getByText('Разница цен покупки и продажи')).toBeInTheDocument();
   expect(screen.getByText(/Не хватает 539,20 BC/)).toBeInTheDocument();
   expect(screen.queryByRole('button', {name: 'Подтвердить покупку'})).toBeNull();
   expect(calls.filter((call: Call): boolean => call.path === '/trades')).toHaveLength(0);
+});
+
+it('validates rounded average package prices without floating point arithmetic', (): void => {
+  const valid = {...quote('buy'), grossMinor: '74401', feeMinor: '7440', netMinor: '81841'};
+  expect(validQuote(valid)).toBe(true);
+  expect(validQuote({...valid, grossMinor: '74402', netMinor: '81842'})).toBe(false);
 });
 
 it.each([
@@ -233,7 +248,7 @@ it.each([
     (): Response => Response.json({
       ...quote('sell'), quoteId: undefined, expiresAt: undefined, code,
       ...(code === 'insufficient_shares' ? {positionQuantity: '0', priceMinor: '0', grossMinor: '0',
-        feeMinor: '0', netMinor: '0', rate: ''} : {}),
+        feeMinor: '0', netMinor: '0', rate: '', priceBasis: undefined} : {}),
     }, {status: 422}),
   );
   expect(await screen.findByRole('alert')).toHaveTextContent(message!);
@@ -247,7 +262,7 @@ it('shows the remaining shares on rejection and recalculates without selling aut
     if (q.quantity === '2') return Response.json(q);
     return Response.json({
       ...q, quoteId: undefined, expiresAt: undefined, code: 'insufficient_shares',
-      priceMinor: '0', grossMinor: '0', feeMinor: '0', netMinor: '0', rate: '',
+      priceMinor: '0', grossMinor: '0', feeMinor: '0', netMinor: '0', rate: '', priceBasis: undefined,
     }, {status: 422});
   });
   expect(await screen.findByRole('alert')).toHaveTextContent('Доступно для продажи: 2 шт.');
@@ -347,6 +362,26 @@ it('checks a persisted key on reopen without reconstructing a lost order', async
   known = true;
   await click('Проверить результат');
   expect(await screen.findByText(/Чек №84/)).toBeInTheDocument();
+  expect(calls.every(({method}: Call): boolean => method === 'GET')).toBe(true);
+  expect(sessionStorage.length).toBe(0);
+});
+
+it('reads a recovered V2 rejection by its persisted key without enabling V2 execution', async (): Promise<void> => {
+  const requestId = crypto.randomUUID();
+  sessionStorage.setItem('botx.pending.trading', JSON.stringify({userId: '1', requestId}));
+  const oldQuote = {...quote('buy'), version: 'PriceStrategyV2', priceBasis: 'unit', spreadPercent: undefined};
+  expect(validQuote(oldQuote)).toBe(false);
+  let known = false;
+  const calls = start('/balance', ({path}: Call): Response => {
+    if (path === '/requests/' + requestId) return known
+      ? Response.json({requestId, kind: 'trade', status: 'rejected', createdAt: issuedAt, code: 'quote_changed', quote: oldQuote})
+      : Response.json({code: 'not_found'}, {status: 404});
+    return Response.json(receipt('buy'));
+  });
+  expect(await screen.findByText(/Результат пока неизвестен/)).toBeInTheDocument();
+  known = true;
+  await click('Проверить результат');
+  expect(await screen.findByText(/Команда отклонена/)).toBeInTheDocument();
   expect(calls.every(({method}: Call): boolean => method === 'GET')).toBe(true);
   expect(sessionStorage.length).toBe(0);
 });

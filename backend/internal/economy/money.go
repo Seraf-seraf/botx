@@ -65,6 +65,23 @@ type Calculation struct {
 	Rate, Payer, Direction string
 }
 
+// CalculateGross applies an economy fee to an already-rounded whole-order amount.
+// Unit is the rounded per-unit amount stored on the receipt.
+func CalculateGross(kind string, gross Amount, quantity int64, rate string) (Calculation, error) {
+	if (kind != "buy" && kind != "sell") || gross <= 0 || quantity <= 0 {
+		return Calculation{}, ErrInvalid
+	}
+	r, err := percentage(rate, kind == "sell")
+	if err != nil {
+		return Calculation{}, ErrInvalid
+	}
+	unit, err := nearest(new(big.Rat).SetFrac(big.NewInt(int64(gross)), big.NewInt(quantity)))
+	if err != nil || unit <= 0 {
+		return Calculation{}, ErrInvalid
+	}
+	return calculateTotal(kind, unit, gross, rate, r)
+}
+
 func percentage(rate string, sale bool) (*big.Rat, error) {
 	if !decimal.MatchString(rate) {
 		return nil, ErrInvalid
@@ -91,6 +108,11 @@ func Calculate(kind, price string, quantity int64, rate string) (Calculation, er
 	if err != nil {
 		return c, err
 	}
+	return calculateTotal(kind, unit, base, rate, r)
+}
+
+func calculateTotal(kind string, unit, base Amount, rate string, r *big.Rat) (Calculation, error) {
+	var c Calculation
 	fee, err := nearest(r.Mul(r, big.NewRat(int64(base), 100)))
 	if err != nil {
 		return c, err

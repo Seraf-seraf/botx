@@ -49,3 +49,41 @@ func TestMoney(t *testing.T) {
 		}
 	}
 }
+
+func TestCalculateGross(t *testing.T) {
+	for _, tc := range []struct {
+		kind, rate string
+		gross      Amount
+		quantity   int64
+		unit       Amount
+		fee, total Amount
+	}{
+		{kind: "buy", rate: "5", gross: 1590910, quantity: 100, unit: 15909, fee: 79546, total: 1670456},
+		{kind: "sell", rate: "5", gross: 1439393, quantity: 100, unit: 14394, fee: 71970, total: 1367423},
+		{kind: "buy", rate: "5", gross: 101, quantity: 2, unit: 51, fee: 5, total: 106},
+		{kind: "sell", rate: "100", gross: 101, quantity: 2, unit: 51, fee: 101, total: 0},
+		{kind: "sell", rate: "100", gross: math.MaxInt64, quantity: 1, unit: math.MaxInt64, fee: math.MaxInt64, total: 0},
+	} {
+		got, err := CalculateGross(tc.kind, tc.gross, tc.quantity, tc.rate)
+		if err != nil || got.Base != tc.gross || got.Unit != tc.unit || got.Fee != tc.fee || got.Total != tc.total {
+			t.Fatalf("%+v: got %+v, error %v", tc, got, err)
+		}
+	}
+	for _, tc := range []struct {
+		kind, rate string
+		gross      Amount
+		quantity   int64
+	}{
+		{kind: "buy", rate: "5", gross: 0, quantity: 1},
+		{kind: "sell", rate: "101", gross: 100, quantity: 1},
+		{kind: "buy", rate: "5", gross: 100, quantity: 0},
+		{kind: "transfer", rate: "1", gross: 100, quantity: 1},
+	} {
+		if _, err := CalculateGross(tc.kind, tc.gross, tc.quantity, tc.rate); err == nil {
+			t.Fatalf("accepted invalid order: %+v", tc)
+		}
+	}
+	if _, err := CalculateGross("buy", Amount(math.MaxInt64), 1, "5"); err == nil {
+		t.Fatal("accepted total overflow")
+	}
+}

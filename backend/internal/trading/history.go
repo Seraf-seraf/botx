@@ -56,7 +56,7 @@ type EventPage struct {
 	NextCursor int64         `json:"nextCursor,string,omitempty"`
 }
 
-const ownReceipts = `SELECT r.market_id,r.side,r.quantity,m.ticker,r.price_minor,r.gross_minor,r.rate,r.fee_minor,r.net_minor,
+const ownReceipts = `SELECT r.market_id,r.side,r.quantity,m.ticker,r.price_minor,r.gross_minor,COALESCE(NULLIF(r.price_basis,'unit'),''),r.rate,r.fee_minor,r.net_minor,
  r.id,r.operation_id,COALESCE(r.quote_id::text,''),r.balance_minor,r.cost_minor,r.realized_minor,COALESCE(d.run_id,0),
  r.position_quantity,r.reserve_quantity,r.executed_at
  FROM trade_receipts r JOIN markets m ON r.market_id=m.id
@@ -145,12 +145,14 @@ func (s *Service) AdminTrades(ctx context.Context, p identity.Principal, id, cur
 	if err != nil {
 		return MarketTrades{}, err
 	}
-	rows, err := tx.Query(ctx, `SELECT r.market_id,r.side,sum(r.quantity)::bigint,m.ticker,r.price_minor,o.amount_minor,r.rate,o.fee_minor,
+	rows, err := tx.Query(ctx, `SELECT r.market_id,r.side,sum(r.quantity)::bigint,m.ticker,
+ div(2*o.amount_minor::numeric+sum(r.quantity),2*sum(r.quantity))::bigint,o.amount_minor,
+ CASE WHEN bool_and(COALESCE(r.price_basis,'unit')='unit') THEN '' ELSE 'average' END,r.rate,o.fee_minor,
  o.total_minor,o.id,CASE WHEN count(*)=1 THEN min(r.player_id) ELSE 0 END,count(*),o.initiator,COALESCE(d.id,0),o.created_at
  FROM trade_receipts r JOIN operations o ON o.id=r.operation_id
  JOIN markets m ON m.id=r.market_id LEFT JOIN delisting_runs d ON d.operation_id=o.id
  WHERE r.market_id=$1 AND ($2::bigint=0 OR o.id<$2)
- GROUP BY r.market_id,r.side,m.ticker,r.price_minor,r.rate,o.id,d.id
+	GROUP BY r.market_id,r.side,m.ticker,r.rate,o.id,d.id
  ORDER BY o.id DESC LIMIT $3`, id, cursor, pageSize+1)
 	if err != nil {
 		return MarketTrades{}, err

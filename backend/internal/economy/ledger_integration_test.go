@@ -101,6 +101,17 @@ func TestLedger(t *testing.T) {
 	if len(results) != 2 || results["a"].Status == results["b"].Status {
 		t.Fatal(results)
 	}
+	confirmed := results["a"]
+	if confirmed.Status != "confirmed" {
+		confirmed = results["b"]
+	}
+	var delta, before, after Amount
+	must(t, s.db.QueryRow(ctx, `SELECT p.delta_minor,p.before_minor,p.after_minor
+ FROM postings p JOIN wallets w ON w.id=p.wallet_id WHERE p.operation_id=$1 AND w.kind='system'`, confirmed.OperationID).
+		Scan(&delta, &before, &after))
+	if delta != -100 || before != 105 || after != 5 {
+		t.Fatal("system posting omitted locked funds", delta, before, after)
+	}
 	if _, err = post("a", 2, 99); err != ErrConflict {
 		t.Fatal(err)
 	}

@@ -141,19 +141,30 @@ export type MarketDiagnostics = {
   readonly basePriceMinor: string;
   readonly baseCapitalizationMinor: string;
   readonly reserveQuantity: string;
-} & ((MarketIdentity & {readonly status: 'awaiting_open'}) | (PublishedMarket & {
-  readonly version: string;
-  readonly precisionVersion: string;
-  readonly snapshotId?: string;
-  readonly H: string;
-  readonly K: string;
-  readonly D: string;
-  readonly S: string;
-  readonly A: string;
-  readonly Lwindow: string;
-  readonly windowStart: string;
-  readonly lastGrowthAt?: string;
-}));
+} & (
+  | (MarketIdentity & {readonly status: 'awaiting_open'})
+  | (PublishedMarket & {
+      readonly version: 'PriceStrategyV3';
+      readonly precisionVersion: 'rat-amm-v1';
+      readonly pricingModel: 'amm';
+      readonly virtualSharesAtOpen: string;
+      readonly spreadPercent: string;
+      readonly snapshotId?: string;
+      readonly K: string;
+      readonly lastGrowthAt?: string;
+    })
+  | (PublishedMarket & {
+      readonly tradingStatus: 'settled' | 'delisted';
+      readonly version: 'PriceStrategyV1' | 'PriceStrategyV2';
+      readonly precisionVersion: 'rat-decay-v1' | 'rat-decay-v2';
+      readonly pricingModel?: undefined;
+      readonly virtualSharesAtOpen?: undefined;
+      readonly spreadPercent?: undefined;
+      readonly snapshotId?: string;
+      readonly K: string;
+      readonly lastGrowthAt?: string;
+    })
+);
 
 export type QuoteSourceInfo = {
   readonly provider: 'Bybit';
@@ -237,6 +248,8 @@ export interface Payout {
   grossMinor: string;
   feeMinor: string;
   netMinor: string;
+  readonly priceMinor?: string;
+  readonly priceBasis?: 'unit' | 'average';
 }
 export interface Delisting extends TradingPage<Payout> {
   market: TradingMarket;

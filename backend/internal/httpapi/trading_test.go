@@ -80,7 +80,8 @@ func TestTradingMethods(t *testing.T) {
 func TestTradingAvailability(t *testing.T) {
 	deadline := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	q := &pricing.Quote{ActivityTrusted: true}
-	q.Q, q.L = 3, big.NewRat(1, 1)
+	q.AsOf, q.Q, q.K, q.IssuedQuantity = deadline.Add(-time.Hour), 3, big.NewRat(1, 1), 42
+	q.Version, q.PrecisionVersion = pricing.AMMVersion, pricing.AMMPrecision
 	m := pricing.Market{ID: 1, IssuedQuantity: 42, Quote: q, TradingStatus: "sell_only", TradingEnabled: true, Deadline: &deadline}
 	for _, tt := range []struct {
 		at   time.Time

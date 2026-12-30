@@ -153,20 +153,8 @@ func (s *Service) confirm(ctx context.Context, tx pgx.Tx, p identity.Principal, 
 		return err
 	}
 	r.CreatedAt = v.IssuedAt
-	var checkFills bool
-	r.Code, checkFills = v.confirmationCode(prior, m, policy)
-	if checkFills {
-		traded, err := pricing.HasFillAfterTx(ctx, tx, v.MarketID, prior.IssuedAt)
-		if err != nil {
-			return err
-		}
-		if traded {
-			r.Code = "quote_changed"
-		}
-	}
+	r.Code = v.confirmationCode(prior)
 	if r.Code == "" {
-		// Keep the live position, reserve, timestamp and publication projection.
-		v.Terms = prior.Terms
 		return s.fill(ctx, tx, p, prior.QuoteID, policy, v, r)
 	}
 	if v.Code == "" {
@@ -191,7 +179,8 @@ func (s *Service) fill(ctx context.Context, tx pgx.Tx, p identity.Principal, quo
 		return nil
 	}
 	post, err := economy.PostTradeTx(ctx, tx, p, policy, economy.Trade{
-		RequestID: result.RequestID, Side: v.Side, Rate: v.Rate, Gross: v.GrossMinor, Fee: v.FeeMinor, Net: v.NetMinor, ExecutedAt: v.IssuedAt,
+		RequestID: result.RequestID, Side: v.Side, Rate: v.Rate, Gross: v.GrossMinor, Fee: v.FeeMinor,
+		Net: v.NetMinor, CoverDelta: v.coverDelta, ExecutedAt: v.IssuedAt,
 	})
 	if err != nil {
 		return err
@@ -239,8 +228,8 @@ func verifyIssue(ctx context.Context, tx pgx.Tx, id, reserve int64, q pricing.Qu
 
 func saveReceipt(ctx context.Context, tx pgx.Tx, playerID int64, r *Receipt) error {
 	return tx.QueryRow(ctx, `INSERT INTO trade_receipts(operation_id,quote_id,market_id,player_id,side,quantity,price_minor,
- gross_minor,rate,fee_minor,net_minor,balance_minor,position_quantity,reserve_quantity,executed_at,cost_minor,realized_minor)
- VALUES ($1,NULLIF($2::text,'')::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+ gross_minor,rate,fee_minor,net_minor,balance_minor,position_quantity,reserve_quantity,executed_at,cost_minor,realized_minor,price_basis)
+ VALUES ($1,NULLIF($2::text,'')::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
 		r.OperationID, r.QuoteID, r.MarketID, playerID, r.Side, r.Quantity, r.PriceMinor, r.GrossMinor, r.Rate, r.FeeMinor, r.NetMinor,
-		r.BalanceMinor, r.PositionQuantity, r.ReserveQuantity, r.ExecutedAt, r.CostMinor, r.RealizedMinor).Scan(&r.ID)
+		r.BalanceMinor, r.PositionQuantity, r.ReserveQuantity, r.ExecutedAt, r.CostMinor, r.RealizedMinor, r.PriceBasis).Scan(&r.ID)
 }

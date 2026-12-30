@@ -36,6 +36,8 @@ type Buyout struct {
 type Payout struct {
 	PlayerID   int64          `json:"playerId,string"`
 	Quantity   int64          `json:"quantity,string"`
+	PriceMinor economy.Amount `json:"priceMinor,string"`
+	PriceBasis string         `json:"priceBasis,omitempty"`
 	GrossMinor economy.Amount `json:"grossMinor,string"`
 	FeeMinor   economy.Amount `json:"feeMinor,string"`
 	NetMinor   economy.Amount `json:"netMinor,string"`
@@ -119,7 +121,8 @@ func (s *Service) Delisting(ctx context.Context, p identity.Principal, id, curso
 	if err != nil || d.OperationID == 0 {
 		return d, err
 	}
-	rows, err := tx.Query(ctx, `SELECT p.player_id,r.quantity,r.gross_minor,r.fee_minor,r.net_minor,r.id
+	rows, err := tx.Query(ctx, `SELECT p.player_id,r.quantity,r.price_minor,COALESCE(NULLIF(r.price_basis,'unit'),''),
+ r.gross_minor,r.fee_minor,r.net_minor,r.id
  FROM delisting_payouts p JOIN trade_receipts r ON r.id=p.receipt_id
  WHERE p.run_id=$1 AND ($2::bigint=0 OR p.player_id>$2) ORDER BY p.player_id LIMIT $3`, m.RunID, cursor, pageSize+1)
 	if err != nil {

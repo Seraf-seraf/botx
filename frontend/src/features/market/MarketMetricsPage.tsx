@@ -5,7 +5,7 @@ import {Link} from 'react-router-dom';
 import type {Quote} from '../../shared/data/contracts';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
-import {formatBc, formatCoefficient, pluralCount} from '../../shared/ui/market';
+import {formatBc, pluralCount} from '../../shared/ui/market';
 import styles from './MarketDetails.module.css';
 
 const integer = new Intl.NumberFormat('ru-RU');
@@ -64,7 +64,7 @@ export function QuotePrice({amount, className}: {amount: string; className?: str
 }
 
 export function MarketValue({label, value}: {label: string; value: string}): ReactElement {
-  return <div className={styles.row} style={{flexWrap: 'wrap', rowGap: 4, font: 'var(--botx-font-caption)'}}>
+  return <div className={styles.row} style={{flexWrap: 'wrap', rowGap: 4, columnGap: 'var(--botx-space-8)', font: 'var(--botx-font-caption)'}}>
     <span>{label}</span>
     <strong style={{marginInlineStart: 'auto'}}>{value}</strong>
   </div>;
@@ -92,7 +92,7 @@ export function RatingLink({quote, fromMetrics = false}: {quote: PublishedMarket
 }
 
 export function ConnectedMarketMetrics({quote, viewedAt}: {quote: PublishedMarket; viewedAt: number}): ReactElement {
-  const rows = [
+  const rows: [string, string][] = [
     ['Капитализация', bc(quote.capitalizationMinor)],
     ['Выпуск', integer.format(BigInt(quote.issuedQuantity))],
     ['Держатели', integer.format(BigInt(quote.N))],
@@ -100,8 +100,10 @@ export function ConnectedMarketMetrics({quote, viewedAt}: {quote: PublishedMarke
     ['Сделки за 24 ч', integer.format(BigInt(quote.T24h))],
     ['Игроки за 24 ч', integer.format(BigInt(quote.U24h))],
     ['Оборот за 24 ч', bc(quote.turnoverMinor)],
-    ['Ликвидность L', formatCoefficient(quote.L)],
-  ] as const;
+  ];
+  if (quote.availableToBuy !== undefined) rows.push(['Доступно к покупке', integer.format(BigInt(quote.availableToBuy))]);
+  if (quote.pricingModel === 'amm' && quote.spreadPercent !== undefined)
+    rows.push(['Разница цен покупки и продажи', quote.spreadPercent + '%']);
   return <article className={styles.page} style={{overflowWrap: 'anywhere'}}>
     <h1>Показатели {quote.ticker}</h1>
     <span className={styles.caption}>Цена акции</span>
@@ -110,7 +112,7 @@ export function ConnectedMarketMetrics({quote, viewedAt}: {quote: PublishedMarke
     <Card className={styles.card ?? ''}>
       {rows.map(([name, value]): ReactElement => <MarketValue key={name} label={name} value={value} />)}
     </Card>
-    <p className={styles.caption}>Ликвидность зависит только от числа акций у игроков.</p>
+    {quote.pricingModel === 'amm' && <p className={styles.caption}>Цена зависит от числа акций у игроков и курса криптовалют.</p>}
     {quote.tradingStatus !== 'delisted' && <RatingSummary summary={quote.voteSummary} viewedAt={viewedAt} />}
     <RatingLink quote={quote} fromMetrics />
   </article>;

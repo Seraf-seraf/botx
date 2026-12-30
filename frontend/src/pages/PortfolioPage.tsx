@@ -120,7 +120,7 @@ export function ConnectedPortfolio({portfolio: pf}: {portfolio: Portfolio}): Rea
       <Link to="/trades" state={{fromTrading: true}}>История сделок</Link>
     </div>
     <Card className={panel.card ?? ''}>
-      <span className={styles.caption}>Стоимость активов</span>
+      <span className={styles.caption}>Оценка по текущим котировкам</span>
       <strong className={styles.total}>{bc(pf.valueMinor)}</strong>
       <div className={panel.pair}><span>Доступно</span><strong>{bc(pf.availableMinor)}</strong></div>
       <div className={panel.pair}><span>Себестоимость</span><strong>{bc(pf.costMinor)}</strong></div>
@@ -159,7 +159,7 @@ export function ConnectedTrades({page}: {page: TradingPage<PersonalReceipt>}): R
       <span><strong>{r.runId ? 'Выкуп' : r.side === 'buy' ? 'Покупка' : 'Продажа'} · {r.ticker}</strong>
         <strong>{r.side === 'buy' ? '−' : '+'}{bc(r.netMinor)}</strong>
       </span>
-      <small>{r.quantity} шт. × {bc(r.priceMinor)} · комиссия {bc(r.feeMinor)}</small>
+      <small>{r.priceBasis === 'average' ? `${r.quantity} шт. · средняя цена ${bc(r.priceMinor)} · стоимость ${bc(r.grossMinor)}` : `${r.quantity} шт. × ${bc(r.priceMinor)}`} · комиссия {bc(r.feeMinor)}</small>
       <small>Операция №{r.operationId} · {new Date(r.executedAt).toLocaleString('ru-RU')}</small>
     </Link>)}
     <Link to="/portfolio">Мой портфель</Link>

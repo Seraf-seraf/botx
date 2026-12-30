@@ -259,7 +259,11 @@ function quoteMessage(q: ExecutionQuote): string {
 export function Calculation({quote: q}: {quote: ExecutionQuote}): ReactElement {
   const buying = q.side === 'buy';
   return <dl className={styles.summary}>
-    <div><dt>Цена акции</dt><dd>{bc(q.priceMinor)}</dd></div>
+    <div><dt>{q.priceBasis === 'average' ? 'Средняя цена' : 'Цена акции'}</dt><dd>{bc(q.priceMinor)}</dd></div>
+    {q.priceBasis === 'average' && <>
+      <div><dt>Цена после сделки</dt><dd>{bc(q.afterPriceMinor)}</dd></div>
+      {q.spreadPercent && <div><dt>Разница цен покупки и продажи</dt><dd>{q.spreadPercent.replace('.', ',')}%</dd></div>}
+    </>}
     <div><dt>Стоимость акций</dt><dd>{bc(q.grossMinor)}</dd></div>
     <div><dt>Комиссия ({q.rate.replace('.', ',')}%)</dt><dd>{bc(q.feeMinor)}</dd></div>
     <div><dt>{buying ? 'К списанию' : 'К зачислению'}</dt><dd>{bc(q.netMinor)}</dd></div>

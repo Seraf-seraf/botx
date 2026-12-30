@@ -3,81 +3,108 @@ package trading
 import (
 	"testing"
 	"time"
-
-	"github.com/Seraf-seraf/botx/backend/internal/economy"
 )
 
 func quotedPurchase() quoteRecord {
-	at := time.Unix(0, 0).UTC()
-	q := quoteRecord{Quote: Quote{
-		Terms:    Terms{Order: Order{MarketID: 1, Side: "buy", Quantity: 1}, Rate: "0", PriceMinor: 100, GrossMinor: 100, NetMinor: 100},
-		IssuedAt: at, ExpiresAt: at.Add(quoteLifetime), AvailableMinor: 100, ReserveQuantity: 39,
-	}}
-	q.Before.N, q.Before.Q, q.Before.U24h = 1, 3, 2
-	q.After.N, q.After.Q, q.After.U24h = 2, 4, 3
-	return q
+	at := time.Unix(1, 0).UTC()
+	return quoteRecord{Quote: Quote{
+		Terms: Terms{
+			Order:      Order{MarketID: 1, Side: "buy", Quantity: 1},
+			Ticker:     "TST",
+			Rate:       "0",
+			PriceMinor: 100,
+			GrossMinor: 100,
+			NetMinor:   100,
+		},
+		IssuedAt:         at,
+		ExpiresAt:        at.Add(quoteLifetime),
+		BeforePriceMinor: 100,
+		AfterPriceMinor:  101,
+		AvailableMinor:   100,
+		ReserveQuantity:  39,
+		Version:          "PriceStrategyV3",
+		SpreadPercent:    "10",
+	}, PrecisionVersion: "rat-amm-v1"}
 }
 
-func TestConfirmationWithoutHistory(t *testing.T) {
+func TestConfirmationWithoutPriceDecay(t *testing.T) {
 	prior := quotedPurchase()
-	market := Market{Status: "listed"}
-	policy := economy.TradePolicy{Configured: true, Enabled: true}
-	check := func(v preview, want string) {
-		t.Helper()
-		code, checkFills := v.confirmationCode(prior, market, policy)
-		if code != want || checkFills {
-			t.Fatalf("got (%q, %t), want (%q, false)", code, checkFills, want)
-		}
-	}
-
 	v := preview{quoteRecord: prior}
-	v.IssuedAt = prior.ExpiresAt.Add(-time.Microsecond)
-	check(v, "")
-	v.AvailableMinor, v.Code = 99, "insufficient_funds"
-	check(v, "insufficient_funds")
-	limit := prior.GrossMinor
-	policy.LimitMinor = &limit
-	v.TradeLimitMinor = policy.LimitMinor
-	check(v, "quote_changed")
-	v.PriceMinor, v.Code = 0, "market_suspended"
-	check(v, "market_suspended")
-	v.IssuedAt = prior.ExpiresAt
-	check(v, "quote_expired")
-}
-
-func TestConfirmationDuringDecay(t *testing.T) {
-	prior := quotedPurchase()
-	limit := prior.GrossMinor
-	prior.TradeLimitMinor = &limit
-	market := Market{Status: "listed"}
-	liveLimit := limit
-	policy := economy.TradePolicy{Configured: true, Enabled: true, LimitMinor: &liveLimit}
-	current := preview{quoteRecord: prior}
-	current.TradeLimitMinor = policy.LimitMinor
-	current.IssuedAt = prior.IssuedAt.Add(time.Second)
-	current.PriceMinor, current.GrossMinor, current.NetMinor = 99, 99, 99
-	if code, checkFills := current.confirmationCode(prior, market, policy); code != "" || !checkFills {
-		t.Fatalf("only price changed: got (%q, %t), want history check", code, checkFills)
+	v.IssuedAt = prior.IssuedAt.Add(time.Second)
+	if code := v.confirmationCode(prior); code != "" {
+		t.Fatalf("time alone changed quote: got %q", code)
 	}
 
+	v.Before.SnapshotID++
+	v.Before.U24h++
+	v.After.SnapshotID++
+	v.After.U24h++
+	if code := v.confirmationCode(prior); code != "" {
+		t.Fatalf("unchanged displayed terms changed quote: got %q", code)
+	}
+
+	v.Code = "insufficient_funds"
+	if code := v.confirmationCode(prior); code != "insufficient_funds" {
+		t.Fatalf("got %q, want current refusal", code)
+	}
+
+	v = preview{quoteRecord: prior}
+	v.IssuedAt = prior.ExpiresAt
+	if code := v.confirmationCode(prior); code != "quote_expired" {
+		t.Fatalf("got %q, want quote_expired", code)
+	}
+}
+
+func TestConfirmationRequiresUnchangedDisplayedPricesAndTerms(t *testing.T) {
+	prior := quotedPurchase()
 	for _, tc := range []struct {
 		name   string
 		change func(*preview)
 	}{
-		{"snapshot", func(v *preview) { v.Before.SnapshotID++ }},
-		{"activity before", func(v *preview) { v.Before.U24h++ }},
-		{"activity after", func(v *preview) { v.After.U24h-- }},
-		{"holders", func(v *preview) { v.Before.N++ }},
-		{"shares", func(v *preview) { v.Before.Q++ }},
-		{"position", func(v *preview) { v.PositionQuantity++ }},
-		{"funds at original price", func(v *preview) { v.AvailableMinor = v.NetMinor }},
+		{"before price", func(v *preview) { v.BeforePriceMinor++ }},
+		{"after price", func(v *preview) { v.AfterPriceMinor++ }},
+		{"terms", func(v *preview) { v.NetMinor++ }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v := current
+			v := preview{quoteRecord: prior}
+			v.IssuedAt = prior.IssuedAt.Add(time.Second)
 			tc.change(&v)
-			if code, checkFills := v.confirmationCode(prior, market, policy); code != "quote_changed" || checkFills {
-				t.Fatalf("got (%q, %t), want quote_changed without history", code, checkFills)
+			if code := v.confirmationCode(prior); code != "quote_changed" {
+				t.Fatalf("got %q, want quote_changed", code)
 			}
 		})
+	}
+}
+
+func TestConfirmationRejectsChangedRules(t *testing.T) {
+	prior := quotedPurchase()
+	v := preview{quoteRecord: prior}
+	v.IssuedAt = prior.IssuedAt.Add(time.Second)
+	v.Rate = "1"
+	if code := v.confirmationCode(prior); code != "quote_changed" {
+		t.Fatalf("got %q, want quote_changed", code)
+	}
+}
+
+func TestConfirmationRejectsSmallExternalPriceShift(t *testing.T) {
+	prior := quotedPurchase()
+	prior.BeforePriceMinor = 15000
+	prior.AfterPriceMinor = 15003
+	prior.Terms = Terms{
+		Order:      Order{MarketID: 1, Side: "buy", Quantity: 1},
+		Ticker:     "TST",
+		PriceMinor: 15752,
+		GrossMinor: 15752,
+		PriceBasis: "average",
+		Rate:       "5",
+		FeeMinor:   788,
+		NetMinor:   16540,
+	}
+	v := preview{quoteRecord: prior}
+	v.IssuedAt = prior.IssuedAt.Add(time.Second)
+	v.BeforePriceMinor = 14999
+	v.AfterPriceMinor = 15002
+	if code := v.confirmationCode(prior); code != "quote_changed" {
+		t.Fatalf("small Bybit shift did not require reconfirmation: %q", code)
 	}
 }

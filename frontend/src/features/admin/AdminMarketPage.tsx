@@ -214,7 +214,7 @@ export function ConnectedMarketTrades({page}: {page: MarketTrades}): ReactElemen
     {!page.items.length && <p>Сделок пока нет.</p>}
     {page.items.map((op): ReactElement => <Card key={op.operationId} className={styles.card ?? ''}>
       <strong>{op.runId ? 'Выкуп' : op.side === 'buy' ? 'Покупка' : 'Продажа'} №{op.operationId} · {op.ticker}</strong>
-      <p>{op.quantity} шт. × {bc(op.priceMinor)} · {new Date(op.executedAt).toLocaleString('ru-RU')}</p>
+      <p>{op.priceBasis === 'average' ? `${op.quantity} шт. · средняя цена ${bc(op.priceMinor)}` : `${op.quantity} шт. × ${bc(op.priceMinor)}`} · {new Date(op.executedAt).toLocaleString('ru-RU')}</p>
       <Pair label="Стоимость" value={bc(op.grossMinor)} />
       <Pair label={'Комиссия ' + op.rate.replace('.', ',') + '%'} value={bc(op.feeMinor)} />
       <Pair label="Итого" value={bc(op.netMinor)} />

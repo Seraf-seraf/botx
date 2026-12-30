@@ -9,6 +9,11 @@ const maxMarketItems = 25;
 const minimumRankedVotes = 3n;
 const maxHistoryPoints = 480;
 const maxSnapshotAttempts = 2;
+const legacyPriceFields = ['H', 'S', 'A', 'D', 'L', 'Lwindow', 'windowStart'] as const;
+
+function noLegacyPriceFields(v: Record<string, unknown>): boolean {
+  return legacyPriceFields.every((field): boolean => !(field in v));
+}
 
 function sourceStatus(value: unknown): value is SourceStatus {
   return value === 'fresh' || value === 'stale' || value === 'unavailable';
@@ -43,6 +48,13 @@ function point(v: unknown): v is MarketPoint {
   return record(v) && positiveInt64(v.revision) && positiveInt64(v.priceMinor) && instant(v.asOf);
 }
 
+function pricingModel(v: Record<string, unknown>, issued: string): boolean {
+  if (v.pricingModel === 'amm') return positiveInt64(v.virtualSharesAtOpen) &&
+    BigInt(v.virtualSharesAtOpen) === BigInt(issued) * 2n && v.spreadPercent === '10';
+  return v.pricingModel === undefined && v.virtualSharesAtOpen === undefined && v.spreadPercent === undefined &&
+    (v.tradingStatus === 'settled' || v.tradingStatus === 'delisted');
+}
+
 export function tradingStatus(v: unknown): v is TradingStatus {
   return v === 'awaiting_open' || v === 'listed' || v === 'suspended' || v === 'sell_only' ||
     v === 'settled' || v === 'delisted';
@@ -68,9 +80,10 @@ function availability(v: Record<string, unknown>, issued: string, held: string):
 }
 
 function published(v: unknown): v is PublishedMarket {
-  return record(v) && identity(v) && point(v) && v.status === 'open' && typeof v.tradingEnabled === 'boolean' &&
+  return record(v) && noLegacyPriceFields(v) && identity(v) && point(v) && v.status === 'open' && pricingModel(v, v.issuedQuantity) &&
+    typeof v.tradingEnabled === 'boolean' &&
     positiveInt64(v.capitalizationMinor) && count(v.turnoverMinor) && count(v.N) && count(v.Q) && count(v.T24h) &&
-    count(v.U24h) && decimal(v.L) && typeof v.activityTrusted === 'boolean' && sourceStatus(v.sourceStatus) &&
+    count(v.U24h) && typeof v.activityTrusted === 'boolean' && sourceStatus(v.sourceStatus) &&
     (v.activityTrusted ? sourceStatus(v.dataStatus) : v.dataStatus === 'untrusted') &&
     BigInt(v.priceMinor) * BigInt(v.issuedQuantity) === BigInt(v.capitalizationMinor) &&
     BigInt(v.N) <= BigInt(v.Q) && BigInt(v.Q) <= BigInt(v.issuedQuantity) && (v.T24h === '0') === (v.U24h === '0') &&
@@ -82,11 +95,17 @@ function diagnostics(v: unknown): v is MarketDiagnostics {
   if (!record(v) || !identity(v) || !positiveInt64(v.basePriceMinor) || !positiveInt64(v.baseCapitalizationMinor) ||
       !count(v.reserveQuantity) || BigInt(v.basePriceMinor) * BigInt(v.issuedQuantity) !== BigInt(v.baseCapitalizationMinor)) return false;
   if (v.status === 'awaiting_open') return v.reserveQuantity === v.issuedQuantity;
-  return published(v) && BigInt(v.reserveQuantity) + BigInt(v.Q) === BigInt(v.issuedQuantity) &&
-    typeof v.version === 'string' && v.version !== '' && typeof v.precisionVersion === 'string' && v.precisionVersion !== '' &&
-    [v.H, v.K, v.D, v.S, v.A, v.Lwindow].every(decimal) && instant(v.windowStart) &&
-    (v.sourceStatus === 'unavailable' ? v.snapshotId === undefined : positiveInt64(v.snapshotId)) &&
-    (v.lastGrowthAt === undefined || instant(v.lastGrowthAt));
+  if (!published(v) || BigInt(v.reserveQuantity) + BigInt(v.Q) !== BigInt(v.issuedQuantity) || !decimal(v.K) ||
+      (v.snapshotId !== undefined && !positiveInt64(v.snapshotId)) ||
+      (v.lastGrowthAt !== undefined && !instant(v.lastGrowthAt))) return false;
+  if (v.version === 'PriceStrategyV3') {
+    return v.precisionVersion === 'rat-amm-v1' && v.pricingModel === 'amm' &&
+      (v.sourceStatus === 'unavailable' ? v.snapshotId === undefined : positiveInt64(v.snapshotId));
+  }
+  return (v.version === 'PriceStrategyV1' || v.version === 'PriceStrategyV2') &&
+    (v.precisionVersion === 'rat-decay-v1' || v.precisionVersion === 'rat-decay-v2') &&
+    (v.tradingStatus === 'settled' || v.tradingStatus === 'delisted') &&
+    v.pricingModel === undefined && v.virtualSharesAtOpen === undefined && v.spreadPercent === undefined;
 }
 
 function sourceInfo(v: unknown): v is QuoteSourceInfo {

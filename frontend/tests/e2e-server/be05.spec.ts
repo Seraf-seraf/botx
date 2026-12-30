@@ -118,13 +118,18 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
   const {quote, series, metrics} = await cards(player, admin, id);
   expect(quote).toMatchObject({
     marketId: id, ticker, dataStatus: 'stale', tradingEnabled: false,
-    N: '1', Q: '2', U24h: '1', T24h: '1', L: '1.125', activityTrusted: true,
+    N: '1', Q: '2', U24h: '1', T24h: '1', activityTrusted: true,
+    pricingModel: 'amm', virtualSharesAtOpen: '200', spreadPercent: '10',
   });
+  expect(quote).not.toHaveProperty('L');
+  expect(quote).not.toHaveProperty('D');
   const {ownQuantity, ...publicQuote} = quote;
   expect(ownQuantity).toBe('0');
   expect(metrics).not.toHaveProperty('ownQuantity');
   expect(metrics).not.toHaveProperty('buyoutReceiptId');
-  expect(metrics).toMatchObject({...publicQuote, K: '1.0005', reserveQuantity: '98', version: 'PriceStrategyV2'});
+  expect(metrics).toMatchObject({...publicQuote, K: '1.0005', reserveQuantity: '98',
+    version: 'PriceStrategyV3', precisionVersion: 'rat-amm-v1', virtualSharesAtOpen: '200', spreadPercent: '10'});
+  for (const legacy of ['H', 'D', 'S', 'A', 'L', 'Lwindow', 'windowStart']) expect(metrics).not.toHaveProperty(legacy);
   if (metrics.status !== 'open' || !metrics.lastGrowthAt) throw Error('Missing fixture execution');
   expect(series.points.at(-1)).toEqual({revision: quote.revision, asOf: quote.asOf, priceMinor: quote.priceMinor});
   expect(series.points.length).toBeGreaterThanOrEqual(3);
@@ -136,9 +141,8 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
   await expect(admin.getByText(bc(quote.priceMinor), {exact: true})).toBeVisible();
   await expect(admin.locator('time')).toHaveAttribute('datetime', quote.asOf);
   await expect(admin.getByText('1,0005')).toBeVisible();
-  await expect(admin.getByText('PriceStrategyV2')).toBeVisible();
-  await expect(admin.getByText('Влияние объёма H')).toBeVisible();
-  await expect(admin.getByText('Ликвидность L')).toBeVisible();
+  await expect(admin.getByText('PriceStrategyV3')).toBeVisible();
+  await expect(admin.getByText('Разница цен покупки и продажи')).toBeVisible();
   if (!previous) await Promise.all([capture(player, 'be05-asset'), capture(admin, 'be05-metrics')]);
   const [provider] = await Promise.all([
     response<QuoteSourceInfo>(admin, '/admin/quote-source'),
@@ -163,13 +167,11 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
     points = refreshed.points;
     expect(points.slice(0, series.points.length)).toEqual(series.points);
     expect(points.length).toBeGreaterThan(series.points.length);
-    // The fixture opened two minutes ago. New ticks extend the chart,
-    // but the first five-minute demand step has not happened yet.
     expect(points.at(-1)?.priceMinor).toBe(quote.priceMinor);
     await checkChart(player, refreshed);
     await player.getByRole('link', {name: 'Показатели рынка'}).click();
-    await expect(player.getByText('Ликвидность L')).toBeVisible();
-    await expect(player.getByText('1,125', {exact: true})).toBeVisible();
+    await expect(player.getByText('Разница цен покупки и продажи')).toBeVisible();
+    await expect(player.getByText('10%', {exact: true})).toBeVisible();
     await capture(player, 'be05-player-metrics');
   }
   const openedAt = query('SELECT opened_at FROM market_price_state');

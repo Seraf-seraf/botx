@@ -9,8 +9,9 @@ const price = '9007199254740993';
 const asOf = '2026-12-27T13:16:30Z';
 const quote = {
   marketId, botId: '4', ticker: 'REAL', username: 'real_bot', status: 'open', revision: '2', asOf,
+  pricingModel: 'amm', virtualSharesAtOpen: '200', spreadPercent: '10',
   issuedQuantity: '100', priceMinor: price, capitalizationMinor: '900719925474099300', turnoverMinor: '12500',
-  N: '2', Q: '5', T24h: '10', U24h: '3', L: '1.25', activityTrusted: true, sourceStatus: 'stale',
+  N: '2', Q: '5', T24h: '10', U24h: '3', activityTrusted: true, sourceStatus: 'stale',
   dataStatus: 'stale', tradingEnabled: false,
 };
 function series(range: string): object {
@@ -69,7 +70,8 @@ it('navigates from balance to a real quote, scales adjacent large prices, and re
   const calls = start('/balance', (uri: URL): Response => {
     if (uri.pathname.endsWith('/markets')) return Response.json({items: [quote]});
     if (uri.pathname.endsWith('/history')) return Response.json(series(uri.searchParams.get('range') ?? ''));
-    return Response.json(quote);
+    return Response.json({...quote, tradingStatus: 'suspended', marketRevision: '2', serverTime: asOf,
+      tradingEnabled: false, buyEnabled: false, sellEnabled: false, availableToBuy: '0'});
   });
   fireEvent.click(await screen.findByRole('link', {name: 'Биржа'}));
   const field = await screen.findByRole('searchbox');
@@ -90,7 +92,9 @@ it('navigates from balance to a real quote, scales adjacent large prices, and re
   expect(calls).toContain('/api/v1/markets/' + marketId + '/history?range=1d');
   fireEvent.click(screen.getByRole('link', {name: /Показатели рынка/}));
   expect(await screen.findByText('9 007 199 254 740 993,00 BC')).toBeInTheDocument();
-  expect(screen.getByText(/1,25/)).toBeInTheDocument();
+  expect(screen.getByText('Доступно к покупке')).toBeInTheDocument();
+  expect(screen.getByText('Разница цен покупки и продажи')).toBeInTheDocument();
+  expect(screen.getByText('10%')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
   expect(await screen.findByRole('button', {name: '30Д'})).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(screen.getByRole('button', {name: 'Назад'}));
@@ -188,32 +192,19 @@ it('blocks administrative diagnostics for a player without querying the admin AP
   expect(calls).toHaveLength(0);
 });
 
-it('keeps long pricing factors compact and exposes their original decimals on request', async (): Promise<void> => {
+it('keeps long AMM coefficients compact and exposes their original decimals on request', async (): Promise<void> => {
   start('/admin/markets/' + marketId + '/metrics', (): Response => Response.json({
     ...quote, basePriceMinor: '10000', baseCapitalizationMinor: '1000000', reserveQuantity: '95',
-    version: 'PriceStrategyV2', precisionVersion: 'rat-decay-v2', snapshotId: '11',
-    H: '0.053254437869822485207101', K: '0.98776', A: '-0.12345', S: '0.4489182597976291169557',
-    D: '1.22445912989881455847785', L: '1.234449999999999999999999', Lwindow: '1.29995', windowStart: asOf,
+    version: 'PriceStrategyV3', precisionVersion: 'rat-amm-v1', snapshotId: '11', K: '0.98776',
   }), true);
-  expect(await screen.findByText('PriceStrategyV2')).toBeVisible();
-  expect(screen.getByText('≈0,0533')).toBeVisible();
-  expect(screen.getByText('≈0,4489')).toBeVisible();
-  expect(screen.getByText('Множитель спроса D').parentElement).toHaveTextContent('≈1,2245');
+  expect(await screen.findByText('Автоматический маркетмейкер')).toBeVisible();
   expect(screen.getByText('≈0,9878')).toBeVisible();
-  expect(screen.getByText('≈−0,1235')).toBeVisible();
-  expect(screen.getByText('≈1,2344')).toBeVisible();
-  expect(screen.getByText('≈1,3000')).toBeVisible();
   const toggle = screen.getByText('Точные значения');
-  expect(screen.getByText('1,22445912989881455847785')).not.toBeVisible();
+  expect(screen.getByText('0,98776')).not.toBeVisible();
   fireEvent.click(toggle);
-  for (const exact of [
-    '0,053254437869822485207101', '0,98776', '-0,12345', '0,4489182597976291169557',
-    '1,22445912989881455847785', '1,234449999999999999999999', '1,29995',
-  ]) {
-    expect(screen.getByText(exact)).toBeVisible();
-  }
+  expect(screen.getByText('0,98776')).toBeVisible();
   fireEvent.click(toggle);
-  expect(screen.getByText('1,22445912989881455847785')).not.toBeVisible();
+  expect(screen.getByText('0,98776')).not.toBeVisible();
 });
 
 it('shows actual calculation and provider values and clears diagnostics when permission is revoked', async (): Promise<void> => {
@@ -225,11 +216,11 @@ it('shows actual calculation and provider values and clears diagnostics when per
         gramChangePercent: '-2', btcAt: asOf, gramAt: asOf, lastSuccessAt: asOf, lastAttemptAt: asOf, slot: asOf, attempts: '2'});
     }
     return Response.json({...quote, basePriceMinor: '10000', baseCapitalizationMinor: '1000000', reserveQuantity: '95',
-      version: 'PriceStrategyV1', precisionVersion: 'rat-decay-v1', snapshotId: '11', H: '0.1', K: '1.0005',
-      D: '1.03', S: '0.06', A: '0.02', Lwindow: '1.125', windowStart: asOf});
+      version: 'PriceStrategyV3', precisionVersion: 'rat-amm-v1', snapshotId: '11', K: '1.0005',
+      pricingModel: 'amm', virtualSharesAtOpen: '200', spreadPercent: '10'});
   }, true);
-  expect(await screen.findByText('PriceStrategyV1')).toBeInTheDocument();
-  expect(screen.getByText('1,125')).toBeInTheDocument();
+  expect(await screen.findByText('Автоматический маркетмейкер')).toBeInTheDocument();
+  expect(screen.getByText('10%')).toBeInTheDocument();
   expect(screen.queryByText('Точные значения')).toBeNull();
   fireEvent.click(screen.getByRole('link', {name: /Криптокотировки/}));
   expect(await screen.findByText('Bybit')).toBeInTheDocument();
