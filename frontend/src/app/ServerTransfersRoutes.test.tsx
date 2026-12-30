@@ -265,6 +265,76 @@ it.each([['0', '0,00', '300,00'], ['1.25', '3,75', '303,75']])(
     expect(screen.getByRole('button', {name: 'Продолжить'})).toBeEnabled();
   });
 
+it('rejects permission amounts above the input maximum and accepts supported decimal drafts', async (): Promise<void> => {
+  const calls = start('/wallet/permissions', ({path}: Call): Response => path === '/me/transfer-permissions'
+    ? Response.json({items: [permission], active: '1', total: '1', transferRate: '0.5', transferEnabled: true})
+    : missing());
+  await click(/@service_bot/);
+  await click('Изменить лимиты');
+
+  const perTransfer = screen.getByLabelText(/За один перевод/);
+  const budget = screen.getByLabelText(/Общий бюджет/);
+  await enter(/За один перевод/, '2222222222222244444');
+  await enter(/Общий бюджет/, '2222222222222222');
+  expect(perTransfer).toHaveValue('2222222222222244444');
+  expect(budget).toHaveValue('2222222222222222');
+  expect(perTransfer).toHaveAttribute('aria-invalid', 'true');
+  expect(budget).toHaveAttribute('aria-invalid', 'true');
+  expect(screen.getAllByRole('alert')).toHaveLength(2);
+  expect(screen.getAllByRole('alert')[0]).toHaveTextContent('1 000 000,00 BC');
+  expect(screen.queryByText('Пример перевода')).toBeNull();
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeDisabled();
+
+  await enter(/За один перевод/, '900000,25');
+  await enter(/Общий бюджет/, '1000000.00');
+  expect(perTransfer).toHaveValue('900000,25');
+  expect(budget).toHaveValue('1000000.00');
+  expect(perTransfer).not.toHaveAttribute('aria-invalid');
+  expect(budget).not.toHaveAttribute('aria-invalid');
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeEnabled();
+  expect(screen.getByText('Пример перевода')).toBeVisible();
+
+  await enter(/Общий бюджет/, '1000000,01');
+  expect(budget).toHaveValue('1000000,01');
+  expect(budget).toHaveAttribute('aria-invalid', 'true');
+  expect(screen.queryByText('Пример перевода')).toBeNull();
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeDisabled();
+  await enter(/Общий бюджет/, '1000000.00');
+  await enter(/За один перевод/, '0,01');
+  expect(perTransfer).toHaveValue('0,01');
+  expect(perTransfer).not.toHaveAttribute('aria-invalid');
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeEnabled();
+
+  await enter(/За один перевод/, '1000000.01');
+  expect(perTransfer).toHaveValue('1000000.01');
+  expect(perTransfer).toHaveAttribute('aria-invalid', 'true');
+  expect(screen.queryByText('Пример перевода')).toBeNull();
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeDisabled();
+  await enter(/За один перевод/, '1.001');
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeDisabled();
+  await enter(/За один перевод/, '1.');
+  expect(perTransfer).toHaveValue('1.');
+  expect(perTransfer).not.toHaveAttribute('aria-invalid');
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeEnabled();
+  await enter(/За один перевод/, '');
+  expect(perTransfer).toHaveValue('');
+  expect(screen.getByRole('button', {name: 'Продолжить'})).toBeDisabled();
+  expect(calls.filter((call: Call): boolean => call.method !== 'GET')).toHaveLength(0);
+});
+
+it('keeps existing permission amounts above the new input maximum readable', async (): Promise<void> => {
+  const legacy = {...permission, perTransferMinor: '200000000', budgetMinor: '250000000',
+    spentMinor: '150000000', remainingMinor: '100000000'};
+  start('/wallet/permissions', ({path}: Call): Response => path === '/me/transfer-permissions'
+    ? Response.json({items: [legacy], active: '1', total: '1', transferRate: '0.5', transferEnabled: true})
+    : missing());
+  await click(/@service_bot/);
+  expect(screen.getByText('2 000 000,00 BC')).toBeVisible();
+  expect(screen.getByText('2 500 000,00 BC')).toBeVisible();
+  expect(screen.getByText('1 500 000,00 BC')).toBeVisible();
+  expect(screen.getByText('1 000 000,00 BC')).toBeVisible();
+});
+
 it('grants one bot, preserves spend on edit, handles stale state and confirms revocation', async (): Promise<void> => {
   const route = '/me/transfer-permissions';
   let actual = {...permission, revision: '0'};

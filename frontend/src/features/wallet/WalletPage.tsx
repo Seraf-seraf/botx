@@ -205,14 +205,17 @@ export function WalletPair({label, value}: {label: string; value: string}): Reac
   return <div className={styles.pair}><span>{label}</span><strong>{value}</strong></div>;
 }
 
-export function AmountField({label, value, change}: {
+export function AmountField({label, value, change, invalid, describedBy}: {
   label: string;
   value: string;
   change: (value: string) => void;
+  invalid?: boolean;
+  describedBy?: string | undefined;
 }): ReactElement {
   return <label className={styles.field}>{label}
     <span className={styles.inputWrap}>
       <input inputMode="decimal" autoComplete="off" placeholder="0,00" value={value}
+        aria-invalid={invalid || undefined} aria-describedby={describedBy}
         onChange={(event): void => change(event.target.value)} />
       <span>BC</span>
     </span>

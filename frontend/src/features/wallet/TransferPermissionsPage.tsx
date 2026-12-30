@@ -92,6 +92,16 @@ export function PermissionResult({receipt, done}: {receipt: PermissionReceipt; d
 
 type Step = 'list' | 'choose' | 'details' | 'edit' | 'confirm' | 'revoke';
 
+const maxPermissionAmountMinor = 100_000_000n;
+
+function permissionAmountMinor(value: string): string | undefined {
+  const normalized = value.trim().replace(/^0+(?=\d)/, '').replace(/[.,]$/, '.0');
+  const amount = minorUnits(normalized);
+  return amount && BigInt(amount) <= maxPermissionAmountMinor ? amount : undefined;
+}
+
+const amountError = 'Укажите сумму от 0,01 до 1 000 000,00 BC, не больше двух знаков после запятой.';
+
 function amountText(minor: string): string {
   const value = BigInt(minor);
   return String(value / 100n) + ',' + String(value % 100n).padStart(2, '0');
@@ -120,8 +130,10 @@ export function TransferPermissionsPage({source, audit}: {
     source.transfers.permissions(admin, cursor, signal), [source, admin, cursor]);
   const {data, notice, refresh} = useWalletData(read);
   const granting = !current || current.status === 'revoked';
-  const perTransferMinor = minorUnits(limit);
-  const budgetMinor = minorUnits(budget);
+  const perTransferMinor = permissionAmountMinor(limit);
+  const budgetMinor = permissionAmountMinor(budget);
+  const invalidLimit = limit.length > 0 && !perTransferMinor;
+  const invalidBudget = budget.length > 0 && !budgetMinor;
   const belowSpent = !granting && !!budgetMinor && BigInt(budgetMinor) < BigInt(current.spentMinor);
   const remaining = budgetMinor ? BigInt(budgetMinor) - (granting ? 0n : BigInt(current.spentMinor)) : undefined;
   const restrictions = <>
@@ -227,16 +239,19 @@ export function TransferPermissionsPage({source, audit}: {
   else if (!admin && step === 'edit' && bot) content = <>
     <h1>{granting ? 'Разрешить переводы' : 'Изменить лимиты'}</h1>
     <strong>@{bot.username} · Бот №{bot.id}</strong>
-    <p className={styles.caption}>Разрешение действует для переводов с личного кошелька без отдельного подтверждения каждого перевода.</p>
-    <AmountField label="За один перевод" value={limit} change={setLimit} />
-    <AmountField label="Общий бюджет" value={budget} change={setBudget} />
-    <p className={styles.caption}>Лимит разового перевода относится к сумме получателю. Комиссия входит в общий бюджет. Он не пополняется автоматически.</p>
+    <p className={styles.caption}>Переводы идут с личного кошелька. Подтверждать каждый перевод не нужно.</p>
+    <AmountField label="За один перевод" value={limit} change={setLimit} invalid={invalidLimit}
+      describedBy={invalidLimit ? 'permission-limit-error' : undefined} />
+    {invalidLimit && <p className={styles.error} id="permission-limit-error" role="alert">{amountError}</p>}
+    <AmountField label="Общий бюджет" value={budget} change={setBudget} invalid={invalidBudget}
+      describedBy={invalidBudget ? 'permission-budget-error' : undefined} />
+    {invalidBudget && <p className={styles.error} id="permission-budget-error" role="alert">{amountError}</p>}
+    <p className={styles.caption}>Лимит перевода указан без комиссии. Из бюджета списывается вся сумма с комиссией. Бюджет не пополняется автоматически.</p>
     {restrictions}
-    {data?.transferEnabled && perTransferMinor && (remaining === undefined || remaining > 0n) &&
+    {data?.transferEnabled && perTransferMinor && budgetMinor && (remaining === undefined || remaining > 0n) &&
       <TransferExample amount={perTransferMinor} policy={data} remaining={remaining} />}
     {!granting && <WalletPair label="Уже потрачено" value={bc(current.spentMinor)} />}
     {belowSpent && <p role="alert">{failures.budget_below_spent}</p>}
-    {(budget && !budgetMinor || limit && !perTransferMinor) && <p role="alert">Укажите положительные суммы до сотых BC.</p>}
     <Button disabled={!budgetMinor || !perTransferMinor || belowSpent} onClick={(): void => setStep('confirm')}>Продолжить</Button>
   </>;
   else if (!admin && step === 'confirm' && bot && budgetMinor && perTransferMinor) content = <>
