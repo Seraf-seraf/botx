@@ -235,7 +235,6 @@ it('manages the selected unlisted bot and only reveals the new key on first deli
   expect(screen.getByText(/StudyBot/)).toBeInTheDocument();
   expect(screen.getByRole('checkbox', {name: /Возвраты/})).not.toBeChecked();
   expect(screen.getByRole('checkbox', {name: /Публикации/})).not.toBeChecked();
-  expect(screen.getByText(/черновики, которые вы создали для этого бота/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('checkbox', {name: /Запросы оплаты/}));
   fireEvent.click(screen.getByRole('checkbox', {name: /Публикации/}));
   await click('Сохранить доступ');

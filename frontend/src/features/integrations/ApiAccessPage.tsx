@@ -134,7 +134,6 @@ export function ConnectedApiAccess({bot, connections, client, submit}: Commands 
     {identity}
     <div className={styles.card}>
       <ScopeFields scopes={draft} onChange={setDraft} scopeSet="bot" />
-      <p>Публикации включают черновики, которые вы создали для этого бота. Бот сможет их читать, редактировать и отправлять на модерацию.</p>
     </div>
     <div className={styles.card}>
       <strong>Права пользователя</strong>
