@@ -109,7 +109,7 @@ func newServices(pool *pgxpool.Pool, now func() time.Time) integrations.Services
 	trades := trading.NewService(pool, now)
 	return integrations.Services{
 		Wallet:   economy.NewService(pool, now).WithCoverRelease(trades.ReleaseExpiredTx),
-		Money:    payments.NewService(pool, now),
+		Money:    payments.NewService(pool, now).WithCoverRelease(trades.ReleaseExpiredTx),
 		Trades:   trades,
 		Markets:  pricing.NewService(pool, now),
 		Source:   pricing.NewSource(pool, now),

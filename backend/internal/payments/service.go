@@ -12,12 +12,18 @@ import (
 )
 
 type Service struct {
-	db  *pgxpool.Pool
-	now func() time.Time
+	db           *pgxpool.Pool
+	now          func() time.Time
+	releaseCover economy.ReleaseCover
 }
 
 func NewService(db *pgxpool.Pool, now func() time.Time) *Service {
 	return &Service{db: db, now: now}
+}
+
+func (s Service) WithCoverRelease(release economy.ReleaseCover) *Service {
+	s.releaseCover = release
+	return &s
 }
 
 func (s *Service) BotWallet(ctx context.Context, p identity.Principal, botID int64) (economy.BotWallet, error) {

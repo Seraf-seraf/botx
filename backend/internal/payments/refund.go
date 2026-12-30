@@ -44,6 +44,11 @@ func (s *Service) BotRefund(ctx context.Context, p BotPrincipal, cmd BotRefundCo
 		}
 		return p.CheckTx.authorize(c, "refunds")
 	}, func(c commandTx) (RefundResult, error) {
+		if s.releaseCover != nil {
+			if err := s.releaseCover(ctx, c.tx, c.at); err != nil {
+				return RefundResult{}, err
+			}
+		}
 		posting, err := economy.PostRefundTx(ctx, c.tx, actor, economy.Refund{
 			OriginalOperationID: cmd.OperationID, RequestID: cmd.RequestID, Revision: c.settings.Revision, At: c.at,
 		})

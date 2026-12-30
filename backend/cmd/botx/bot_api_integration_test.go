@@ -430,6 +430,61 @@ func TestBotTelegramInvoice(t *testing.T) {
 	callAgent(t, server.URL, "bot", key, "get_operation", map[string]any{"requestId": "refund"}, true)
 }
 
+func TestBotRefundReleasesExpiredQuoteCover(t *testing.T) {
+	f := newRatingFixture(t, 1)
+	ctx := t.Context()
+	treasury := func(path, order string) {
+		t.Helper()
+		view := f.call(f.admin, "POST", "admin/economy/preview", "{"+order+"}", 200)
+		f.call(f.admin, "POST", "admin/economy/"+path, fmt.Sprintf(`{%s,"requestId":"%s","confirmed":true,"reason":"fund","confirmation":"%s"}`, order, path, view["confirmation"]), 200)
+	}
+	treasury("reserve", `"kind":"reserve","amountMinor":"1000000","target":"system","ownerId":"0"`)
+	f.call(f.admin, "PATCH", "admin/economy/settings", `{"requestId":"enable","expectedRevision":"1","reason":"launch","confirmed":true,"values":{"tradeEnabled":"true","startMinor":"328000","buyRate":"5","sellRate":"5"}}`, 200)
+	for _, token := range []string{f.player, f.other} {
+		f.call(token, "POST", "wallet/initial-grant", `{"requestId":"grant"}`, 200)
+	}
+	key := issueTestKey(f, f.player, owner1, `["payments","refunds"]`)
+	call := botHTTP(f)
+	call(key, "POST", "payment-requests", fmt.Sprintf(`{"requestId":"bill","payer":{"kind":"user","telegramId":"300"},"amountMinor":"10000","purpose":"lesson","expiresAt":"%s"}`, f.now.Add(time.Hour).Format(time.RFC3339)), 200)
+	quote := f.get(f.other, "payments/1", 200)["quote"].(map[string]any)
+	paid := f.call(f.other, "POST", "payments/1/pay", fmt.Sprintf(`{"requestId":"pay","expectedRevision":"1","confirmation":"%s","confirmed":true}`, quote["confirmation"]), 200)
+	for _, token := range []string{f.player, f.other} {
+		f.call(token, "POST", "trade/quotes", `{"requestId":"buy","marketId":"1","side":"buy","quantity":"20"}`, 200)
+	}
+	// Spend the free reserve so the fee can be refunded only after expiry.
+	var free, locked int64
+	if err := f.db.QueryRow(ctx, `SELECT available_minor,locked_minor FROM wallets WHERE kind='system'`).Scan(&free, &locked); err != nil || locked < 50 {
+		t.Fatalf("quote cover = %d, err = %v", locked, err)
+	}
+	treasury("adjustments", fmt.Sprintf(`"kind":"adjust","amountMinor":"%d","target":"user","ownerId":"3"`, free))
+	refund := func(id string, status int) map[string]any {
+		t.Helper()
+		return call(key, "POST", "refunds", fmt.Sprintf(`{"requestId":"%s","operationId":"%s"}`, id, paid["operationId"]), status)
+	}
+	denied := refund("before", 422)
+	if denied["code"] != "insufficient_reserve" {
+		t.Fatal(denied)
+	}
+	f.now = f.now.Add(3 * time.Second)
+	if !reflect.DeepEqual(denied, refund("before", 422)) {
+		t.Fatal("retry changed the original refusal")
+	}
+	receipt := refund("after", 200)
+	if receipt["status"] != "confirmed" || receipt["feeMinor"] != "50" || receipt["totalMinor"] != "10050" ||
+		!reflect.DeepEqual(receipt, refund("after", 200)) {
+		t.Fatal(receipt)
+	}
+	var settled bool
+	err := f.db.QueryRow(ctx, `SELECT available_minor=$1 AND locked_minor=0
+ AND (SELECT count(*) FROM trade_quotes WHERE state='released')=2
+ AND (SELECT available_minor FROM wallets WHERE kind='user' AND owner_id=2)=328000
+ AND (SELECT available_minor FROM wallets WHERE kind='bot' AND owner_id=1)=0
+ FROM wallets WHERE kind='system'`, locked-50).Scan(&settled)
+	if err != nil || !settled {
+		t.Fatalf("incorrect refund or outstanding quote cover: %v", err)
+	}
+}
+
 func TestBotTelegramTransfer(t *testing.T) {
 	f := paymentFixture(t)
 	key := issueTestKey(f, f.player, owner1, allScopes)
