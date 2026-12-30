@@ -38,6 +38,10 @@ it('does not fall back to demo or repeat Telegram login under StrictMode', async
     </StrictMode>,
   );
   expect(await screen.findByText(/откройте.*Telegram/i)).toBeInTheDocument();
+  fireEvent(window, new Event('online'));
+  fireEvent(window, new Event('focus'));
+  fireEvent(window, new Event('pageshow'));
+  fireEvent(document, new Event('visibilitychange'));
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(window.location.hash).toBe('');
   expect(screen.queryByText(/12345/)).toBeNull();
@@ -61,6 +65,134 @@ it('retries the session check when the app regains network access', async (): Pr
   expect(screen.queryByText(/Стартовое начисление|№13|Заблокировано/)).not.toBeInTheDocument();
   expect(screen.getByRole('button', {name: 'История операций'})).toBeInTheDocument();
   expect(walletReads).toBe(2);
+});
+
+it('offers a manual reconnect after temporary session startup failure', async (): Promise<void> => {
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {platform: 'tdesktop', initData: 'signed'}});
+  let logins = 0;
+  vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
+    if (path.endsWith('/telegram')) {
+      logins++;
+      if (logins === 1) return Response.json({code: 'unavailable'}, {status: 503});
+      return Response.json({accessToken: 'token', user: {id: '1', roles: ['player']}});
+    }
+    return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+  });
+  window.location.hash = '#/balance';
+  render(<App />);
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(/не удалось войти/i);
+  expect(screen.getByRole('button', {name: 'Повторить'})).toBeInTheDocument();
+  expect(logins).toBe(1);
+  fireEvent.click(screen.getByRole('button', {name: 'Повторить'}));
+  expect(await screen.findByText(/123,00 BC/)).toBeInTheDocument();
+  expect(logins).toBe(2);
+});
+
+it('renews the session when Telegram Desktop becomes visible after a long idle', async (): Promise<void> => {
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  vi.stubGlobal('Telegram', {WebApp: {platform: 'tdesktop', initData: 'signed'}});
+  const clock = vi.spyOn(Date, 'now');
+  const now = Date.now();
+  const hiddenDescriptor = Object.getOwnPropertyDescriptor(document, 'hidden');
+  const user = {id: '1', roles: ['player']};
+  let hidden = false;
+  let refreshes = 0;
+  const walletReads: string[] = [];
+  Object.defineProperty(document, 'hidden', {configurable: true, get: () => hidden});
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit): Promise<Response> => {
+    if (path.endsWith('/telegram')) return Response.json({
+      accessToken: 'access-1', tokenType: 'Bearer', refreshToken: 'refresh-1', user,
+      expiresAt: new Date(now + 120_000).toISOString(),
+      refreshExpiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+    });
+    if (path.endsWith('/refresh')) {
+      refreshes++;
+      expect(JSON.parse(String(options.body))).toEqual({refreshToken: 'refresh-1'});
+      return Response.json({
+        accessToken: 'access-2', tokenType: 'Bearer', refreshToken: 'refresh-2', user,
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        refreshExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      });
+    }
+    if (path.endsWith('/wallet')) {
+      walletReads.push((options.headers as Record<string, string>).Authorization ?? '');
+      return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+    }
+    throw new Error('Unexpected request: ' + path);
+  });
+  try {
+    window.location.hash = '#/balance';
+    render(<App />);
+    expect(await screen.findByText(/123,00 BC/)).toBeInTheDocument();
+    expect(refreshes).toBe(0);
+
+    clock.mockReturnValue(now + 120_000);
+    hidden = true;
+    fireEvent(document, new Event('visibilitychange'));
+    hidden = false;
+    fireEvent(document, new Event('visibilitychange'));
+
+    await vi.waitFor(() => expect(refreshes).toBe(1));
+    expect(await screen.findByText(/123,00 BC/)).toBeInTheDocument();
+    expect(walletReads).toContain('Bearer access-2');
+    expect(screen.queryByText(/Откройте приложение заново через Telegram/)).toBeNull();
+    expect(sessionStorage.length).toBe(0);
+  } finally {
+    clock.mockRestore();
+    if (hiddenDescriptor) Object.defineProperty(document, 'hidden', hiddenDescriptor);
+    else Reflect.deleteProperty(document, 'hidden');
+  }
+});
+
+it('deduplicates automatic login retries on online, focus, visibility, pageshow, and Telegram activation', async (): Promise<void> => {
+  vi.stubEnv('VITE_DATA_SOURCE', 'server');
+  let logins = 0;
+  let finishLogin!: (response: Response) => void;
+  const secondLogin = new Promise<Response>((resolve) => { finishLogin = resolve; });
+  const handlers = new Map<string, Set<() => void>>();
+  const app = {
+    platform: 'tdesktop',
+    initData: 'signed',
+    onEvent(event: string, handler: () => void): void {
+      const eventHandlers = handlers.get(event) ?? new Set<() => void>();
+      eventHandlers.add(handler);
+      handlers.set(event, eventHandlers);
+    },
+    offEvent(event: string, handler: () => void): void { handlers.get(event)?.delete(handler); },
+  };
+  vi.stubGlobal('Telegram', {WebApp: app});
+  const hiddenDescriptor = Object.getOwnPropertyDescriptor(document, 'hidden');
+  Object.defineProperty(document, 'hidden', {configurable: true, get: () => false});
+  vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
+    if (path.endsWith('/telegram')) {
+      logins++;
+      if (logins === 1) return Response.json({code: 'unavailable'}, {status: 503});
+      return secondLogin;
+    }
+    return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+  });
+  try {
+    window.location.hash = '#/balance';
+    render(<App />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/не удалось войти/i);
+
+    fireEvent(window, new Event('online'));
+    await vi.waitFor(() => expect(logins).toBe(2));
+    fireEvent(window, new Event('focus'));
+    fireEvent(window, new Event('pageshow'));
+    fireEvent(document, new Event('visibilitychange'));
+    for (const handler of handlers.get('activated') ?? []) handler();
+    expect(logins).toBe(2);
+
+    finishLogin(Response.json({accessToken: 'token', user: {id: '1', roles: ['player']}}));
+    expect(await screen.findByText(/123,00 BC/)).toBeInTheDocument();
+    expect(logins).toBe(2);
+  } finally {
+    if (hiddenDescriptor) Object.defineProperty(document, 'hidden', hiddenDescriptor);
+    else Reflect.deleteProperty(document, 'hidden');
+  }
 });
 
 it('shows a restored admin receipt before allowing another command', async () => {

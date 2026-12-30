@@ -29,10 +29,19 @@ interface State {
   transferRecovery?: boolean | 'restore';
   latestReceipt?: PersonalReceipt;
 }
+
+function isTemporarySessionStartFailure(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.status === 408 || error.status === 425 || error.status === 429 || error.status >= 500;
+  }
+  if (error instanceof TypeError || error instanceof SyntaxError) return true;
+  return error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError');
+}
+
 export class ServerSource {
   private state: State = {busy: false, pending: false};
   private readonly listeners = new Set<() => void>();
-  private started?: Promise<void>;
+  private started: Promise<void> | undefined;
   private generation = 0;
   private pendingKey = '';
   private replay: (() => Promise<Receipt>) | undefined;
@@ -98,6 +107,12 @@ export class ServerSource {
   start(): Promise<void> {
     return (this.started ??= this.open());
   }
+  retryStart(): Promise<void> {
+    if (this.state.expired || this.state.user || !this.state.error) return this.started ?? Promise.resolve();
+    this.update({error: ''});
+    this.started = undefined;
+    return this.start();
+  }
   private storageKey(): string {
     return 'botx.pending.' + this.state.user?.id;
   }
@@ -106,8 +121,18 @@ export class ServerSource {
       this.close();
       return;
     }
+    let user: Session['user'];
     try {
-      const user = await this.api.login(this.initData);
+      user = await this.api.login(this.initData);
+    } catch (error: unknown) {
+      if (isTemporarySessionStartFailure(error)) {
+        this.update({error: 'Не удалось войти. Проверьте соединение и повторите попытку.'});
+      } else {
+        this.close();
+      }
+      return;
+    }
+    try {
       this.integrations.open(user);
       this.listing.open(user);
       this.news.open(user);

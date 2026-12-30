@@ -108,6 +108,127 @@ it('keeps exact BC and recovers a committed grant after a lost response', async 
   expect(JSON.stringify(sessionStorage)).not.toContain('secret');
 });
 
+it.each(['network', 'unavailable'] as const)('allows retry after a transient Telegram login %s failure', async (failure) => {
+  let logins = 0;
+  const user = {id: '2', roles: ['player']};
+  vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
+    if (path.endsWith('/telegram')) {
+      logins++;
+      if (logins === 1) {
+        if (failure === 'network') throw new TypeError('Failed to fetch');
+        return Response.json({code: 'unavailable'}, {status: 503});
+      }
+      return Response.json({accessToken: 'access', user});
+    }
+    return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+  });
+  const source = new ServerSource('signed');
+
+  await source.start();
+  expect(source.snapshot()).toMatchObject({error: 'Не удалось войти. Проверьте соединение и повторите попытку.'});
+  expect(source.snapshot().expired).toBeUndefined();
+  expect(source.snapshot().user).toBeUndefined();
+  await source.start();
+  expect(logins).toBe(1);
+
+  await source.retryStart();
+  expect(logins).toBe(2);
+  expect(source.snapshot().user).toEqual(user);
+  expect(source.snapshot().wallet?.availableMinor).toBe('12300');
+  expect(source.snapshot().expired).toBeUndefined();
+  expect(sessionStorage.length).toBe(0);
+});
+
+it.each([401, 409])('keeps a rejected Telegram login terminal after HTTP %i', async (status) => {
+  vi.stubGlobal('fetch', async (): Promise<Response> => Response.json({code: status === 409 ? 'replay' : 'unauthorized'}, {status}));
+  const source = new ServerSource('signed');
+
+  await source.start();
+  expect(source.snapshot().expired).toBe(true);
+  await source.retryStart();
+  expect(source.snapshot().expired).toBe(true);
+});
+
+it('keeps an authenticated session after a temporary refresh outage and resumes reads when it recovers', async () => {
+  const clock = vi.spyOn(Date, 'now');
+  const now = Date.now();
+  const user = {id: '2', roles: ['player']};
+  let refreshes = 0;
+  let walletReads = 0;
+  const initial = {
+    accessToken: 'access-1', tokenType: 'Bearer', refreshToken: 'refresh-1', user,
+    expiresAt: new Date(now + 120_000).toISOString(),
+    refreshExpiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+  };
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit): Promise<Response> => {
+    if (path.endsWith('/telegram')) return Response.json(initial);
+    if (path.endsWith('/refresh')) {
+      refreshes++;
+      expect(JSON.parse(String(options.body))).toEqual({refreshToken: 'refresh-1'});
+      if (refreshes === 1) throw new TypeError('Failed to fetch');
+      return Response.json({...initial, accessToken: 'access-2', refreshToken: 'refresh-2',
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString()});
+    }
+    if (path.endsWith('/wallet')) {
+      walletReads++;
+      expect((options.headers as Record<string, string>).Authorization).toBe('Bearer access-2');
+      return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+    }
+    throw new Error('Unexpected request: ' + path);
+  });
+  try {
+    const source = new ServerSource('signed');
+    await source.start();
+    expect(source.snapshot().user).toEqual(user);
+    expect(walletReads).toBe(1);
+
+    clock.mockReturnValue(now + 120_000);
+    await source.refresh();
+    expect(source.snapshot()).toMatchObject({user, error: 'Баланс не обновлён.'});
+    expect(source.snapshot().expired).toBeUndefined();
+    expect(refreshes).toBe(1);
+    expect(walletReads).toBe(1);
+
+    await source.refresh();
+    expect(source.snapshot()).toMatchObject({user, wallet: {availableMinor: '12300'}, error: ''});
+    expect(source.snapshot().expired).toBeUndefined();
+    expect(refreshes).toBe(2);
+    expect(walletReads).toBe(2);
+    expect(sessionStorage.length).toBe(0);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('expires the session when the server rejects an expired refresh token', async () => {
+  const clock = vi.spyOn(Date, 'now');
+  const now = Date.now();
+  const session = {
+    accessToken: 'access-1', tokenType: 'Bearer', refreshToken: 'refresh-1',
+    user: {id: '2', roles: ['player']},
+    expiresAt: new Date(now + 120_000).toISOString(),
+    refreshExpiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+  };
+  vi.stubGlobal('fetch', async (path: string): Promise<Response> => {
+    if (path.endsWith('/telegram')) return Response.json(session);
+    if (path.endsWith('/refresh')) return Response.json({code: 'unauthorized'}, {status: 401});
+    if (path.endsWith('/wallet')) return Response.json({availableMinor: '12300', lockedMinor: '0', granted: true, ready: true});
+    throw new Error('Unexpected request: ' + path);
+  });
+  try {
+    const source = new ServerSource('signed');
+    await source.start();
+    clock.mockReturnValue(now + 120_000);
+
+    await source.refresh();
+
+    expect(source.snapshot().expired).toBe(true);
+    expect(source.snapshot().user).toBeUndefined();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('updates the visible role after refresh and only then reopens role gated clients', async (): Promise<void> => {
   let walletReads = 0;
   const initialUser = {id: '2', roles: ['player'], username: 'test'};
@@ -233,9 +354,12 @@ it('blocks another command after an uncertain result and recovers after reopenin
 
 it('retries with the same key on a not yet visible result and clears the session on logout', async () => {
   const keys: string[] = [];
+  let logins = 0;
   vi.stubGlobal('fetch', async (path: string, options: RequestInit): Promise<Response> => {
-    if (path.endsWith('/telegram'))
+    if (path.endsWith('/telegram')) {
+      logins++;
       return Response.json({accessToken: 'secret', user: {id: '3', roles: ['player']}});
+    }
     if (path.endsWith('/session')) return new Response(null, {status: 204});
     if (path.endsWith('/initial-grant')) {
       const {requestId} = JSON.parse(String(options.body));
@@ -251,6 +375,8 @@ it('retries with the same key on a not yet visible result and clears the session
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBe(keys[1]);
   await source.logout();
+  await source.retryStart();
+  expect(logins).toBe(1);
   expect(source.snapshot().user).toBeUndefined();
   expect(source.snapshot().wallet).toBeUndefined();
 });

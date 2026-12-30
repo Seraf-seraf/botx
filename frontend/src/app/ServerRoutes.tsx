@@ -87,6 +87,24 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
     void source.start();
   }, [source]);
   useEffect(() => {
+    if (state.user || state.expired || !state.error) return;
+    const reconnect = (): void => {
+      if (!document.hidden) void source.retryStart();
+    };
+    window.addEventListener('focus', reconnect);
+    window.addEventListener('online', reconnect);
+    window.addEventListener('pageshow', reconnect);
+    document.addEventListener('visibilitychange', reconnect);
+    app?.onEvent?.('activated', reconnect);
+    return () => {
+      window.removeEventListener('focus', reconnect);
+      window.removeEventListener('online', reconnect);
+      window.removeEventListener('pageshow', reconnect);
+      document.removeEventListener('visibilitychange', reconnect);
+      app?.offEvent?.('activated', reconnect);
+    };
+  }, [app, source, state.error, state.expired, state.user]);
+  useEffect(() => {
     if (!state.user || !active) return;
     const refresh = (): void => {
       if (!document.hidden && !source.snapshot().busy) void source.refresh();
@@ -111,7 +129,15 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
     }
     return <AppShell navigation={null}><p role="alert">Откройте приложение заново через Telegram.</p></AppShell>;
   }
-  if (!state.user) return <AppShell navigation={null}><p>Вход через Telegram…</p></AppShell>;
+  if (!state.user) {
+    if (state.error) {
+      return <AppShell navigation={null}>
+        <p role="alert">{state.error}</p>
+        <Button onClick={() => void source.retryStart()}>Повторить</Button>
+      </AppShell>;
+    }
+    return <AppShell navigation={null}><p>Вход через Telegram…</p></AppShell>;
+  }
   if (launch) {
     // Resolve the launch before recovery so leaving its result cannot trigger a second redirect.
     const recovering = state.pending || state.recovered || state.tradeRecovery || state.transferRecovery || state.paymentRecovery;
