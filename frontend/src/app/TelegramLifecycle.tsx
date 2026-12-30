@@ -4,12 +4,19 @@ import {getTelegramApp, readTelegramSnapshot, setTelegramColors, startTelegram, 
 import {TelegramContext} from '../shared/telegram/useTelegram';
 import type {TelegramContextValue} from '../shared/telegram/useTelegram';
 
+// A collapsed Telegram bar cannot fit even the tab bar and vertical page padding.
+const shellChromeHeightPx = 80 + 22 + 24;
+
 function readContext(): TelegramContextValue {
   const app = getTelegramApp(window);
   const viewport = window.visualViewport;
+  const state = readTelegramSnapshot(app, !document.hidden);
+  const chromeHeightPx = shellChromeHeightPx + state.insets.top + state.insets.bottom;
+  const usable = (height: number | undefined): number | undefined =>
+    height !== undefined && height > chromeHeightPx ? height : undefined;
   return {
     app,
-    state: readTelegramSnapshot(app, !document.hidden),
+    state: {...state, stableHeight: usable(state.stableHeight), expandedHeight: usable(state.expandedHeight)},
     visibleHeight: viewport?.height && viewport.scale === 1 ? viewport.height : undefined,
   };
 }
@@ -24,10 +31,10 @@ export function TelegramLifecycle({children}: {children: ReactNode}): ReactEleme
       const next = readContext();
       const {active, stableHeight} = next.state;
       if (!active) backgroundHeight = stableHeight;
-      // Activation may be the only event on return. Keep the last foreground
-      // height until Telegram replaces the size reported while minimized.
-      if (stableHeight && stableHeight === backgroundHeight) {
-        setContext(({state}) => state.stableHeight && state.stableHeight > stableHeight
+      // A late viewportChanged may still report the minimized bar after activation.
+      // Keep the last usable size, capped by the browser when the keyboard opens.
+      if (!stableHeight || stableHeight === backgroundHeight) {
+        setContext(({state}) => state.stableHeight && (!stableHeight || state.stableHeight > stableHeight)
           ? {...next, state: {...next.state, stableHeight: state.stableHeight}}
           : next);
       } else {

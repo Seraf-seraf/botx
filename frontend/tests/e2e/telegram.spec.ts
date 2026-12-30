@@ -186,9 +186,23 @@ test('restores Telegram screens and scroll even if viewport events are missing',
     await expect.poll(() => nav.evaluate((el) => el.getBoundingClientRect().bottom)).toBe(heightPx);
   };
   await expectLayout(full.height);
+  // A chat keyboard resize can arrive before deactivation and be repeated
+  // after Telegram has already restored the WebView.
+  const minimized = {isExpanded: false, viewportHeight: minimizedHeightPx, viewportStableHeight: minimizedHeightPx};
+  for (const resizeFirst of [false, true]) {
+    if (resizeFirst) await emit('viewportChanged', minimized);
+    await emit('deactivated', {isActive: false});
+    await emit('viewportChanged', minimized);
+    await page.setViewportSize({...full, height: full.height - keyboardHeightPx});
+    await page.setViewportSize(full);
+    await emit('activated', {isActive: true});
+    await emit('viewportChanged', minimized);
+    await expectLayout(full.height);
+    await emit('viewportChanged', {isExpanded: true, viewportHeight: full.height, viewportStableHeight: full.height});
+  }
   for (const activateFirst of [true, false]) {
     await emit('deactivated', {isActive: false});
-    await emit('viewportChanged', {isExpanded: false, viewportHeight: minimizedHeightPx, viewportStableHeight: minimizedHeightPx});
+    await emit('viewportChanged', minimized);
     await page.setViewportSize({...full, height: minimizedHeightPx});
     if (activateFirst) await emit('activated', {isActive: true});
     await page.setViewportSize(full);
@@ -204,8 +218,10 @@ test('restores Telegram screens and scroll even if viewport events are missing',
   await emit('viewportChanged', {isExpanded: false, viewportHeight: partialHeightPx, viewportStableHeight: partialHeightPx});
   await expectLayout(partialHeightPx);
   await emit('deactivated', {isActive: false});
-  await emit('viewportChanged', {viewportHeight: minimizedHeightPx, viewportStableHeight: minimizedHeightPx});
+  await emit('viewportChanged', minimized);
   await emit('activated', {isActive: true});
+  await expectLayout(partialHeightPx);
+  await emit('viewportChanged', {...minimized, isExpanded: true});
   await expectLayout(partialHeightPx);
 
   await emit('viewportChanged', {isExpanded: true, viewportHeight: full.height, viewportStableHeight: full.height});
@@ -218,13 +234,16 @@ test('restores Telegram screens and scroll even if viewport events are missing',
   });
   expect(scrollTop).toBeGreaterThan(0);
   await emit('deactivated', {isActive: false});
-  await emit('viewportChanged', {isExpanded: false, viewportHeight: minimizedHeightPx, viewportStableHeight: minimizedHeightPx});
+  await emit('viewportChanged', minimized);
   await page.setViewportSize({...full, height: minimizedHeightPx});
   await expect(shell).toHaveCSS('height', minimizedHeightPx + 'px');
   await page.setViewportSize(full);
   await emit('activated', {isActive: true});
+  await emit('viewportChanged', minimized);
   await expect(shell).toHaveCSS('height', full.height + 'px');
   await expect(main).toHaveJSProperty('scrollTop', scrollTop);
+  await nav.getByRole('link', {name: 'Профиль'}).click();
+  await expectLayout(full.height);
 });
 
 test('browser visibility stops the 12-second timer and restarts without catch-up', async ({page}) => {
