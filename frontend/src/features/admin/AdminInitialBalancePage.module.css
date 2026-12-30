@@ -1,27 +1,23 @@
-.page { display: grid; gap: 16px; padding-top: 2px; }
+.page { composes: pageLayout pageHeading from './AdminShared.module.css'; }
 .currentRate { display: block; color: var(--botx-muted); font: var(--botx-font-tiny); }
-.page h1, .page h2 { margin: 0; font: var(--botx-font-heading); }
-.label { display: grid; gap: 8px; color: var(--botx-muted); font: var(--botx-font-caption); }
-.label input, .label textarea { width: 100%; padding: 12px; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-10); font: var(--botx-font-body); }
-.label input { min-height: 48px; }
-.label textarea { min-height: 112px; resize: vertical; padding: 16px; }
+
+.label { composes: fieldLabel fieldControls from './AdminShared.module.css'; color: var(--botx-muted); font: var(--botx-font-caption); }
+
 .label textarea.short { min-height: 48px; height: 48px; padding: 12px; }
-.row { display: grid; gap: 8px; width: 100%; padding: 16px; text-align: left; color: var(--botx-text); background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); font: var(--botx-font-body); text-decoration: none; }
-.row span { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.row small, .caption { margin: 0; color: var(--botx-muted); font: var(--botx-font-caption); }
-.card { display: grid; gap: 12px; padding: 16px; font: var(--botx-font-caption); }
-.card > strong, .pair strong { font: var(--botx-font-caption-bold); }
-.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
-.pair span { color: var(--botx-muted); }
-.pair strong { text-align: right; }
-.notice { display: grid; gap: 8px; padding: 16px; background: var(--botx-bluebg); border-radius: var(--botx-radius-12); font: var(--botx-font-caption); }
-.notice strong { color: var(--botx-accent); }
-.error { margin: 0; color: var(--botx-red); font: var(--botx-font-caption); }
-.actions { display: grid; gap: 8px; padding-top: 8px; }
-.action { width: 100%; margin-top: 8px; }
-.state { display: grid; justify-items: center; gap: 16px; padding: 24px 0; text-align: center; }
-.state p { margin: 0; color: var(--botx-muted); font: var(--botx-font-caption); }
-.symbol { display: grid; place-items: center; width: 64px; height: 64px; background: var(--botx-surface); border-radius: 50%; }
+.row { composes: cardRow cardRowContent cardRowMeta from './AdminShared.module.css'; }
+
+.card { composes: summaryCard from './AdminShared.module.css'; }
+
+.pair { composes: summaryPair metricPairLabel from './AdminShared.module.css'; }
+
+.notice { composes: noticePanel from './AdminShared.module.css'; }
+
+.error { composes: formError from './AdminShared.module.css'; }
+.actions { composes: actionGroup from './AdminShared.module.css'; }
+.action { composes: fullWidthAction from './AdminShared.module.css'; }
+.state { composes: resultState from './AdminShared.module.css'; }
+
+.symbol { composes: stateIcon from './AdminShared.module.css'; }
 .success { background: var(--botx-greenbg); }
 
 .forward { animation: market-forward var(--botx-motion-forward) ease both; }
@@ -30,11 +26,14 @@
 @keyframes market-back { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: translateX(0); } }
 @media (prefers-reduced-motion: reduce) { .forward, .back { animation: none; } }
 .amountLabel { color: var(--botx-sub); font: var(--botx-font-caption-bold); }
-.input { display: flex; align-items: center; background: var(--botx-surface); border: 1px solid var(--botx-border); border-radius: var(--botx-radius-10); padding-right: 12px; }
+.input { composes: amountControl from './AdminShared.module.css'; }
 .label .input input { border: 0; background: transparent; min-width: 0; }
-.input span { color: var(--botx-muted); font: var(--botx-font-caption); }
+
 .fees h2 { margin-block-end: 6px; color: var(--botx-muted); font: var(--botx-font-caption-bold); }
 .fees label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 52px; }
 .fees label + label { border-block-start: 1px solid var(--botx-border); }
 .rateField { display: flex; flex: 0 0 92px; align-items: center; gap: 6px; min-block-size: 40px; padding-inline: 10px; border: 1px solid var(--botx-border); border-radius: var(--botx-radius-8); background: var(--botx-surface); }
 .fees input { min-inline-size: 0; inline-size: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: end; }
+.caption { composes: captionReset from './AdminShared.module.css'; }
+.negative { background: var(--botx-redbg); }
+.processing { background: var(--botx-bluebg); }

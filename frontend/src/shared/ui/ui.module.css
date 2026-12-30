@@ -39,15 +39,11 @@
   background: var(--botx-bluebg);
 }
 
-.button:disabled {
+.button:disabled:not(.primary[aria-busy='true']) {
   background: var(--botx-border);
   color: var(--botx-muted);
 }
 
-.primary[aria-busy='true'] {
-  background: var(--botx-accent);
-  color: var(--botx-on-accent);
-}
 
 .spinner {
   display: inline-flex;

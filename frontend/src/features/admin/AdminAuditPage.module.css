@@ -1,6 +1,6 @@
 .page { display: grid; gap: 12px; padding-top: 2px; }
 .page h1 { margin: 0 0 4px; font: var(--botx-font-heading); }
-.caption { margin: 0; color: var(--botx-muted); font: var(--botx-font-caption); }
+.caption { composes: captionReset from './AdminShared.module.css'; }
 .row { display: grid; gap: 6px; padding: 12px 0; color: var(--botx-text); border-bottom: 1px solid var(--botx-border); font: var(--botx-font-body); text-decoration: none; }
 .rowTitle { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .meta { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--botx-muted); font: var(--botx-font-caption); }

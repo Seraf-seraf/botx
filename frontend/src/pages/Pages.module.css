@@ -25,51 +25,17 @@
   border-radius: var(--botx-radius-8);
 }
 
-.marketIndex {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(90px, 42%);
-  align-items: center;
-  gap: var(--botx-space-12);
-  min-block-size: 116px;
-  border-radius: var(--botx-radius-8);
-}
-
-.indexValue {
-  display: grid;
-  gap: var(--botx-space-4);
-  font: var(--botx-font-caption-bold);
-}
-
-.indexValue strong {
-  font: var(--botx-font-heading);
-}
-
 .caption {
   color: var(--botx-muted);
   font: var(--botx-font-caption);
 }
 
-.tiny, .listCaption {
+.tiny, .axisLabel {
   color: var(--botx-muted);
   font: var(--botx-font-tiny);
 }
 
-.listCaption {
-  margin-block: 4px 3px;
-}
-
-.axisLabel {
-  color: var(--botx-muted2);
-  font: var(--botx-font-tiny);
-}
-
-.gain {
-  color: var(--botx-green);
-}
-
-.loss {
-  color: var(--botx-red);
-}
+.axisLabel { color: var(--botx-muted2); }
 
 .quoteList, .achievements, .profileMenu {
   list-style: none;
@@ -248,25 +214,6 @@
   color: var(--botx-muted);
 }
 
-.empty {
-  padding-block: var(--botx-space-16);
-  color: var(--botx-muted);
-  text-align: center;
-}
-
-.marketIndex svg {
-  block-size: 52px;
-  translate: 0 -5px;
-}
-
-.progressCard {
-  padding-block: 16px 12px;
-}
-
-.progressCard strong {
-  font: inherit;
-}
-
 .marketState, .emptyPortfolio {
   min-block-size: 100%;
 }
@@ -306,32 +253,22 @@
   margin-block-end: -8px;
 }
 
-.tradeBalance, .tradePosition {
+.tradePosition, .tradePosition dl {
   display: grid;
-  gap: var(--botx-space-8);
-  border-radius: var(--botx-radius-10);
-  padding: var(--botx-space-12);
-}
-
-.tradePosition {
   gap: var(--botx-space-12);
 }
-
+.tradePosition {
+  border-block-start: 1px solid var(--botx-border);
+  padding-block-start: var(--botx-space-12);
+}
 .tradeBalance {
+  display: grid;
+  gap: var(--botx-space-8);
   min-block-size: 94px;
 }
 
 .tradeBalance strong {
   font: var(--botx-font-heading);
-}
-
-.tradePosition h2 {
-  font: var(--botx-font-section);
-}
-
-.tradePosition dl {
-  display: grid;
-  gap: var(--botx-space-12);
 }
 
 .tradePosition dl > div {
@@ -343,6 +280,7 @@
 }
 
 .tradePosition dd {
+  white-space: nowrap;
   color: var(--botx-text);
   text-align: end;
   font: var(--botx-font-caption-bold);
@@ -480,31 +418,9 @@
   font: var(--botx-font-tiny);
 }
 
-.tradeHistoryRow > .positionHeading {
-  font: var(--botx-font-body-bold);
-}
-
-.tradePortfolio .tradeBalance,
-.tradePortfolio .tradePosition {
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  background: transparent;
-}
-
-.tradePortfolio .tradePosition {
-  border-block-start: 1px solid var(--botx-border);
-  padding-block-start: 12px;
-}
-
 .tradePosition dl > div + div {
   border-block-start: 1px solid var(--botx-border);
   padding-block-start: 8px;
-}
-
-.tradePosition dd,
-.positionValue {
-  white-space: nowrap;
 }
 
 .signOut {

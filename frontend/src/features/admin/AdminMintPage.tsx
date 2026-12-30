@@ -10,8 +10,7 @@ import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc} from '../../shared/ui/market';
 import processingIcon from './mint-processing-history.svg';
-import form from './AdminInitialBalancePage.module.css';
-import styles from './AdminMintPage.module.css';
+import styles from './AdminInitialBalancePage.module.css';
 
 interface Props {snapshot: AppSnapshot; source: AppDataSource; backRef: MutableRefObject<(() => void) | undefined>; onPendingChange: (pending: boolean) => void}
 type Step = 'edit' | 'confirm' | 'processing' | 'failure';
@@ -146,10 +145,10 @@ export function AdminMintPage({snapshot, source, backRef, onPendingChange}: Prop
 
 export function MintTarget({value, onChange}: {value: string; onChange: (target: string) => void}): ReactElement {
   return (
-    <label className={form.label}>
+    <label className={styles.label}>
       Счёт выпуска
       <select
-        className={form.row}
+        className={styles.row}
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >

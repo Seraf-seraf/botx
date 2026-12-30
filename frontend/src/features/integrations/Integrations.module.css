@@ -2,9 +2,6 @@
 .confirm { animation-duration: var(--botx-motion-sheet); }
 @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .page, .confirm { animation-duration: 0ms; } }
-.page h1, .page h2, .page p { margin: 0; }
-.page h1 { font: var(--botx-font-heading); }
-.page h2 { font: var(--botx-font-section); }
 .page p { color: var(--botx-muted); font: var(--botx-font-caption); }
 .page header { display: grid; gap: 4px; }
 .publication { display: grid; gap: var(--botx-space-12); }
@@ -45,7 +42,6 @@
 
 .group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .intent { composes: card; min-block-size: 44px; color: var(--botx-text); text-decoration: none; }
-.intent:focus-visible { outline: 2px solid var(--botx-accent); outline-offset: 2px; }
 .intent strong { color: var(--botx-accent); }
 .secret { user-select: all; -webkit-user-select: all; font: var(--botx-font-body); }
 .card, .row, .fieldLabel { min-inline-size: 0; }

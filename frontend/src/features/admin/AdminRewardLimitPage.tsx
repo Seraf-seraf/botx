@@ -2,7 +2,7 @@ import type {ReactElement} from 'react';
 import type {RewardBudget} from '../../shared/data/wallet-contracts';
 import {Card} from '../../shared/ui/Card';
 import {formatBc} from '../../shared/ui/market';
-import styles from './AdminRewardLimitPage.module.css';
+import styles from './AdminInitialBalancePage.module.css';
 
 export function RewardActivity({budget}: {budget: RewardBudget}): ReactElement {
   return <Card className={styles.card ?? ''}>

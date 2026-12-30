@@ -1,6 +1,4 @@
 .page { display: flex; overflow-wrap: anywhere; flex-direction: column; gap: var(--botx-space-16); }
-.page h1 { margin: 0; font: var(--botx-font-heading); }
-.page p { margin: 0; }
 .muted, .botCard p, .identity div span { color: var(--botx-muted); font: var(--botx-font-caption); }
 .botCard { display: flex; flex-direction: column; gap: var(--botx-space-8); padding: 12px 0; border: 0; border-bottom: 1px solid var(--botx-border); border-radius: 0; background: transparent; }
 .identity { display: flex; align-items: center; gap: var(--botx-space-8); min-width: 0; }
@@ -12,7 +10,6 @@
 .application {
   display: grid;
   gap: var(--botx-space-8);
-  color: inherit;
   font: var(--botx-font-caption);
   text-decoration: none;
 }
@@ -27,7 +24,6 @@
 .feedback section > span { display: none; }
 .feedback section > span > span { inline-size: 24px; block-size: 24px; }
 .error section > span { background: var(--botx-redbg); }
-.feedback section h2 { font: var(--botx-font-section); }
 .feedback section p { font: var(--botx-font-caption); }
 .feedback section button { width: 100%; max-width: none; margin-top: var(--botx-space-8); }
 .skeletons { display: grid; gap: var(--botx-space-16); }

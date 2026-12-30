@@ -1,18 +1,13 @@
 .page { display: flex; flex-direction: column; gap: 12px; }
-.page h1 { margin: 0; font-size: 28px; line-height: 38px; }
 .card { display: grid; gap: 0; padding-block: 4px; }
 .card > strong { font-size: 13px; }
-.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 60%); gap: 8px; padding-block: 9px; border-top: 1px solid var(--botx-border); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
-.pair span { color: var(--botx-muted); }
-.pair strong { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+.pair { composes: flatPair from './AdminShared.module.css'; font-size: 13px; line-height: 18px; }
 .calculation { composes: card; font-variant-numeric: tabular-nums; }
-.calculation .pair { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(60%); }
+.calculation .pair { grid-template-columns: minmax(0, 1fr) fit-content(60%); }
 .precision { border-top: 1px solid var(--botx-border); font: var(--botx-font-caption); }
 .precision summary { padding-block: 12px; color: var(--botx-accent); cursor: pointer; }
 .precision .pair { grid-template-columns: max-content minmax(0, 1fr); }
 .precision .pair + .pair { margin-top: 8px; }
-.navigationRow { display: grid; gap: 6px; padding: 12px 0; color: var(--botx-text); border-bottom: 1px solid var(--botx-border); font: var(--botx-font-body); text-decoration: none; }
-.navigationRow > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.navigationRow small { color: var(--botx-muted); font: var(--botx-font-caption); }
+.navigationRow { composes: flatRow from './AdminShared.module.css'; }
 .notice { color: #ffc55b; margin: 0; font-size: 13px; }
 .action { display: block; padding: 16px; border: 1px solid #29374e; border-radius: 10px; background: #151e2f; color: inherit; font-weight: 600; text-align: center; text-decoration: none; }

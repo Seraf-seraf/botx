@@ -9,8 +9,7 @@ import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc} from '../../shared/ui/market';
-import styles from './AdminAdjustmentPage.module.css';
-import form from './AdminInitialBalancePage.module.css';
+import styles from './AdminInitialBalancePage.module.css';
 
 interface Props {snapshot: AppSnapshot; source: AppDataSource; backRef: MutableRefObject<(() => void) | undefined>; onPendingChange: (pending: boolean) => void}
 type Step = 'edit' | 'confirm' | 'processing' | 'funds';
@@ -139,10 +138,10 @@ export function AdjustmentDirection({
   onChange: (value: boolean) => void;
 }): ReactElement {
   return (
-    <label className={form.label}>
+    <label className={styles.label}>
       Направление
       <select
-        className={form.row}
+        className={styles.row}
         value={debit ? 'debit' : 'credit'}
         onChange={(event) => onChange(event.target.value === 'debit')}
       >

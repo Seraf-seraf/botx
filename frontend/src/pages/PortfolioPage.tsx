@@ -47,18 +47,18 @@ export function PortfolioPage({snapshot, tradeQuote}: {snapshot: AppSnapshot; tr
     return (
       <div className={styles.tradePortfolio}>
         <h1>Портфель</h1>
-        <Card className={styles.tradeBalance ?? ''}>
+        <div className={styles.tradeBalance}>
           <p className={styles.caption}>Доступно</p>
           <strong className={styles.total}>{balance}</strong>
-        </Card>
-        <Card className={styles.tradePosition ?? ''}>
+        </div>
+        <div className={styles.tradePosition}>
           <h2>{tradeQuote.name}</h2>
           <dl>
             <div><dt>Количество акций</dt><dd>{quantity} шт.</dd></div>
             <div><dt>Цена акции</dt><dd>{formatBc(tradeQuote.price)}</dd></div>
             <div><dt>Стоимость позиции</dt><dd>{formatBc(tradeQuote.price * quantity)}</dd></div>
           </dl>
-        </Card>
+        </div>
         <Link to="/" className={styles.emptyAction}>На биржу</Link>
       </div>
     );

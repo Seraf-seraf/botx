@@ -1,0 +1,1 @@
+.flatListCard { display: flex; flex-direction: column; gap: var(--botx-space-8); padding: 12px 0; border: 0; border-bottom: 1px solid var(--botx-border); border-radius: 0; background: transparent; font: var(--botx-font-caption); }

@@ -11,7 +11,6 @@
   place-items: center;
   inline-size: 72px;
   block-size: 72px;
-  margin-block-end: 0;
   border-radius: 50%;
   color: var(--botx-accent);
   background: var(--botx-bluebg);
@@ -26,7 +25,7 @@
   font: 700 20px / 27px Inter, system-ui, sans-serif;
 }
 
-.state p {
+.state p, .feedback p {
   color: var(--botx-muted);
 }
 
@@ -45,9 +44,6 @@
   font-weight: 600;
 }
 
-.feedback p {
-  color: var(--botx-muted);
-}
 
 .loading {
   color: var(--botx-muted);

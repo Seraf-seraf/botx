@@ -1,5 +1,5 @@
-.page { display: grid; gap: 16px; padding: 2px 0 0; }
-.page h1, .page h2 { margin: 0; font: var(--botx-font-heading); }
+.page { composes: pageLayout pageHeading from './AdminShared.module.css'; }
+
 .rows { display: grid; }
 .settings { gap: 16px; }
 .settings h1 { font-size: clamp(22px, 7.2vw, 28px); line-height: 1.3; }
@@ -23,11 +23,11 @@
 .row:active { background: var(--botx-surface); }
 .rowTitle { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .meta { color: var(--botx-muted); font: var(--botx-font-caption); }
-.state { display: grid; justify-items: center; gap: 16px; padding: 24px 0; text-align: center; }
-.state p { max-width: 326px; margin: 0; color: var(--botx-muted); font: var(--botx-font-caption); }
-.symbol { display: grid; place-items: center; width: 64px; height: 64px; color: var(--botx-text); background: var(--botx-surface); border-radius: 50%; }
+.state { composes: resultState from './AdminShared.module.css'; }
+.state p { max-width: 326px; }
+.symbol { composes: stateIcon from './AdminShared.module.css'; color: var(--botx-text); }
 .negative { background: var(--botx-redbg); }
-.action { width: 100%; margin-top: 8px; }
+.action { composes: fullWidthAction from './AdminShared.module.css'; }
 .skeletons { display: grid; gap: 16px; }
 .skeleton { display: grid; gap: 12px; padding: 16px; }
 .skeleton i { height: 12px; width: 100%; background: var(--botx-border); border-radius: 8px; opacity: .7; }

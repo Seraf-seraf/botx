@@ -1,13 +1,13 @@
 .receipt { display: grid; justify-items: center; align-content: start; gap: 10px; padding-block: 12px 20px; text-align: center; }
 .icon { display: grid; place-items: center; inline-size: 48px; block-size: 48px; margin-block-start: 2px; border-radius: 16px; color: var(--botx-green); background: var(--botx-greenbg); }
 .receipt h1 { font: 700 26px / 1.25 Inter, system-ui, sans-serif; }
-.caption { margin: 0; color: var(--botx-muted); font: var(--botx-font-caption); }
+.caption { color: var(--botx-muted); font: var(--botx-font-caption); }
 .summary { inline-size: 100%; border: 0; border-block-start: 1px solid var(--botx-border); border-radius: 0; padding: 8px 0; background: transparent; text-align: start; }
-.summary dl { display: grid; gap: 0; margin: 0; }
+.summary dl { display: grid; gap: 0; }
 .summary dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 62%); align-items: baseline; gap: 8px; padding-block: 9px; color: var(--botx-muted); font: var(--botx-font-caption); }
 .summary dl > div + div { border-block-start: 1px solid var(--botx-border); }
 .summary dl dt { min-inline-size: 0; }
 .summary .total:not(:first-child) { border-block-start: 1px solid var(--botx-border); padding-block-start: 12px; }
 .summary .total dd { color: var(--botx-green); }
-.summary dd { min-inline-size: 0; margin: 0; color: var(--botx-text); text-align: end; font: 600 clamp(11px, 3.6vw, 14px) / 18px Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.summary dd { min-inline-size: 0; color: var(--botx-text); text-align: end; font: 600 clamp(11px, 3.6vw, 14px) / 18px Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cta { display: grid; place-items: center; inline-size: 100%; min-block-size: 52px; border-radius: var(--botx-radius-10); background: var(--botx-accent); color: var(--botx-on-accent); font: 600 16px / 22px Inter, system-ui, sans-serif; text-decoration: none; }
