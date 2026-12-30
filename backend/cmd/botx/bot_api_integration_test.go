@@ -396,10 +396,18 @@ func TestBotTelegramInvoice(t *testing.T) {
 	}
 
 	body := fmt.Sprintf(`{"requestId":"refund","operationId":"%s"}`, paid["operationId"])
+	server := httptest.NewServer(f.handler)
+	defer server.Close()
+	args := map[string]any{"requestId": "refund", "operationId": paid["operationId"]}
+	callAgent(t, server.URL, "bot", key, "refund", args, true)
 	call(key, "POST", "refunds", body, 403)
 	f.call(f.player, "PATCH", owner1+"connections/1", `{"requestId":"enable","expectedRevision":"1","scopes":["payments","refunds"]}`, 200)
 	call(key, "POST", "refunds", strings.Replace(body, "{", `{"amountMinor":"100",`, 1), 400)
-	refund := call(key, "POST", "refunds", body, 200)
+	refund := callAgent(t, server.URL, "bot", key, "refund", args, false)
+	if !reflect.DeepEqual(refund, call(key, "POST", "refunds", body, 200)) ||
+		!reflect.DeepEqual(refund, callAgent(t, server.URL, "bot", key, "get_operation", map[string]any{"requestId": "refund"}, false)) {
+		t.Fatal("refund receipt changed between MCP and HTTP")
+	}
 	if refund["kind"] != "refund" || refund["status"] != "confirmed" || refund["operationId"] == nil ||
 		refund["originalOperationId"] != paid["operationId"] || refund["amountMinor"] != "10000" ||
 		refund["feeMinor"] != "50" || refund["totalMinor"] != "10050" ||
@@ -418,6 +426,8 @@ func TestBotTelegramInvoice(t *testing.T) {
 	f.call(f.player, "PATCH", owner1+"connections/1", `{"requestId":"disable","expectedRevision":"2","scopes":["payments"]}`, 200)
 	call(key, "GET", "requests/refund", "", 403)
 	call(key, "POST", "refunds", body, 403)
+	callAgent(t, server.URL, "bot", key, "refund", args, true)
+	callAgent(t, server.URL, "bot", key, "get_operation", map[string]any{"requestId": "refund"}, true)
 }
 
 func TestBotTelegramTransfer(t *testing.T) {

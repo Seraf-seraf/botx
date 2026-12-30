@@ -643,5 +643,8 @@ func registerBotTools(srv *mcp.Server, c *integrations.BotTools) {
 		}
 		return cmd.Execute(ctx, c.Money, a.BotPrincipal())
 	})
+	addTool(srv, toolChange, "refund", "Вернуть игроку платёж с комиссией. Укажите operationId из чека оплаты и новый requestId. При потере ответа проверьте get_operation по requestId.", func(ctx context.Context, a integrations.AgentAccess, in payments.BotRefundCommand) (any, error) {
+		return c.Money.BotRefund(ctx, a.BotPrincipal(), in)
+	})
 	addTool(srv, toolChange, "get_operation", "Передайте одно поле. requestId вернёт исходный результат команды, id даст чек кошелька, paymentId покажет текущий счёт и расчёт для плательщика.", c.Operation)
 }

@@ -71,7 +71,7 @@ func checkToolCatalog(t *testing.T, issuer, audience, token string, status int) 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]int{"client": 39, "admin": 29, "bot": 9}
+	expected := map[string]int{"client": 39, "admin": 29, "bot": 10}
 	if len(result.Result.Tools) != expected[audience] || result.Result.NextCursor != "" {
 		t.Fatalf("unexpected %s catalog size: %d", audience, len(result.Result.Tools))
 	}
@@ -88,7 +88,7 @@ func checkToolCatalog(t *testing.T, issuer, audience, token string, status int) 
 			read, idempotent = false, false
 		case "create_payment_request":
 			read = false
-		case "buy_shares", "sell_shares", "set_vote", "transfer_bc", "pay_request", "get_payment_request", "reward_user",
+		case "buy_shares", "sell_shares", "set_vote", "transfer_bc", "pay_request", "get_payment_request", "reward_user", "refund",
 			"approve_listing", "reject_listing", "return_listing", "open_market", "suspend_market", "resume_market",
 			"delist_market", "set_fee_rules", "set_platform_settings", "issue_bc", "adjust_bc":
 			read, destructive = false, true
