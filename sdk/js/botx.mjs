@@ -11,6 +11,11 @@ const MIN_BOT_USERNAME_CHARS = 5;
 const MAX_BOT_USERNAME_CHARS = 32;
 const ORDER_PREFIX = 'order_';
 const FRACTION_DIGITS = 2;
+const PUBLICATION_CATEGORIES = [
+  'update', 'patchnote', 'announcement', 'incident', 'maintenance', 'integration',
+];
+const PUBLICATION_STATUSES = ['draft', 'in_review', 'changes_requested', 'published', 'rejected'];
+const PUBLICATION_KINDS = ['publication_create', 'publication_save', 'publication_submit'];
 
 export class BotxError extends Error {
   constructor(code, {httpStatus = 0, requestId, outcomeUnknown = false, rejected = false} = {}) {
@@ -146,6 +151,63 @@ function validOperation(value) {
       positive(refundOperationId) && refundOperationId !== operationId);
 }
 
+function publicationContent(value) {
+  const allowed = ['category', 'title', 'body', 'version', 'details', 'link'];
+  fields(value, allowed);
+  if (!['category', 'title', 'body'].every(name => Object.hasOwn(value, name)) ||
+      !PUBLICATION_CATEGORIES.includes(value.category) ||
+      !['title', 'body'].every(name => typeof value[name] === 'string' &&
+        !/[\0\uD800-\uDFFF]/u.test(value[name])) ||
+      (!value.title.trim() && !value.body.trim())) {
+    throw new TypeError('Invalid publication content');
+  }
+  const content = {category: value.category, title: value.title, body: value.body};
+  for (const name of ['version', 'details', 'link']) {
+    if (value[name] !== undefined) {
+      if (typeof value[name] !== 'string' || /[\0\uD800-\uDFFF]/u.test(value[name])) {
+        throw new TypeError(name + ' must be a string');
+      }
+      content[name] = value[name];
+    }
+  }
+  return content;
+}
+
+function validPublication(value) {
+  if (!object(value) || Object.keys(value).some(k =>
+    !['publicationId', 'revision', 'latestRevision', 'activeRevision', 'status', 'draft',
+      'updatedAt', 'publishedAt', 'reason'].includes(k))) return false;
+  const content = value.draft;
+  if (!object(content) || Object.keys(content).some(k =>
+    !['category', 'title', 'body', 'version', 'details', 'link'].includes(k)) ||
+      !['category', 'title', 'body'].every(k => Object.hasOwn(content, k))) return false;
+  if (!positive(value.publicationId) || !positive(value.revision) ||
+      !positive(value.latestRevision) ||
+      (value.activeRevision !== undefined && !positive(value.activeRevision)) ||
+      !PUBLICATION_STATUSES.includes(value.status) || typeof value.updatedAt !== 'string' ||
+      !Number.isFinite(Date.parse(value.updatedAt)) ||
+      !PUBLICATION_CATEGORIES.includes(content.category) || typeof content.title !== 'string' ||
+      typeof content.body !== 'string' || /[\0\uD800-\uDFFF]/u.test(content.title) ||
+      /[\0\uD800-\uDFFF]/u.test(content.body) ||
+      ['version', 'details', 'link'].some(k => content[k] !== undefined &&
+        (typeof content[k] !== 'string' || /[\0\uD800-\uDFFF]/u.test(content[k]))) ||
+      (value.publishedAt !== undefined &&
+        (typeof value.publishedAt !== 'string' || !Number.isFinite(Date.parse(value.publishedAt)))) ||
+      (value.reason !== undefined && typeof value.reason !== 'string')) return false;
+  return true;
+}
+
+function validPublicationResult(value, requestId, kind) {
+  return object(value) && Object.keys(value).every(k =>
+      ['requestId', 'kind', 'status', 'code', 'createdAt', 'publication'].includes(k)) &&
+      ['requestId', 'kind', 'status', 'code', 'createdAt', 'publication']
+        .every(k => Object.hasOwn(value, k)) && value.requestId === requestId &&
+      PUBLICATION_KINDS.includes(value.kind) &&
+      (!kind || value.kind === kind) && value.status === 'confirmed' && value.code === 'ok' &&
+      typeof value.createdAt === 'string' && Number.isFinite(Date.parse(value.createdAt)) &&
+      validPublication(value.publication);
+}
+
 function validInvoice(value) {
   if (!positive(value?.id) || !positive(value.providerBotId) || !walletRef(value.payer)) {
     return false;
@@ -200,7 +262,7 @@ function endpoint(origin) {
 }
 
 // HTTP 200 on /requests also represents a previously recorded refusal.
-function decode(raw, httpStatus, {command, kind, requestId, check}) {
+function decode(raw, httpStatus, {command, kind, requestId, check, publication}) {
   const unknown = Boolean(command);
   const error = (code, outcomeUnknown = false) =>
     new BotxError(code, {httpStatus, requestId, outcomeUnknown});
@@ -216,6 +278,14 @@ function decode(raw, httpStatus, {command, kind, requestId, check}) {
       data.code : undefined;
   if (httpStatus !== 200 && data.status !== 'rejected') {
     throw error(code || 'http_error', unknown && (httpStatus >= 500 || httpStatus === 408));
+  }
+  if (publication) {
+    if (data.requestId !== requestId) throw malformed();
+    if (data.status === 'rejected' && code && [200, 409, 422].includes(httpStatus)) {
+      throw new BotxError(code, {httpStatus, requestId, rejected: true});
+    }
+    if (httpStatus !== 200 || !validPublicationResult(data, requestId, kind)) throw malformed();
+    return data;
   }
   if (requestId) {
     if (data.requestId !== requestId || (kind && data.kind !== kind) ||
@@ -375,7 +445,7 @@ export function createBotx(config) {
       submitted = Boolean(command);
       if (submitted) options[ON_SUBMIT]?.();
       const response = await send(base + path, {
-        method: command ? 'POST' : 'GET', headers, body: JSON.stringify(command),
+        method: spec.method ?? (command ? 'POST' : 'GET'), headers, body: JSON.stringify(command),
         signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store',
       });
       status = response.status;
@@ -439,6 +509,57 @@ export function createBotx(config) {
     return request('/requests/' + requestId, {requestId}, options);
   }
 
+  function publicationCommand(path, method, kind, command, options) {
+    return request(path, {command, method, publication: true, kind,
+      requestId: command.requestId}, options);
+  }
+
+  async function createPublication(input, options) {
+    fields(input, ['requestId', 'content']);
+    const command = {requestId: key(input.requestId), content: publicationContent(input.content)};
+    return publicationCommand('/publications', 'POST', 'publication_create', command, options);
+  }
+
+  async function listPublications(params = {}, options) {
+    return request('/publications' + query(params, ['cursor']), {
+      check: data => Object.keys(data).every(k => ['items', 'nextCursor'].includes(k)) &&
+          Array.isArray(data.items) && data.items.every(validPublication) &&
+          (data.nextCursor === undefined || typeof data.nextCursor === 'string'),
+    }, options);
+  }
+
+  async function getPublication(id, options) {
+    const publicationId = integer(id, 'publicationId');
+    return request('/publications/' + publicationId, {
+      check: data => data.publicationId === publicationId && validPublication(data),
+    }, options);
+  }
+
+  async function updatePublication(input, options) {
+    fields(input, ['publicationId', 'requestId', 'expectedRevision', 'content']);
+    const publicationId = integer(input.publicationId, 'publicationId');
+    const command = {requestId: key(input.requestId),
+      expectedRevision: integer(input.expectedRevision, 'expectedRevision'),
+      content: publicationContent(input.content)};
+    return publicationCommand('/publications/' + publicationId, 'PATCH',
+        'publication_save', command, options);
+  }
+
+  async function submitPublication(input, options) {
+    fields(input, ['publicationId', 'requestId', 'expectedRevision']);
+    const publicationId = integer(input.publicationId, 'publicationId');
+    const command = {requestId: key(input.requestId),
+      expectedRevision: integer(input.expectedRevision, 'expectedRevision')};
+    return publicationCommand('/publications/' + publicationId + '/submit', 'POST',
+        'publication_submit', command, options);
+  }
+
+  async function getPublicationRequest(id, options) {
+    const requestId = key(id);
+    return request('/publication-requests/' + requestId,
+        {requestId, publication: true}, options);
+  }
+
   async function payOrder(action, input, options) {
     const isReward = action === 'reward';
     const note = isReward ? 'reason' : 'message';
@@ -500,6 +621,12 @@ export function createBotx(config) {
           {check: data => data.operationId === operationId && validOperation(data)}, options);
     },
     getRequest,
+    createPublication,
+    listPublications,
+    getPublication,
+    updatePublication,
+    submitPublication,
+    getPublicationRequest,
     async createInvoice(input, options) {
       fields(input, ['requestId', 'amountMinor', 'payer', 'purpose', 'expiresAt']);
       const result = await post('/payment-requests', 'payment_create', {

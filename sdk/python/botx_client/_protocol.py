@@ -25,6 +25,11 @@ _WEBHOOK_KEY_BYTES = 32
 _WEBHOOK_KEY_CHARS = (_WEBHOOK_KEY_BYTES * 8 + 5) // 6
 _SIGNATURE_HEX_CHARS = hashlib.sha256().digest_size * 2
 _KINDS = ('transfer', 'reward', 'payment', 'payment_create', 'refund')
+_PUBLICATION_CATEGORIES = (
+    'update', 'patchnote', 'announcement', 'incident', 'maintenance', 'integration'
+)
+_PUBLICATION_STATUSES = ('draft', 'in_review', 'changes_requested', 'published', 'rejected')
+_PUBLICATION_KINDS = ('publication_create', 'publication_save', 'publication_submit')
 
 
 class BotxError(Exception):
@@ -88,7 +93,7 @@ def invoice_link(invoice_id: Id, *, bot_username: str = 'botxchange_bot') -> str
 
 
 def key(value: str, *, order: bool = False) -> str:
-    # All methods share one namespace, also used by the JavaScript SDK.
+    # Publication and financial commands use separate request ID namespaces.
     prefix = 'order_' if order else ''
     if (not isinstance(value, str)
             or len(prefix) + len(value) > _MAX_KEY_CHARS
@@ -102,6 +107,80 @@ def text(value: str, name: str) -> str:
         raise ValueError(f'{name} must be a non-empty string')
     value.encode('utf-8')
     return value
+
+
+def publication_content(value: Mapping[str, str]) -> Record:
+    if not isinstance(value, Mapping) or not {'category', 'title', 'body'} <= value.keys() or not (
+        value.keys() <= {'category', 'title', 'body', 'version', 'details', 'link'}
+    ):
+        raise ValueError('Invalid publication content fields')
+    category, title, body = value['category'], value['title'], value['body']
+    if (category not in _PUBLICATION_CATEGORIES or not isinstance(title, str)
+            or not isinstance(body, str) or '\0' in title or '\0' in body
+            or not (title.strip() or body.strip())):
+        raise ValueError('Invalid publication content')
+    title.encode('utf-8')
+    body.encode('utf-8')
+    result: Record = {'category': category, 'title': title, 'body': body}
+    for name in ('version', 'details', 'link'):
+        if name in value:
+            if not isinstance(value[name], str) or '\0' in value[name]:
+                raise ValueError(f'{name} must be a string')
+            value[name].encode('utf-8')
+            result[name] = value[name]
+    return result
+
+
+def valid_publication(value: object) -> bool:
+    if (not isinstance(value, dict)
+            or not value.keys() <= {'publicationId', 'revision', 'latestRevision',
+                                    'activeRevision', 'status', 'draft', 'updatedAt',
+                                    'publishedAt', 'reason'}):
+        return False
+    draft = value.get('draft')
+    if (not isinstance(draft, dict)
+            or not draft.keys() <= {'category', 'title', 'body', 'version', 'details', 'link'}
+            or not {'category', 'title', 'body'} <= draft.keys()):
+        return False
+    contents = [draft.get(name) for name in ('title', 'body', 'version', 'details', 'link')
+                if name in draft]
+    if any(not isinstance(item, str) or '\0' in item for item in contents):
+        return False
+    try:
+        for item in contents:
+            item.encode('utf-8')
+    except UnicodeEncodeError:
+        return False
+    return (
+        positive(value.get('publicationId')) and positive(value.get('revision'))
+        and positive(value.get('latestRevision'))
+        and ('activeRevision' not in value or positive(value['activeRevision']))
+        and value.get('status') in _PUBLICATION_STATUSES
+        and isinstance(value.get('updatedAt'), str)
+        and bool(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)',
+                              value['updatedAt']))
+        and draft.get('category') in _PUBLICATION_CATEGORIES
+        and ('publishedAt' not in value or (isinstance(value['publishedAt'], str)
+             and bool(re.fullmatch(
+                 r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)',
+                 value['publishedAt']))))
+        and ('reason' not in value or isinstance(value['reason'], str))
+    )
+
+
+def valid_publication_result(value: object, request_id: str, kind: str | None) -> bool:
+    return (
+        isinstance(value, dict)
+        and value.keys() == {'requestId', 'kind', 'status', 'code', 'createdAt', 'publication'}
+        and value.get('requestId') == request_id
+        and value.get('kind') in _PUBLICATION_KINDS
+        and (kind is None or value['kind'] == kind)
+        and value.get('status') == 'confirmed' and value.get('code') == 'ok'
+        and isinstance(value.get('createdAt'), str)
+        and bool(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)',
+                              value['createdAt']))
+        and valid_publication(value.get('publication'))
+    )
 
 
 def target(value: Mapping[str, Id]) -> Record:
@@ -260,6 +339,7 @@ def decode(
     request_id: str | None,
     command: Record | None,
     kind: str | None,
+    publication: bool = False,
 ) -> Record:
     """Distinguish a missing response from a saved rejection, including HTTP 200."""
     def invalid() -> BotxError:
@@ -280,6 +360,15 @@ def decode(
             code or 'http_error', http_status=status, request_id=request_id,
             outcome_unknown=command is not None and (status >= 500 or status == 408),
         )
+    if publication and request_id is not None:
+        if data.get('requestId') != request_id:
+            raise invalid()
+        if (data.get('status') == 'rejected' and isinstance(code, str)
+                and status in (200, 409, 422)):
+            raise BotxError(code, http_status=status, request_id=request_id, rejected=True)
+        if status != 200 or not valid_publication_result(data, request_id, kind):
+            raise invalid()
+        return data
     if request_id is not None:
         if (data.get('requestId') != request_id or data.get('kind') not in _KINDS
                 or (kind is not None and data['kind'] != kind)):

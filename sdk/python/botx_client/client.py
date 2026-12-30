@@ -160,6 +160,8 @@ class BotxClient:
         command: Record | None = None,
         kind: str | None = None,
         request_id: str | None = None,
+        method: str | None = None,
+        publication: bool = False,
     ) -> Record:
         status = 0
         if command is not None:
@@ -170,7 +172,7 @@ class BotxClient:
             self._requests.add(task)
         try:
             async with self._pool().request(
-                'GET' if command is None else 'POST',
+                method or ('GET' if command is None else 'POST'),
                 self._base + path,
                 json=command,
                 allow_redirects=False,
@@ -185,7 +187,7 @@ class BotxClient:
         finally:
             if task is not None:
                 self._requests.discard(task)
-        return wire.decode(raw, status, request_id, command, kind)
+        return wire.decode(raw, status, request_id, command, kind, publication)
 
     async def get_rates(self) -> Record:
         """Return the currently available commission rates in percent."""
@@ -303,6 +305,63 @@ class BotxClient:
             'operationId': wire.integer(operation_id, 'operation_id'),
         }
         return await self._request('/refunds', command=command, kind='refund')
+
+    async def create_publication(
+        self, *, request_id: str, content: Mapping[str, str]
+    ) -> Record:
+        """Save a publication draft for review later."""
+        command = {'requestId': wire.key(request_id),
+                   'content': wire.publication_content(content)}
+        return await self._request('/publications', command=command,
+                                   kind='publication_create', publication=True)
+
+    async def list_publications(self, *, cursor: str | None = None) -> Record:
+        """List this bot's publications, including drafts."""
+        path = '/publications'
+        if cursor is not None:
+            path += '?' + parse.urlencode({'cursor': wire.text(cursor, 'cursor')})
+        data = await self._request(path)
+        if (not data.keys() <= {'items', 'nextCursor'} or not isinstance(data.get('items'), list)
+                or ('nextCursor' in data and not isinstance(data['nextCursor'], str))
+                or not all(wire.valid_publication(item) for item in data['items'])):
+            raise BotxError('invalid_response', http_status=200)
+        return data
+
+    async def get_publication(self, publication_id: Id) -> Record:
+        """Read a publication draft and its current review status."""
+        wanted = wire.integer(publication_id, 'publication_id')
+        data = await self._request('/publications/' + wanted)
+        if not wire.valid_publication(data) or data['publicationId'] != wanted:
+            raise BotxError('invalid_response', http_status=200)
+        return data
+
+    async def update_publication(
+        self, *, publication_id: Id, request_id: str, expected_revision: Id,
+        content: Mapping[str, str],
+    ) -> Record:
+        """Save a new full-text revision when the expected revision is current."""
+        wanted = wire.integer(publication_id, 'publication_id')
+        command = {'requestId': wire.key(request_id),
+                   'expectedRevision': wire.integer(expected_revision, 'expected_revision'),
+                   'content': wire.publication_content(content)}
+        return await self._request('/publications/' + wanted, command=command,
+                                   kind='publication_save', method='PATCH', publication=True)
+
+    async def submit_publication(
+        self, *, publication_id: Id, request_id: str, expected_revision: Id
+    ) -> Record:
+        """Send the current revision for moderation."""
+        wanted = wire.integer(publication_id, 'publication_id')
+        command = {'requestId': wire.key(request_id),
+                   'expectedRevision': wire.integer(expected_revision, 'expected_revision')}
+        return await self._request('/publications/' + wanted + '/submit', command=command,
+                                   kind='publication_submit', publication=True)
+
+    async def get_publication_request(self, request_id: str) -> Record:
+        """Recover a saved publication result after losing the response."""
+        wanted = wire.key(request_id)
+        return await self._request('/publication-requests/' + wanted, request_id=wanted,
+                                   publication=True)
 
     async def _send(self, kind: str, payload: Record, expected_rate: str) -> Record:
         if not wire.rate(expected_rate):

@@ -148,6 +148,7 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.calls = []
+        self.query_calls = []
         self.connections = set()
         self.replies = collections.deque()
         self.wallet_replies = collections.deque()
@@ -164,8 +165,9 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
     async def _respond(self, request):
         if request.headers.get('Authorization') != 'Bearer private-key':
             return _error(401, 'unauthorized')
-        body = await request.json() if request.method == 'POST' else None
+        body = await request.json() if request.method in ('POST', 'PATCH') else None
         self.calls.append((request.path, body))
+        self.query_calls.append(request.query_string)
         self.connections.add(request.transport)
         if self.handler:
             return await self.handler(request, body)
@@ -198,6 +200,91 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
         for example in examples['cases']:
             with self.subTest(example['name']):
                 await self._check_order(example, examples['replies'])
+
+    async def test_publication_draft_lifecycle_and_recovery(self):
+        """черновик публикации проходит путь создания, редактирования, модерации и восстановления"""
+        content = {'category': 'update', 'title': 'Новый рисунок', 'body': 'Бот теперь рисует.'}
+        draft = {'publicationId': '42', 'revision': '1', 'latestRevision': '1',
+                 'status': 'draft', 'draft': content, 'updatedAt': '2027-01-01T10:00:00Z'}
+        edited = {**draft, 'revision': '2', 'latestRevision': '2',
+                  'draft': {**content, 'body': 'Бот рисует по просьбе.'}}
+        submitted = {**edited, 'revision': '3', 'status': 'in_review'}
+        created = {'requestId': 'news_create_42', 'kind': 'publication_create',
+                   'status': 'confirmed', 'code': 'ok', 'createdAt': draft['updatedAt'],
+                   'publication': draft}
+        saved = {'requestId': 'news_save_42', 'kind': 'publication_save',
+                 'status': 'confirmed', 'code': 'ok', 'createdAt': edited['updatedAt'],
+                 'publication': edited}
+        sent = {'requestId': 'news_submit_42', 'kind': 'publication_submit',
+                'status': 'confirmed', 'code': 'ok', 'createdAt': submitted['updatedAt'],
+                'publication': submitted}
+        self.replies.extend([created, {'items': [draft], 'nextCursor': '41'}, draft,
+                             saved, sent, created])
+
+        self.assertEqual(await self.client.create_publication(
+            request_id='news_create_42', content=content), created)
+        self.assertEqual(await self.client.list_publications(cursor='43'),
+                         {'items': [draft], 'nextCursor': '41'})
+        self.assertEqual(await self.client.get_publication(42), draft)
+        self.assertEqual(await self.client.update_publication(
+            publication_id=42, request_id='news_save_42', expected_revision=1,
+            content=edited['draft']), saved)
+        self.assertEqual(await self.client.submit_publication(
+            publication_id='42', request_id='news_submit_42', expected_revision='2'), sent)
+        self.assertEqual(await self.client.get_publication_request('news_create_42'), created)
+        self.assertEqual(self.calls, [
+            (_API + '/publications', {'requestId': 'news_create_42', 'content': content}),
+            (_API + '/publications', None),
+            (_API + '/publications/42', None),
+            (_API + '/publications/42', {'requestId': 'news_save_42', 'expectedRevision': '1',
+                                         'content': edited['draft']}),
+            (_API + '/publications/42/submit', {'requestId': 'news_submit_42',
+                                                'expectedRevision': '2'}),
+            (_API + '/publication-requests/news_create_42', None),
+        ])
+        self.assertEqual(self.query_calls, ['', 'cursor=43', '', '', '', ''])
+
+    async def test_publication_stale_and_lost_reply_need_manual_recovery(self):
+        """ошибка версии публикации и потеря ответа требуют сверки без автоматического повтора"""
+        self.replies.extend([
+            web.json_response({'requestId': 'news_save_42', 'kind': 'publication_save',
+                               'status': 'rejected', 'code': 'stale'}, status=409),
+            {'requestId': 'news_save_42', 'kind': 'publication_save',
+             'status': 'rejected', 'code': 'stale'},
+            None,
+        ])
+        content = {'category': 'update', 'title': 'Заголовок', 'body': 'Текст'}
+        with self.assertRaisesRegex(BotxError, 'stale') as stale:
+            await self.client.update_publication(
+                publication_id='42', request_id='news_save_42', expected_revision='1',
+                content=content)
+        self.assertTrue(stale.exception.rejected)
+        self.assertFalse(stale.exception.outcome_unknown)
+        with self.assertRaisesRegex(BotxError, 'stale') as saved:
+            await self.client.get_publication_request('news_save_42')
+        self.assertTrue(saved.exception.rejected)
+        self.assertFalse(saved.exception.outcome_unknown)
+        with self.assertRaisesRegex(BotxError, 'network_error') as lost:
+            await self.client.submit_publication(
+                publication_id='42', request_id='news_submit_42', expected_revision='1')
+        self.assertTrue(lost.exception.outcome_unknown)
+        self.assertEqual(len(self.calls), 3)
+        with self.assertRaises(ValueError):
+            await self.client.create_publication(
+                request_id='invalid', content={
+                    'category': 'update', 'title': '', 'body': ' ', 'unknown': True,
+                })
+        self.assertEqual(len(self.calls), 3)
+
+    async def test_rejects_malformed_publication_response(self):
+        """клиент отклоняет неполные и расширенные ответы публикаций"""
+        self.replies.append({
+            'publicationId': '42', 'revision': '1', 'latestRevision': '1', 'status': 'draft',
+            'draft': {'category': 'update', 'title': 'Заголовок', 'body': 'Текст'},
+            'updatedAt': '2027-01-01T10:00:00Z', 'ownerId': '9',
+        })
+        with self.assertRaisesRegex(BotxError, 'invalid_response'):
+            await self.client.get_publication('42')
 
     async def _check_order(self, example, replies):
         requests = []

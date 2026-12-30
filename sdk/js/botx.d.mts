@@ -95,6 +95,39 @@ export interface RefundCommand {
   operationId: Int64;
 }
 
+export type PublicationCategory =
+  | 'update' | 'patchnote' | 'announcement' | 'incident' | 'maintenance' | 'integration';
+
+export interface PublicationContent {
+  category: PublicationCategory;
+  title: string;
+  body: string;
+  version?: string;
+  details?: string;
+  link?: string;
+}
+
+export interface BotPublication {
+  publicationId: string;
+  revision: string;
+  latestRevision: string;
+  activeRevision?: string;
+  status: 'draft' | 'in_review' | 'changes_requested' | 'published' | 'rejected';
+  draft: PublicationContent;
+  updatedAt: string;
+  publishedAt?: string;
+  reason?: string;
+}
+
+export interface PublicationResult {
+  requestId: string;
+  kind: 'publication_create' | 'publication_save' | 'publication_submit';
+  status: 'confirmed';
+  code: 'ok';
+  createdAt: string;
+  publication: BotPublication;
+}
+
 interface PaymentCommand {
   requestId: string;
   amountMinor: Int64;
@@ -177,6 +210,17 @@ export interface BotxClient {
   getInvoice(invoice: Invoice | Int64, options?: Options): Promise<Invoice>;
   /** Refund the original payment and its full fee to the payer. */
   refund(input: RefundCommand, options?: Options): Promise<RefundReceipt>;
+  createPublication(input: {requestId: string; content: PublicationContent},
+      options?: Options): Promise<PublicationResult>;
+  listPublications(filter?: {cursor?: string}, options?: Options): Promise<Page<BotPublication>>;
+  getPublication(publicationId: Int64, options?: Options): Promise<BotPublication>;
+  updatePublication(input: {
+    publicationId: Int64; requestId: string; expectedRevision: Int64; content: PublicationContent;
+  }, options?: Options): Promise<PublicationResult>;
+  submitPublication(input: {
+    publicationId: Int64; requestId: string; expectedRevision: Int64;
+  }, options?: Options): Promise<PublicationResult>;
+  getPublicationRequest(requestId: string, options?: Options): Promise<PublicationResult>;
   /** Debit the player under an active grant and pay this bot. */
   buy(input: TransferOrder, options?: Options): Promise<Receipt>;
   /** Pay the player from this bot's wallet. */

@@ -85,6 +85,71 @@ test('создание и восстановление счёта не озна�
   }
 });
 
+test('черновик публикации проходит путь создания, редактирования, модерации и восстановления', async () => {
+  const content = {category: 'update', title: 'Новый рисунок', body: 'Бот теперь рисует.'};
+  const draft = {publicationId: '42', revision: '1', latestRevision: '1', status: 'draft',
+    draft: content, updatedAt: '2027-01-01T10:00:00Z'};
+  const edited = {...draft, revision: '2', latestRevision: '2',
+    draft: {...content, body: 'Бот рисует по просьбе.'}};
+  const submitted = {...edited, revision: '3', status: 'in_review'};
+  const created = {requestId: 'news_create_42', kind: 'publication_create', status: 'confirmed',
+    code: 'ok', createdAt: draft.updatedAt, publication: draft};
+  const saved = {requestId: 'news_save_42', kind: 'publication_save', status: 'confirmed',
+    code: 'ok', createdAt: edited.updatedAt, publication: edited};
+  const sent = {requestId: 'news_submit_42', kind: 'publication_submit', status: 'confirmed',
+    code: 'ok', createdAt: submitted.updatedAt, publication: submitted};
+  const {botx, calls} = mock(created, {items: [draft], nextCursor: '41'}, draft,
+      saved, sent, created);
+
+  assert.deepEqual(await botx.createPublication({requestId: 'news_create_42', content}), created);
+  assert.deepEqual(await botx.listPublications({cursor: '43'}), {items: [draft], nextCursor: '41'});
+  assert.deepEqual(await botx.getPublication(42), draft);
+  assert.deepEqual(await botx.updatePublication({publicationId: 42, requestId: 'news_save_42',
+    expectedRevision: 1, content: edited.draft}), saved);
+  assert.deepEqual(await botx.submitPublication({publicationId: '42', requestId: 'news_submit_42',
+    expectedRevision: '2'}), sent);
+  assert.deepEqual(await botx.getPublicationRequest('news_create_42'), created);
+  assert.deepEqual(calls.map(({method, url, body}) => [method, url.slice(root.length), body]), [
+    ['POST', '/publications', {requestId: 'news_create_42', content}],
+    ['GET', '/publications?cursor=43', undefined], ['GET', '/publications/42', undefined],
+    ['PATCH', '/publications/42', {requestId: 'news_save_42', expectedRevision: '1',
+      content: edited.draft}],
+    ['POST', '/publications/42/submit', {requestId: 'news_submit_42', expectedRevision: '2'}],
+    ['GET', '/publication-requests/news_create_42', undefined],
+  ]);
+});
+
+test('ошибка версии публикации и потеря ответа требуют сверки без автоматического повтора', async () => {
+  const publication = {publicationId: '42', revision: '1', latestRevision: '1', status: 'draft',
+    draft: {category: 'update', title: 'Заголовок', body: 'Текст'},
+    updatedAt: '2027-01-01T10:00:00Z'};
+  const {botx, calls} = mock(
+      Response.json({requestId: 'news_save_42', kind: 'publication_save', status: 'rejected',
+        code: 'stale'}, {status: 409}),
+      {requestId: 'news_save_42', kind: 'publication_save', status: 'rejected', code: 'stale'},
+      new Error('offline'));
+  await assert.rejects(botx.updatePublication({publicationId: '42', requestId: 'news_save_42',
+    expectedRevision: '1', content: publication.draft}),
+  {code: 'stale', rejected: true, outcomeUnknown: false});
+  await assert.rejects(botx.getPublicationRequest('news_save_42'),
+      {code: 'stale', rejected: true, outcomeUnknown: false});
+  await assert.rejects(botx.submitPublication({publicationId: '42', requestId: 'news_submit_42',
+    expectedRevision: '1'}), {code: 'network_error', requestId: 'news_submit_42', outcomeUnknown: true});
+  assert.equal(calls.length, 3);
+  await assert.rejects(botx.createPublication({requestId: 'bad', content: {
+    category: 'update', title: '', body: ' ', unexpected: true,
+  }}), TypeError);
+});
+
+test('клиент отклоняет неполные и расширенные ответы публикаций', async () => {
+  const publication = {publicationId: '42', revision: '1', latestRevision: '1', status: 'draft',
+    draft: {category: 'update', title: 'Заголовок', body: 'Текст'},
+    updatedAt: '2027-01-01T10:00:00Z', ownerId: '9'};
+  const {botx} = mock(publication);
+  await assert.rejects(botx.getPublication('42'),
+      {name: 'BotxError', code: 'invalid_response', outcomeUnknown: false});
+});
+
 test('счёт со статусом open, canceled или expired не подтверждает оплату', async () => {
   for (const status of ['open', 'canceled', 'expired']) {
     const {botx, calls} = mock({...invoice, status});

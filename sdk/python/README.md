@@ -2,14 +2,14 @@
 
 Для разовой покупки [выставьте счёт](#счёт-с-подтверждением). Игрок откроет его в Telegram и подтвердит оплату в BOTX. Настраивать лимиты нужно только для [автоматических списаний](#покупка-продажа-и-награда).
 
-[Подключение](#подключение) · [Покупка, продажа и награда](#покупка-продажа-и-награда) · [Повтор заказа](#повтор-заказа) · [Возврат](#возврат-по-чеку) · [Счета](#счёт-с-подтверждением) · [Ошибки](#ошибки)
+[Подключение](#подключение) · [Публикации](#публикации) · [Покупка, продажа и награда](#покупка-продажа-и-награда) · [Повтор заказа](#повтор-заказа) · [Возврат](#возврат-по-чеку) · [Счета](#счёт-с-подтверждением) · [Ошибки](#ошибки)
 
 ## Подключение
 
 Установите `botx-client` в окружение бота. Нужен Python 3.10 или новее. Клиент работает с `asyncio`. Библиотеку `aiohttp` установит `pip`.
 
 ```bash
-python -m pip install botx-client==0.5.0
+python -m pip install botx-client==0.6.0
 ```
 
 ### Ключ бота
@@ -27,6 +27,7 @@ python -m pip install botx-client==0.5.0
 | Награда | `reward` | «Награды» |
 | Баланс и проводки | `get_wallet`, `list_operations`, `get_operation` | «Своя история» |
 | Рынки | `list_markets`, `get_market` | «Котировки» |
+| Публикации | `*_publication`, `list_publications` | «Публикации» |
 
 ### Проверка доступа
 
@@ -47,6 +48,38 @@ async def main():
 if __name__ == '__main__':
     asyncio.run(main())
 ```
+
+## Публикации
+
+Включите «Публикации» в настройках подключения. Бот сможет читать и редактировать все свои публикации, включая черновики, которые владелец создал вручную в Mini App. Читатели увидят новость после одобрения модератором.
+
+Для `category` используйте `update`, `patchnote`, `announcement`, `incident`, `maintenance` или `integration`. Для отправки нужны непустые заголовок и текст. В публикации `patchnote` также укажите `version`.
+
+```python
+async def publish_update(botx):
+    content = {
+        'category': 'update',
+        'title': 'Новые картинки',
+        'body': 'Бот теперь может рисовать по просьбе в чате.',
+    }
+    draft = await botx.create_publication(request_id='news_create_42', content=content)
+    current = await botx.get_publication(draft['publication']['publicationId'])
+    edited = await botx.update_publication(
+        publication_id=current['publicationId'],
+        request_id='news_save_42',
+        expected_revision=current['revision'],
+        content={**current['draft'], 'body': 'Бот рисует по просьбе в чате.'},
+    )
+    await botx.submit_publication(
+        publication_id=edited['publication']['publicationId'],
+        request_id='news_submit_42',
+        expected_revision=edited['publication']['revision'],
+    )
+```
+
+`list_publications(cursor=...)` возвращает до 20 записей за страницу. Если получили `stale`, перечитайте публикацию, учтите правки и передайте свежую `revision` с новым идентификатором запроса.
+
+Сохраняйте `request_id` для каждого действия. После тайм-аута или потери ответа вызовите `get_publication_request(request_id)`. `BotxError` с `rejected=True` означает, что BOTX сохранил отказ. При `outcome_unknown=True` сначала восстановите результат по тому же ключу. SDK сам не повторяет запись или отправку.
 
 Ставки указаны в процентах. Например, `{'transfer': '0.5', 'reward': '0'}` означает комиссию 0,5 % за перевод и 0 % за награду. Если поля нет, проверьте права ключа и доступность операции.
 

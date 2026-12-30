@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "botx-client"
-version = "0.5.0"
-description = "Асинхронный клиент BOTX для Python. Оплата товаров, выкуп и награды в BC по Telegram ID."
+version = "0.6.0"
+description = "Асинхронный клиент BOTX для Python. Публикации и операции в BC для серверов ботов."
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Seraf-seraf" }]
 license = "LicenseRef-PolyForm-Strict-1.0.0"
 license-files = ["LICENSE"]
-keywords = ["botx", "telegram", "telegram-bot", "payments", "rewards", "asyncio"]
+keywords = ["botx", "telegram", "telegram-bot", "payments", "rewards", "publications", "asyncio"]
 classifiers = [
     "Framework :: AsyncIO",
     "Intended Audience :: Developers",
