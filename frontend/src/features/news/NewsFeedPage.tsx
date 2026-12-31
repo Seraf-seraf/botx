@@ -58,7 +58,14 @@ export function NewsFeedPage({snapshot, source}: {snapshot: AppSnapshot; source:
         {!bot && tab === 'all' && <button type="button" className={styles.navigation} onClick={() => setSheet(true)}><span>Все боты <Icon name="chevron-right" /></span><small>{selected.length ? selected.map((id) => snapshot.news.bots.find((item) => item.id === id)?.name).join(', ') : 'Выбрать ботов'}</small></button>}
         {items.length ? items.map((item) => <PublicationCard key={item.publicationId} publication={item} bot={snapshot.news.bots.find((entry) => entry.id === item.botId)} summary={bot ? item.botSummary : tab === 'portfolio' ? item.portfolioSummary : undefined} />) : <div className={`${styles.feedback} ${styles.emptyFeedback}`}><EmptyState icon="briefcase" title="Публикаций пока нет" description={tab === 'following' ? 'Подпишись на ботов, чтобы видеть их новости.' : undefined}><div className={styles.actions}><Button onClick={() => setSheet(true)}>Найти ботов</Button><Button variant="secondary" onClick={() => update('tab', 'all')}>Все новости</Button></div></EmptyState></div>}
         {!bot && tab === 'following' && items.length > 0 && <button type="button" className={styles.navigation} onClick={() => setSheet(true)}><span>Мои подписки <Icon name="chevron-right" /></span><small>{snapshot.news.bots.filter((item) => snapshot.news.subscribedBotIds.includes(item.id)).map((item) => item.name).join(', ')}</small></button>}
-        {bot && category === 'all' && <><button type="button" className={styles.navigation} onClick={() => void navigate(`/asset/${bot.id}`, {state: {from: 'news'}})}><span>Страница {bot.name} <Icon name="chevron-right" /></span></button><Button busy={pending} onClick={() => void subscribe(!snapshot.news.subscribedBotIds.includes(bot.id))}>{snapshot.news.subscribedBotIds.includes(bot.id) ? 'Отписаться' : 'Подписаться'}</Button></>}
+        {bot && category === 'all' && <>
+          <Button variant="secondary" onClick={(): void => {
+            void navigate(`/asset/${bot.id}`, {state: {from: 'news'}});
+          }}>К странице бота</Button>
+          <Button busy={pending} onClick={() => void subscribe(!snapshot.news.subscribedBotIds.includes(bot.id))}>
+            {snapshot.news.subscribedBotIds.includes(bot.id) ? 'Отписаться' : 'Подписаться'}
+          </Button>
+        </>}
         {!bot && tab === 'all' && <button type="button" className={styles.navigation} onClick={() => void navigate(`/news/system?${new URLSearchParams({origin: `${location.pathname}${location.search}`})}`, {state: {newsBack: true}})}><span>Новости BOTX <Icon name="chevron-right" /></span></button>}
       </>}
     {error && <p role="alert">Не удалось сохранить подписку. Попробуй ещё раз.</p>}

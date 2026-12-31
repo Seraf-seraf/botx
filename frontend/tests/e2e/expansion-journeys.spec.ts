@@ -1,7 +1,7 @@
 import {pressTelegramBack} from './telegram-back';
 import {expect, test} from '@playwright/test';
 
-test('profile, QuestBot filter, article and history retain context', async ({page}) => {
+test('profile, QuestBot filter and article retain context', async ({page}) => {
   await page.goto('/?scenario=expansion-publication-cycle&session=news-journey#/profile');
   await page.getByRole('link', {name: 'Новости'}).click();
   await page.getByRole('button', {name: /Все боты/}).click();
@@ -10,10 +10,8 @@ test('profile, QuestBot filter, article and history retain context', async ({pag
   await page.getByRole('button', {name: 'Патчноуты'}).click();
   await page.getByRole('heading', {name: 'Встречайте командные квесты'}).click();
   await expect(page.getByText('Версия 2.4')).toBeVisible();
-  await page.getByRole('button', {name: /История изменений/}).click();
-  await page.getByRole('button', {name: 'Назад'}).click();
-  await expect(page.getByText('Версия 2.4')).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Отписаться от QuestBot'})).toBeVisible();
+  await expect(page.getByText('История изменений')).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Отписаться'})).toBeVisible();
   await page.getByRole('button', {name: 'Назад'}).click();
   await expect(page.getByRole('button', {name: 'Патчноуты'})).toHaveAttribute('aria-pressed', 'true');
   await page.reload();
@@ -80,8 +78,7 @@ test('owner creates December publication and admin approves it in same session',
   await page.goto('/?scenario=expansion-publication-cycle&session=publication-journey#/news');
   await page.getByRole('heading', {name: 'Встречайте командные квесты'}).click();
   await expect(page.getByText('Версия 2.4')).toBeVisible();
-  await page.getByRole('button', {name: /История изменений/}).click();
-  await expect(page.getByText('Версия', {exact: true})).toHaveCount(2);
+  await expect(page.getByText('История изменений')).toHaveCount(0);
 });
 
 test('transfer and reward share balances, history and a fresh transfer form', async ({page}) => {
@@ -141,9 +138,7 @@ test('connected news supports keyboard, Telegram Back and required widths', asyn
     await page.keyboard.press('Enter');
     await expect(page.getByText('Версия 2.4')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.getByRole('button', {name: /История изменений/}).click();
-    await pressTelegramBack(page);
-    await expect(page.getByText('Версия 2.4')).toBeVisible();
+    await expect(page.getByText('История изменений')).toHaveCount(0);
     await pressTelegramBack(page);
     await expect(page.getByRole('button', {name: 'Патчноуты'})).toHaveAttribute('aria-pressed', 'true');
   }
@@ -372,7 +367,7 @@ test('latest wallet reward replaces earlier transfer and retains both receipts',
 test('unknown transfer remains actionable in wallet with earlier reward', async ({page}) => {
   const session = 'unknown-after-reward';
   await page.goto(`/?scenario=wallet-after-reward&session=${session}#/news/posts/quest-team`);
-  await page.getByRole('button', {name: 'Отписаться от QuestBot'}).click();
+  await page.getByRole('button', {name: 'Отписаться'}).click();
   await page.goto(`/?scenario=transfer-unknown&session=${session}#/balance`);
   await page.getByRole('button', {name: 'Перевести BC'}).click();
   await page.getByRole('button', {name: 'Перевести BC'}).click();

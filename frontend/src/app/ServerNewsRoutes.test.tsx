@@ -338,9 +338,9 @@ it('finds and follows a bot before its first post, independently of the empty su
   await click('Показать публикации');
   expect(await screen.findByRole('heading', {name: 'Новости StudyBot'})).toBeInTheDocument();
   expect(screen.getByText('Публикаций пока нет')).toBeInTheDocument();
-  expect(document.querySelector('a[href*="/asset/"]')).toBeNull();
-  await click('Подписаться на StudyBot');
-  expect(await screen.findByText('Отписаться от StudyBot')).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: 'К странице бота'})).toBeNull();
+  await click('Подписаться');
+  expect(await screen.findByText('Отписаться')).toBeInTheDocument();
   expect(writes).toHaveBeenCalledExactlyOnceWith('PUT');
   await click('Назад');
   await waitFor((): void => {expect(window.location.hash).toBe('#' + feed);});
@@ -361,7 +361,7 @@ it.each(['/news/posts/11', '/news?category=update&botId=' + id])(
       if (path === '/news?feed=subscriptions') return Response.json({items: subscribed ? [article, another] : [another]});
       return Response.json({items: [article]});
     });
-    await click('Подписаться на StudyBot');
+    await click('Подписаться');
     await click('К подпискам');
     expect(await screen.findByText('Новый сезон')).toBeVisible();
     expect(screen.getByText('Уроки')).toBeVisible();
@@ -369,7 +369,10 @@ it.each(['/news/posts/11', '/news?category=update&botId=' + id])(
     await click('Назад');
     await screen.findByRole('heading', {name: 'Новости'});
     await click('Назад');
-    await screen.findByRole('button', {name: 'Отписаться от StudyBot'});
+    await click('Отписаться');
+    expect(await screen.findByRole('button', {name: 'Подписаться'})).toBeVisible();
+    expect(screen.queryByRole('button', {name: 'К подпискам'})).toBeNull();
+    expect(subscribed).toBe(false);
     expect(window.location.hash).toBe('#' + origin);
   });
 
@@ -381,9 +384,17 @@ it('links the published market from its feed and article and retains the origina
     if (path.startsWith('/markets/9')) return Response.json({}, {status: 404});
     return Response.json({items: [article]});
   });
-  expect(await screen.findByRole('link', {name: /Страница StudyBot/})).toHaveAttribute('href', '#/asset/9');
+  await click('К странице бота');
+  await waitFor((): void => {expect(window.location.hash).toBe('#/asset/9');});
+  await click('Назад');
+  await screen.findByRole('heading', {name: 'Новости StudyBot'});
   await click(/StudyBot.*Уроки/, 'link');
-  expect(await screen.findByRole('link', {name: /Страница StudyBot/})).toHaveAttribute('href', '#/asset/9');
+  await screen.findByRole('button', {name: 'К странице бота'});
+  expect(screen.queryByText('История изменений')).toBeNull();
+  await click('К странице бота');
+  await waitFor((): void => {expect(window.location.hash).toBe('#/asset/9');});
+  await click('Назад');
+  expect(await screen.findByRole('heading', {name: 'Уроки'})).toBeVisible();
   await click('Назад');
   await screen.findByRole('heading', {name: 'Новости StudyBot'});
   await click('Назад');
@@ -435,10 +446,10 @@ it('keeps filters through a retry, an article, subscription and back, without a 
   const card = await screen.findByRole('link', {name: /StudyBot.*Уроки/});
   expect(card).toHaveTextContent('Анна');
   fireEvent.click(card);
-  await click('Подписаться на StudyBot');
-  expect(await screen.findByText('Отписаться от StudyBot')).toBeInTheDocument();
+  await click('Подписаться');
+  expect(await screen.findByText('Отписаться')).toBeInTheDocument();
   expect(screen.getByText('Анна')).toBeInTheDocument();
-  expect(document.querySelector('a[href*="/asset/"]')).toBeNull();
+  expect(screen.queryByRole('button', {name: 'К странице бота'})).toBeNull();
   await click('Назад');
   expect(await screen.findByRole('link', {name: /StudyBot.*Уроки/})).toBeInTheDocument();
   expect(window.location.hash).toBe('#' + filter);
@@ -639,22 +650,18 @@ it('explains an empty news recovery link and returns to the feed', async (): Pro
   expect(requests).toEqual(['GET /news?feed=all']);
 });
 
-it('uses only the public system credit, including in history', async (): Promise<void> => {
+it('shows only the public system credit and no revision controls in a post', async (): Promise<void> => {
   const item = {publicationId: '12', source: 'system', authorName: 'Команда BOTX', revision: '1', publishedAt: date,
     content: {...content, title: 'Версия приложения'}};
   start('/news/system', (path: string): Response => {
     if (path === '/news/12') return Response.json(item);
-    if (path === '/news?feed=system' || path === '/news/12/history') return Response.json({items: [item]});
+    if (path === '/news?feed=system') return Response.json({items: [item]});
     return Response.json({}, {status: 404});
   });
   await click(/Версия приложения/, 'link');
   expect(await screen.findByText('Команда BOTX')).toBeInTheDocument();
   expect(screen.queryByText(/Подписаться/)).toBeNull();
-  await click('История изменений');
-  expect(await screen.findByRole('heading', {name: 'История изменений', level: 1})).toBeVisible();
-  expect(screen.getByRole('heading', {name: item.content.title, level: 2})).toBeVisible();
-  expect(screen.getByText('Команда BOTX')).toBeInTheDocument();
-  await click('Назад');
+  expect(screen.queryByText('История изменений')).toBeNull();
   expect(await screen.findByRole('heading', {name: item.content.title, level: 1})).toBeVisible();
   await click('Назад');
   expect(await screen.findByRole('heading', {name: 'Новости BOTX'})).toBeInTheDocument();
@@ -866,8 +873,8 @@ it.each([
     await screen.findByRole('alert');
     await click('К новостям', 'link');
     await click(/StudyBot.*Уроки/, 'link');
-    await click('Подписаться на StudyBot');
-    await screen.findByText('Отписаться от StudyBot');
+    await click('Подписаться');
+    await screen.findByText('Отписаться');
     expect(checks).toHaveBeenCalledExactlyOnceWith('GET');
     expect(writes).toHaveBeenCalledExactlyOnceWith('PUT', '/me/subscriptions/' + id, expect.not.stringMatching(requestId));
     expect(sessionStorage.getItem('botx.pending.news')).toBe(marker);
@@ -916,7 +923,7 @@ it('retains a second lost command independently and lets the account reconcile e
       if (method === 'PUT') second = String(body.requestId);
       return Response.json({}, {status: 503});
     });
-    await click('Подписаться на StudyBot');
+    await click('Подписаться');
     await waitFor((): void => {expect(sessionStorage.length).toBe(2);});
     expect(second).not.toBe('');
     view.unmount();

@@ -1,15 +1,16 @@
 import {expect, test} from '@playwright/test';
 
-test('opens a specific patchnote, history and returns to the same filtered feed', async ({page}) => {
+test('opens a patchnote without revision controls and returns to the same filtered feed', async ({page}) => {
   await page.goto('/?scenario=news-subscribed&session=read-history#/news?tab=following');
   await page.getByRole('heading', {name: 'Встречайте командные квесты'}).click();
   await expect(page.getByText('Версия 2.4')).toBeVisible();
-  await page.getByRole('button', {name: /История изменений/}).click();
-  await expect(page.getByRole('heading', {name: 'История изменений'})).toBeVisible();
+  await expect(page.getByText('История изменений')).toHaveCount(0);
+  await page.getByRole('button', {name: 'К странице бота'}).click();
+  await expect(page).toHaveURL(/#\/asset\/QST$/);
   await page.getByRole('button', {name: 'Назад'}).click();
   await expect(page.getByRole('heading', {name: 'Встречайте командные квесты'})).toBeVisible();
   await expect(page.getByText('Версия 2.4')).toBeVisible();
-  await page.getByRole('button', {name: 'Отписаться от QuestBot'}).click();
+  await page.getByRole('button', {name: 'Отписаться'}).click();
   await page.getByRole('button', {name: 'Назад'}).click();
   await expect(page.getByRole('heading', {name: 'Подписки'})).toBeVisible();
   await expect(page.getByText('Встречайте командные квесты')).toHaveCount(0);
@@ -63,8 +64,9 @@ test('reading supports Telegram Back, keyboard focus and narrow and wide layouts
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', {name: 'Встречайте командные квесты'})).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.getByRole('button', {name: /История изменений/}).click();
-    await expect(page.getByRole('heading', {name: 'История изменений'})).toBeVisible();
+    await expect(page.getByText('История изменений')).toHaveCount(0);
+    await page.getByRole('button', {name: 'К странице бота'}).click();
+    await expect(page).toHaveURL(/#\/asset\/QST$/);
     await page.evaluate(() => (window as unknown as {backClick: () => void}).backClick());
     await expect(page.getByText('Версия 2.4')).toBeVisible();
     if (width === 390) {
@@ -83,7 +85,7 @@ test('Muse integration displays the assigned publication time', async ({page}) =
 test('subscribing from either patchnote opens confirmation and persists the subscription', async ({page}) => {
   for (const [scenario, id] of [['news-reading', 'quest-team'], ['news-december-published', 'quest-december']]) {
     await page.goto(`/?scenario=${scenario}&session=confirm-${id}#/news/posts/${id}?origin=%2Fnews%3Ftab%3Dall`);
-    await page.getByRole('button', {name: 'Подписаться на QuestBot'}).click();
+    await page.getByRole('button', {name: 'Подписаться'}).click();
     await expect(page.getByText('Ты подписан')).toBeVisible();
     await expect(page).toHaveURL(/#\/news\/bots\/QST\?/);
     const origin = await page.evaluate(() => new URLSearchParams(location.hash.split('?')[1]).get('origin'));
@@ -117,10 +119,10 @@ test('subscription storage failure keeps the article and allows a retry', async 
     (window as unknown as {restoreStorage: () => void}).restoreStorage = () => { Storage.prototype.setItem = original; };
     Storage.prototype.setItem = () => { throw new Error('storage unavailable'); };
   });
-  await page.getByRole('button', {name: 'Подписаться на QuestBot'}).click();
+  await page.getByRole('button', {name: 'Подписаться'}).click();
   await expect(page.getByRole('alert')).toHaveText('Не удалось сохранить подписку. Попробуй ещё раз.');
   await expect(page.getByRole('heading', {name: 'Встречайте командные квесты'})).toBeVisible();
   await page.evaluate(() => (window as unknown as {restoreStorage: () => void}).restoreStorage());
-  await page.getByRole('button', {name: 'Подписаться на QuestBot'}).click();
+  await page.getByRole('button', {name: 'Подписаться'}).click();
   await expect(page.getByText('Ты подписан')).toBeVisible();
 });

@@ -104,6 +104,10 @@ for (const [action, confirm, outcome, versions] of [
     await page.goto(`${prefix}#/news`);
     await page.getByRole('heading', {name: 'Встречайте командные квесты'}).click();
     await expect(page.getByText('Версия 2.4')).toBeVisible();
+    await expect(page.getByText('История изменений')).toHaveCount(0);
+    await page.goto(`${prefix}#/admin/publications`);
+    await page.getByRole('button', {name: /Все публикации ботов/}).click();
+    await page.getByRole('button', {name: /Встречайте командные квесты/}).click();
     await page.getByRole('button', {name: /История изменений/}).click();
     await expect(page.getByText('Версия', {exact: true})).toHaveCount(versions);
   });

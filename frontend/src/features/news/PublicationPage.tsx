@@ -3,12 +3,11 @@ import type {NewsAction} from '../../shared/data/news-client';
 import {categories as labels} from './PublicationEditorPage';
 import {useState} from 'react';
 import type {ReactElement} from 'react';
-import {Link, useLocation, useNavigate, useParams} from 'react-router-dom';
+import {useLocation, useNavigate, useParams} from 'react-router-dom';
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {readPublication} from '../../shared/data/demo-news';
 import {Button} from '../../shared/ui/Button';
 import {EmptyState} from '../../shared/ui/EmptyState';
-import {Icon} from '../../shared/ui/Icon';
 import styles from './NewsReading.module.css';
 
 const categories = {update: 'Обновление', patchnote: 'Патчноут', integration: 'Интеграция', maintenance: 'Технические работы', incident: 'Инцидент', announcement: 'Анонс'};
@@ -30,7 +29,7 @@ export function PublicationPage({snapshot, source}: {snapshot: AppSnapshot; sour
   if (result.status === 'loading') return <div role="status">Загружаем публикацию…</div>;
   if (result.status === 'error') return <EmptyState icon="x" title="Не удалось загрузить публикацию" description="Попробуй ещё раз." tone="negative"><Button onClick={() => void source.reloadNews()}>Повторить</Button></EmptyState>;
   if (result.status === 'unavailable') return <div className={styles.unavailable}><h1>Публикация недоступна</h1><EmptyState icon="briefcase" title="Материал недоступен" description="Автор или модератор снял его с публикации."><Button onClick={() => void navigate(back)}>К новостям</Button></EmptyState></div>;
-  const {revision, history} = result;
+  const {revision} = result;
   const post = result.publication;
   const bot = snapshot.news.bots.find((item) => item.id === post.botId);
   const showAuthor = post.source === 'system' || !bot || post.authorName !== bot.name;
@@ -58,9 +57,14 @@ export function PublicationPage({snapshot, source}: {snapshot: AppSnapshot; sour
     </>}
     {revision.notice && <div className={`${styles.notice} ${post.category === 'maintenance' && post.source === 'bot' ? styles.info : ''}`}><strong>{revision.notice}</strong>{revision.paragraphs[0] && <p>{revision.paragraphs[0]}</p>}</div>}
     <div className={styles.article}>{(revision.notice ? revision.paragraphs.slice(1) : revision.paragraphs).map((paragraph, index) => <div key={paragraph}><p>{paragraph}</p>{index === 0 && revision.heading && <><p>{revision.heading}</p><ul>{revision.bullets?.map((bullet) => <li key={bullet}>{bullet}</li>)}</ul></>}</div>)}</div>
-    {history.length > 1 && <button type="button" className={styles.row} onClick={() => void navigate(`${location.pathname}/history?${new URLSearchParams({revision: revisionId, origin: back})}`, {state: {newsBack: true}})}><span>История изменений <Icon name="chevron-right" /></span><small>{history.length} версии публикации</small></button>}
-    {bot && post.category === 'patchnote' && <><button type="button" className={styles.row} onClick={() => void navigate(`/asset/${bot.id}`, {state: {from: 'news'}})}><span>{bot.name} <Icon name="chevron-right" /></span></button><Button variant={subscribed ? 'secondary' : 'primary'} busy={pending} onClick={() => void toggle()}>{subscribed ? `Отписаться от ${bot.name}` : `Подписаться на ${bot.name}`}</Button></>}
-    {post.publicationId === 'botx-history' && <button type="button" className={styles.row} disabled><span>Открыть историю <Icon name="chevron-right" /></span></button>}
+    {bot && post.category === 'patchnote' && <>
+      <Button variant="secondary" onClick={(): void => {
+        void navigate(`/asset/${bot.id}`, {state: {from: 'news'}});
+      }}>К странице бота</Button>
+      <Button variant={subscribed ? 'secondary' : 'primary'} busy={pending} onClick={(): void => void toggle()}>
+        {subscribed ? 'Отписаться' : 'Подписаться'}
+      </Button>
+    </>}
     {error && <p role="alert">Не удалось сохранить подписку. Попробуй ещё раз.</p>}
   </div>;
 }
@@ -101,9 +105,9 @@ export function ChannelActions({channel, action}: {
     });
   };
   return <>
-    {marketId && <Link className={styles.row} to={'/asset/' + marketId} state={{fromPricing: true}}>
-      <span>Страница {name} <Icon name="chevron-right" /></span>
-    </Link>}
+    {marketId && <Button variant="secondary" onClick={(): void => {
+      void navigate('/asset/' + marketId, {state: {fromPricing: true}});
+    }}>К странице бота</Button>}
     {following && <>
       {!channel.subscribed && <div role="status" className={styles.notice}>
         <strong>Ты подписан</strong><p>Новые публикации {name} появятся в твоей ленте.</p>
@@ -113,7 +117,7 @@ export function ChannelActions({channel, action}: {
       }}>К подпискам</Button>
     </>}
     <Button variant={following ? 'secondary' : 'primary'} busy={action.busy} onClick={toggle}>
-      {following ? 'Отписаться от ' : 'Подписаться на '}{name}
+      {following ? 'Отписаться' : 'Подписаться'}
     </Button>
   </>;
 }
@@ -137,9 +141,6 @@ export function ConnectedArticle({post}: {post: NewsArticle}): ReactElement {
     <ArticleText content={post.content} />
     {post.source === 'bot' && !post.symbol && !new URLSearchParams(location.search).has('origin') &&
       <Button onClick={(): void => {void navigate('/news', {state: {newsBack: true}});}}>К новостям</Button>}
-    <button className={styles.row} type="button" onClick={(): void => {
-      void navigate(location.pathname + '/history' + location.search, {state: {newsBack: true}});
-    }}><span>История изменений <Icon name="chevron-right" /></span></button>
     {post.source === 'bot' && botId && <Button variant="secondary"
       onClick={(): void => {void navigate('/news?' + new URLSearchParams({botId, origin}), {state: {newsBack: true}});}}>Все новости бота</Button>}
   </article>;

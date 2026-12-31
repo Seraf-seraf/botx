@@ -32,7 +32,7 @@ test('bot categories and error retry preserve bot and filter', async ({page}) =>
   await expect(page.getByText('Зимний сезон начинается')).toHaveCount(0);
   await page.getByRole('button', {name: 'Все', exact: true}).click();
   await expect(page.getByText('Зимний сезон начинается')).toBeVisible();
-  await page.getByRole('button', {name: /Страница QuestBot/}).click();
+  await page.getByRole('button', {name: 'К странице бота'}).click();
   await expect(page).toHaveURL(/#\/asset\/QST/);
   await page.getByRole('button', {name: 'Назад'}).click();
   await expect(page.getByRole('heading', {name: 'Новости QuestBot'})).toBeVisible();
