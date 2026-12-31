@@ -50,6 +50,18 @@ afterEach((): void => {
   window.location.hash = '';
 });
 
+it('shows the bot photo on the market and keeps the quote usable if the photo fails', async (): Promise<void> => {
+  start('/markets', () => Response.json({items: [quote]}));
+  const link = await screen.findByRole('link', {name: /REAL/});
+  const photo = link.querySelector('img');
+  expect(photo).toHaveAttribute('src', 'https://t.me/i/userpic/320/real_bot.jpg');
+  expect(photo).toHaveAttribute('referrerpolicy', 'no-referrer');
+  fireEvent.error(photo!);
+  expect(link.querySelector('img')).toBeNull();
+  expect(link.querySelector('[data-icon="robot"]')).toBeInTheDocument();
+  expect(link).toHaveAttribute('href', '#/asset/' + marketId);
+});
+
 it('links the balance and compares only full weeks, including the selected leaderboard', async (): Promise<void> => {
   const weekPricesMinor = ['90071992547409930', '9007199254740993', '10000', '12000', '12500', '12200', '12800'];
   start('/markets', (uri: URL): Response => {
@@ -78,6 +90,7 @@ it('navigates from balance to a real quote, scales adjacent large prices, and re
   fireEvent.change(field, {target: {value: 'real'}});
   fireEvent.click(await screen.findByRole('link', {name: /REAL/}));
   expect(await screen.findByText('90 071 992 547 409,93 BC')).toBeInTheDocument();
+  expect(screen.getByRole('article').querySelector('img')).toHaveAttribute('src', 'https://t.me/i/userpic/320/real_bot.jpg');
   expect(screen.getByText(/Данные устарели/)).toBeInTheDocument();
   expect(screen.getByRole('button', {name: 'Купить'})).toBeDisabled();
   expect(screen.getByRole('button', {name: 'Продать'})).toBeDisabled();

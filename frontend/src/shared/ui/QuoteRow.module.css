@@ -17,8 +17,16 @@
 }
 
 .link.serverLink {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 42%);
-  padding-block: 6px;
+  grid-template-columns: minmax(0, 1fr) fit-content(50%);
+}
+
+.serverLink .value {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.serverLink .value, .serverLink .amount {
+  white-space: normal;
+  text-wrap: balance;
 }
 
 .serverValue {

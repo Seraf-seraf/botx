@@ -7,6 +7,15 @@
   mask: var(--icon-url) center / contain no-repeat;
 }
 
+.botAvatar {
+  inline-size: 100%;
+  block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
 .button {
   display: inline-flex;
   align-items: center;

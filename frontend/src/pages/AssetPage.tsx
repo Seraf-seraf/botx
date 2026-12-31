@@ -12,6 +12,7 @@ import {TradeSheet} from '../features/trading/TradeSheet';
 import type {AppSnapshot, OperationResult, PaymentResult, Quote, TradeOrder, TradeSide} from '../shared/data/contracts';
 import type {WalletResult} from '../shared/data/wallet-contracts';
 import {Badge} from '../shared/ui/Badge';
+import {BotAvatar} from '../shared/ui/BotAvatar';
 import {Button} from '../shared/ui/Button';
 import {FilterChips} from '../shared/ui/FilterChips';
 import {Icon} from '../shared/ui/Icon';
@@ -295,7 +296,7 @@ export function ConnectedAssetPage({asset, admin, dividends, requestedAt, viewed
   const axis = range === '1h' || range === '1d' ? timeAxis : dateAxis;
   return <article className={styles.asset}>
     <div className={styles.identity}>
-      <span className={styles.icon}><Icon name="robot" /></span>
+      <span className={styles.icon}><BotAvatar username={quote.username} /></span>
       <div><h1>{quote.ticker}</h1><p>@{quote.username}</p></div>
     </div>
     <div className={styles.price}>

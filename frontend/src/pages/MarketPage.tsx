@@ -4,7 +4,7 @@ import {PriceChart} from '../features/market/PriceChart';
 import {bc} from '../shared/data/economy-client';
 import {exceedsLength} from '../shared/data/content-validation';
 import type {MarketOrder, MarketPageData, PublishedMarket, RankedMarket} from '../shared/data/contracts';
-import {Icon} from '../shared/ui/Icon';
+import {BotAvatar} from '../shared/ui/BotAvatar';
 import rows from '../shared/ui/QuoteRow.module.css';
 import {useLayoutEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
@@ -160,7 +160,7 @@ export function ConnectedMarketPage({admin, balance, search, searchError, cursor
             <Link to={admin ? '/admin/markets/' + quote.marketId + '/metrics' : '/asset/' + quote.marketId}
               state={{fromPricing: true}} className={`${rows.link} ${rows.serverLink}`}>
               <span className={rows.asset}>
-                <span className={rows.assetIcon}><Icon name="robot" /></span>
+                <span className={rows.assetIcon}><BotAvatar username={quote.username} /></span>
                 <span className={rows.identity}>
                   <span className={rows.name}>{quote.ticker}</span>
                   <span className={rows.caption}>@{quote.username}</span>
