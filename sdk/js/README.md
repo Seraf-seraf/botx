@@ -9,7 +9,7 @@
 Установите `botx-client` на сервере приложения. Нужен Node.js 18 или новее. Пакет содержит ES-модуль и типы для TypeScript. Внешних зависимостей нет.
 
 ```bash
-npm install botx-client@0.6.0
+npm install botx-client@0.6.1
 ```
 
 ### Ключ бота
@@ -347,11 +347,14 @@ async function readNotice(request, secret) {
 | --- | --- | --- |
 | `getWallet()` | `history` | Номер бота `botId`, доступный остаток `availableMinor` и заблокированная сумма `lockedMinor` |
 | `listOperations({direction: 'incoming', kind: 'payment'})` | `history` | Входящие платежи бота |
+| `listOperations({kind: 'dividend', direction: 'outgoing'})` | `history` | Дивиденды, выплаченные из кошелька бота |
 | `getOperation(id)` | `history` | Проводка по номеру операции |
 | `listMarkets({search: 'TEST'})` | `quotes` | Рынки по строке поиска |
 | `getMarket(id)` | `quotes` | Карточка рынка с котировкой |
 
 Списки содержат массив `items`. Если есть `nextCursor`, передайте его в `cursor` следующего запроса с прежними фильтрами. Bot API не принимает торговые заявки.
+
+Каждая запись о дивидендах соответствует выплате одному держателю акций. В `amountMinor` списание указано со знаком минус. В объекте `dividend` поля `marketId` и `ticker` обозначают рынок, а `day` — день по UTC, за который начислены дивиденды. Базовая часть (`baseMinor`), бонус (`bonusMinor`) и сумма списания указаны в сотых долях BC.
 
 ## Среда выполнения
 

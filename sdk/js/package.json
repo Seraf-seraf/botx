@@ -1,6 +1,6 @@
 {
   "name": "botx-client",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Клиент BOTX для JavaScript и TypeScript. Публикации и операции в BC для серверов ботов.",
   "keywords": [
     "botx",
