@@ -200,16 +200,13 @@ func TestWebhookFailure(t *testing.T) {
 			defer srv.Close()
 			defer close(done)
 			localWebhook(t, s, srv)
-			if scenario == "timeout" {
-				s.webhooks.client.Timeout = 250 * time.Millisecond
-			}
 			c := connectWebhook(t, s)
 			view := newInvoice(t, s)()
 			must(t, s.deliverWebhooks(ctx))
 			first, err := s.Delivery(ctx, player(2), 1, view.ID)
 			must(t, err)
-			if scenario == "timeout" && first.LastCode != "timeout" {
-				t.Fatal(first)
+			if scenario == "timeout" && (first.LastCode != "timeout" || calls.Load() != 1) {
+				t.Fatal(first, calls.Load())
 			}
 			cmd := Command{"stop", c.Revision}
 			switch scenario {
