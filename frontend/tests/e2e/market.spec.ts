@@ -33,8 +33,11 @@ test('filters and finds assets, supports keyboard clearing and opening the detai
 test('S02: empty search explains the result and restores the search field', async ({page}) => {
   await page.goto('/#/');
   const search = page.getByRole('searchbox');
+  const chips = page.getByRole('group', {name: 'Рейтинг биржи'});
+  const height = (await chips.boundingBox())!.height;
   await search.fill('orbit');
   await expect(page.getByRole('heading', {name: 'Бот не найден'})).toBeVisible();
+  expect((await chips.boundingBox())!.height).toBe(height);
   await expect(page.getByText('Попробуйте другое название')).toBeVisible();
   await page.getByRole('button', {name: 'Сбросить поиск'}).press('Enter');
   await expect(search).toHaveValue('');

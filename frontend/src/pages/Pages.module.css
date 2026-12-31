@@ -199,7 +199,11 @@
   grid-template-rows: auto 1fr;
 }
 
-.marketState[data-view='empty-search'], .emptyPortfolio {
+.marketState[data-view='empty-search'] {
+  grid-template-rows: repeat(4, auto) 1fr;
+}
+
+.emptyPortfolio {
   grid-template-rows: auto auto 1fr;
 }
 
