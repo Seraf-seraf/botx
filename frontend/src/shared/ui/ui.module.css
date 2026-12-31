@@ -8,10 +8,21 @@
 }
 
 .botAvatar {
+  position: relative;
+  display: grid;
+  place-items: center;
   inline-size: 100%;
   block-size: 100%;
   min-inline-size: 0;
   min-block-size: 0;
+  border-radius: inherit;
+}
+
+.botAvatar img {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
   border-radius: inherit;
   object-fit: cover;
 }

@@ -50,6 +50,16 @@ afterEach((): void => {
   window.location.hash = '';
 });
 
+it('keeps the bot icon visible until Telegram has supplied a photo', async (): Promise<void> => {
+  start('/markets', () => Response.json({items: [quote]}));
+  const link = await screen.findByRole('link', {name: /REAL/});
+  expect(link.querySelector('[data-icon="robot"]')).toBeVisible();
+  const photo = link.querySelector('img')!;
+  fireEvent.load(photo);
+  expect(link.querySelector('[data-icon="robot"]')).toBeNull();
+  expect(photo).toBeVisible();
+});
+
 it('shows the bot photo on the market and keeps the quote usable if the photo fails', async (): Promise<void> => {
   start('/markets', () => Response.json({items: [quote]}));
   const link = await screen.findByRole('link', {name: /REAL/});
