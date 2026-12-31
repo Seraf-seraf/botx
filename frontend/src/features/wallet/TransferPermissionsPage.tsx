@@ -35,10 +35,10 @@ const failures: Record<string, string> = {
 
 const statuses = {active: 'Действует', paused: 'Приостановлено', revoked: 'Отозвано'};
 
-function AutomaticDebits({checked, disabled, change}: {
-  checked: boolean; disabled: boolean; change: (checked: boolean) => void;
+function AutomaticDebits({checked, disabled, guarded = false, change}: {
+  checked: boolean; disabled: boolean; guarded?: boolean; change: (checked: boolean) => void;
 }): ReactElement {
-  return <label className={styles.automatic}>
+  return <label className={styles.automatic} style={{pointerEvents: guarded ? 'none' : undefined}}>
     <input type="checkbox" checked={checked} disabled={disabled} onChange={(event): void => change(event.target.checked)} />
     <span>Разрешить автоматические списания</span>
   </label>;
@@ -270,7 +270,7 @@ export function TransferPermissionsPage({source, audit}: {
       отдельное подтверждение не требуется. Комиссия рассчитывается на момент перевода.</p>
     {current?.status === 'paused' && <p>После изменения лимитов списания останутся на паузе.</p>}
     <p className={styles.caption}>Оплату услуг вы подтверждаете отдельно.</p>
-    {granting && <AutomaticDebits checked={consent} disabled={busy || guarded} change={setConsent} />}
+    {granting && <AutomaticDebits checked={consent} disabled={busy} guarded={guarded} change={setConsent} />}
     <Button busy={busy} disabled={guarded || (granting && !consent)} onClick={(): void => {
       void submit({kind: granting ? 'permission_grant' : 'permission_update', botId: bot.id,
         expectedRevision: current?.revision ?? '0', budgetMinor, perTransferMinor});
