@@ -34,6 +34,7 @@ interface Pending {
   userId: string;
   requestId: string;
   command?: TradingCommand;
+  missing?: boolean;
 }
 
 function invalid(): never {
@@ -389,9 +390,9 @@ export class TradingClient {
     return Boolean(this.pending);
   }
 
-  get pendingOrder(): boolean {
+  get pendingQuote(): Readonly<ExecutionQuote> | undefined {
     const command = this.pending?.command;
-    return Boolean(command && 'quote' in command);
+    return command && 'quote' in command ? command.quote : undefined;
   }
 
   private read(path: string, signal: AbortSignal): Promise<unknown> {
@@ -531,12 +532,33 @@ export class TradingClient {
     return this.api.request(adminPath(marketId) + action, 'POST', {...params, requestId}, options);
   }
 
+  get canCancelMissingOrder(): boolean {
+    return Boolean(this.pending?.missing && this.pendingQuote);
+  }
+
+  async cancelMissingOrder(signal: AbortSignal): Promise<ExecutionQuote> {
+    const pending = this.pending;
+    if (!pending?.missing || !pending.command || !('quote' in pending.command) || this.running) invalid();
+    const {quote} = pending.command;
+    if (!quote.quoteId || quote.agent) invalid();
+    pending.missing = false;
+    const canceled = await this.cancelQuote(quote.quoteId, signal);
+    // Execution and cancellation serialize on the server. Only a canceled quote
+    // rules out a delayed order, even after its original hold has been released.
+    if (canceled.state !== 'canceled' || !sameOrder(quote, canceled)) invalid();
+    this.clear(pending);
+    return canceled;
+  }
+
   private async reconcile(pending: Pending): Promise<unknown> {
+    pending.missing = false;
     try {
       return await this.api.request('/requests/' + pending.requestId, 'GET', undefined, {keepSessionOnForbidden: true});
     } catch (error: unknown) {
-      if (error instanceof ApiError && error.status === 404 && pending.command && this.pending === pending)
-        return this.send(pending);
+      if (error instanceof ApiError && error.status === 404 && pending.command && this.pending === pending) {
+        if (!('quote' in pending.command)) return this.send(pending);
+        pending.missing = error.code === 'not_found';
+      }
       throw error;
     }
   }

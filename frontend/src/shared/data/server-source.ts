@@ -170,7 +170,7 @@ export class ServerSource {
   }
   get balancePending(): boolean {
     return Boolean(this.transfers.pendingTransfer()) || this.payments.references[0]?.debit?.sender.kind === 'user' ||
-      this.trading.pendingOrder || this.integrations.references.some(({kind}) => kind === 'intent_confirm');
+      Boolean(this.trading.pendingQuote) || this.integrations.references.some(({kind}) => kind === 'intent_confirm');
   }
   private refreshAfterTransaction(): void {
     // A receipt confirms the operation, but the cached wallet predates it.

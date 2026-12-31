@@ -307,11 +307,16 @@ function requestError(error: unknown): string {
   return 'Не удалось получить расчёт. Повторите запрос.';
 }
 
-export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; id: string; side: TradeSide}): ReactElement {
+export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
+  source: ServerSource;
+  id: string;
+  side: TradeSide;
+  recalculationQuantity?: string;
+}): ReactElement {
   const buying = side === 'buy';
   const navigate = useNavigate();
   const input = useId();
-  const [quantity, setQuantity] = useState(String(START_QUANTITY));
+  const [quantity, setQuantity] = useState(positiveInt64(recalculationQuantity) ? recalculationQuantity : String(START_QUANTITY));
   const confirmation = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [preview, setPreview] = useState<PreviewState>();
@@ -319,7 +324,7 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
   const [busy, setBusy] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const [fixingGuard, setFixingGuard] = useState(false);
-  const [unknown, setUnknown] = useState(source.trading.unresolved);
+  const unknown = source.trading.unresolved && !busy;
   const [error, setError] = useState('');
   const actionLock = useRef(false);
   const cancelLock = useRef(false);
@@ -510,36 +515,11 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
       setPreview(undefined);
       setAttempt((value: number): number => value + 1);
     } catch (requestFailure: unknown) {
-      if (source.trading.unresolved) {
-        setUnknown(true);
-        setError('Результат сделки пока неизвестен. Не отправляйте её повторно.');
-      } else {
+      if (!source.trading.unresolved) {
         setError(requestError(requestFailure));
         setPreview(undefined);
         setAttempt((value: number): number => value + 1);
       }
-    } finally {
-      actionLock.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function recover(): Promise<void> {
-    if (busy || actionLock.current) return;
-    actionLock.current = true;
-    setBusy(true);
-    try {
-      const result = await source.trade();
-      if (result.kind !== 'trade') return;
-      if (result.receipt) {
-        void navigate('/trades/' + result.receipt.id, {replace: true});
-        return;
-      }
-      setUnknown(false);
-      setError(rejection[result.code ?? ''] ?? 'Предыдущая сделка не выполнена.');
-      setAttempt((value: number): number => value + 1);
-    } catch {
-      setError('Результат пока неизвестен. Повторите проверку позже.');
     } finally {
       actionLock.current = false;
       setBusy(false);
@@ -572,7 +552,7 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
         unknown ? <>
           <p role="alert">{error || 'Результат сделки пока неизвестен. Не отправляйте её повторно.'}</p>
           <div className={styles.action}>
-            <Button busy={busy} onClick={(): void => {void recover();}}>Проверить результат</Button>
+            <Button busy={busy} onClick={(): void => source.showTradeRecovery(true)}>Проверить результат</Button>
             <Button disabled={busy} variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>В портфель</Button>
           </div>
         </> : !preview ? <p role="status">Получаем расчёт…</p> : <>

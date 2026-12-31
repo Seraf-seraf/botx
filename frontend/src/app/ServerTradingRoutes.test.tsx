@@ -333,31 +333,51 @@ it('recovers the committed result by key without submitting a second order', asy
   expect(sessionStorage.length).toBe(0);
 });
 
-it('only repeats the same parameters and key on 404 while the original command is in memory', async (): Promise<void> => {
-  const orders: Record<string, unknown>[] = [];
-  start('/asset/' + marketId + '/buy', ({path, body}: Call): Response => {
+it.each(['buy', 'sell'] as const)('checks a missing %s without execution and cancels before recalculation',
+  async (side: TradeSide): Promise<void> => {
+    const calls = start('/asset/' + marketId + '/' + side, ({path, body}: Call): Response => {
+      if (path === '/trade/quotes') return Response.json(quote(side, String(body.quantity)));
+      if (path === '/trade/quotes/cancel') return Response.json({...quote(side, '1'), state: 'canceled'});
+      if (path === '/trades') throw Error('connection lost');
+      return Response.json({code: 'not_found'}, {status: 404});
+    });
+    fireEvent.change(await screen.findByLabelText('Количество акций'), {target: {value: '1'}});
+    await fixPrice();
+    await click(/Подтвердить (покупку|продажу)/);
+    await click('Проверить результат');
+    await screen.findByRole('button', {name: 'Отменить фиксацию и пересчитать'});
+    expect(screen.getByText(/1 шт. · По расчёту с комиссией/)).toBeVisible();
+    const writes = (): Call[] => calls.filter(({method, path}): boolean => method === 'POST' && path !== '/trade/preview');
+    expect(writes().map(({path}) => path)).toEqual(['/trade/quotes', '/trades']);
+    expect(sessionStorage.getItem('botx.pending.trading')).toContain(writes()[1]!.body.requestId);
+    await click('Отменить фиксацию и пересчитать');
+    await screen.findByRole('button', {name: 'Зафиксировать цену на 3 секунды'});
+    expect(writes().map(({path}) => path)).toEqual(['/trade/quotes', '/trades', '/trade/quotes/cancel']);
+    expect(writes()[2]!.body).toEqual({quoteId});
+    expect(screen.getByLabelText('Количество акций')).toHaveValue('1');
+    expect(sessionStorage.getItem('botx.pending.trading')).toBeNull();
+  });
+it('opens the receipt when the original trade wins the cancellation race', async (): Promise<void> => {
+  let executed = false;
+  const calls = start('/asset/' + marketId + '/buy', ({path}: Call): Response => {
     if (path === '/trade/quotes') return Response.json(quote('buy'));
-    if (path === '/trades') {
-      orders.push(body);
-      if (orders.length === 1) throw Error('connection lost');
-      return Response.json({
-        requestId: body.requestId,
-        kind: 'trade',
-        status: 'confirmed',
-        createdAt: issuedAt,
-        receipt: receipt('buy'),
-      });
+    if (path === '/trades') throw Error('lost');
+    if (path === '/trade/quotes/cancel') {
+      executed = true;
+      return Response.json({...quote('buy'), state: 'executed'});
     }
-    if (path.startsWith('/requests/')) return Response.json({code: 'not_found'}, {status: 404});
+    if (path.startsWith('/requests/')) return executed
+      ? Response.json({requestId: path.slice('/requests/'.length), kind: 'trade', status: 'confirmed',
+          createdAt: issuedAt, receipt: receipt('buy')})
+      : Response.json({code: 'not_found'}, {status: 404});
     return Response.json(receipt('buy'));
   });
   await fixPrice();
   await click('Подтвердить покупку');
-  expect(await screen.findByText(/Чек №84/)).toBeInTheDocument();
-  expect(orders).toHaveLength(2);
-  expect(orders[1]).toEqual(orders[0]);
+  await click('Отменить фиксацию и пересчитать');
+  expect(await screen.findByText(/Чек №84/)).toBeVisible();
+  expect(calls.filter(({path}) => path === '/trades')).toHaveLength(1);
 });
-
 it('marks the old balance after returning from an order with no receipt', async (): Promise<void> => {
   const calls = start('/asset/' + marketId + '/buy', ({path}: Call): Response => {
     if (path === '/trade/quotes') return Response.json(quote('buy'));

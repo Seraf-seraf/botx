@@ -14,7 +14,7 @@ import {ConnectedTradeSheet} from '../features/trading/TradeSheet';
 import {ConnectedPortfolio, ConnectedTrades} from '../pages/PortfolioPage';
 import type {Delisting, MarketAction, MarketEvent, MarketTrades, TradingMarket} from '../shared/data/admin-contracts';
 import type {PersonalReceipt, Portfolio, TradingPage} from '../shared/data/contracts';
-import {ApiError} from '../shared/data/economy-client';
+import {ApiError, bc} from '../shared/data/economy-client';
 import {positiveInt64} from '../shared/data/wire-values';
 import type {ServerSource} from '../shared/data/server-source';
 import type {TradingOutcome} from '../shared/data/trading-client';
@@ -186,6 +186,8 @@ export function TradingRecovery({source}: Screen): ReactElement {
   const [result, setResult] = useState<TradingOutcome>();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(true);
+  const canceling = useRef(false);
+  useBlocker((): boolean => canceling.current || Boolean(source.snapshot().tradeBusy));
   const started = useRef(false);
   const navigate = useNavigate();
   const check = useCallback(async (): Promise<void> => {
@@ -215,6 +217,23 @@ export function TradingRecovery({source}: Screen): ReactElement {
     source.showTradeRecovery(false);
     void navigate(path, {replace: true});
   };
+  const recalculate = async (): Promise<void> => {
+    if (busy || canceling.current) return;
+    canceling.current = true;
+    setBusy(true);
+    try {
+      const canceled = await source.trading.cancelMissingOrder(new AbortController().signal);
+      canceling.current = false;
+      source.showTradeRecovery(false);
+      void navigate('/asset/' + canceled.marketId + '/' + canceled.side, {
+        replace: true, state: {recalculationQuantity: canceled.quantity},
+      });
+    } catch {
+      canceling.current = false;
+      await check();
+    }
+  };
+  const order = source.trading.pendingQuote;
   const path = result && result.kind !== 'trade' ? '/admin/markets/' + result.market.marketId : '/trades';
   return (
     <AppShell backDisabled={busy} onBack={(): void => leave('/balance')}>
@@ -223,7 +242,8 @@ export function TradingRecovery({source}: Screen): ReactElement {
           <LoadingState />
         ) : (
           <>
-            <h1>Результат команды</h1>
+            <h1>{order ? (order.side === 'buy' ? 'Покупка ' : 'Продажа ') + order.ticker : 'Результат команды'}</h1>
+            {order && <p>{order.quantity} шт. · По расчёту с комиссией {bc(order.netMinor)}</p>}
             {result ? (
               <p role="status">
                 {result.status === 'rejected'
@@ -234,7 +254,9 @@ export function TradingRecovery({source}: Screen): ReactElement {
               </p>
             ) : (
               <>
-                <p role="alert">{message}</p>
+                <p role="alert">{source.trading.canCancelMissingOrder
+                  ? 'Сервер пока не нашёл сделку. Проверка не отправит новую заявку.'
+                  : message}</p>
                 <Button
                   onClick={(): void => {
                     void check();
@@ -242,6 +264,10 @@ export function TradingRecovery({source}: Screen): ReactElement {
                 >
                   Проверить результат
                 </Button>
+                {source.trading.canCancelMissingOrder &&
+                  <Button variant="secondary" onClick={(): void => {void recalculate();}}>
+                    Отменить фиксацию и пересчитать
+                  </Button>}
               </>
             )}
             <Button variant="secondary" onClick={(): void => leave(path)}>
@@ -312,11 +338,12 @@ export function ServerTradingRoutes({source, admin}: Screen & {admin: boolean}):
         className={styles.section}
         style={{overflowWrap: 'anywhere', gridTemplateColumns: 'minmax(0, 1fr)'}}
       >
-        {source.trading.unresolved && !snapshot.tradeBusy && (
+        {!order && source.trading.unresolved && !snapshot.tradeBusy && (
           <Button onClick={(): void => source.showTradeRecovery(true)}>Проверить результат торгов</Button>
         )}
         {order ? (
-          <ConnectedTradeSheet source={source} id={id} side={order.params.side === 'buy' ? 'buy' : 'sell'} />
+          <ConnectedTradeSheet key={state?.recalculationQuantity} source={source} id={id}
+            side={order.params.side === 'buy' ? 'buy' : 'sell'} recalculationQuantity={state?.recalculationQuantity} />
         ) : adminPage ? (
           <Administration source={source} cursor={cursor} id={id} screen={screen} />
         ) : receipt || operation ? (
