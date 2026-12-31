@@ -5,7 +5,7 @@ import type {ExecutionQuote} from '../../shared/data/contracts';
 import type {ServerSource} from '../../shared/data/server-source';
 import {Icon} from '../../shared/ui/Icon';
 import ui from '../../shared/ui/ui.module.css';
-import {useEffect, useId, useRef, useState} from 'react';
+import {useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {MAX_TRADE_QUANTITY} from '../../shared/data/contracts';
 import type {FeeSettings, Operation, OperationResult, PaymentResult, PendingFinancialOperation, Quote, TradeSide} from '../../shared/data/contracts';
@@ -19,6 +19,7 @@ import {formatBc, shares} from '../../shared/ui/market';
 import styles from './TradeSheet.module.css';
 
 const START_QUANTITY = 3;
+const REPEAT_PRESS_GUARD_MS = 350;
 function money(amount: number): string { return formatBc(amount).replace(/,(\d) BC$/, ',$10 BC'); }
 
 const errorMessages = {
@@ -311,11 +312,13 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
   const navigate = useNavigate();
   const input = useId();
   const [quantity, setQuantity] = useState(String(START_QUANTITY));
+  const confirmation = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [preview, setPreview] = useState<PreviewState>();
   const [now, setNow] = useState((): number => performance.now());
   const [busy, setBusy] = useState(false);
   const [canceling, setCanceling] = useState(false);
+  const [fixingGuard, setFixingGuard] = useState(false);
   const [unknown, setUnknown] = useState(source.trading.unresolved);
   const [error, setError] = useState('');
   const actionLock = useRef(false);
@@ -326,6 +329,17 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
   const expired = Boolean(q?.quoteId) && (remaining === 0 || q?.state !== 'active');
 
   const quantityLocked = busy || unknown || q?.agent;
+
+  // A second tap on the fix button can land on the newly rendered confirmation.
+  useEffect((): (() => void) | undefined => {
+    if (!fixingGuard) return;
+    const timer = window.setTimeout((): void => setFixingGuard(false), REPEAT_PRESS_GUARD_MS);
+    return (): void => window.clearTimeout(timer);
+  }, [fixingGuard]);
+
+  useLayoutEffect((): void => {
+    if (q?.quoteId && !q.agent) confirmation.current?.scrollIntoView?.({block: 'nearest', behavior: 'instant'});
+  }, [q?.quoteId, q?.agent, expired]);
 
   useEffect((): (() => void) | undefined => {
     if (!valid || !positiveInt64(id) || canceling || unknown || source.trading.unresolved) return;
@@ -440,6 +454,7 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
     actionLock.current = true;
     setBusy(true);
     setError('');
+    setFixingGuard(true);
     const dispatched = performance.now();
     const requestId = crypto.randomUUID();
     try {
@@ -472,7 +487,11 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
   }
 
   async function submit(): Promise<void> {
-    if (busy || canceling || !q?.quoteId || q.quantity !== quantity || unknown || actionLock.current) return;
+    if (fixingGuard || busy || canceling || !q?.quoteId || q.quantity !== quantity || unknown || actionLock.current) return;
+    if (!expired && performance.now() >= (preview?.until ?? 0)) {
+      setNow(performance.now());
+      return;
+    }
     actionLock.current = true;
     setBusy(true);
     setError('');
@@ -481,7 +500,7 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
         setError('Котировка относится к другим условиям. Отмените её и получите новый расчёт.');
         return;
       }
-      const result = await source.trade({quote: q, allowSlippage: true});
+      const result = await source.trade({quote: q, allowSlippage: expired});
       if (result.kind !== 'trade') return;
       if (result.receipt) {
         void navigate('/trades/' + result.receipt.id, {replace: true});
@@ -529,11 +548,11 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
 
   const availableShares = q?.code === 'insufficient_shares' && q.positionQuantity !== '0' && q.positionQuantity !== quantity
     ? q.positionQuantity : undefined;
-  const canFix = Boolean(q && !q.code && !q.quoteId && valid && q.quantity === quantity && !busy && !canceling);
-  const canSubmit = Boolean(q?.quoteId && !q.agent && q.quantity === quantity && !busy && !canceling && !unknown);
+  const canFix = Boolean(q && !q.code && !q.quoteId && valid && q.quantity === quantity && !busy && !canceling && !fixingGuard);
+  const canSubmit = Boolean(q?.quoteId && !q.agent && q.quantity === quantity && !busy && !canceling && !unknown && !fixingGuard);
 
   return <section className={styles.trade} aria-labelledby="trade-title">
-    <div className={styles.body}>
+    <div className={styles.body + ' ' + styles.order}>
       <h1 id="trade-title">{buying ? 'Покупка' : 'Продажа'} {q?.ticker ?? 'акций'}</h1>
       <div className={styles.quantity}>
         <label htmlFor={input}>Количество акций</label>
@@ -546,12 +565,9 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
             onClick={(): void => change(valid ? String(BigInt(quantity) + 1n) : '1')}><Icon name="plus" size={22} /></button>
         </div>
       </div>
-      {valid && !unknown && !q?.code && <div className={styles.warning} role="note">
-        {expired ? 'Цена могла измениться. Итоговая сумма будет известна после сделки.' : <>
-          {q?.quoteId ? 'Цена зафиксирована на 3 секунды.' : 'Цена пока не зафиксирована.'}
-          {' '}После окончания фиксации сделка пройдёт по текущей цене. Сумма может измениться.
-        </>}
-      </div>}
+      {valid && !unknown && q && !q.code && !q.quoteId && <p role="note" className={styles.caption}>
+        Цена пока не зафиксирована. На подтверждение будет 3 секунды.
+      </p>}
       {!valid ? <p role="alert">Введите целое число акций больше нуля.</p> :
         unknown ? <>
           <p role="alert">{error || 'Результат сделки пока неизвестен. Не отправляйте её повторно.'}</p>
@@ -565,16 +581,16 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
           {q && q.priceMinor !== '0' && <Calculation quote={q} activeHold={Boolean(q.quoteId) && !expired} />}
           {q?.deadline && <p className={styles.caption}>Продажи до {new Date(q.deadline).toLocaleString('ru-RU')}</p>}
           {q?.code && <p className={styles.loss} role="alert">{quoteMessage(q)}</p>}
-          {q?.quoteId && <p className={styles.quoteTimer} role="status">
-            {expired ? 'Срок фиксации истёк. Исполнение будет по текущей цене.' : `Цена зафиксирована. Осталось ${remaining} с.`}
-          </p>}
           {canceling && <p className={styles.pending} role="status">Отменяем фиксацию цены…</p>}
-          <div className={styles.action}>
+          <div className={styles.action} ref={confirmation}>
+            {q?.quoteId && <p className={styles.quoteTimer} role="status">
+              {expired ? 'Срок фиксации истёк. При подтверждении сумма может измениться.' : `Цена зафиксирована. Осталось ${remaining} с.`}
+            </p>}
             {availableShares && <Button disabled={busy || canceling} variant="secondary"
               onClick={(): void => change(availableShares)}>Указать {availableShares} шт.</Button>}
             {q?.quoteId ? <>
               {q.agent ? <Button variant="secondary" disabled={busy || canceling}
-                onClick={(): void => {void navigate('/integrations/mcp');}}>К поручениям</Button> : <Button busy={busy} disabled={!canSubmit} onClick={(): void => {void submit();}}>
+                onClick={(): void => {void navigate('/integrations/mcp');}}>К поручениям</Button> : <Button key={expired ? 'market' : 'fixed'} busy={busy} disabled={!canSubmit} onClick={(): void => {void submit();}}>
                 {busy ? (buying ? 'Покупаем…' : 'Продаём…') : expired ? 'Исполнить по текущей цене' : buying ? 'Подтвердить покупку' : 'Подтвердить продажу'}
               </Button>}
               {!q.agent && <Button disabled={busy || canceling} variant="secondary" onClick={(): void => {void cancelQuote(q.quoteId!);}}>
@@ -583,6 +599,8 @@ export function ConnectedTradeSheet({source, id, side}: {source: ServerSource; i
             </> : <Button busy={busy} disabled={!canFix} onClick={(): void => {void fixPrice();}}>
               {busy ? 'Фиксируем цену…' : 'Зафиксировать цену на 3 секунды'}
             </Button>}
+          </div>
+          <div className={styles.action}>
             <Button disabled={busy || canceling} variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>В портфель</Button>
           </div>
         </>}

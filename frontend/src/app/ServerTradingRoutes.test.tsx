@@ -141,7 +141,8 @@ async function click(name: string | RegExp): Promise<void> {
 }
 async function fixPrice(): Promise<void> {
   await click('Зафиксировать цену на 3 секунды');
-  expect(await screen.findByRole('button', {name: /Подтвердить (покупку|продажу)/})).toBeEnabled();
+  const confirm = await screen.findByRole('button', {name: /Подтвердить (покупку|продажу)/});
+  await waitFor((): void => expect(confirm).toBeEnabled());
 }
 afterEach((): void => {
   HTMLElement.prototype.scrollTo = scroll;
@@ -196,7 +197,7 @@ it.each([
     expect(screen.getByText('REAL')).toBeInTheDocument();
     expect((await screen.findAllByText((_, element): boolean => element?.textContent?.trim() === '3 шт.')).length).toBeGreaterThan(0);
     expect(screen.getByText(balance)).toBeInTheDocument();
-    expect(requests[0]).toMatchObject({quoteId, allowSlippage: true});
+    expect(requests[0]).toMatchObject({quoteId, allowSlippage: false});
     expect(calls.filter((call: Call): boolean => call.path === '/wallet').length).toBeGreaterThan(1);
     fireEvent.click(screen.getByRole('link', {name: 'В портфель'}));
     expect(await screen.findByRole('heading', {name: 'Портфель'})).toBeInTheDocument();

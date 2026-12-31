@@ -279,22 +279,28 @@ describe('ConnectedTradeSheet personal quotes', () => {
     expect(source.trade).not.toHaveBeenCalled();
   });
 
-  it('sends the visible market-slippage consent with a fixed quote confirmation', async () => {
+  it('does not allow slippage on a fixed quote confirmation', async () => {
     const {source} = serverSource();
     render(<ConnectedTradeSheet source={source} id="9" side="buy" />);
     await act(async () => { await vi.advanceTimersByTimeAsync(181); });
-    expect(screen.getByRole('note')).toHaveTextContent('После окончания фиксации сделка пройдёт по текущей цене');
+    expect(screen.getByRole('note')).toHaveTextContent('На подтверждение будет 3 секунды');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'}));
       await Promise.resolve();
     });
+    const button = screen.getByRole('button', {name: 'Подтвердить покупку'});
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(source.trade).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+    expect(button).toBeEnabled();
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Подтвердить покупку'}));
+      fireEvent.click(button);
       await Promise.resolve();
     });
     expect(source.trade).toHaveBeenCalledExactlyOnceWith({
       quote: expect.objectContaining({quoteId: '00000000-0000-4000-8000-000000000001'}),
-      allowSlippage: true,
+      allowSlippage: false,
     });
   });
 
@@ -306,10 +312,11 @@ describe('ConnectedTradeSheet personal quotes', () => {
       fireEvent.click(screen.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'}));
       await Promise.resolve();
     });
-    expect(screen.getByRole('button', {name: 'Подтвердить покупку'})).toBeEnabled();
+    const fixed = screen.getByRole('button', {name: 'Подтвердить покупку'});
     expect(source.trade).not.toHaveBeenCalled();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+    expect(fixed).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Срок фиксации истёк');
     expect(screen.getByRole('button', {name: 'Вернуться к расчёту'})).toBeEnabled();
     expect(screen.getByRole('button', {name: 'Исполнить по текущей цене'})).toBeEnabled();
