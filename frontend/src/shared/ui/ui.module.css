@@ -215,6 +215,14 @@
 .stepper input:disabled {
   color: var(--botx-muted);
 }
+
+.touchLink {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  vertical-align: middle;
+}
+
 .menuLink {
   display: flex;
   align-items: center;

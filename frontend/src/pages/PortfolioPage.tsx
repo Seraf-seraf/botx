@@ -17,6 +17,7 @@ import {useMarketPath} from '../shared/ui/MarketNavigation';
 import {OperationList} from '../shared/ui/OperationList';
 import {QuoteRow} from '../shared/ui/QuoteRow';
 import {changePercent, formatBc, pluralCount, signedPercent, weekTrend} from '../shared/ui/market';
+import ui from '../shared/ui/ui.module.css';
 import styles from './Pages.module.css';
 
 const segments = [
@@ -129,7 +130,7 @@ export function ConnectedPortfolio({source, portfolio: pf, loading}: {
   return <section className={styles.page}>
     <div className={styles.heading}>
       <h1>Портфель</h1>
-      <Link to="/trades" state={{fromTrading: true}}>История сделок</Link>
+      <Link className={ui.touchLink} to="/trades" state={{fromTrading: true}}>История сделок</Link>
     </div>
     <FilterChips label="Портфель" options={portfolioTabs} value={tab} onChange={(value): void => {
       const next = new URLSearchParams(params);

@@ -13,6 +13,7 @@ import {Button} from '../../shared/ui/Button';
 import {Icon} from '../../shared/ui/Icon';
 import {Pagination} from '../../shared/ui/Pagination';
 import {formatTransferBc as formatBc} from './TransferConfirmation';
+import ui from '../../shared/ui/ui.module.css';
 import styles from './TransferHistoryWallet.module.css';
 
 export function WalletHistoryPage({snapshot}: {snapshot: AppSnapshot}): ReactElement {
@@ -84,11 +85,11 @@ function WalletEntries({source, botId, kind, direction}: {
         <h2>{title}</h2>
         <p>{amount} · Остаток {bc(item.afterMinor)}</p>
         <small>{time}</small>
-        {item.dividend && <p><Link to={'/operations/' + item.operationId + search} state={{fromWallet: true, fromWalletHistory: true}}>
+        {item.dividend && <p><Link className={ui.touchLink} to={'/operations/' + item.operationId + search} state={{fromWallet: true, fromWalletHistory: true}}>
           {item.dividend.ticker} · за {period(item.dividend.day)} · Чек №{item.operationId}
         </Link></p>}
         {(item.kind === 'buy' || item.kind === 'sell') && <p>
-          <Link to={'/trades?operationId=' + item.operationId} state={{fromTrading: true}}>Мой чек по операции №{item.operationId}</Link>
+          <Link className={ui.touchLink} to={'/trades?operationId=' + item.operationId} state={{fromTrading: true}}>Мой чек по операции №{item.operationId}</Link>
         </p>}
       </div>;
     })}

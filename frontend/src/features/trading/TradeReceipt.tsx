@@ -6,6 +6,7 @@ import type {Operation, Quote} from '../../shared/data/contracts';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc, pluralCount} from '../../shared/ui/market';
+import ui from '../../shared/ui/ui.module.css';
 import styles from './TradeReceipt.module.css';
 
 function money(amount: number): string { return formatBc(amount).replace(/,(\d) BC$/, ',$10 BC'); }
@@ -80,7 +81,7 @@ export function ConnectedTradeReceipt({receipt: r}: {receipt: PersonalReceipt}):
       </dl>
     </Card>
     <Link className={styles.cta} to="/portfolio" replace>В портфель</Link>
-    <Link to="/trades" replace>История сделок</Link>
-    <Link to={'/asset/' + r.marketId}>К рынку {r.ticker}</Link>
+    <Link className={ui.touchLink} to="/trades" replace>История сделок</Link>
+    <Link className={ui.touchLink} to={'/asset/' + r.marketId}>К рынку {r.ticker}</Link>
   </section>;
 }
