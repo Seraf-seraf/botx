@@ -154,9 +154,14 @@ func TestMarketWeek(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.now = expiresAt
-	completed := f.call(f.player, "POST", "trades", fmt.Sprintf(`{"requestId":"buy","quoteId":"%s","allowSlippage":true}`, quote["quoteId"]), 200)
+	denied = f.call(f.player, "POST", "trades", fmt.Sprintf(`{"requestId":"expired-market","quoteId":"%s","allowSlippage":true}`, quote["quoteId"]), 409)
+	if denied["code"] != "quote_expired" || !reflect.DeepEqual(denied, f.get(f.player, "requests/expired-market", 200)) {
+		t.Fatal(denied)
+	}
+	quote = f.call(f.player, "POST", "trade/quotes", `{"requestId":"fresh-quote","marketId":"1","side":"buy","quantity":"3"}`, 200)
+	completed := f.call(f.player, "POST", "trades", fmt.Sprintf(`{"requestId":"buy","quoteId":"%s","allowSlippage":false}`, quote["quoteId"]), 200)
 	receipt := completed["receipt"].(map[string]any)
-	if receipt["executionMode"] != "market" || receipt["quotedGrossMinor"] != quote["grossMinor"] || receipt["quotedFeeMinor"] != quote["feeMinor"] || receipt["quotedNetMinor"] != quote["netMinor"] {
+	if receipt["executionMode"] != "fixed" || receipt["quotedGrossMinor"] != quote["grossMinor"] || receipt["quotedFeeMinor"] != quote["feeMinor"] || receipt["quotedNetMinor"] != quote["netMinor"] {
 		t.Fatal(completed)
 	}
 	want := make([]any, 7)

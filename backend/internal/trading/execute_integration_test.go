@@ -233,6 +233,26 @@ func TestExecuteFixedQuoteAfterMarketMoves(t *testing.T) {
 	checkTrades(t, s, 2)
 }
 
+func TestExecuteBeforeQuoteIssue(t *testing.T) {
+	s, set := tradingFixture(t)
+	ctx, p := t.Context(), player(2)
+	q := quoted(t, s, p, Order{1, "buy", 3})
+	set(q.IssuedAt.Add(-time.Microsecond))
+	command := TradeCommand{RequestID: "before-issue", QuoteID: q.QuoteID, AllowSlippage: true}
+	result, err := s.Execute(ctx, p, command)
+	must(t, err)
+	if result.Status != "rejected" || result.Code != "quote_expired" || result.Receipt != nil {
+		t.Fatal(result)
+	}
+	set(q.IssuedAt)
+	replay, err := s.Execute(ctx, p, command)
+	must(t, err)
+	if !reflect.DeepEqual(replay, result) {
+		t.Fatal(replay, result)
+	}
+	checkTrades(t, s, 0)
+}
+
 func TestExecuteExpiredQuoteWithoutSlippageConsent(t *testing.T) {
 	s, set := tradingFixture(t)
 	ctx, p := t.Context(), player(2)
@@ -262,7 +282,7 @@ func TestExecuteExpiredQuoteWithoutSlippageConsent(t *testing.T) {
 	checkTrades(t, s, 0)
 }
 
-func TestExecuteExpiredQuoteWithSlippageConsent(t *testing.T) {
+func TestExecuteExpiredQuoteRejectsLegacySlippageFlag(t *testing.T) {
 	s, set := tradingFixture(t)
 	ctx, p := t.Context(), player(2)
 	q := quoted(t, s, p, Order{1, "buy", 3})
@@ -277,11 +297,8 @@ func TestExecuteExpiredQuoteWithSlippageConsent(t *testing.T) {
 	command := TradeCommand{RequestID: "market-execution", QuoteID: q.QuoteID, AllowSlippage: true}
 	first, err := s.Execute(ctx, p, command)
 	must(t, err)
-	if first.Status != "confirmed" || first.Receipt == nil || first.Receipt.ExecutionMode != "market" ||
-		first.Receipt.Terms != expected.Terms || first.Receipt.GrossMinor != expected.GrossMinor ||
-		first.Receipt.QuotedGrossMinor != q.GrossMinor || first.Receipt.QuotedFeeMinor != q.FeeMinor ||
-		first.Receipt.QuotedNetMinor != q.NetMinor {
-		t.Fatal(first, expected, q)
+	if first.Status != "rejected" || first.Code != "quote_expired" || first.Receipt != nil {
+		t.Fatal(first)
 	}
 	replay, err := s.Execute(ctx, p, command)
 	must(t, err)
@@ -293,10 +310,20 @@ func TestExecuteExpiredQuoteWithSlippageConsent(t *testing.T) {
 	if used.Status != "rejected" || used.Code != "quote_used" || used.Receipt != nil {
 		t.Fatal(used)
 	}
+	checkTrades(t, s, 1)
+	wallet, err := economy.NewService(s.db).Wallet(ctx, p)
+	must(t, err)
+	if wallet.Available != 328000 {
+		t.Fatal(wallet)
+	}
+	fresh := trade(t, s, p, "new-consent", q.Order)
+	if fresh.QuoteID == q.QuoteID || fresh.Terms != expected.Terms {
+		t.Fatal(fresh, expected)
+	}
 	checkTrades(t, s, 2)
 }
 
-func TestExecuteMarketRateChanged(t *testing.T) {
+func TestExecuteExpiredQuoteAfterRateChanged(t *testing.T) {
 	s, set := tradingFixture(t)
 	ctx, p := t.Context(), player(2)
 	q := quoted(t, s, p, Order{1, "buy", 3})
@@ -304,7 +331,7 @@ func TestExecuteMarketRateChanged(t *testing.T) {
 	set(q.ExpiresAt)
 	result, err := s.Execute(ctx, p, TradeCommand{RequestID: "market-rate-change", QuoteID: q.QuoteID, AllowSlippage: true})
 	must(t, err)
-	if result.Status != "rejected" || result.Code != "rate_changed" || result.Receipt != nil {
+	if result.Status != "rejected" || result.Code != "quote_expired" || result.Receipt != nil {
 		t.Fatal(result)
 	}
 	wallet, err := economy.NewService(s.db).Wallet(ctx, p)

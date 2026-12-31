@@ -55,6 +55,39 @@ func TestMCPContract(t *testing.T) {
 	}
 }
 
+func TestMCPTradeQuoteDescriptions(t *testing.T) {
+	ctx := t.Context()
+	server := mcp.NewServer(&mcp.Implementation{Name: "botx-client", Version: "1"}, nil)
+	registerClientTools(server, &integrations.ClientTools{}, nil, nil, nil)
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	session, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "botx-test", Version: "1"}, nil)
+	conn, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	list, err := conn.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"get_trade_quote", "buy_shares", "sell_shares"} {
+		index := slices.IndexFunc(list.Tools, func(tool *mcp.Tool) bool { return tool.Name == name })
+		if index < 0 {
+			t.Fatalf("missing tool %s", name)
+		}
+		description := list.Tools[index].Description
+		if !strings.Contains(description, "3 секунды") || !strings.Contains(description, "запросите новую котировку") ||
+			strings.Contains(description, "по рынку") || strings.Contains(description, "рыночную цену") {
+			t.Errorf("%s gives incorrect quote expiry instructions: %s", name, description)
+		}
+	}
+}
+
 func mcpServices(db *pgxpool.Pool, now func() time.Time) integrations.Services {
 	return integrations.Services{
 		Wallet:   economy.NewService(db),

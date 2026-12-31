@@ -304,8 +304,8 @@ describe('ConnectedTradeSheet personal quotes', () => {
     });
   });
 
-  it('does not execute on timeout and sends the same quote with explicit market consent after expiry', async () => {
-    const {source} = serverSource();
+  it('returns to a preview after expiry without executing, canceling or fixing another price', async (): Promise<void> => {
+    const {source, trading} = serverSource();
     render(<ConnectedTradeSheet source={source} id="9" side="buy" />);
     await act(async () => { await vi.advanceTimersByTimeAsync(181); });
     await act(async () => {
@@ -315,19 +315,35 @@ describe('ConnectedTradeSheet personal quotes', () => {
     const fixed = screen.getByRole('button', {name: 'Подтвердить покупку'});
     expect(source.trade).not.toHaveBeenCalled();
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
     expect(fixed).not.toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Срок фиксации истёк');
-    expect(screen.getByRole('button', {name: 'Вернуться к расчёту'})).toBeEnabled();
-    expect(screen.getByRole('button', {name: 'Исполнить по текущей цене'})).toBeEnabled();
+    expect(screen.getByRole('status')).toHaveTextContent('Срок фиксации истёк. Зафиксируйте цену заново.');
+    const back = screen.getByRole('button', {name: 'Вернуться к расчёту'});
+    expect(screen.getAllByRole('button').filter((button: HTMLElement): boolean => !button.hasAttribute('disabled'))).toEqual([back]);
+    expect(screen.queryByText('Удержано')).toBeNull();
+    expect(trading.preview).toHaveBeenCalledTimes(1);
+    fireEvent.click(back);
+    await act(async (): Promise<void> => { await vi.advanceTimersByTimeAsync(181); });
+    expect(screen.getByRole('button', {name: 'Зафиксировать цену на 3 секунды'})).toBeEnabled();
+    expect(trading.preview).toHaveBeenCalledTimes(2);
+    expect(trading.issueQuote).toHaveBeenCalledTimes(1);
+    expect(trading.cancelQuote).not.toHaveBeenCalled();
     expect(source.trade).not.toHaveBeenCalled();
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Исполнить по текущей цене'}));
-      await Promise.resolve();
-    });
-    expect(source.trade).toHaveBeenCalledExactlyOnceWith({
-      quote: expect.objectContaining({quoteId: '00000000-0000-4000-8000-000000000001', quantity: '3'}),
-      allowSlippage: true,
-    });
+  });
+
+  it('checks expiry at the click even before the next timer tick', async (): Promise<void> => {
+    const {source} = serverSource(issuedQuote());
+    render(<ConnectedTradeSheet source={source} id="9" side="buy" />);
+    await act(async (): Promise<void> => { await vi.advanceTimersByTimeAsync(181); });
+    const confirm = screen.getByRole('button', {name: 'Подтвердить покупку'});
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 3_000);
+    try {
+      fireEvent.click(confirm);
+      expect(source.trade).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', {name: 'Вернуться к расчёту'})).toBeEnabled();
+      expect(screen.queryByRole('button', {name: 'Исполнить по текущей цене'})).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

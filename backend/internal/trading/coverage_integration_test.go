@@ -57,7 +57,7 @@ func TestQuoteCoverAcrossMarkets(t *testing.T) {
 	}
 	result, err := s.Execute(ctx, player(2), TradeCommand{RequestID: "late", QuoteID: a.QuoteID, AllowSlippage: true})
 	must(t, err)
-	if result.Code != "insufficient_funds" || result.Receipt != nil {
+	if result.Code != "quote_expired" || result.Receipt != nil {
 		t.Fatal(result)
 	}
 }
@@ -123,14 +123,12 @@ func (c controlledMarket) wave(key, side string, n int64, ids []int64, allowed i
 
 func (c controlledMarket) fill(x ticket) Receipt {
 	c.t.Helper()
-	r, err := c.s.Execute(c.t.Context(), player(x.user), TradeCommand{RequestID: x.key + "-fill", QuoteID: x.quote.QuoteID, AllowSlippage: true})
+	r, err := c.s.Execute(c.t.Context(), player(x.user), TradeCommand{RequestID: x.key + "-fill", QuoteID: x.quote.QuoteID})
 	must(c.t, err)
-	want := "fixed"
-	if x.quote.expired(r.CreatedAt) {
-		want = "market"
-	}
-	if r.Receipt == nil || r.Receipt.QuoteID != x.quote.QuoteID || r.Receipt.ExecutionMode != want ||
-		(want == "fixed" && r.Receipt.Terms != x.quote.Terms) {
+	if r.Status != "confirmed" || r.Receipt == nil || r.Receipt.QuoteID != x.quote.QuoteID ||
+		r.Receipt.ExecutionMode != "fixed" || r.Receipt.Terms != x.quote.Terms ||
+		r.Receipt.QuotedGrossMinor != x.quote.GrossMinor || r.Receipt.QuotedFeeMinor != x.quote.FeeMinor ||
+		r.Receipt.QuotedNetMinor != x.quote.NetMinor || r.CreatedAt.Before(x.quote.IssuedAt) || !r.CreatedAt.Before(x.quote.ExpiresAt) {
 		c.t.Fatal(x.key, r)
 	}
 	return *r.Receipt
@@ -163,25 +161,43 @@ func ammControlledSeries(t *testing.T, s *Service, set func(time.Time), market a
 	t.Run("reserve_and_buyout", func(t *testing.T) { ammLimitedReserve(t) })
 }
 
+func (c controlledMarket) fillAtBoundary(x ticket, offset time.Duration) Receipt {
+	c.t.Helper()
+	at := x.quote.ExpiresAt.Add(offset)
+	c.set(at)
+	if offset < 0 {
+		return c.fill(x)
+	}
+	cmd := TradeCommand{RequestID: x.key + "-late", QuoteID: x.quote.QuoteID, AllowSlippage: true}
+	r, err := c.s.Execute(c.t.Context(), player(x.user), cmd)
+	must(c.t, err)
+	if r.Status != "rejected" || r.Code != "quote_expired" || r.Receipt != nil || !r.CreatedAt.Equal(at) {
+		c.t.Fatal(x.key, r)
+	}
+	fresh := c.one("refresh-"+x.key, x.user, x.quote.Side, x.quote.Quantity)
+	if fresh.quote.QuoteID == x.quote.QuoteID || !fresh.quote.IssuedAt.Equal(at) {
+		c.t.Fatal(x.key, fresh.quote)
+	}
+	return c.fill(fresh)
+}
+
 func (c controlledMarket) boundaries() {
 	for _, us := range []int{-1, 0, 1} {
 		label := fmt.Sprintf("edge-%d-", us)
 		off := time.Duration(us) * time.Microsecond
 		buy := c.one(label+"buy", 12, "buy", 100)
 		c.fill(c.one(label+"other", 13, "buy", 100))
-		c.set(buy.quote.ExpiresAt.Add(off))
-		r := c.fill(buy)
+		r := c.fillAtBoundary(buy, off)
 		want := economy.Amount(1670456)
 		if us >= 0 {
 			want = 1704546
 		}
-		if r.NetMinor != want || (us >= 0 && r.GrossMinor-r.QuotedGrossMinor != 32467) {
+		if r.NetMinor != want || (us >= 0 && r.GrossMinor-buy.quote.GrossMinor != 32467) {
 			c.t.Fatal("buy boundary", us, r)
 		}
 		sell := c.one(label+"sell", 12, "sell", 100)
 		c.fill(c.one(label+"exit", 13, "sell", 100))
-		c.set(sell.quote.ExpiresAt.Add(off))
-		r = c.fill(sell)
+		r = c.fillAtBoundary(sell, off)
 		want = 1395331
 		if us >= 0 {
 			want = 1367423
@@ -396,7 +412,7 @@ func (c controlledMarket) spendAfterExpiry() {
 		cmd := TradeCommand{RequestID: x.key + "-late", QuoteID: x.quote.QuoteID, AllowSlippage: true}
 		result, err := s.Execute(ctx, player(x.user), cmd)
 		must(t, err)
-		if result.Code != "insufficient_funds" || result.Receipt != nil {
+		if result.Code != "quote_expired" || result.Receipt != nil {
 			t.Fatal("spent balance was reused", result)
 		}
 	}
@@ -427,7 +443,7 @@ func TestQuoteDecisionAfterWalletLock(t *testing.T) {
 	must(t, tx.Commit(ctx))
 	got := <-response
 	must(t, got.err)
-	if got.result.Receipt == nil || got.result.Receipt.ExecutionMode != "market" || !got.result.CreatedAt.Equal(q.ExpiresAt) {
+	if got.result.Receipt != nil || got.result.Code != "quote_expired" || !got.result.CreatedAt.Equal(q.ExpiresAt) {
 		t.Fatal(got.result)
 	}
 	cmd.AllowSlippage = false
@@ -528,7 +544,7 @@ func TestQuoteCoverReleasedForInitialGrant(t *testing.T) {
 	}
 }
 
-func TestMarketExecutionEquivalentRateAndFixedTerms(t *testing.T) {
+func TestExpiryWithEquivalentRateAndFixedTerms(t *testing.T) {
 	s, set := tradingFixture(t)
 	ctx, p := t.Context(), player(2)
 	a := quoted(t, s, p, Order{1, "buy", 1})
@@ -543,7 +559,7 @@ func TestMarketExecutionEquivalentRateAndFixedTerms(t *testing.T) {
 	settings(t, s, map[string]string{"buyRate": "0.50"})
 	r, err = s.Execute(ctx, p, TradeCommand{RequestID: "same-fee", QuoteID: b.QuoteID, AllowSlippage: true})
 	must(t, err)
-	if r.Receipt == nil || r.Receipt.ExecutionMode != "market" || r.Receipt.Rate != "0.50" || r.Receipt.FeeMinor != b.FeeMinor {
+	if r.Receipt != nil || r.Code != "quote_expired" {
 		t.Fatal(r)
 	}
 }

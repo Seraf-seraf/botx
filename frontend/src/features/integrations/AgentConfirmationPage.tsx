@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 import type {ReactElement} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {bc} from '../../shared/data/economy-client';
@@ -9,7 +9,6 @@ import {groups} from '../admin/EconomySettingsForm';
 import {ArticleByline, ArticleText} from '../news/PublicationPage';
 import {ConnectedTradeReceipt} from '../trading/TradeReceipt';
 import {Calculation} from '../trading/TradeSheet';
-import type {ExecutionQuote} from '../../shared/data/contracts';
 import styles from './Integrations.module.css';
 
 const adminActions: Record<string, string> = {
@@ -44,49 +43,60 @@ export function intentName(item: AgentIntent): string {
   return adminActions[item.kind] + ' ' + subject;
 }
 
-export function useExpired(expiresAt: string, serverTime?: string, clientElapsedMs = 0): boolean {
-  const key = `${expiresAt}:${serverTime ?? ''}:${clientElapsedMs}`;
-  const [clock, setClock] = useState<{key: string; expired: boolean}>({key: '', expired: false});
+export function useExpired(expiresAt?: string): boolean {
+  const [now, setNow] = useState((): number => Date.now());
+  const deadline = expiresAt ? Date.parse(expiresAt) : Infinity;
   useEffect(() => {
-    const duration = Date.parse(expiresAt) - (serverTime ? Date.parse(serverTime) : Date.now()) - clientElapsedMs;
-    const started = performance.now();
-    const refresh = (): void => setClock({key, expired: performance.now() - started >= duration});
-    const immediate = window.setTimeout(refresh, 0);
-    const timer = window.setInterval(refresh, 250);
+    if (!Number.isFinite(deadline) || now >= deadline) return;
+    const refresh = (): void => setNow(Date.now());
+    const timer = window.setTimeout(refresh, Math.max(0, deadline - Date.now()));
     document.addEventListener('visibilitychange', refresh);
     return (): void => {
-      window.clearTimeout(immediate);
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [key, expiresAt, serverTime, clientElapsedMs]);
-  return clock.key === key ? clock.expired :
-    Boolean(serverTime && Date.parse(expiresAt) <= Date.parse(serverTime) + clientElapsedMs);
+  }, [deadline, now]);
+  return now >= deadline;
 }
 
 const fields: ReadonlyArray<readonly string[]> = Object.values(groups).flatMap(({fields}) => [...fields]);
 
-function useQuoteExpired(quote?: ExecutionQuote, clientElapsedMs = 0): {expired: boolean; remaining: number} {
-  const key = quote ? `${quote.quoteId ?? ''}:${quote.serverTime ?? ''}:${quote.expiresAt ?? ''}:${quote.state ?? ''}:${clientElapsedMs}` : '';
-  const [clock, setClock] = useState<{key: string; remainingMs: number}>({key: '', remainingMs: 0});
-  const duration = quote?.expiresAt && quote.serverTime
-    ? Math.max(0, Date.parse(quote.expiresAt) - Date.parse(quote.serverTime) - clientElapsedMs) : 0;
+const SECOND_MS = 1_000;
+
+export function intentExpiresAtMs(item: AgentIntent): number {
+  const expiry = Date.parse(item.expiresAt);
+  if (item.audience !== 'client') return expiry;
+  const quote = item.terms;
+  return Math.min(expiry, quote.expiresAt ? Date.parse(quote.expiresAt) : 0,
+    quote.deadline ? Date.parse(quote.deadline) : Infinity);
+}
+
+export function tradeDeadlineMs(item: AgentIntent): number {
+  if (item.audience !== 'client' || item.status !== 'pending') return Infinity;
+  const quote = item.terms;
+  if (quote.state !== 'active' || !quote.serverTime || item.clientRequestedAtMs === undefined) return 0;
+  const serverTime = Date.parse(quote.serverTime);
+  if (serverTime < Date.parse(quote.issuedAt)) return 0;
+  // Anchor the server's remaining time before transport, connection lookup and rendering.
+  return item.clientRequestedAtMs + (intentExpiresAtMs(item) - serverTime);
+}
+
+export function useTradeClock(deadlines: number[]): {now: number; refresh: () => void} {
+  const [now, setNow] = useState((): number => performance.now());
+  const refresh = useCallback((): void => setNow(performance.now()), []);
+  const next = Math.min(...deadlines.filter((ms: number): boolean => ms > now));
   useEffect(() => {
-    if (!duration) return;
-    const started = performance.now();
-    const refresh = (): void => setClock({key, remainingMs: Math.max(0, duration - (performance.now() - started))});
-    const immediate = window.setTimeout(refresh, 0);
-    const timer = window.setInterval(refresh, 250);
+    if (!Number.isFinite(next)) return;
+    const remaining = next - now;
+    const delay = remaining % SECOND_MS || SECOND_MS;
+    const timer = window.setTimeout(refresh, Math.ceil(now + delay - performance.now()));
     document.addEventListener('visibilitychange', refresh);
     return (): void => {
-      window.clearTimeout(immediate);
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [key, duration]);
-  const remainingMs = clock.key === key ? clock.remainingMs : duration;
-  return {expired: !quote || quote.state !== 'active' || remainingMs <= 0,
-    remaining: Math.max(0, Math.ceil(remainingMs / 1000))};
+  }, [next, now, refresh]);
+  return {now, refresh};
 }
 
 function Setting({name, value}: {name: string; value: string | undefined}): ReactElement {
@@ -145,16 +155,28 @@ interface Decision {
 export function AgentConfirmationPage({item, decision}: {item: AgentIntent; decision?: Decision}): ReactElement {
   const navigate = useNavigate();
   const trade = item.audience === 'client';
-  const expired = useExpired(item.expiresAt, trade ? item.terms.serverTime : undefined, item.clientElapsedMs);
-  const quoteClock = useQuoteExpired(trade ? item.terms : undefined, item.clientElapsedMs);
+  const adminExpired = useExpired(trade ? undefined : item.expiresAt);
+  const deadlineMs = tradeDeadlineMs(item);
+  const {now, refresh} = useTradeClock([deadlineMs]);
+  const status = item.status === 'pending' && (trade ? now >= deadlineMs : adminExpired)
+    ? 'expired' : item.status;
   const review = !trade && item.terms.publication ? publicationActions[item.kind] : undefined;
-  const unavailable = item.status === 'pending' && !decision?.active;
-  const pending = item.status === 'pending' && !expired && !unavailable;
-  const title = unavailable ? 'Подключение отозвано' :
-    item.status === 'expired' || item.status === 'pending' && expired ? 'Срок поручения истёк' :
-      {pending: review ? 'Публикация №' + item.target : 'Проверьте поручение',
-        confirmed: review?.result ?? 'Поручение выполнено',
-        declined: review ? 'Поручение отменено' : 'Поручение отклонено', rejected: 'Операция не выполнена'}[item.status];
+  const pending = status === 'pending' && Boolean(decision?.active);
+  const title = {
+    pending: !decision?.active ? 'Подключение отозвано' : review ? 'Публикация №' + item.target : 'Проверьте поручение',
+    expired: 'Срок поручения истёк',
+    confirmed: review?.result ?? 'Поручение выполнено',
+    declined: review ? 'Поручение отменено' : 'Поручение отклонено',
+    rejected: 'Операция не выполнена',
+  }[status];
+  function decide(action: 'confirm' | 'decline'): void {
+    if (!pending || !decision) return;
+    if (trade && performance.now() >= deadlineMs) {
+      refresh();
+      return;
+    }
+    decision.submit(() => decision.client.decide(item, action));
+  }
   return <section className={`${styles.page} ${styles.confirm}`}>
     <header>
       <h1>{title}</h1>
@@ -175,27 +197,20 @@ export function AgentConfirmationPage({item, decision}: {item: AgentIntent; deci
       : <>
         {!review && <h2>{intentName(item)}</h2>}
         {trade ? <div className={styles.card}>
-          <Calculation quote={item.terms} activeHold={pending && !quoteClock.expired} />
-          {pending && <p className={styles.warning} role="note">{quoteClock.expired
-            ? 'Цена могла измениться. Итоговая сумма будет известна после сделки.'
-            : 'Цена зафиксирована на 3 секунды. Затем сделка пройдёт по текущей цене. Сумма может измениться.'}</p>}
-          {pending && <p role="status">{quoteClock.expired
-            ? 'Котировка истекла. Подтверждение выполнит сделку по текущей цене.'
-            : `Цена зафиксирована. Осталось ${quoteClock.remaining} с.`}</p>}
+          <Calculation quote={item.terms} activeHold={pending} />
+          {pending && <p role="status">Цена зафиксирована. Осталось {Math.ceil((deadlineMs - now) / SECOND_MS)} с.</p>}
         </div> : <AdminTerms item={item} />}
       </>}
     {pending && decision ? <>
-      <strong className={styles.warning}>{trade ? 'Поручение действительно до ' : 'Действует до '}
-        {new Date(item.expiresAt).toLocaleString('ru-RU')}</strong>
-      {(trade || !item.terms.preview?.code) && <Button onClick={(): void => decision.submit(() =>
-        decision.client.decide(item, 'confirm', trade))}>
-        {trade ? quoteClock.expired ? 'Исполнить по текущей цене' : 'Подтвердить сделку' : review?.button ?? 'Подтвердить действие'}
+      {!trade && <strong className={styles.warning}>Действует до {new Date(item.expiresAt).toLocaleString('ru-RU')}</strong>}
+      {(trade || !item.terms.preview?.code) && <Button onClick={(): void => decide('confirm')}>
+        {trade ? 'Подтвердить сделку' : review?.button ?? 'Подтвердить действие'}
       </Button>}
-      <Button variant="secondary" onClick={(): void => decision.submit(() => decision.client.decide(item, 'decline'))}>
+      <Button variant="secondary" onClick={(): void => decide('decline')}>
         {review ? 'Отменить поручение' : 'Отклонить'}
       </Button>
     </> : <>
-      {(item.status === 'rejected' || expired && item.status === 'pending' || item.status === 'expired') && <div role="status" className={styles.card}>
+      {(status === 'rejected' || status === 'expired') && <div role="status" className={styles.card}>
         {review ? <p>{item.result?.code === 'stale' ? 'Публикация изменилась.' : 'Запросите новое поручение.'}</p> : <>
           {item.result?.code && <p>Код отказа {item.result.code}</p>}
           {item.result?.code === 'quote_changed' && <strong>Условия сделки изменились.</strong>}

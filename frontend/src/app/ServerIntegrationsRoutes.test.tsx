@@ -60,7 +60,7 @@ function proposal() {
   return {id: '21', connectionId: '10', clientId: 'Portfolio', userId: '7', audience: 'client', kind: 'buy_shares',
     target: '33', quoteId: terms.quoteId, requestId: 'agent-trade',
     terms: {...terms, issuedAt, serverTime: issuedAt, expiresAt: quoteExpiresAt, state: 'active'}, createdAt: issuedAt,
-    expiresAt: new Date(now + 30000).toISOString(), revision: '1', status: 'pending'};
+    expiresAt: quoteExpiresAt, revision: '1', status: 'pending'};
 }
 const receipt = {...terms, id: '98', operationId: '99', executionMode: 'fixed',
   quotedGrossMinor: terms.grossMinor, quotedFeeMinor: terms.feeMinor, quotedNetMinor: terms.netMinor,
@@ -87,12 +87,53 @@ it('opens MCP from the profile without a bot and confirms the immutable quote on
   expect((await screen.findAllByText('4,59 BC')).length).toBeGreaterThan(0);
   expect(screen.getByText('0,09 BC')).toBeInTheDocument();
   expect(screen.getByText('Комиссия (2%)')).toBeInTheDocument();
-  expect(screen.getByText(/Поручение действительно до/)).toBeInTheDocument();
+  expect(screen.getByText(/Цена зафиксирована. Осталось/)).toBeInTheDocument();
   await click('Подтвердить сделку');
   expect(await screen.findByText('Покупка исполнена')).toBeInTheDocument();
   expect(screen.getByText(/Чек №98/)).toBeInTheDocument();
   expect(sent).toEqual([{path: intents + '/21/confirm', method: 'POST',
-    body: {expectedRevision: '1', allowSlippage: true, requestId: expect.any(String)}}]);
+    body: {expectedRevision: '1', requestId: expect.any(String)}}]);
+});
+
+it('moves a legacy pending trade to history at quote expiry and never offers market execution', async (): Promise<void> => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const current = proposal();
+  current.expiresAt = new Date(Date.parse(current.createdAt) + 30_000).toISOString();
+  const writes: string[] = [];
+  try {
+    start(mcp, (path, method): Response => {
+      if (method !== 'GET') writes.push(path);
+      if (path === agents) return Response.json({items: [agent]});
+      if (path === intents) return Response.json({items: [current]});
+      return Response.json({...current, terms: {...current.terms, serverTime: current.terms.expiresAt}});
+    });
+    const link = await screen.findByRole('link', {name: /Покупка.*STUDY/});
+    expect(link).toHaveTextContent(new Date(current.terms.expiresAt).toLocaleTimeString('ru-RU'));
+    clock.mockReturnValue(3_000);
+    fireEvent(document, new Event('visibilitychange'));
+    expect(screen.getByText(/Нет ожидающих поручений/)).toBeInTheDocument();
+    await click(/Покупка.*STUDY.*Срок истёк/, 'link');
+    expect(await screen.findByRole('heading', {name: 'Срок поручения истёк'})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: /Подтвердить|Исполнить|Отклонить/})).toBeNull();
+    expect(writes).toEqual([]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('shows expiration if the quote times out while the confirmation is in flight', async (): Promise<void> => {
+  const current = proposal();
+  const writes: string[] = [];
+  start(card, (path, method): Response => {
+    if (path === agents) return Response.json({items: [agent]});
+    if (method === 'GET') return Response.json(current);
+    writes.push(path);
+    return Response.json({...current, revision: '2', status: 'expired', decidedAt: current.expiresAt}, {status: 422});
+  });
+  await click('Подтвердить сделку');
+  expect(await screen.findByRole('heading', {name: 'Срок поручения истёк'})).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: /Подтвердить|Исполнить|Отклонить/})).toBeNull();
+  expect(writes).toEqual([intents + '/21/confirm']);
 });
 
 it('does not execute a changed quote and opens a different proposal only by a new choice', async (): Promise<void> => {

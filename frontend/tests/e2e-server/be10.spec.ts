@@ -13,6 +13,7 @@ import {mobileScreens} from './mobile-layout';
 
 const capture = mobileScreens('be10-');
 const playerTelegramId = 300;
+const quoteLifetimeMs = 3_000;
 
 const checkpoint = process.env.BOTX_E2E_INTEGRATIONS!;
 const issuer = 'http://127.0.0.1:4176';
@@ -287,7 +288,7 @@ async function publishBotNews(owner: Account, reader: Account, admin: Account, m
 function order(agent: Agent, marketId: string, side: 'buy' | 'sell'): QuotedProposal {
   const quote = tool<ExecutionQuote>(agent, 'get_trade_quote', {requestId: randomUUID(), marketId, side, quantity: '1'});
   expect(quote).toMatchObject({ticker: 'ALTO', side, quantity: '1', state: 'active', quoteId: expect.any(String)});
-  expect(Date.parse(quote.expiresAt!) - Date.parse(quote.issuedAt)).toBe(3_000);
+  expect(Date.parse(quote.expiresAt!) - Date.parse(quote.issuedAt)).toBe(quoteLifetimeMs);
   const command = {requestId: randomUUID(), quoteId: quote.quoteId};
   const proposed = tool<Proposal>(agent, side + '_shares', command);
   expect(proposed).toMatchObject({...command, status: 'pending_confirmation'});
@@ -299,7 +300,7 @@ async function directTrade(account: Account, marketId: string, side: 'buy' | 'se
     requestId: randomUUID(), marketId, side, quantity,
   });
   expect(quote).toMatchObject({state: 'active', quoteId: expect.any(String)});
-  expect(Date.parse(quote.expiresAt!) - Date.parse(quote.issuedAt)).toBe(3_000);
+  expect(Date.parse(quote.expiresAt!) - Date.parse(quote.issuedAt)).toBe(quoteLifetimeMs);
   const result = await api<TradeResult>(account, '/trades', {
     requestId: randomUUID(), quoteId: quote.quoteId, allowSlippage: false,
   });
@@ -307,60 +308,80 @@ async function directTrade(account: Account, marketId: string, side: 'buy' | 'se
   return result;
 }
 
+async function expiredOrder(player: Account, agent: Agent, marketId: string): Promise<QuotedProposal> {
+  const page = player.page;
+  const before = operations();
+  const trade = order(agent, marketId, 'buy');
+  const path = intents + '/' + trade.intentId;
+  const pending = await api<AgentIntent>(player, path);
+  expect(pending).toMatchObject({status: 'pending', audience: 'client', kind: 'buy_shares', quoteId: trade.quote.quoteId});
+  expect(Date.parse(pending.expiresAt)).toBe(Date.parse(trade.quote.expiresAt!));
+  expect(operations()).toBe(before);
+  await expect.poll(async (): Promise<string> => (await api<AgentIntent>(player, path)).status).toBe('expired');
+  expect(await api<ExecutionQuote | null>(player, '/trade/quotes?marketId=' + marketId)).toBeNull();
+  await page.getByRole('link', {name: 'Профиль', exact: true}).click();
+  await page.getByRole('link', {name: /Доступ агента/}).click();
+  await page.getByRole('link', {name: /Покупка ALTO/}).click();
+  await expect(page.getByRole('heading', {name: 'Срок поручения истёк'})).toBeVisible();
+  await expect(page.getByText('К списанию', {exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: /Подтвердить сделку|Исполнить по текущей цене/})).toHaveCount(0);
+  expect(await page.locator('main').evaluate((main: HTMLElement): boolean => main.scrollWidth === main.clientWidth)).toBe(true);
+  await capture(page, 'trade-expired');
+  const denied = await api<AgentIntent>(player, path + '/confirm', {
+    requestId: randomUUID(), expectedRevision: pending.revision, allowSlippage: true,
+  }, 422);
+  expect(denied).toMatchObject({id: trade.intentId, status: 'expired'});
+  expect(operations()).toBe(before);
+  return trade;
+}
+
+function expectFixedReceipt(receipt: PersonalReceipt, quote: ExecutionQuote): void {
+  expect(receipt).toMatchObject({
+    executionMode: 'fixed', quoteId: quote.quoteId, priceMinor: quote.priceMinor,
+    grossMinor: quote.grossMinor, feeMinor: quote.feeMinor, netMinor: quote.netMinor,
+    quotedGrossMinor: quote.grossMinor, quotedFeeMinor: quote.feeMinor, quotedNetMinor: quote.netMinor,
+  });
+  expect(Date.parse(receipt.executedAt)).toBeGreaterThanOrEqual(Date.parse(quote.issuedAt));
+  expect(Date.parse(receipt.executedAt)).toBeLessThan(Date.parse(quote.expiresAt!));
+}
+
 async function tradeOnce(player: Account, mover: Account, agent: Agent, marketId: string): Promise<Pick<Checkpoint,
   'playerConnection' | 'trade' | 'decisionId' | 'receiptId' | 'pendingId'>> {
   const page = player.page;
   const access = tool<{connectionId: string; userId: string}>(agent, 'get_my_access');
   expect(access.userId).toBe(player.session.user.id);
-  const before = operations();
-  const trade = order(agent, marketId, 'buy');
-  expect(operations()).toBe(before);
-  const pendingIntent = await api<AgentIntent>(player, intents + '/' + trade.intentId);
-  expect(pendingIntent).toMatchObject({status: 'pending', audience: 'client', kind: 'buy_shares'});
-  expect(Date.parse(pendingIntent.expiresAt)).toBeGreaterThan(Date.parse(trade.quote.expiresAt!));
-  // The agent intent's decision window remains valid after its three-second reserve expires.
-  await page.waitForTimeout(3_100);
-  const expired = await api<ExecutionQuote | null>(player, '/trade/quotes?marketId=' + marketId);
-  expect(expired).toBeNull();
-  const stillPending = await api<AgentIntent>(player, intents + '/' + trade.intentId);
-  expect(stillPending.status).toBe('pending');
-  const moved = await directTrade(mover, marketId, 'buy', '10');
-  expect(moved.receipt?.executionMode).toBe('fixed');
-  const beforePlayerTrade = operations();
   let browserQuoteRequests = 0;
   const countQuoteRequests = (request: Request): void => {
     const url = new URL(request.url());
     if (url.pathname.endsWith('/api/v1/trade/quotes') && request.method() === 'POST') browserQuoteRequests++;
   };
   page.on('request', countQuoteRequests);
-  await page.getByRole('link', {name: 'Профиль', exact: true}).click();
-  await page.getByRole('link', {name: /Доступ агента/}).click();
-  await page.getByRole('link', {name: /Покупка ALTO/}).click();
-  await expect(page.getByText('К списанию', {exact: true})).toBeVisible();
-  await expect(page.getByText('Котировка истекла. Подтверждение выполнит сделку по текущей цене.', {exact: true})).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Исполнить по текущей цене', exact: true})).toBeEnabled();
-  expect(await page.locator('main').evaluate((main: HTMLElement): boolean => main.scrollWidth === main.clientWidth)).toBe(true);
+  const expired = await expiredOrder(player, agent, marketId);
+  const moved = await directTrade(mover, marketId, 'buy', '10');
+  expect(moved.receipt?.executionMode).toBe('fixed');
+  const beforePlayerTrade = operations();
   const attempts: string[] = [];
-  const path = intents + '/' + trade.intentId + '/confirm';
-  await page.route('**/api/v1' + path, async (route: Route): Promise<void> => {
+  await page.route('**/api/v1' + intents + '/*/confirm', async (route: Route): Promise<void> => {
+    expect(new URL(route.request().url()).pathname).toBe('/api/v1' + intents + '/' + trade.intentId + '/confirm');
     const body = route.request().postDataJSON();
-    expect(body.allowSlippage).toBe(true);
+    expect(body).not.toHaveProperty('allowSlippage');
     attempts.push(body.requestId);
     // Drop the reply only after the actual transaction has committed.
     const committed = await route.fetch();
     const outcome: AgentIntent = await committed.json();
     expect(committed.status(), outcome.audience === 'client' ? outcome.result?.status ?? outcome.status : outcome.status).toBe(200);
     if (outcome.audience !== 'client' || !outcome.result?.receipt) throw Error('Trade intent did not return a receipt');
-    expect(outcome).toMatchObject({status: 'confirmed', result: {status: 'confirmed', receipt: {
-      executionMode: 'market', quoteId: trade.quote.quoteId,
-      quotedGrossMinor: trade.quote.grossMinor, quotedFeeMinor: trade.quote.feeMinor,
-      quotedNetMinor: trade.quote.netMinor,
-    }}});
-    expect(outcome.result?.receipt?.grossMinor).not.toBe(trade.quote.grossMinor);
+    expect(outcome).toMatchObject({id: trade.intentId, status: 'confirmed', result: {status: 'confirmed'}});
+    expectFixedReceipt(outcome.result.receipt, trade.quote);
     await route.abort('failed');
   });
-  await click(page, 'Исполнить по текущей цене');
+  const trade = order(agent, marketId, 'buy');
+  await page.goto(mcp + '/intents/' + trade.intentId);
+  await click(page, 'Подтвердить сделку');
   await expect(page.getByText('Результат операции пока неизвестен.')).toBeVisible();
+  expect(trade.intentId).not.toBe(expired.intentId);
+  expect(trade.quote.quoteId).not.toBe(expired.quote.quoteId);
+  expect(trade.quote.grossMinor).not.toBe(expired.quote.grossMinor);
   expect(attempts).toHaveLength(1);
   expect(browserQuoteRequests).toBe(0);
   page.off('request', countQuoteRequests);
@@ -374,9 +395,7 @@ async function tradeOnce(player: Account, mover: Account, agent: Agent, marketId
   const result: AgentIntent = await (await restored).json();
   expect(result).toMatchObject({id: trade.intentId, requestId: trade.requestId, status: 'confirmed'});
   const receipt = tool<{result: {receipt: PersonalReceipt}}>(agent, 'get_operation', {requestId: trade.requestId}).result.receipt;
-  expect(receipt).toMatchObject({executionMode: 'market', quoteId: trade.quote.quoteId,
-    quotedGrossMinor: trade.quote.grossMinor, quotedFeeMinor: trade.quote.feeMinor, quotedNetMinor: trade.quote.netMinor});
-  expect(receipt.grossMinor).not.toBe(trade.quote.grossMinor);
+  expectFixedReceipt(receipt, trade.quote);
   expect(result.result).toMatchObject({receipt});
   expect(attempts).toHaveLength(1);
   const after = operations();
@@ -476,11 +495,13 @@ test('be10 restart', async ({browser}: {browser: Browser}): Promise<void> => {
   const owner = await open(browser, 200);
   await player.page.goto(mcp);
   await expect(player.page.getByText('Разрешения отозваны')).toBeVisible();
-  await player.page.getByRole('link', {name: /Покупка ALTO/}).click();
+  await player.page.getByRole('link', {name: /Покупка ALTO/}).filter({hasText: '№' + state.trade.intentId + ' ·'}).click();
   await expect(player.page.getByText('Чек №' + state.receiptId, {exact: false})).toBeVisible();
   const exact = await api<AgentIntent>(player, intents + '/' + state.trade.intentId + '/confirm',
-    {requestId: state.decisionId, expectedRevision: '1', allowSlippage: true});
-  expect(exact).toMatchObject({status: 'confirmed', result: {receipt: {id: state.receiptId}}});
+    {requestId: state.decisionId, expectedRevision: '1'});
+  expect(exact).toMatchObject({status: 'confirmed', result: {receipt: {
+    id: state.receiptId, executionMode: 'fixed', quoteId: state.trade.quote.quoteId,
+  }}});
   await api(owner, intents + '/' + state.trade.intentId, undefined, 404);
   const fresh = await consent(player.page, 'client');
   expect(tool<{connectionId: string}>(fresh, 'get_my_access').connectionId).not.toBe(state.playerConnection);

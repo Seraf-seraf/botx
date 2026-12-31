@@ -474,9 +474,9 @@ paths:
       summary: Подтвердить точные условия запроса
       description: >
         Право agent-intents.decide.self. Команда не принимает новые условия действия.
-        Для торгового поручения allowSlippage=true явно разрешает исполнение по текущему рынку,
-        если исходная трёхсекундная котировка истекла до подтверждения. Без этого согласия
-        просроченное торговое поручение не исполняется.
+        Торговое поручение можно подтвердить только до истечения котировки.
+        Три секунды отсчитываются с момента её выдачи. Если срок истёк,
+        запросите новую котировку и создайте новое поручение.
       parameters:
       - $ref: '#/components/parameters/NewsID'
       requestBody:
@@ -492,7 +492,7 @@ paths:
               schema: {$ref: '#/components/schemas/AgentIntent'}
         '409': {description: Конфликт ключа или ревизии.}
         '422':
-          description: Действие невозможно или срок истёк.
+          description: Действие невозможно или срок истёк. Для просроченного поручения сервер возвращает status=expired.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AgentIntent'}
@@ -521,7 +521,7 @@ paths:
               schema: {$ref: '#/components/schemas/AgentIntent'}
         '409': {description: Конфликт ключа или ревизии.}
         '422':
-          description: Действие невозможно или срок истёк.
+          description: Действие невозможно или срок истёк. Для просроченного поручения сервер возвращает status=expired.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AgentIntent'}
@@ -1717,8 +1717,13 @@ paths:
         '503': {$ref: '#/components/responses/TradingUnavailable'}
   /trades:
     post:
-      summary: Подтвердить расчёт
-      description: Требуется trades.write.self. До истечения 3 секунд исполняет сохранённые условия котировки. После срока без allowSlippage=true отклоняет команду; при явном согласии считает сделку по текущему рынку и возвращает фактические суммы вместе с исходными условиями. Клиент не передаёт цену или время фиксации.
+      summary: Подтвердить сделку по личной котировке
+      description: >
+        Требуется trades.write.self. Сервер исполняет сделку только на зафиксированных условиях,
+        пока issuedAt ≤ время сервера < expiresAt. Клиент не передаёт цену или время фиксации.
+        С момента expiresAt попытка исполнить просроченную котировку возвращает HTTP 409 с кодом quote_expired.
+        Для новой сделки запросите новую котировку и получите подтверждение игрока.
+        Точный повтор команды возвращает сохранённый результат даже после истечения срока.
       requestBody:
         required: true
         content:
@@ -3611,6 +3616,8 @@ components:
               value: {code: idempotency_conflict}
             used:
               value: {requestId: retry, kind: trade, status: rejected, createdAt: '2026-12-27T13:00:00Z', code: quote_used}
+            expired:
+              value: {requestId: trade-1, kind: trade, status: rejected, createdAt: '2026-12-27T13:00:03Z', code: quote_expired}
             active:
               value: {marketId: '1', side: buy, quantity: '3', ticker: QST, priceMinor: '10000', grossMinor: '30000', rate: '5', feeMinor: '1500', netMinor: '31500', issuedAt: '2026-12-27T13:00:00Z', serverTime: '2026-12-27T13:00:00Z', marketRevision: '2', policyRevision: '2', beforePriceMinor: '10000', afterPriceMinor: '10001', availableMinor: '100000', positionQuantity: '0', reserveQuantity: '42', code: quote_active}
     MarketResultConflict:
@@ -3947,11 +3954,17 @@ components:
         terms:
           type: object
           description: >-
-            Неизменные условия команды. При модерации новости id и expectedRevision относятся к публикации,
+            Неизменные условия команды. Для покупки и продажи акций это исходная котировка TradeQuote.
+            При модерации новости id и expectedRevision относятся к публикации,
             reviewedRevision указывает на проверяемую редакцию, а publication содержит её текст и подпись автора.
             При сбросе настроек resetValues содержит действующие после сброса флаги и ставки. Снятые лимиты в это поле не входят.
         createdAt: {type: string, format: date-time}
-        expiresAt: {type: string, format: date-time}
+        expiresAt:
+          type: string
+          format: date-time
+          description: >
+            С этого момента ожидающее поручение имеет статус expired. Для покупки и продажи акций
+            срок поручения ограничен сроком котировки terms.expiresAt, в том числе у ранее созданных поручений.
         revision: {$ref: '#/components/schemas/ListingPositive'}
         status: {type: string, enum: [pending, declined, expired, confirmed, rejected]}
         decidedAt: {type: string, format: date-time}
@@ -4064,7 +4077,7 @@ components:
         expectedRevision: {$ref: '#/components/schemas/ListingPositive'}
         allowSlippage:
           type: boolean
-          description: Только для торгового поручения. Явно разрешает текущую рыночную цену после истечения трёхсекундной котировки.
+          description: Только для торгового поручения. Поле оставлено для совместимости. Даже true не разрешает исполнение по текущей цене. При повторе сохраните исходное значение.
     ConnectionResult:
       type: object
       additionalProperties: false
@@ -4956,7 +4969,7 @@ components:
         quoteId: {$ref: '#/components/schemas/TradeQuoteID'}
         allowSlippage:
           type: boolean
-          description: Явное согласие исполнить по текущему рынку, если личная котировка истекла. false запрещает рыночное исполнение.
+          description: Обязательное поле для совместимости. Передавайте false. Значение true не разрешает исполнение по текущей цене. При повторе сохраните исходное значение.
       example: {requestId: trade-1, quoteId: '00000000-0000-4000-8000-000000000001', allowSlippage: false}
     TradeIssueCommand:
       type: object
@@ -5002,8 +5015,10 @@ components:
       - type: object
         description: >
           preview содержит предварительный расчёт без quoteId, expiresAt и state. Выданная котировка содержит quoteId,
-          expiresAt и state=active; срок равен трём секундам от issuedAt. При отказе выдачи возвращается code без quoteId.
-          Повтор выдачи возвращает исходный срок и текущее state. serverTime — время сервера для данного ответа.
+          expiresAt и state=active. Сервер сохраняет issuedAt при выдаче. Ровно через 3 секунды наступает expiresAt,
+          и котировка уже недействительна. Повтор выдачи возвращает исходный срок и текущее state.
+          Выдача новой котировки не продлевает предыдущую. При отказе выдачи возвращается code без quoteId.
+          serverTime — время сервера для данного ответа.
         required: [issuedAt, serverTime, marketRevision, policyRevision, beforePriceMinor, afterPriceMinor, availableMinor, positionQuantity, reserveQuantity]
         properties:
           quoteId: {$ref: '#/components/schemas/TradeQuoteID'}
@@ -5045,7 +5060,7 @@ components:
           executionMode:
             type: string
             enum: [fixed, market]
-            description: fixed использует срок действия личной котировки; market использует текущую цену после явного согласия.
+            description: Новые сделки исполняются только по зафиксированной котировке (fixed). Режим market встречается только в ранее выданных чеках.
           quotedGrossMinor: {$ref: '#/components/schemas/MarketCount'}
           quotedFeeMinor: {$ref: '#/components/schemas/MarketCount'}
           quotedNetMinor: {$ref: '#/components/schemas/MarketCount'}

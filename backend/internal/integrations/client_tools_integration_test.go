@@ -360,14 +360,20 @@ func TestClientReadAndTops(t *testing.T) {
 	e.rejected(t, "list_bot_connections", object{"botId": "1"})
 }
 
-func TestClientSlippageConsentIdempotency(t *testing.T) {
+func TestClientLegacySlippageFlagIdempotency(t *testing.T) {
 	e := newClientEnv(t)
 	quote := e.quote(t, "buy")
 	intent := e.call(t, "buy_shares", object{"requestId": "consent", "quoteId": quote["quoteId"]})
-	e.clock.Add((3 * time.Second).Microseconds())
+	deadline, err := time.Parse(time.RFC3339Nano, quote["expiresAt"].(string))
+	check(t, err)
+	e.clock.Store(deadline.Add(-time.Microsecond).UnixMicro())
 	approved := e.decideWithSlippage(t, intent, "confirm", true, 200)
-	if approved["status"] != "confirmed" {
-		t.Fatal("approved market execution was not recorded", approved)
+	if approved["status"] != "confirmed" || approved["result"].(object)["receipt"].(object)["executionMode"] != "fixed" {
+		t.Fatal("legacy flag changed fixed execution", approved)
+	}
+	e.clock.Store(deadline.UnixMicro())
+	if replay := e.decideWithSlippage(t, intent, "confirm", true, 200); !reflect.DeepEqual(replay, approved) {
+		t.Fatal("lost the original decision at expiry", replay)
 	}
 	conflict := e.decideWithSlippage(t, intent, "confirm", false, 409)
 	if conflict["code"] != "idempotency_conflict" {
@@ -429,11 +435,7 @@ func TestClientBuyAndSell(t *testing.T) {
 			e.rejected(t, "sell_shares", input)
 		}
 		pending := e.call(t, name, input)
-		quoteExpiry, err := time.Parse(time.RFC3339Nano, q["expiresAt"].(string))
-		check(t, err)
-		intentExpiry, err := time.Parse(time.RFC3339Nano, pending["expiresAt"].(string))
-		check(t, err)
-		if pending["status"] != "pending_confirmation" || pending["intentId"] == nil || intentExpiry.Sub(quoteExpiry) != 27*time.Second {
+		if pending["status"] != "pending_confirmation" || pending["intentId"] == nil || pending["expiresAt"] != q["expiresAt"] {
 			t.Fatal("unexpected intent", pending)
 		}
 		if repeat := e.call(t, name, input); !reflect.DeepEqual(pending, repeat) {
@@ -563,6 +565,79 @@ func TestCanceledAgentQuoteCannotCreateIntent(t *testing.T) {
 	}
 }
 
+func TestExpiredAgentQuoteCannotCreateIntent(t *testing.T) {
+	e := newClientEnv(t)
+	q := e.quote(t, "buy")
+	deadline, err := time.Parse(time.RFC3339Nano, q["expiresAt"].(string))
+	check(t, err)
+	e.clock.Store(deadline.UnixMicro())
+	input := object{"quoteId": q["quoteId"], "requestId": "too-late"}
+	res, err := e.mcp.CallTool(t.Context(), &mcp.CallToolParams{Name: "buy_shares", Arguments: input})
+	check(t, err)
+	if !res.IsError || res.StructuredContent.(object)["code"] != "quote_expired" {
+		t.Fatal("expected quote_expired at the exact deadline", res.StructuredContent)
+	}
+	var count int
+	check(t, e.db.QueryRow(t.Context(), `SELECT count(*) FROM agent_intents WHERE quote_id=$1`, q["quoteId"]).Scan(&count))
+	if count != 0 {
+		t.Fatal("expired quote created an intent")
+	}
+}
+
+func TestClientLegacyPendingTradeExpiresWithQuote(t *testing.T) {
+	e := newClientEnv(t)
+	q := e.quote(t, "buy")
+	input := object{"quoteId": q["quoteId"], "requestId": "old-intent"}
+	intent := e.call(t, "buy_shares", input)
+	_, err := e.db.Exec(t.Context(), `UPDATE agent_intents SET expires_at=created_at+interval '30 seconds' WHERE quote_id=$1`, q["quoteId"])
+	check(t, err)
+	deadline, err := time.Parse(time.RFC3339Nano, q["expiresAt"].(string))
+	check(t, err)
+	path := "/me/agent-intents/" + intent["intentId"].(string)
+	e.clock.Store(deadline.Add(-time.Microsecond).UnixMicro())
+	if got := e.http(t, "GET", path, nil, 200); got["status"] != "pending" || got["expiresAt"] != q["expiresAt"] {
+		t.Fatal("wrong deadline for legacy pending intent", got)
+	}
+	e.clock.Store(deadline.UnixMicro())
+	if got := e.http(t, "GET", path, nil, 200); got["status"] != "expired" || got["decidedAt"] != nil {
+		t.Fatal("expiry must be visible before a decision", got)
+	}
+	if got := e.call(t, "buy_shares", input); got["status"] != "expired" || got["intentId"] != intent["intentId"] || got["expiresAt"] != q["expiresAt"] {
+		t.Fatal("retry renewed an expired intent", got)
+	}
+	decision := e.decideWithSlippage(t, intent, "confirm", true, 422)
+	if decision["status"] != "expired" || decision["expiresAt"] != q["expiresAt"] || decision["result"] != nil {
+		t.Fatal("expired intent reached trade execution", decision)
+	}
+	if replay := e.decideWithSlippage(t, intent, "confirm", true, 422); !reflect.DeepEqual(replay, decision) {
+		t.Fatal("expired decision replay changed", replay)
+	}
+	e.count(t, "buy", 0)
+}
+
+func TestClientLegacyMarketReceiptSurvivesExpiry(t *testing.T) {
+	e := newClientEnv(t)
+	q := e.quote(t, "buy")
+	input := object{"quoteId": q["quoteId"], "requestId": "old-fill"}
+	intent := e.call(t, "buy_shares", input)
+	// A completed trade from the old confirmation window has its own receipt.
+	var originalDeadline time.Time
+	check(t, e.db.QueryRow(t.Context(), `UPDATE agent_intents
+ SET status='confirmed',expires_at=created_at+interval '30 seconds',decided_at=created_at+interval '4 seconds',
+     revision=2,decision_request_id='old-decision',result='{"status":"confirmed","receipt":{"executionMode":"market"}}'
+ WHERE quote_id=$1 RETURNING expires_at`, q["quoteId"]).Scan(&originalDeadline))
+	e.clock.Store(originalDeadline.UnixMicro())
+	for _, got := range []object{
+		e.http(t, "GET", "/me/agent-intents/"+intent["intentId"].(string), nil, 200),
+		e.call(t, "buy_shares", input),
+	} {
+		if got["status"] != "confirmed" || got["expiresAt"] != originalDeadline.UTC().Format(time.RFC3339Nano) ||
+			got["result"].(object)["receipt"].(object)["executionMode"] != "market" {
+			t.Fatal("changed the original market receipt", got)
+		}
+	}
+}
+
 func TestClientStaleTrade(t *testing.T) {
 	e := newClientEnv(t)
 	for _, scenario := range []string{"decline", "expiry", "fee", "price"} {
@@ -579,17 +654,14 @@ func TestClientStaleTrade(t *testing.T) {
 			if state != "canceled" {
 				t.Fatal("player decline kept quote reserve", state)
 			}
-		case "expiry":
+		case "expiry", "fee", "price":
 			want = "expired"
-			e.clock.Add((3 * time.Second).Microseconds())
-			e.decide(t, i, "confirm", 422)
-		case "fee", "price":
-			e.clock.Add((3 * time.Second).Microseconds())
+			deadline, err := time.Parse(time.RFC3339Nano, quote["expiresAt"].(string))
+			check(t, err)
+			e.clock.Store(deadline.Add(time.Microsecond).UnixMicro())
 			if scenario == "fee" {
-				want = "rejected"
 				e.settings(t, map[string]string{"buyRate": "3"})
-			} else {
-				want = "confirmed"
+			} else if scenario == "price" {
 				q, err := e.trade.IssueQuote(t.Context(), e.owner, trading.IssueCommand{RequestID: "move-quote", Order: trading.Order{MarketID: 1, Side: "buy", Quantity: 3}})
 				check(t, err)
 				r, err := e.trade.Execute(t.Context(), e.owner, trading.TradeCommand{RequestID: "move", QuoteID: q.QuoteID})
@@ -598,24 +670,12 @@ func TestClientStaleTrade(t *testing.T) {
 					t.Fatal("change market price", r.Code)
 				}
 			}
-			status := 200
-			if scenario == "fee" {
-				status = 422
-			}
-			action := e.decideWithSlippage(t, i, "confirm", true, status)
-			if scenario == "fee" {
-				if action["status"] != "rejected" || action["result"].(object)["code"] != "rate_changed" {
-					t.Fatal("fee change was hidden as price slippage", action)
-				}
-			} else if action["status"] != "confirmed" {
-				t.Fatal("player-approved market execution failed", action)
+			action := e.decideWithSlippage(t, i, "confirm", scenario != "expiry", 422)
+			if action["status"] != want || action["result"] != nil {
+				t.Fatal("expired intent reached trade execution", action)
 			}
 		}
-		if scenario == "decline" || scenario == "expiry" {
-			if saved := e.call(t, "buy_shares", input); saved["status"] != want {
-				t.Fatal(scenario, saved["status"])
-			}
-		} else if saved := e.call(t, "buy_shares", input); saved["status"] != want {
+		if saved := e.call(t, "buy_shares", input); saved["status"] != want {
 			t.Fatal(scenario, saved["status"])
 		}
 		input["requestId"] = "retry-" + scenario
@@ -623,8 +683,8 @@ func TestClientStaleTrade(t *testing.T) {
 	}
 	var own int
 	check(t, e.db.QueryRow(t.Context(), "SELECT count(*) FROM trade_receipts WHERE player_id=2").Scan(&own))
-	if own != 1 {
-		t.Fatal("unexpected agent trade count after one explicit market consent", own)
+	if own != 0 {
+		t.Fatal("expired or declined intent created trades", own)
 	}
 }
 

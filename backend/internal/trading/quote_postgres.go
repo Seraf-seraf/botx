@@ -33,26 +33,18 @@ func (b quoteBook) heldForBuy() int64 {
 
 func (b quoteBook) quantity() int64 { return b.market.IssuedQuantity - b.market.ReserveQuantity }
 
-func (b quoteBook) admit(t Terms, rate string, available economy.Amount, market bool) (economy.Amount, string, error) {
+func (b quoteBook) admit(t Terms, rate string, available economy.Amount) (economy.Amount, string, error) {
 	q := b.quantity()
 	w, a, err := coverage(b.base, b.market.IssuedQuantity, q, rate, b.active)
 	if err != nil {
 		return 0, "", err
 	}
-	candidate := t.obligation("candidate")
-	orders := b.active
-	var cash economy.Amount
-	if market {
-		q += candidate.Delta
-		cash = candidate.Cash
-	} else {
-		orders = append(orders, candidate)
-	}
+	orders := append(b.active, t.obligation("candidate"))
 	next, guard, err := coverage(b.base, b.market.IssuedQuantity, q, rate, orders)
 	if err != nil {
 		return 0, "overflow", nil
 	}
-	delta, reason, err := admission(w, a, next, guard, cash, available)
+	delta, reason, err := admission(w, a, next, guard, 0, available)
 	if reason != "" {
 		return 0, "quote_capacity", nil
 	}

@@ -4,13 +4,11 @@ package trading
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math/big"
 	"os"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -170,10 +168,9 @@ type ammSimulationMetrics struct {
 	issueRequests, issueAccepted, issueDenied int64
 	confirmRequests, confirmAccepted          int64
 	cancellations, expiries, replayed         int64
-	fixed, marketExecutions                   int64
 	improved, adverse, unchanged              int64
-	volume, fees, playerNet, grossSlippage    economy.Amount
-	netSlippage, maximumRelativeSlippage      economy.Amount
+	volume, fees, playerNet, grossChange      economy.Amount
+	netChange, maximumRelativeIncrease        economy.Amount
 	maximumCoverageAboveReserve               economy.Amount
 	grossDeltas                               []economy.Amount
 	issueLatency                              []time.Duration
@@ -185,8 +182,8 @@ type ammSimulationMetrics struct {
 }
 
 type ammMarketMetrics struct {
-	issued, denied, confirmed, fixed, market int64
-	buys, sells, fees                        economy.Amount
+	issued, denied, confirmed, expired int64
+	buys, sells, fees                  economy.Amount
 }
 
 func newAMMSimulationMetrics() *ammSimulationMetrics {
@@ -219,36 +216,28 @@ func (m *ammSimulationMetrics) addReceipt(receipt Receipt) {
 		stats.sells += receipt.GrossMinor
 		m.playerNet += receipt.NetMinor
 	}
-	if receipt.ExecutionMode == "market" {
-		m.marketExecutions++
-		stats.market++
-		delta := receipt.GrossMinor - receipt.QuotedGrossMinor
-		if receipt.Side == "sell" {
-			delta = receipt.QuotedGrossMinor - receipt.GrossMinor
-		}
-		m.grossSlippage += delta
-		m.grossDeltas = append(m.grossDeltas, delta)
-		netDelta := receipt.NetMinor - receipt.QuotedNetMinor
-		if receipt.Side == "sell" {
-			netDelta = receipt.QuotedNetMinor - receipt.NetMinor
-		}
-		m.netSlippage += netDelta
-		if delta > 0 {
-			m.adverse++
-		} else if delta < 0 {
-			m.improved++
-		} else {
-			m.unchanged++
-		}
-		if receipt.QuotedGrossMinor > 0 && delta > 0 {
-			basisPoints := economy.Amount((int64(delta)*10000 + int64(receipt.QuotedGrossMinor)/2) / int64(receipt.QuotedGrossMinor))
-			if basisPoints > m.maximumRelativeSlippage {
-				m.maximumRelativeSlippage = basisPoints
-			}
-		}
+}
+
+func (m *ammSimulationMetrics) compareQuotes(expired, fresh Quote) {
+	delta := fresh.GrossMinor - expired.GrossMinor
+	netDelta := fresh.NetMinor - expired.NetMinor
+	if expired.Side == "sell" {
+		delta = -delta
+		netDelta = -netDelta
+	}
+	m.grossChange += delta
+	m.grossDeltas = append(m.grossDeltas, delta)
+	m.netChange += netDelta
+	if delta > 0 {
+		m.adverse++
+	} else if delta < 0 {
+		m.improved++
 	} else {
-		m.fixed++
-		stats.fixed++
+		m.unchanged++
+	}
+	if expired.GrossMinor > 0 && delta > 0 {
+		basisPoints := economy.Amount((int64(delta)*10000 + int64(expired.GrossMinor)/2) / int64(expired.GrossMinor))
+		m.maximumRelativeIncrease = max(m.maximumRelativeIncrease, basisPoints)
 	}
 }
 
@@ -388,7 +377,8 @@ func ammCheckQuote(ctx context.Context, s *Service, market ammSimulationMarket, 
 	if err != nil {
 		return err
 	}
-	if q.ExpiresAt.Sub(q.IssuedAt) != quoteLifetime || record.Before.K == nil || record.After.K == nil || record.Before.Q == record.After.Q ||
+	if !record.IssuedAt.Equal(q.IssuedAt) || !record.ExpiresAt.Equal(q.ExpiresAt) || q.ExpiresAt.Sub(q.IssuedAt) != quoteLifetime ||
+		record.Before.K == nil || record.After.K == nil || record.Before.Q == record.After.Q ||
 		record.Before.IssuedQuantity != market.issued || record.After.IssuedQuantity != market.issued ||
 		record.Before.BasePriceMinor != market.base || record.After.BasePriceMinor != market.base {
 		return fmt.Errorf("%s unexpected quote inputs: before=%+v after=%+v", market.ticker, record.Before, record.After)
@@ -418,13 +408,13 @@ func ammCheckQuote(ctx context.Context, s *Service, market ammSimulationMarket, 
 func ammExecute(t *testing.T, s *Service, market ammSimulationMarket, user int64, side string, qty int64, key string) Receipt {
 	t.Helper()
 	request := fmt.Sprintf("sim-%s-%d", key, user)
-	_, receipt, err := ammRunTrade(t.Context(), s, market, user, side, qty, request, true)
+	_, receipt, err := ammRunTrade(t.Context(), s, market, user, side, qty, request)
 	must(t, err)
 	return receipt
 }
 
 func ammRunTrade(ctx context.Context, s *Service, market ammSimulationMarket, user int64, side string, qty int64,
-	request string, allowSlippage bool) (Quote, Receipt, error) {
+	request string) (Quote, Receipt, error) {
 	p := player(user)
 	o := Order{MarketID: market.id, Side: side, Quantity: qty}
 	quoteRequest := request + "-quote"
@@ -439,7 +429,7 @@ func ammRunTrade(ctx context.Context, s *Service, market ammSimulationMarket, us
 	if err := ammCheckQuote(ctx, s, market, p, q, side); err != nil {
 		return q, Receipt{}, err
 	}
-	command := TradeCommand{RequestID: tradeRequest, QuoteID: q.QuoteID, AllowSlippage: allowSlippage}
+	command := TradeCommand{RequestID: tradeRequest, QuoteID: q.QuoteID}
 	result, err := s.Execute(ctx, p, command)
 	if err != nil {
 		return q, Receipt{}, fmt.Errorf("execute %s %s player %d: %w", market.ticker, side, user, err)
@@ -448,15 +438,8 @@ func ammRunTrade(ctx context.Context, s *Service, market ammSimulationMarket, us
 		return q, Receipt{}, fmt.Errorf("execute %s %s player %d: status=%s code=%s", market.ticker, side, user, result.Status, result.Code)
 	}
 	receipt := *result.Receipt
-	if receipt.QuoteID != q.QuoteID || receipt.MarketID != market.id ||
-		receipt.QuotedGrossMinor != q.GrossMinor || receipt.QuotedFeeMinor != q.FeeMinor || receipt.QuotedNetMinor != q.NetMinor {
-		return q, Receipt{}, fmt.Errorf("receipt does not preserve quote identity and amounts for player %d: quote=%+v receipt=%+v", user, q, receipt)
-	}
-	if receipt.ExecutionMode == "fixed" && receipt.Terms != q.Terms {
-		return q, Receipt{}, fmt.Errorf("fixed receipt differs from quoted terms for player %d: quote=%+v receipt=%+v", user, q.Terms, receipt.Terms)
-	}
-	if receipt.ExecutionMode != "fixed" && receipt.ExecutionMode != "market" {
-		return q, Receipt{}, fmt.Errorf("unknown execution mode %q for player %d", receipt.ExecutionMode, user)
+	if receipt.MarketID != market.id {
+		return q, Receipt{}, fmt.Errorf("receipt for player %d refers to market %d instead of %d", user, receipt.MarketID, market.id)
 	}
 	if err := ammCheckReceiptAgainstHistory(ctx, s, q, receipt); err != nil {
 		return q, Receipt{}, err
@@ -469,7 +452,7 @@ func ammRunTrade(ctx context.Context, s *Service, market ammSimulationMarket, us
 }
 
 func ammCheckReceiptAgainstHistory(ctx context.Context, s *Service, quote Quote, receipt Receipt) error {
-	if receipt.ExecutionMode != "fixed" && receipt.ExecutionMode != "market" {
+	if receipt.ExecutionMode != "fixed" {
 		return fmt.Errorf("invalid receipt execution mode %q", receipt.ExecutionMode)
 	}
 	if receipt.QuoteID != quote.QuoteID || receipt.Rate != quote.Rate ||
@@ -477,43 +460,24 @@ func ammCheckReceiptAgainstHistory(ctx context.Context, s *Service, quote Quote,
 		receipt.QuotedNetMinor != quote.NetMinor {
 		return fmt.Errorf("receipt lost original quote terms: quote=%+v receipt=%+v", quote.Terms, receipt)
 	}
-	if receipt.ExecutionMode == "fixed" && receipt.Terms != quote.Terms {
+	if receipt.Terms != quote.Terms {
 		return fmt.Errorf("fixed receipt differs from original terms: quote=%+v receipt=%+v", quote.Terms, receipt.Terms)
 	}
-	if receipt.ExecutionMode == "market" && receipt.ExecutedAt.Before(quote.ExpiresAt) {
-		return fmt.Errorf("market execution began before quote expiry: quote=%s receipt=%s", quote.ExpiresAt, receipt.ExecutedAt)
+	if receipt.ExecutedAt.Before(quote.IssuedAt) || !receipt.ExecutedAt.Before(quote.ExpiresAt) {
+		return fmt.Errorf("receipt at %s outside quote interval [%s,%s)", receipt.ExecutedAt, quote.IssuedAt, quote.ExpiresAt)
 	}
-	if receipt.ExecutionMode == "fixed" && !receipt.ExecutedAt.Before(quote.ExpiresAt) {
-		return fmt.Errorf("fixed execution crossed quote expiry: quote=%s receipt=%s", quote.ExpiresAt, receipt.ExecutedAt)
+	var playerID int64
+	if err := s.db.QueryRow(ctx, "SELECT player_id FROM trade_quotes WHERE id=$1", quote.QuoteID).Scan(&playerID); err != nil {
+		return fmt.Errorf("read quote owner for receipt %d: %w", receipt.ID, err)
 	}
-	var before pricing.Input
-	var afterInput pricing.Input
-	if receipt.ExecutionMode == "fixed" {
-		var playerID int64
-		if err := s.db.QueryRow(ctx, "SELECT player_id FROM trade_quotes WHERE id=$1", quote.QuoteID).Scan(&playerID); err != nil {
-			return fmt.Errorf("read quote owner for receipt %d: %w", receipt.ID, err)
-		}
-		record, _, err := ammQuoteRecord(ctx, s, playerID, quote.QuoteID)
-		if err != nil {
-			return fmt.Errorf("read fixed quote inputs for receipt %d: %w", receipt.ID, err)
-		}
-		before, afterInput = record.Before, record.After
-	} else {
-		var beforeJSON, quoteJSON []byte
-		eventID := "trade:" + strconv.FormatInt(receipt.OperationID, 10)
-		if err := s.db.QueryRow(ctx, `SELECT h.before_input,h.quote FROM quote_history h
-		 WHERE h.market_id=$1 AND h.event_kind='fill' AND h.event_id=$2`, receipt.MarketID, eventID).Scan(&beforeJSON, &quoteJSON); err != nil {
-			return fmt.Errorf("read execution price inputs for receipt %d: %w", receipt.ID, err)
-		}
-		var after pricing.Quote
-		if err := json.Unmarshal(beforeJSON, &before); err != nil {
-			return fmt.Errorf("decode execution before input for receipt %d: %w", receipt.ID, err)
-		}
-		if err := json.Unmarshal(quoteJSON, &after); err != nil {
-			return fmt.Errorf("decode execution after input for receipt %d: %w", receipt.ID, err)
-		}
-		afterInput = after.Input
+	record, used, err := ammQuoteRecord(ctx, s, playerID, quote.QuoteID)
+	if err != nil {
+		return fmt.Errorf("read fixed quote inputs for receipt %d: %w", receipt.ID, err)
 	}
+	if !used || record.State != "executed" {
+		return fmt.Errorf("receipt %d has no executed quote: state=%q used=%t", receipt.ID, record.State, used)
+	}
+	before, afterInput := record.Before, record.After
 	wantGross := ammExpectedGross(before, afterInput, receipt.Side)
 	wantFee, err := ammGrossFeeRate(wantGross, receipt.Rate)
 	if err != nil {
@@ -669,7 +633,7 @@ func ammConcurrent(t *testing.T, s *Service, market ammSimulationMarket, first i
 		go func() {
 			defer workers.Done()
 			<-ready
-			_, receipt, err := ammRunTrade(ctx, s, market, id, side, quantity, fmt.Sprintf("sim-%s-%d", key, id), true)
+			_, receipt, err := ammRunTrade(ctx, s, market, id, side, quantity, fmt.Sprintf("sim-%s-%d", key, id))
 			results <- result{receipt: receipt, err: err}
 		}()
 	}
@@ -756,6 +720,42 @@ func ammRecordIssue(metrics *ammSimulationMetrics, sample ammIssueSample) {
 	stats.issued++
 }
 
+func ammConfirm(ctx context.Context, s *Service, ticket ammSimulationTicket, allowSlippage bool) ammConfirmSample {
+	p := player(ticket.playerID)
+	command := TradeCommand{RequestID: ticket.requestID + "-trade", QuoteID: ticket.quote.QuoteID, AllowSlippage: allowSlippage}
+	started := time.Now()
+	trade, err := s.Execute(ctx, p, command)
+	sample := ammConfirmSample{ticket: ticket, code: trade.Code, decisionLatency: started.Sub(ticket.responseAt),
+		callDuration: time.Since(started), err: err}
+	if err != nil {
+		return sample
+	}
+	if ticket.action == "expire" || !trade.CreatedAt.Before(ticket.quote.ExpiresAt) {
+		if trade.Status != "rejected" || trade.Code != "quote_expired" || trade.Receipt != nil || trade.CreatedAt.Before(ticket.quote.ExpiresAt) {
+			sample.err = fmt.Errorf("expected expiry at %s for player %d: %+v", ticket.quote.ExpiresAt, ticket.playerID, trade)
+			return sample
+		}
+	} else {
+		if trade.Status != "confirmed" || trade.Receipt == nil || !trade.Receipt.ExecutedAt.Equal(trade.CreatedAt) {
+			sample.err = fmt.Errorf("unexpected confirmation for player %d: %+v", ticket.playerID, trade)
+			return sample
+		}
+		if err := ammCheckReceiptAgainstHistory(ctx, s, ticket.quote, *trade.Receipt); err != nil {
+			sample.err = err
+			return sample
+		}
+		sample.receipt = trade.Receipt
+	}
+	replay, err := s.Execute(ctx, p, command)
+	if err != nil || replay.Status != trade.Status || replay.Code != trade.Code || !replay.CreatedAt.Equal(trade.CreatedAt) ||
+		(replay.Receipt == nil) != (trade.Receipt == nil) || (trade.Receipt != nil && *replay.Receipt != *trade.Receipt) {
+		sample.err = fmt.Errorf("trade replay differed for player %d: first=%+v replay=%+v err=%v", ticket.playerID, trade, replay, err)
+		return sample
+	}
+	sample.replayed = true
+	return sample
+}
+
 func ammConfirmWave(ctx context.Context, s *Service, tickets []ammSimulationTicket, allowSlippage bool) []ammConfirmSample {
 	ready := make(chan struct{})
 	results := make(chan ammConfirmSample, len(tickets))
@@ -770,32 +770,7 @@ func ammConfirmWave(ctx context.Context, s *Service, tickets []ammSimulationTick
 				results <- ammConfirmSample{ticket: ticket, err: err}
 				return
 			}
-			decisionStarted := time.Now()
-			decisionLatency := decisionStarted.Sub(ticket.responseAt)
-			command := TradeCommand{RequestID: ticket.requestID + "-trade", QuoteID: ticket.quote.QuoteID, AllowSlippage: allowSlippage}
-			callStarted := time.Now()
-			result, err := s.Execute(ctx, player(ticket.playerID), command)
-			callDuration := time.Since(callStarted)
-			sample := ammConfirmSample{ticket: ticket, code: result.Code, decisionLatency: decisionLatency,
-				callDuration: callDuration, err: err}
-			if err == nil && result.Status == "confirmed" && result.Receipt != nil {
-				receipt := *result.Receipt
-				if err := ammCheckReceiptAgainstHistory(ctx, s, ticket.quote, receipt); err != nil {
-					sample.err = err
-				} else {
-					replay, replayErr := s.Execute(ctx, player(ticket.playerID), command)
-					if replayErr != nil || replay.Status != result.Status || replay.Receipt == nil || *replay.Receipt != receipt {
-						sample.err = fmt.Errorf("trade replay differed for player %d: first=%+v replay=%+v err=%v",
-							ticket.playerID, result, replay, replayErr)
-					} else {
-						sample.receipt = &receipt
-						sample.replayed = true
-					}
-				}
-			} else if err == nil && result.Status != "rejected" {
-				sample.err = fmt.Errorf("unexpected trade result for player %d: %+v", ticket.playerID, result)
-			}
-			results <- sample
+			results <- ammConfirm(ctx, s, ticket, allowSlippage)
 		}()
 	}
 	close(ready)
@@ -830,6 +805,10 @@ func ammRecordConfirm(metrics *ammSimulationMetrics, sample ammConfirmSample) {
 	}
 	if sample.receipt == nil {
 		metrics.executionDenials[sample.ticket.market.ticker+":"+sample.code]++
+		if sample.code == "quote_expired" {
+			metrics.expiries++
+			metrics.market(sample.ticket.market.ticker).expired++
+		}
 		return
 	}
 	metrics.participants[sample.ticket.playerID] = struct{}{}
@@ -943,12 +922,44 @@ func ammRecordIssueWave(t *testing.T, metrics *ammSimulationMetrics, samples []a
 	return tickets
 }
 
-func ammRecordConfirmWave(t *testing.T, metrics *ammSimulationMetrics, samples []ammConfirmSample) {
+func ammFinishWave(t *testing.T, s *Service, metrics *ammSimulationMetrics, phase string, samples []ammConfirmSample) {
 	t.Helper()
+	expired := make(map[int64]Quote)
+	var orders []ammSimulationOrder
 	for _, sample := range samples {
 		ammRecordConfirm(metrics, sample)
 		if sample.err != nil {
 			t.Fatal(sample.err)
+		}
+		if sample.code == "quote_expired" && sample.ticket.action == "trade" {
+			order := sample.ticket.ammSimulationOrder
+			expired[order.playerID] = sample.ticket.quote
+			order.decisionDelay = 0
+			orders = append(orders, order)
+		}
+	}
+
+	// Only players still intending to trade request another price. Keep the
+	// original wave unbounded and limit the new decisions to one pool at a time.
+	ctx := t.Context()
+	for batch := range slices.Chunk(orders, int(s.db.Stat().MaxConns())) {
+		issues := ammIssueWave(ctx, s, phase+"-fresh", batch)
+		tickets := ammRecordIssueWave(t, metrics, issues)
+		if len(tickets) != len(batch) {
+			t.Fatalf("%s: new quotes admitted %d/%d players: %s", phase, len(tickets), len(batch), ammFormatCounts(metrics.issueDenials))
+		}
+		for _, ticket := range tickets {
+			old := expired[ticket.playerID]
+			if ticket.quote.QuoteID == old.QuoteID || ticket.quote.Order != old.Order || ticket.quote.IssuedAt.Before(old.ExpiresAt) {
+				t.Fatalf("%s: invalid new quote for player %d: old=%+v new=%+v", phase, ticket.playerID, old, ticket.quote)
+			}
+			metrics.compareQuotes(old, ticket.quote)
+		}
+		for _, sample := range ammConfirmWave(ctx, s, tickets, false) {
+			ammRecordConfirm(metrics, sample)
+			if sample.err != nil || sample.receipt == nil {
+				t.Fatalf("%s: new confirmation for player %d failed: code=%s err=%v", phase, sample.ticket.playerID, sample.code, sample.err)
+			}
 		}
 	}
 }
@@ -998,7 +1009,7 @@ func ammRunConcurrentSimulation(t *testing.T, s *Service, set func(time.Time), m
 
 	// This is a true issue barrier: no player confirms until every response has arrived.
 	firstConfirmations := ammConfirmWave(ctx, live, firstTickets, true)
-	ammRecordConfirmWave(t, metrics, firstConfirmations)
+	ammFinishWave(t, live, metrics, "wave1", firstConfirmations)
 	if metrics.confirmAccepted != ammManyPlayers {
 		t.Fatalf("first confirmation wave completed %d of %d; execution denials=%s",
 			metrics.confirmAccepted, ammManyPlayers, ammFormatCounts(metrics.executionDenials))
@@ -1007,6 +1018,7 @@ func ammRunConcurrentSimulation(t *testing.T, s *Service, set func(time.Time), m
 
 	mixed := ammRunMixedWave(ctx, live, ammMixedOrders(markets))
 	ammCheckMixedRequests(t, live, mixed)
+	mixedConfirmations := make([]ammConfirmSample, 0, len(mixed))
 	for _, outcome := range mixed {
 		ammRecordIssue(metrics, outcome.issue)
 		if outcome.err != nil {
@@ -1015,16 +1027,9 @@ func ammRunConcurrentSimulation(t *testing.T, s *Service, set func(time.Time), m
 		if outcome.canceled {
 			metrics.cancellations++
 		}
-		if outcome.expired {
-			metrics.expiries++
-		}
-		if outcome.confirm != nil {
-			ammRecordConfirm(metrics, *outcome.confirm)
-			if outcome.confirm.err != nil {
-				t.Fatal(outcome.confirm.err)
-			}
-		}
+		mixedConfirmations = append(mixedConfirmations, *outcome.confirm)
 	}
+	ammFinishWave(t, live, metrics, "mixed", mixedConfirmations)
 	ammAssertAccounting(t, live)
 	var remainingQuotes int64
 	must(t, live.db.QueryRow(ctx, "SELECT count(*) FROM trade_quotes WHERE state='active'").Scan(&remainingQuotes))
@@ -1044,7 +1049,7 @@ func ammRunConcurrentSimulation(t *testing.T, s *Service, set func(time.Time), m
 		t.Fatalf("cleanup wave admitted %d of %d exits; issue denials=%s", len(closeTickets), len(closeOrders), ammFormatCounts(metrics.issueDenials))
 	}
 	closeConfirmations := ammConfirmWave(ctx, live, closeTickets, true)
-	ammRecordConfirmWave(t, metrics, closeConfirmations)
+	ammFinishWave(t, live, metrics, "close", closeConfirmations)
 	if int64(len(closeConfirmations)) != int64(len(closeTickets)) {
 		t.Fatalf("cleanup wave received %d confirmations for %d quotes", len(closeConfirmations), len(closeTickets))
 	}
@@ -1078,10 +1083,14 @@ func ammRunConcurrentSimulation(t *testing.T, s *Service, set func(time.Time), m
 	if len(metrics.participants) < ammManyPlayers {
 		t.Fatalf("only %d distinct players completed trades, want at least %d", len(metrics.participants), ammManyPlayers)
 	}
-	if len(metrics.grossDeltas) == 0 || int64(len(metrics.grossDeltas)) != metrics.marketExecutions {
-		t.Fatalf("market slippage samples=%d executions=%d", len(metrics.grossDeltas), metrics.marketExecutions)
+	expiredOnly := int64(len(markets) * ammMixedExpiredPerMarket)
+	if len(metrics.grossDeltas) == 0 || int64(len(metrics.grossDeltas))+expiredOnly != metrics.expiries {
+		t.Fatalf("new quotes=%d expired=%d without a new order=%d", len(metrics.grossDeltas), metrics.expiries, expiredOnly)
 	}
-	if freeAfter-freeBefore != -metrics.playerNet || metrics.confirmAccepted != metrics.fixed+metrics.marketExecutions ||
+	wantCanceled := int64(len(markets) * ammMixedCanceledPerMarket)
+	wantConfirmed := int64(2*ammManyPlayers+expectedClosures) - wantCanceled - expiredOnly
+	if freeAfter-freeBefore != -metrics.playerNet || metrics.cancellations != wantCanceled || metrics.confirmAccepted != wantConfirmed ||
+		metrics.replayed != metrics.confirmAccepted+metrics.expiries || metrics.confirmRequests != metrics.issueRequests ||
 		metrics.confirmAccepted+metrics.cancellations+metrics.expiries != metrics.issueRequests {
 		t.Fatalf("unreconciled measured wave: reserve change=%d player net=%d confirmed=%d canceled=%d expired=%d issued=%d",
 			freeAfter-freeBefore, metrics.playerNet, metrics.confirmAccepted, metrics.cancellations, metrics.expiries, metrics.issueRequests)
@@ -1122,22 +1131,22 @@ func ammLogSimulationReport(t *testing.T, metrics *ammSimulationMetrics, elapsed
 	t.Logf("unique_players=%d markets=4 duration=%s completed_per_second=%.2f", len(metrics.participants), elapsed, throughput)
 	t.Logf("issues attempted=%d accepted=%d denied=%d by_code=%s latency_p50/p95/max=%s/%s/%s",
 		metrics.issueRequests, metrics.issueAccepted, metrics.issueDenied, ammFormatCounts(metrics.issueDenials), issueP50, issueP95, issueMax)
-	t.Logf("decisions requested=%d fixed=%d market=%d canceled=%d expired_without_consent=%d replayed=%d rejected_by_code=%s decision_delay_p50/p95/max=%s/%s/%s confirmation_api_p50/p95/max=%s/%s/%s",
-		metrics.confirmRequests, metrics.fixed, metrics.marketExecutions, metrics.cancellations, metrics.expiries, metrics.replayed,
+	t.Logf("decisions requested=%d fixed=%d canceled=%d expired=%d replayed=%d rejected_by_code=%s decision_delay_p50/p95/max=%s/%s/%s confirmation_api_p50/p95/max=%s/%s/%s",
+		metrics.confirmRequests, metrics.confirmAccepted, metrics.cancellations, metrics.expiries, metrics.replayed,
 		ammFormatCounts(metrics.executionDenials), decisionP50, decisionP95, decisionMax, confirmP50, confirmP95, confirmMax)
-	t.Logf("market gross_delta_minor min/p50/p95/max=%d/%d/%d/%d (negative is better for player)",
-		slices.Min(metrics.grossDeltas), grossP50, grossP95, grossMax)
-	t.Logf("slippage market_improved/adverse/unchanged=%d/%d/%d gross_delta=%d minor net_delta=%d minor max_relative_adverse=%d bp fees=%d volume=%d player_net=%d free_reserve_before/after/min_sampled=%d/%d/%d reserve_delta=%d",
-		metrics.improved, metrics.adverse, metrics.unchanged, metrics.grossSlippage, metrics.netSlippage,
-		metrics.maximumRelativeSlippage, metrics.fees, metrics.volume, metrics.playerNet, freeBefore, freeAfter, sampledMinimum, freeAfter-freeBefore)
+	t.Logf("new quotes=%d gross_delta_minor min/p50/p95/max=%d/%d/%d/%d (negative is better for player)",
+		len(metrics.grossDeltas), slices.Min(metrics.grossDeltas), grossP50, grossP95, grossMax)
+	t.Logf("new quotes improved/adverse/unchanged=%d/%d/%d gross_delta=%d minor net_delta=%d minor max_relative_adverse=%d bp fees=%d volume=%d player_net=%d free_reserve_before/after/min_sampled=%d/%d/%d reserve_delta=%d",
+		metrics.improved, metrics.adverse, metrics.unchanged, metrics.grossChange, metrics.netChange,
+		metrics.maximumRelativeIncrease, metrics.fees, metrics.volume, metrics.playerNet, freeBefore, freeAfter, sampledMinimum, freeAfter-freeBefore)
 	t.Logf("postgres pool max_conns=%d acquire_count_delta=%d empty_acquire_delta=%d pool_wait=%s lock_wait_samples=%d/%d lock_wait_ratio=%.4f",
 		poolAfter.MaxConns(), poolAfter.AcquireCount()-poolBefore.AcquireCount(),
 		poolAfter.EmptyAcquireCount()-poolBefore.EmptyAcquireCount(),
 		poolAfter.EmptyAcquireWaitTime()-poolBefore.EmptyAcquireWaitTime(), lockWaitSamples, lockSamples, lockRatio)
 	for _, ticker := range []string{"FLOW", "CTRL", "BOLD", "NEKO"} {
 		stats := metrics.market(ticker)
-		t.Logf("market %s issued/denied/confirmed/fixed/market=%d/%d/%d/%d/%d buys=%d sells=%d fees=%d",
-			ticker, stats.issued, stats.denied, stats.confirmed, stats.fixed, stats.market, stats.buys, stats.sells, stats.fees)
+		t.Logf("market %s issued/denied/fixed/expired=%d/%d/%d/%d buys=%d sells=%d fees=%d",
+			ticker, stats.issued, stats.denied, stats.confirmed, stats.expired, stats.buys, stats.sells, stats.fees)
 	}
 }
 
@@ -1145,7 +1154,6 @@ type ammMixedResult struct {
 	issue      ammIssueSample
 	confirm    *ammConfirmSample
 	canceled   bool
-	expired    bool
 	cancelTime time.Duration
 	err        error
 }
@@ -1227,45 +1235,8 @@ func ammRunMixedWave(ctx context.Context, s *Service,
 				results <- result
 				return
 			}
-			allowSlippage := order.action != "expire"
-			decisionStarted := time.Now()
-			command := TradeCommand{RequestID: request + "-trade", QuoteID: q.QuoteID, AllowSlippage: allowSlippage}
-			callStarted := time.Now()
-			trade, err := s.Execute(ctx, player(order.playerID), command)
-			callDuration := time.Since(callStarted)
-			confirmation := &ammConfirmSample{ticket: ticket, code: trade.Code, decisionLatency: decisionStarted.Sub(responseAt),
-				callDuration: callDuration, err: err}
-			if err == nil && order.action == "expire" {
-				if trade.Status != "rejected" || trade.Code != "quote_expired" || trade.Receipt != nil {
-					confirmation.err = fmt.Errorf("expired quote executed without slippage consent for player %d: %+v", order.playerID, trade)
-				} else {
-					replay, replayErr := s.Execute(ctx, player(order.playerID), command)
-					if replayErr != nil || replay.Status != trade.Status || replay.Code != trade.Code || replay.Receipt != nil {
-						confirmation.err = fmt.Errorf("expired command replay changed result for player %d: first=%+v replay=%+v err=%v",
-							order.playerID, trade, replay, replayErr)
-					} else {
-						confirmation.replayed = true
-					}
-				}
-			} else if err == nil && trade.Status == "confirmed" && trade.Receipt != nil {
-				receipt := *trade.Receipt
-				if err := ammCheckReceiptAgainstHistory(ctx, s, q, receipt); err != nil {
-					confirmation.err = err
-				} else {
-					replay, replayErr := s.Execute(ctx, player(order.playerID), command)
-					if replayErr != nil || replay.Status != trade.Status || replay.Receipt == nil || *replay.Receipt != receipt {
-						confirmation.err = fmt.Errorf("mixed trade replay changed result for player %d: first=%+v replay=%+v err=%v",
-							order.playerID, trade, replay, replayErr)
-					} else {
-						confirmation.receipt = &receipt
-						confirmation.replayed = true
-					}
-				}
-			} else if err == nil && trade.Status != "rejected" {
-				confirmation.err = fmt.Errorf("unexpected mixed trade result for player %d: %+v", order.playerID, trade)
-			}
-			result.expired = order.action == "expire"
-			result.confirm = confirmation
+			confirmation := ammConfirm(ctx, s, ticket, order.action != "expire")
+			result.confirm = &confirmation
 			results <- result
 		}()
 	}
@@ -1651,7 +1622,7 @@ func TestAMMSimulation(t *testing.T) {
 			defer crossWorkers.Done()
 			<-crossReady
 			_, receipt, err := ammRunTrade(ctx, s, order.market, order.user, "buy", 1,
-				fmt.Sprintf("sim-two-markets-buy-%d-%d", order.market.id, order.user), true)
+				fmt.Sprintf("sim-two-markets-buy-%d-%d", order.market.id, order.user))
 			crossResults <- crossResult{order: order, receipt: receipt, err: err}
 		}()
 	}
@@ -1681,7 +1652,7 @@ func TestAMMSimulation(t *testing.T) {
 			defer crossWorkers.Done()
 			<-crossReady
 			_, receipt, err := ammRunTrade(ctx, s, order.market, order.user, "sell", 1,
-				fmt.Sprintf("sim-two-markets-sell-%d-%d", order.market.id, order.user), true)
+				fmt.Sprintf("sim-two-markets-sell-%d-%d", order.market.id, order.user))
 			crossResults <- crossResult{order: order, receipt: receipt, err: err}
 		}()
 	}
@@ -1710,7 +1681,7 @@ func TestAMMSimulation(t *testing.T) {
 		t.Fatalf("same Q changed after a week and service recreation: before=%d after=%d", beforeWeek, afterWeek)
 	}
 
-	// At the three-second boundary, a market confirmation uses the current K.
+	// At the deadline the old price cannot be used, even after K changes.
 	whale := player(21)
 	staleAt := reopened.now().Truncate(ammSnapshotSlotDuration).
 		Add(ammSnapshotSlotDuration - quoteLifetime)
@@ -1729,9 +1700,14 @@ func TestAMMSimulation(t *testing.T) {
 	changed, err := reopened.Execute(ctx, whale, TradeCommand{RequestID: "sim-stale-trade", QuoteID: stale.QuoteID,
 		AllowSlippage: true})
 	must(t, err)
-	if changed.Status != "confirmed" || changed.Receipt == nil || changed.Receipt.ExecutionMode != "market" ||
-		changed.Receipt.QuotedGrossMinor != stale.GrossMinor || changed.Receipt.Terms.GrossMinor == stale.GrossMinor {
-		t.Fatalf("expired quote did not execute at the current market price with its original quote preserved: quote=%+v result=%+v", stale, changed)
+	if changed.Status != "rejected" || changed.Code != "quote_expired" || changed.Receipt != nil || !changed.CreatedAt.Equal(stale.ExpiresAt) {
+		t.Fatalf("expired quote at the snapshot boundary: quote=%+v result=%+v", stale, changed)
+	}
+	ammAssertAccounting(t, reopened)
+	fresh, receipt, err := ammRunTrade(ctx, reopened, markets[2], 21, "buy", ammTestIssue, "sim-fresh")
+	must(t, err)
+	if fresh.QuoteID == stale.QuoteID || !fresh.IssuedAt.Equal(stale.ExpiresAt) || receipt.GrossMinor >= stale.GrossMinor {
+		t.Fatalf("new quote did not reflect the lower K: old=%+v new=%+v receipt=%+v", stale, fresh, receipt)
 	}
 	ammAssertAccounting(t, reopened)
 	ammExecute(t, reopened, markets[2], 21, "sell", ammTestIssue, "sim-stale-exit")

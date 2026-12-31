@@ -193,7 +193,7 @@ func (s *Service) propose(ctx context.Context, tx pgx.Tx, playerID int64, o Orde
 		v.Code = "market_closed"
 		return v, nil
 	}
-	v.coverDelta, v.Code, err = b.admit(v.Terms, policy.SellRate, v.freeReserve, false)
+	v.coverDelta, v.Code, err = b.admit(v.Terms, policy.SellRate, v.freeReserve)
 	return v, err
 }
 

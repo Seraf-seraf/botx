@@ -115,7 +115,7 @@ export type AgentIntent = {
   target: string;
   revision: string;
   expiresAt: string;
-  clientElapsedMs?: number;
+  clientRequestedAtMs?: number;
   decidedAt?: string;
   status: 'pending' | 'declined' | 'expired' | 'confirmed' | 'rejected';
 } & (
@@ -142,7 +142,6 @@ interface Reference {
   kind: IntegrationKind;
   id?: string;
   botId?: string;
-  allowSlippage?: boolean;
 }
 
 export class UnresolvedIntegration extends Error {
@@ -229,12 +228,11 @@ function adminTerms(kind: string, target: string, v: Record<string, unknown>): b
   }
 }
 
-function validIntent(v: unknown, user: Session['user'], allowSlippage?: boolean): v is AgentIntent {
+function validIntent(v: unknown, user: Session['user'], fromHistory = true): v is AgentIntent {
   if (!record(v) || !positive(v.id) || !positive(v.connectionId) || !positive(v.revision) || !text(v.clientId) ||
     !text(v.requestId) || !text(v.kind) || v.userId !== user.id || !text(v.target) || !instant(v.expiresAt) ||
     !text(v.status) || !['pending', 'confirmed', 'declined', 'rejected', 'expired'].includes(v.status) ||
-    !record(v.terms) || v.clientElapsedMs !== undefined && (typeof v.clientElapsedMs !== 'number' ||
-      !Number.isFinite(v.clientElapsedMs) || v.clientElapsedMs < 0) ||
+    !record(v.terms) ||
     v.decidedAt !== undefined && !instant(v.decidedAt)) return false;
   if (v.audience === 'admin') {
     return user.roles.includes('admin') && v.terms.requestId === v.requestId && adminTerms(v.kind, v.target, v.terms);
@@ -244,10 +242,8 @@ function validIntent(v: unknown, user: Session['user'], allowSlippage?: boolean)
   if (v.audience !== 'client' || !validQuote(q, historical) || !q.quoteId || q.quoteId !== v.quoteId ||
     v.kind !== q.side + '_shares' || v.target !== q.marketId) return false;
   if (v.status === 'confirmed' || record(v.result) && v.result.quote !== undefined) {
-    const acceptedSlippage = allowSlippage ?? (record(v.result) && record(v.result.receipt) &&
-      v.result.receipt.executionMode === 'market');
     return validTradingResult(v.result, {userId: user.id, requestId: v.requestId,
-      command: {quote: q, allowSlippage: acceptedSlippage}}, historical) &&
+      command: {quote: q, allowSlippage: fromHistory}}, historical && fromHistory) &&
       v.result.status === (v.status === 'confirmed' ? 'confirmed' : 'rejected');
   }
   return true;
@@ -339,17 +335,19 @@ export class IntegrationsClient {
   }
 
   async intents(cursor: string, signal: AbortSignal): Promise<Page<AgentIntent>> {
+    const clientRequestedAtMs = performance.now();
     const result = await this.read<Page<AgentIntent>>(intentPath + cursorQuery(cursor), signal);
-    return page(result, cursor, (i: AgentIntent): boolean => validIntent(i, this.user)) ? result : invalid();
+    if (!page(result, cursor, (i: AgentIntent): boolean => validIntent(i, this.user))) return invalid();
+    return {...result, items: result.items.map((item: AgentIntent): AgentIntent => ({...item, clientRequestedAtMs}))};
   }
 
   async intent(id: string, signal: AbortSignal): Promise<{item: AgentIntent; active: boolean}> {
-    const requestedAt = performance.now();
+    const clientRequestedAtMs = performance.now();
     const item = await this.read<AgentIntent>(intentPath + '/' + checked(id), signal);
     if (!validIntent(item, this.user) || item.id !== id) return invalid();
-    if (item.status !== 'pending') return {item: {...item, clientElapsedMs: performance.now() - requestedAt}, active: false};
+    if (item.status !== 'pending') return {item, active: false};
     const connections = await this.connectionsFor([item], signal);
-    return {item: {...item, clientElapsedMs: performance.now() - requestedAt}, active: activeFor(connections.items, item)};
+    return {item: {...item, clientRequestedAtMs}, active: activeFor(connections.items, item)};
   }
 
   // Connections are ordered newest first. A reconnected client has a different ID.
@@ -395,12 +393,9 @@ export class IntegrationsClient {
       'POST', {expectedRevision: a.revision});
   }
 
-  decide(item: AgentIntent, action: 'confirm' | 'decline', allowSlippage = false): Promise<IntegrationResult> {
-    if (allowSlippage && (action !== 'confirm' || item.audience !== 'client')) invalid();
-    return this.command({kind: action === 'confirm' ? 'intent_confirm' : 'intent_decline', id: item.id,
-      allowSlippage},
-      intentPath + '/' + checked(item.id) + '/' + action, 'POST',
-      {expectedRevision: item.revision, ...(allowSlippage ? {allowSlippage: true} : {})});
+  decide(item: AgentIntent, action: 'confirm' | 'decline'): Promise<IntegrationResult> {
+    return this.command({kind: action === 'confirm' ? 'intent_confirm' : 'intent_decline', id: item.id},
+      intentPath + '/' + checked(item.id) + '/' + action, 'POST', {expectedRevision: item.revision});
   }
 
   issue(botId: string, scopes: readonly ApiScope[], current?: BotConnection): Promise<IntegrationResult> {
@@ -426,7 +421,7 @@ export class IntegrationsClient {
   private result(ref: Reference, result: IntegrationResult, restored: boolean): IntegrationResult {
     if (!this.pending.includes(ref)) throw new ApiError(401, 'expired');
     if (ref.kind === 'intent_confirm' || ref.kind === 'intent_decline') {
-      if (!validIntent(result, this.user, ref.allowSlippage) || result.id !== ref.id || result.status === 'pending') return invalid();
+      if (!validIntent(result, this.user, restored) || result.id !== ref.id || result.status === 'pending') return invalid();
     } else {
       if (!('connection' in result) || result.kind !== ref.kind || result.requestId !== ref.requestId ||
         !['confirmed', 'rejected'].includes(result.status)) return invalid();

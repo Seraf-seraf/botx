@@ -1,6 +1,6 @@
-import {render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
-import {describe, expect, it, vi} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import type {ExecutionQuote} from '../../shared/data/contracts';
 import type {AgentIntent} from '../../shared/data/integrations-client';
 import {EconomyClient} from '../../shared/data/economy-client';
@@ -42,19 +42,70 @@ describe('trade intent labels', () => {
   });
 });
 
-it('accounts for delivery time before showing the first confirmation button', () => {
+afterEach((): void => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+it('does not renew the quote when rendering is delayed after the connection check', async (): Promise<void> => {
+  vi.useFakeTimers();
+  const item = clientIntent('3');
+  vi.stubGlobal('fetch', async (url: string): Promise<Response> => url.endsWith('/71') ? Response.json(item) :
+    Response.json({items: [{id: '2', ownerId: '1', revision: '1', clientId: 'chatgpt', audience: 'client'}]}));
+  const client = new IntegrationsClient(new EconomyClient(vi.fn()), vi.fn());
+  client.open({id: '1', roles: ['player']});
+  const loaded = await client.intent('71', new AbortController().signal);
+  vi.advanceTimersByTime(3_000);
+  const decision = {client, active: loaded.active, submit: vi.fn()};
+  render(<MemoryRouter><AgentConfirmationPage item={loaded.item} decision={decision} /></MemoryRouter>);
+  expect(screen.getByRole('heading', {name: 'Срок поручения истёк'})).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: /Подтвердить|Исполнить/})).toBeNull();
+});
+
+it('ends a legacy 30-second intent at the quote deadline, including delivery time', (): void => {
+  vi.useFakeTimers();
   const client = new IntegrationsClient(new EconomyClient(vi.fn()), vi.fn());
   const decision = {client, active: true, submit: vi.fn()};
   const item = clientIntent('3');
   const view = (clientElapsedMs: number) => <MemoryRouter>
-    <AgentConfirmationPage item={{...item, clientElapsedMs}} decision={decision} />
+    <AgentConfirmationPage item={{...item, clientRequestedAtMs: performance.now() - clientElapsedMs}} decision={decision} />
   </MemoryRouter>;
   const {rerender} = render(view(2_999));
   expect(screen.getByRole('button', {name: 'Подтвердить сделку'})).toBeEnabled();
+  expect(screen.queryByText(/по текущей цене|может измениться/i)).toBeNull();
   rerender(view(3_000));
-  expect(screen.getByRole('button', {name: 'Исполнить по текущей цене'})).toBeEnabled();
-  rerender(view(30_000));
   expect(screen.getByRole('heading', {name: 'Срок поручения истёк'})).toBeInTheDocument();
-  expect(screen.queryByRole('button', {name: 'Исполнить по текущей цене'})).toBeNull();
+  expect(screen.queryByRole('button', {name: /Подтвердить|Исполнить|Отклонить/})).toBeNull();
+  expect(screen.queryByText('Удержано')).toBeNull();
+  rerender(view(3_001));
+  expect(screen.getByRole('heading', {name: 'Срок поручения истёк'})).toBeInTheDocument();
   expect(decision.submit).not.toHaveBeenCalled();
+});
+
+it('removes the decision controls at the exact remaining millisecond', (): void => {
+  vi.useFakeTimers();
+  const client = new IntegrationsClient(new EconomyClient(vi.fn()), vi.fn());
+  const decision = {client, active: true, submit: vi.fn()};
+  render(<MemoryRouter>
+    <AgentConfirmationPage item={{...clientIntent('3'), clientRequestedAtMs: performance.now() - 2_999}} decision={decision} />
+  </MemoryRouter>);
+  expect(screen.getByRole('button', {name: 'Подтвердить сделку'})).toBeEnabled();
+  act((): void => {vi.advanceTimersByTime(1);});
+  expect(screen.getByRole('heading', {name: 'Срок поручения истёк'})).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: /Подтвердить|Исполнить|Отклонить/})).toBeNull();
+});
+
+it('checks the deadline again when the confirmation click arrives before a delayed timer', (): void => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const client = new IntegrationsClient(new EconomyClient(vi.fn()), vi.fn());
+  const decision = {client, active: true, submit: vi.fn()};
+  render(<MemoryRouter>
+    <AgentConfirmationPage item={{...clientIntent('3', 'sell'), clientRequestedAtMs: 0}} decision={decision} />
+  </MemoryRouter>);
+  const button = screen.getByRole('button', {name: 'Подтвердить сделку'});
+  clock.mockReturnValue(3_000);
+  fireEvent.click(button);
+  expect(decision.submit).not.toHaveBeenCalled();
+  expect(screen.getByRole('heading', {name: 'Срок поручения истёк'})).toBeInTheDocument();
 });

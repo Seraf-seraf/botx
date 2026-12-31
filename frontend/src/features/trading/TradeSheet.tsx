@@ -334,10 +334,10 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
   const remaining = Math.max(0, Math.ceil(((preview?.until ?? 0) - now) / 1000));
   const expired = Boolean(q?.quoteId) && (remaining === 0 || q?.state !== 'active');
 
-  const quantityLocked = busy || unknown || q?.agent;
+  const quantityLocked = busy || unknown || expired || q?.agent;
 
   useLayoutEffect((): void => {
-    if (q?.quoteId && !q.agent) confirmation.current?.scrollIntoView?.({block: 'nearest', behavior: 'instant'});
+    if (q?.quoteId && (!q.agent || expired)) confirmation.current?.scrollIntoView?.({block: 'nearest', behavior: 'instant'});
   }, [q?.quoteId, q?.agent, expired]);
 
   useEffect((): (() => void) | undefined => {
@@ -494,9 +494,10 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
   }
 
   async function submit(): Promise<void> {
-    if (fixingGuard || busy || canceling || !q?.quoteId || q.quantity !== quantity || unknown || actionLock.current) return;
-    if (!expired && performance.now() >= (preview?.until ?? 0)) {
-      setNow(performance.now());
+    if (!canSubmit || !q?.quoteId || actionLock.current) return;
+    const checkedAt = performance.now();
+    if (checkedAt >= (preview?.until ?? 0)) {
+      setNow(checkedAt);
       return;
     }
     actionLock.current = true;
@@ -507,10 +508,14 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
         setError('Котировка относится к другим условиям. Отмените её и получите новый расчёт.');
         return;
       }
-      const result = await source.trade({quote: q, allowSlippage: expired});
+      const result = await source.trade({quote: q, allowSlippage: false});
       if (result.kind !== 'trade') return;
       if (result.receipt) {
         void navigate('/trades/' + result.receipt.id, {replace: true});
+        return;
+      }
+      if (result.code === 'quote_expired') {
+        setPreview({quote: q, until: 0});
         return;
       }
       setError(rejection[result.code ?? ''] ?? 'Сделка не выполнена. Проверьте новый расчёт.');
@@ -518,6 +523,10 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
       setAttempt((value: number): number => value + 1);
     } catch (requestFailure: unknown) {
       if (!source.trading.unresolved) {
+        if (requestFailure instanceof ApiError && requestFailure.code === 'quote_expired') {
+          setPreview({quote: q, until: 0});
+          return;
+        }
         setError(requestError(requestFailure));
         setPreview(undefined);
         setAttempt((value: number): number => value + 1);
@@ -536,7 +545,7 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
   const availableShares = q?.code === 'insufficient_shares' && q.positionQuantity !== '0' && q.positionQuantity !== quantity
     ? q.positionQuantity : undefined;
   const canFix = Boolean(q && !q.code && !q.quoteId && valid && q.quantity === quantity && !busy && !canceling && !fixingGuard);
-  const canSubmit = Boolean(q?.quoteId && !q.agent && q.quantity === quantity && !busy && !canceling && !unknown && !fixingGuard);
+  const canSubmit = Boolean(q?.quoteId && !expired && !q.agent && q.quantity === quantity && !busy && !canceling && !unknown && !fixingGuard);
 
   return <section className={styles.trade} aria-labelledby="trade-title">
     <div className={styles.body + ' ' + styles.order}>
@@ -570,26 +579,27 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
           {q?.code && <p className={styles.loss} role="alert">{quoteMessage(q)}</p>}
           {canceling && <p className={styles.pending} role="status">Отменяем фиксацию цены…</p>}
           <div className={styles.action} ref={confirmation}>
-            {q?.quoteId && <p className={styles.quoteTimer} role="status">
-              {expired ? 'Срок фиксации истёк. При подтверждении сумма может измениться.' : `Цена зафиксирована. Осталось ${remaining} с.`}
+            {q?.quoteId && !canceling && !busy && <p className={styles.quoteTimer} role="status">
+              {expired ? 'Срок фиксации истёк. Зафиксируйте цену заново.' : `Цена зафиксирована. Осталось ${remaining} с.`}
             </p>}
             {availableShares && <Button disabled={busy || canceling} variant="secondary"
               onClick={(): void => change(availableShares)}>Указать {availableShares} шт.</Button>}
-            {preview.message && !q ? <Button onClick={retryPreview}>Повторить расчёт</Button> : q?.quoteId ? <>
+            {expired && !busy && !canceling ? <Button key="recalculate" onClick={retryPreview}>Вернуться к расчёту</Button>
+              : preview.message && !q ? <Button onClick={retryPreview}>Повторить расчёт</Button> : q?.quoteId ? <>
               {q.agent ? <Button variant="secondary" disabled={busy || canceling}
-                onClick={(): void => {void navigate('/integrations/mcp');}}>К поручениям</Button> : <Button key={expired ? 'market' : 'fixed'} busy={busy} disabled={!canSubmit} onClick={(): void => {void submit();}}>
-                {busy ? (buying ? 'Покупаем…' : 'Продаём…') : expired ? 'Исполнить по текущей цене' : buying ? 'Подтвердить покупку' : 'Подтвердить продажу'}
+                onClick={(): void => {void navigate('/integrations/mcp');}}>К поручениям</Button> : <Button key="fixed" busy={busy} disabled={!canSubmit} onClick={(): void => {void submit();}}>
+                {busy ? (buying ? 'Покупаем…' : 'Продаём…') : buying ? 'Подтвердить покупку' : 'Подтвердить продажу'}
               </Button>}
               {!q.agent && <Button disabled={busy || canceling} variant="secondary" onClick={(): void => {void cancelQuote(q.quoteId!);}}>
-                {expired ? 'Вернуться к расчёту' : 'Отменить фиксацию'}
+                Отменить фиксацию
               </Button>}
             </> : <Button busy={busy} disabled={!canFix} onClick={(): void => {void fixPrice();}}>
               {busy ? 'Фиксируем цену…' : 'Зафиксировать цену на 3 секунды'}
             </Button>}
           </div>
-          <div className={styles.action}>
+          {!expired && <div className={styles.action}>
             <Button disabled={busy || canceling} variant="secondary" onClick={(): void => {void navigate('/portfolio');}}>В портфель</Button>
-          </div>
+          </div>}
         </>}
     </div>
   </section>;

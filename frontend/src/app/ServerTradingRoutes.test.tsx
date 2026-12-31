@@ -306,18 +306,14 @@ it.each([['24000', '−24,00 BC', '−21,60 BC'], ['25000', '+6,00 BC', '+5,40 B
     expect((await screen.findByText('Отклонение стоимости')).parentElement).toHaveTextContent(gross!);
     expect(screen.getByText('Изменение итоговой суммы').parentElement).toHaveTextContent(net!);
   });
-it('keeps the same quote after expiry and requires explicit market execution consent', async (): Promise<void> => {
+it('requires a new quote and a separate confirmation after expiry', async (): Promise<void> => {
   vi.useFakeTimers({toFake: ['setInterval', 'clearInterval', 'Date', 'performance']});
   vi.setSystemTime(new Date('2029-01-03T00:00:00Z'));
-  const completed = {
-    ...receipt('buy', '25000'),
-    executionMode: 'market',
-    quotedGrossMinor: '74400',
-    quotedFeeMinor: '7440',
-    quotedNetMinor: '81840',
-  };
+  const nextId = '00000000-0000-4000-8000-000000000002';
+  const completed = receipt('buy', '25000', nextId);
+  let refreshed = false;
   const calls = start('/asset/' + marketId + '/buy', ({path, body}: Call): Response => {
-    if (path === '/trade/quotes') return Response.json(quote('buy'));
+    if (path === '/trade/quotes') return Response.json(refreshed ? quote('buy', '3', '25000', nextId) : quote('buy'));
     if (path === '/trades') return Response.json({requestId: body.requestId, kind: 'trade', status: 'confirmed',
       createdAt: issuedAt, receipt: completed});
     return Response.json(completed);
@@ -328,14 +324,42 @@ it('keeps the same quote after expiry and requires explicit market execution con
     await vi.advanceTimersByTimeAsync(3_100);
   });
   expect(screen.queryByRole('button', {name: 'Подтвердить покупку'})).toBeNull();
-  expect(await screen.findByRole('button', {name: 'Исполнить по текущей цене'})).toBeEnabled();
+  expect(screen.queryByRole('button', {name: 'Исполнить по текущей цене'})).toBeNull();
   expect(calls.filter((call: Call): boolean => call.path === '/trade/quotes')).toHaveLength(1);
   expect(calls.some((call: Call): boolean => call.path === '/trades')).toBe(false);
-  await click('Исполнить по текущей цене');
-  expect(await screen.findByText(/Чек №84/)).toBeInTheDocument();
-  const execution = calls.find((call: Call): boolean => call.path === '/trades');
-  expect(execution?.body).toMatchObject({quoteId, allowSlippage: true});
+  refreshed = true;
+  await click('Вернуться к расчёту');
+  await screen.findByRole('button', {name: 'Зафиксировать цену на 3 секунды'});
   expect(calls.filter((call: Call): boolean => call.path === '/trade/quotes')).toHaveLength(1);
+  await fixPrice();
+  expect(screen.getByText('К списанию').parentElement).toHaveTextContent('825,00 BC');
+  const issued = calls.filter((call: Call): boolean => call.path === '/trade/quotes');
+  expect(issued).toHaveLength(2);
+  expect(issued[1]!.body.requestId).not.toEqual(issued[0]!.body.requestId);
+  expect(calls.some((call: Call): boolean => call.path === '/trades')).toBe(false);
+  await click('Подтвердить покупку');
+  expect(await screen.findByText(/Чек №84/)).toBeInTheDocument();
+  const executions = calls.filter((call: Call): boolean => call.path === '/trades');
+  expect(executions).toHaveLength(1);
+  expect(executions[0]!.body).toMatchObject({quoteId: nextId, allowSlippage: false});
+});
+
+it('returns a server-expired sale to calculation only on request', async (): Promise<void> => {
+  const calls = start('/asset/' + marketId + '/sell', ({path, body}: Call): Response => {
+    if (path === '/trade/quotes') return Response.json(quote('sell'));
+    return Response.json({requestId: body.requestId, kind: 'trade', status: 'rejected',
+      createdAt: expiresAt, code: 'quote_expired'}, {status: 409});
+  });
+  await fixPrice();
+  await click('Подтвердить продажу');
+  await screen.findByText('Срок фиксации истёк. Зафиксируйте цену заново.');
+  expect(calls.filter(({path}: Call): boolean => path === '/trade/preview')).toHaveLength(1);
+  expect(screen.queryByRole('button', {name: 'Подтвердить продажу'})).toBeNull();
+  await click('Вернуться к расчёту');
+  await screen.findByRole('button', {name: 'Зафиксировать цену на 3 секунды'});
+  expect(calls.filter(({path}: Call): boolean => path === '/trade/preview')).toHaveLength(2);
+  expect(calls.filter(({path}: Call): boolean => path === '/trades')).toHaveLength(1);
+  expect(sessionStorage.getItem('botx.pending.trading')).toBeNull();
 });
 
 it('recovers the committed result by key without submitting a second order', async (): Promise<void> => {

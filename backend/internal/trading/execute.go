@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +17,7 @@ import (
 type TradeCommand struct {
 	RequestID     string `json:"requestId"`
 	QuoteID       string `json:"quoteId"`
-	AllowSlippage bool   `json:"allowSlippage"`
+	AllowSlippage bool   `json:"allowSlippage"` // Retained for compatibility with stored request fingerprints.
 }
 
 type Receipt struct {
@@ -154,7 +153,7 @@ func (s *Service) executeTx(ctx context.Context, tx pgx.Tx, p identity.Principal
 	case "canceled":
 		r.Code = "quote_canceled"
 	case "active", "released":
-		if err = s.confirm(ctx, tx, p, policy, prior, c.AllowSlippage, &r); err != nil {
+		if err = s.confirm(ctx, tx, p, policy, prior, &r); err != nil {
 			return Result{}, err
 		}
 	default:
@@ -166,87 +165,59 @@ func (s *Service) executeTx(ctx context.Context, tx pgx.Tx, p identity.Principal
 	return r, nil
 }
 
-func equalRate(a, b string) bool {
-	if a == b {
-		return true
-	}
-	x, ok := new(big.Rat).SetString(a)
-	y, valid := new(big.Rat).SetString(b)
-	return ok && valid && x.Cmp(y) == 0
-}
-
-func (s *Service) confirm(ctx context.Context, tx pgx.Tx, p identity.Principal, policy economy.TradePolicy, prior quoteRecord, allowSlippage bool, r *Result) error {
+func (s *Service) confirm(ctx context.Context, tx pgx.Tx, p identity.Principal, policy economy.TradePolicy, prior quoteRecord, r *Result) error {
 	b, err := s.prepareBook(ctx, tx, prior.MarketID, p.ID, policy)
 	if err != nil {
 		return err
 	}
 	r.CreatedAt = b.at
-	fixed := b.owners[p.ID] == prior.QuoteID
-	rate := policy.BuyRate
-	if prior.Side == "sell" {
-		rate = policy.SellRate
-	}
+	// The deadline is evaluated after acquiring the book and wallet locks.
+	// An expired hold can never authorize a new order at market prices.
 	switch {
 	case !identity.Can(p, identity.Trade):
 		r.Code = "forbidden"
-	case !fixed && !allowSlippage:
+	case b.at.Before(prior.IssuedAt) || prior.expired(b.at) || b.owners[p.ID] != prior.QuoteID:
 		r.Code = "quote_expired"
-	case !fixed && !equalRate(prior.Rate, rate):
-		r.Code = "rate_changed"
 	default:
 		r.Code = b.market.tradeCode(policy, prior.Side, 0, b.at)
 	}
 	if r.Code != "" {
 		return b.reject(ctx, tx, policy.SellRate, prior.QuoteID, r.RequestID)
 	}
-	mode := "market"
-	var original *quoteRecord
-	if fixed {
-		mode = "fixed"
-		original = &prior
-	}
 	// Remove the player's own hold before checking funds.
 	_, err = tx.Exec(ctx, `UPDATE trade_quotes SET state='executed',consumed_by=$2 WHERE id=$1`, prior.QuoteID, r.RequestID)
 	if err != nil {
 		return err
 	}
-	v, err := s.project(ctx, tx, p.ID, prior.Order, b, policy, original)
+	v, err := s.project(ctx, tx, p.ID, prior.Order, b, policy, &prior)
 	if err != nil {
 		return err
-	}
-	if v.Code == "" && !fixed {
-		v.coverDelta, v.Code, err = b.admit(v.Terms, policy.SellRate, v.freeReserve, true)
-		if err != nil {
-			return err
-		}
 	}
 	if v.Code != "" {
 		r.Code = v.Code
 		return b.reject(ctx, tx, policy.SellRate, prior.QuoteID, r.RequestID)
 	}
-	if fixed {
-		v.coverDelta, err = b.remove(map[string]bool{prior.QuoteID: true}, policy.SellRate, v.order.QuantityDelta)
-		if err != nil {
-			return err
-		}
-		policy.Revision = prior.PolicyRevision
-		if prior.Side == "buy" {
-			policy.BuyRate = prior.Rate
-		} else {
-			policy.SellRate = prior.Rate
-		}
+	v.coverDelta, err = b.remove(map[string]bool{prior.QuoteID: true}, policy.SellRate, v.order.QuantityDelta)
+	if err != nil {
+		return err
+	}
+	policy.Revision = prior.PolicyRevision
+	if prior.Side == "buy" {
+		policy.BuyRate = prior.Rate
+	} else {
+		policy.SellRate = prior.Rate
 	}
 	if prior.connectionID != 0 {
 		p.Kind = "agent"
 	}
-	return s.fill(ctx, tx, p, prior, mode, policy, v, r)
+	return s.fill(ctx, tx, p, prior, policy, v, r)
 }
 
 func (b *quoteBook) reject(ctx context.Context, tx pgx.Tx, rate, id, key string) error {
 	return b.release(ctx, tx, rate, `UPDATE trade_quotes SET state='rejected',consumed_by=$2 WHERE id=$1 RETURNING id::text`, id, key)
 }
 
-func (s *Service) fill(ctx context.Context, tx pgx.Tx, p identity.Principal, prior quoteRecord, mode string, policy economy.TradePolicy, v preview, result *Result) error {
+func (s *Service) fill(ctx context.Context, tx pgx.Tx, p identity.Principal, prior quoteRecord, policy economy.TradePolicy, v preview, result *Result) error {
 	// The market lock also excludes a concurrent first position for this player.
 	var cost economy.Amount
 	err := tx.QueryRow(ctx, `SELECT cost_minor FROM positions WHERE market_id=$1 AND player_id=$2 FOR UPDATE`, v.MarketID, p.ID).Scan(&cost)
@@ -264,7 +235,7 @@ func (s *Service) fill(ctx context.Context, tx pgx.Tx, p identity.Principal, pri
 	if err != nil {
 		return err
 	}
-	r := Receipt{Terms: v.Terms, OperationID: post.OperationID, QuoteID: prior.QuoteID, ExecutionMode: mode,
+	r := Receipt{Terms: v.Terms, OperationID: post.OperationID, QuoteID: prior.QuoteID, ExecutionMode: "fixed",
 		QuotedGrossMinor: prior.GrossMinor, QuotedFeeMinor: prior.FeeMinor, QuotedNetMinor: prior.NetMinor, ExecutedAt: v.IssuedAt, BalanceMinor: post.Balance,
 		CostMinor: cost, RealizedMinor: realized,
 		PositionQuantity: v.PositionQuantity + v.order.QuantityDelta, ReserveQuantity: v.ReserveQuantity - v.order.QuantityDelta}

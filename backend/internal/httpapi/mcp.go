@@ -294,7 +294,7 @@ func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ra
 	addTool(srv, toolRead, "get_trade", "Чек сделки игрока.", func(ctx context.Context, a integrations.AgentAccess, in idInput) (any, error) {
 		return c.Trades.Trade(ctx, a.Principal, in.ID)
 	})
-	addTool(srv, toolAppend, "get_trade_quote", "Зафиксировать расчёт покупки (buy) или продажи (sell) целых акций на 3 секунды. После срока сделка возможна только по согласию игрока на текущую рыночную цену.", func(ctx context.Context, a integrations.AgentAccess, in integrations.AgentTradeQuoteCommand) (any, error) {
+	addTool(srv, toolAppend, "get_trade_quote", "Зафиксировать цену покупки (buy) или продажи (sell) целых акций на 3 секунды. Если срок истёк, запросите новую котировку с новым requestId.", func(ctx context.Context, a integrations.AgentAccess, in integrations.AgentTradeQuoteCommand) (any, error) {
 		q, err := c.IssueTradeQuote(ctx, a, in)
 		if err == nil && q.Code != "" {
 			return struct {
@@ -305,7 +305,7 @@ func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ra
 		return q, err
 	})
 	for _, side := range []string{"buy", "sell"} {
-		addTool(srv, toolChange, side+"_shares", "Попросить игрока подтвердить котировку в Mini App. Цена гарантирована 3 секунды; после срока исполнение по рынку требует согласия игрока. Проверить статус через get_operation.", func(ctx context.Context, a integrations.AgentAccess, in integrations.AgentTradeCommand) (any, error) {
+		addTool(srv, toolChange, side+"_shares", "Попросить игрока подтвердить сделку в Mini App. На подтверждение есть 3 секунды с момента выдачи котировки. Если срок истёк, запросите новую котировку и создайте новое поручение. Статус можно проверить через get_operation.", func(ctx context.Context, a integrations.AgentAccess, in integrations.AgentTradeCommand) (any, error) {
 			return c.RequestTrade(ctx, a, side, in)
 		})
 	}

@@ -66,37 +66,58 @@ func TestDividendBuyout(t *testing.T) {
 	}
 }
 
-func TestDividendMarketExecution(t *testing.T) {
+func checkDividendTradeSources(t *testing.T, s *Service, trades int) {
+	t.Helper()
+	checkTrades(t, s, trades)
+	var costs, fills, times int
+	must(t, s.db.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM dividend_costs),
+ (SELECT count(*) FROM dividend_fills), (SELECT count(*) FROM dividend_quote_times)`).Scan(&costs, &fills, &times))
+	// The opening quote precedes the first trade.
+	if costs != trades || fills != trades || times != trades+1 {
+		t.Fatal("unexpected dividend sources", costs, fills, times)
+	}
+}
+
+func TestDividendQuoteExpiryAndReissue(t *testing.T) {
 	s, set := tradingFixture(t)
 	ctx, p := t.Context(), player(2)
 	q := quoted(t, s, p, Order{1, "buy", 3})
 	trade(t, s, player(3), "other", Order{1, "buy", 3})
 	set(q.ExpiresAt)
-	cmd := TradeCommand{RequestID: "market", QuoteID: q.QuoteID, AllowSlippage: true}
+	cmd := TradeCommand{RequestID: "expired-with-slippage", QuoteID: q.QuoteID, AllowSlippage: true}
 	result, err := s.Execute(ctx, p, cmd)
 	must(t, err)
-	if result.Receipt == nil || result.Receipt.ExecutionMode != "market" {
+	if result.Status != "rejected" || result.Code != "quote_expired" || result.Receipt != nil {
 		t.Fatal(result)
 	}
-	checkBookedCost(t, s, *result.Receipt, q.ExpiresAt, result.Receipt.GrossMinor-80411)
+	checkDividendTradeSources(t, s, 1)
+
+	set(q.ExpiresAt.Add(time.Second))
+	fresh := quoted(t, s, p, q.Order)
+	if fresh.QuoteID == q.QuoteID || fresh.GrossMinor <= q.GrossMinor {
+		t.Fatal(q, fresh)
+	}
+	result, err = s.Execute(ctx, p, TradeCommand{RequestID: "fresh", QuoteID: fresh.QuoteID})
+	must(t, err)
+	if result.Status != "confirmed" || result.Receipt == nil || result.Receipt.ExecutionMode != "fixed" ||
+		result.Receipt.QuoteID != fresh.QuoteID || result.Receipt.Terms != fresh.Terms {
+		t.Fatal(result)
+	}
+	checkBookedCost(t, s, *result.Receipt, fresh.IssuedAt, fresh.GrossMinor-80411)
 	settings(t, s, map[string]string{"sellRate": "0"})
 	sold := trade(t, s, p, "zero-fee", Order{1, "sell", 3})
 	if sold.FeeMinor != 0 {
 		t.Fatal(sold)
 	}
-	checkBookedCost(t, s, sold, q.ExpiresAt, 80410-sold.GrossMinor)
+	checkBookedCost(t, s, sold, fresh.IssuedAt, 80410-sold.GrossMinor)
 	expired := quoted(t, s, p, Order{1, "buy", 1})
 	set(expired.ExpiresAt)
 	rejected, err := s.Execute(ctx, p, TradeCommand{RequestID: "expired", QuoteID: expired.QuoteID})
 	must(t, err)
-	if rejected.Status != "rejected" || rejected.Receipt != nil {
+	if rejected.Status != "rejected" || rejected.Code != "quote_expired" || rejected.Receipt != nil {
 		t.Fatal(rejected)
 	}
-	var n int
-	must(t, s.db.QueryRow(ctx, "SELECT count(*) FROM dividend_costs").Scan(&n))
-	if n != 3 {
-		t.Fatal(n)
-	}
+	checkDividendTradeSources(t, s, 3)
 }
 
 func TestDividendSourceRollback(t *testing.T) {

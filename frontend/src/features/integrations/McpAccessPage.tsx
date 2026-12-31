@@ -4,7 +4,7 @@ import type {ChangeEvent, FormEvent, ReactElement, RefObject} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
 import {activeFor, agentLabel, AgentLoginError, finishAgentLogin} from '../../shared/data/integrations-client';
 import type {AgentConnection, AgentIntent, Authorization, IntegrationsClient, SubmitIntegration} from '../../shared/data/integrations-client';
-import {intentName, useExpired} from './AgentConfirmationPage';
+import {intentExpiresAtMs, intentName, tradeDeadlineMs, useExpired, useTradeClock} from './AgentConfirmationPage';
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {Button} from '../../shared/ui/Button';
 import {useScreenBackDisabled} from '../../shared/ui/useScreenBackDisabled';
@@ -288,8 +288,15 @@ export function ConnectedAgentAccess({userId, admin, client, submit, agents, int
   const [guide, setGuide] = useState(false);
   const [code, setCode] = useState('');
   const active = agents.items.filter((a: AgentConnection): boolean => !a.revokedAt);
-  const pending = intents?.items.filter((i: AgentIntent): boolean => i.status === 'pending' && activeFor(active, i)) ?? [];
-  const history = intents?.items.filter((i: AgentIntent): boolean => i.status !== 'pending') ?? [];
+  const items = intents?.items ?? [];
+  const {now} = useTradeClock(items.map(tradeDeadlineMs));
+  const pending: AgentIntent[] = [];
+  const history: AgentIntent[] = [];
+  for (const item of items) {
+    if (item.status !== 'pending') history.push(item);
+    else if (tradeDeadlineMs(item) <= now) history.push({...item, status: 'expired'});
+    else if (activeFor(active, item)) pending.push(item);
+  }
   if (revoke) return <section className={`${styles.page} ${styles.confirm}`}>
     <h1>Отозвать доступ?</h1>
     <Identity agent={revoke} userId={userId} />
@@ -300,7 +307,7 @@ export function ConnectedAgentAccess({userId, admin, client, submit, agents, int
 
   const link = (i: AgentIntent): ReactElement => <Link className={styles.intent} key={i.id} to={'/integrations/mcp/intents/' + i.id}>
     <strong>{intentName(i)}</strong>
-    <small>{agentLabel(i.clientId)} · №{i.id} · {i.status === 'pending' ? 'до ' + new Date(i.expiresAt).toLocaleTimeString('ru-RU') :
+    <small>{agentLabel(i.clientId)} · №{i.id} · {i.status === 'pending' ? 'до ' + new Date(intentExpiresAtMs(i)).toLocaleTimeString('ru-RU') :
       {confirmed: 'Выполнено', declined: 'Отклонено', rejected: 'Отказ', expired: 'Срок истёк'}[i.status]}</small>
   </Link>;
   return <section className={styles.page}>

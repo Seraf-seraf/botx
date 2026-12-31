@@ -35,8 +35,6 @@ type ClientTools struct {
 	Listings  *listing.Service
 }
 
-const agentTradeIntentLifetime = 30 * time.Second
-
 type AgentTradeCommand struct {
 	RequestID string `json:"requestId"`
 	QuoteID   string `json:"quoteId"`

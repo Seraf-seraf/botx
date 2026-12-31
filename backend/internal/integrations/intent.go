@@ -58,8 +58,8 @@ func (s *Service) Decide(ctx context.Context, p identity.Principal, id int64, cm
 	return s.decide(ctx, p, id, cmd, confirm, s.executeIntentTx)
 }
 
-// DecideWithSlippage records the player's explicit Mini App choice for an
-// agent trade. MCP callers use Decide and cannot supply this choice.
+// DecideWithSlippage preserves the legacy Mini App flag in both request
+// fingerprints. It cannot authorize execution after quote expiry.
 func (s *Service) DecideWithSlippage(ctx context.Context, p identity.Principal, id int64, cmd Command, allowSlippage bool) (Intent, error) {
 	execute := func(ctx context.Context, tx pgx.Tx, p identity.Principal, i Intent) (string, any, error) {
 		return s.executeIntentTxWithSlippage(ctx, tx, p, i, allowSlippage)
@@ -98,6 +98,11 @@ func readIntent(row pgx.Row, now time.Time) (Intent, error) {
 	if i.Audience == "client" && (i.Kind == "buy_shares" || i.Kind == "sell_shares") && len(i.Terms) != 0 {
 		var quote trading.Quote
 		if json.Unmarshal(i.Terms, &quote) == nil {
+			// Older intents stored a longer confirmation window. Apply the
+			// original quote deadline without changing completed trade receipts.
+			if (i.Status == "pending" || i.Status == "expired") && quote.ExpiresAt.Before(i.ExpiresAt) {
+				i.ExpiresAt = quote.ExpiresAt
+			}
 			quote.ServerTime = now.UTC().Truncate(time.Microsecond)
 			if terms, marshalErr := json.Marshal(quote); marshalErr == nil {
 				i.Terms = terms
@@ -146,7 +151,7 @@ func (s *Service) CreateIntent(ctx context.Context, a AgentAccess, cmd IntentInp
 		// read. The intent fingerprint stores the immutable issued snapshot.
 		quote.State = "active"
 		quote.ServerTime = quote.IssuedAt
-		cmd.ExpiresAt = quote.IssuedAt.Add(agentTradeIntentLifetime)
+		cmd.ExpiresAt = quote.ExpiresAt
 		cmd.Terms = quote
 	}
 	terms, err := json.Marshal(cmd.Terms)
@@ -316,9 +321,7 @@ func (s *Service) decideWithSlippage(ctx context.Context, p identity.Principal, 
 	if err := postgres.IntegrationCommands.Serialize(ctx, tx, p.ID); err != nil {
 		return Intent{}, err
 	}
-	row := tx.QueryRow(ctx, lockIntentQuery, p.ID, id)
-	readAt := s.now()
-	i, err := scanIntent(row)
+	i, err := readIntent(tx.QueryRow(ctx, lockIntentQuery, p.ID, id), s.now())
 	if err != nil {
 		return Intent{}, err
 	}
@@ -334,7 +337,7 @@ func (s *Service) decideWithSlippage(ctx context.Context, p identity.Principal, 
 	}
 	// Expiry observed on read must survive a clock adjustment. Check again
 	// after the row locks and replay lookup in case the deadline passed.
-	before := visibleIntent(i, readAt)
+	before := i
 	now := s.now().UTC().Truncate(time.Microsecond)
 	switch decideIntent(before, cmd.ExpectedRevision, confirm, now) {
 	case decisionExpire:
