@@ -8,9 +8,10 @@ import {ConnectedEconomy} from '../features/admin/AdminEconomyPage';
 import {ConnectedAudit, operationAuditPath} from '../features/admin/AdminAuditPage';
 import {TreasuryForm} from '../features/admin/AdminReservePage';
 import {EconomySettingsForm} from '../features/admin/EconomySettingsForm';
-import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
+import {useWalletData} from '../features/wallet/WalletPage';
+import {useCallback, useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {ReactElement} from 'react';
-import {createHashRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate} from 'react-router-dom';
+import {createHashRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useMatch, useNavigate, useParams} from 'react-router-dom';
 import {getTelegramApp} from '../shared/telegram/bridge';
 import {useTelegram} from '../shared/telegram/useTelegram';
 import {Button} from '../shared/ui/Button';
@@ -27,10 +28,25 @@ import {AppShell} from '../shared/ui/AppShell';
 import {MarketNavigation} from '../shared/ui/MarketNavigation';
 import styles from '../pages/Pages.module.css';
 
+const ownerDividendsPath = '/owner/bots/:botId/dividends';
+const marketDividendsPath = '/admin/markets/:marketId/dividends';
+
+function BotDividendSettings({source}: {source: ServerSource}): ReactElement | null {
+  const {botId, marketId} = useParams();
+  const resolveBot = useCallback(async (signal: AbortSignal): Promise<string> =>
+    (await source.pricing.metrics(marketId ?? '', signal)).botId, [source, marketId]);
+  const {data, notice} = useWalletData(positiveInt64(marketId) ? resolveBot : undefined);
+  if (!positiveInt64(botId ?? marketId)) return <Navigate replace to="/balance" />;
+  const id = botId ?? data;
+  return id ? <EconomySettingsForm key={id} source={source} group="dividends" botId={id} /> : notice;
+}
+
 function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   const state = useSyncExternalStore(source.subscribe, source.snapshot);
   const navigate = useNavigate();
   const {pathname, search, key, state: routeState} = useLocation();
+  const ownerDividends = useMatch(ownerDividendsPath);
+  const marketDividends = useMatch(marketDividendsPath);
   const {app, state: telegram} = useTelegram();
   const active = telegram.active;
   const [launch, setLaunch] = useState((): {pathname: string; path: string} | undefined => {
@@ -68,8 +84,14 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   }, [pathname, search, navigate]);
   const returnToTab = (): void => {void navigate(homeTab.current, {replace: true});};
   const back = (): void => {
-    if (routeState?.fromReceipt || routeState?.fromAuditEvent || routeState?.fromAuditList) {
+    if (routeState?.fromReceipt || routeState?.fromAuditEvent || routeState?.fromAuditList ||
+      routeState?.fromBotSettings || ownerDividends && routeState?.ownerBack) {
       void navigate(-1);
+      return;
+    }
+    if (ownerDividends || marketDividends) {
+      void navigate(ownerDividends ? '/owner/bots/' + ownerDividends.params.botId :
+        '/admin/markets/' + marketDividends?.params.marketId, {replace: true});
       return;
     }
     if (pathname.startsWith('/admin/audit/')) {
@@ -87,14 +109,14 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
     }
     void navigate(pathname.startsWith('/admin/') ? '/admin' : '/balance');
   };
-  const ownerRoute = pathname.startsWith('/owner/');
+  const ownerRoute = pathname.startsWith('/owner/') && !ownerDividends;
   const editorialRoute = isEditorialRoute(pathname);
   const newsRoute = isNewsRoute(pathname);
   const integrationRoute = isIntegrationRoute(pathname);
   const adminListings = pathname === '/admin/listings' || pathname.startsWith('/admin/listings/');
   const paymentRoute = isPaymentRoute(pathname);
   const transferRoute = isTransferRoute(pathname);
-  const pricingRoute = isPricingRoute(pathname);
+  const pricingRoute = isPricingRoute(pathname) && !marketDividends;
   const ratingRoute = isRatingRoute(pathname);
   const tradingRoute = isTradingRoute(pathname);
   useEffect(() => {
@@ -218,6 +240,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
           <Button onClick={() => void source.recover()}>Проверить результат операции</Button>
         )}
         <Routes>
+          <Route path={ownerDividendsPath} element={<BotDividendSettings source={source} />} />
           <Route path="/profile" element={<ConnectedProfile userId={state.user.id} admin={admin} />} />
           <Route
             path="/balance"
@@ -264,6 +287,8 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
                 element={<EconomySettingsForm source={source} group="start" />}
               />
               <Route path="/admin/settings/dividends" element={<EconomySettingsForm source={source} group="dividends" />} />
+              <Route path="/admin/bots/:botId/dividends" element={<BotDividendSettings source={source} />} />
+              <Route path={marketDividendsPath} element={<BotDividendSettings source={source} />} />
               <Route path="/admin/fees" element={<EconomySettingsForm source={source} group="fees" />} />
               <Route
                 path="/admin/settings/limits"

@@ -29,9 +29,7 @@ func TestDividendViews(t *testing.T) {
 	f.at = f.at.Add(dayLength)
 	f.trade(t, 2, "sell", 10)
 	f.at = f.at.Add(12 * time.Hour)
-	economyView, err := f.money.GetEconomy(ctx, actor(1))
-	check(t, err)
-	f.adjust(t, economyView.Reserve, "drain")
+	// A bot without a wallet has no available funds, even with a full reserve.
 	check(t, f.RunDue(ctx))
 	mine, err := f.Mine(ctx, owner, "")
 	check(t, err)
@@ -48,7 +46,7 @@ func TestDividendViews(t *testing.T) {
 	if view.Latest == nil || view.Latest.Rate != "3" || view.Latest.Deficit != nil || view.Latest.Average != "55400" {
 		t.Fatal(view)
 	}
-	f.adjust(t, -1662, "restore")
+	f.fundBot(t, 1, 1662, "top-up")
 	check(t, f.RunDue(ctx))
 	mine, err = f.Mine(ctx, owner, "")
 	check(t, err)
@@ -73,7 +71,17 @@ func TestDividendViews(t *testing.T) {
 	if _, err = history.Receipt(ctx, other, 0, id); err != economy.ErrMissing {
 		t.Fatal(err)
 	}
-	if _, err = history.BotReceipt(ctx, payments.BotPrincipal{ID: 1, Scopes: []string{"history"}}, id); err != economy.ErrMissing {
+	bot := payments.BotPrincipal{ID: 1, Scopes: []string{"history"}}
+	debit, err := history.BotReceipt(ctx, bot, id)
+	check(t, err)
+	if debit.Dividend == nil || *debit.Dividend != *entry.Dividend || debit.Amount != -1662 || debit.Transfer != nil {
+		t.Fatal(debit)
+	}
+	_, err = f.db.Exec(ctx, `INSERT INTO bots(telegram_id,owner_user_id,username) VALUES(51,3,'other_bot');
+ INSERT INTO wallets(kind,owner_id) VALUES('bot',2)`)
+	check(t, err)
+	bot.ID = 2
+	if _, err = history.BotReceipt(ctx, bot, id); err != economy.ErrMissing {
 		t.Fatal(err)
 	}
 }

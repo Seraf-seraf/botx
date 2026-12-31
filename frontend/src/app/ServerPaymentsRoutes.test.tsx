@@ -148,6 +148,58 @@ it('reloads the effective settings after recovering an accepted change', async (
   expect(calls.filter(({method}) => method === 'PATCH')).toHaveLength(1);
 });
 
+it('identifies the bot, initiator and UTC day for a dividend settings audit event', async (): Promise<void> => {
+  const values = {dividendEnabled: 'true', dividendBaseRate: '0', dividendCostShareRate: '66.67'};
+  const event = {
+    id: '18', kind: 'settings', reason: 'Настройка выплат', actorId: '23', createdAt,
+    parameters: {botId: '9007199254740993', expectedDividendDay: '2026-12-28',
+      values, clear: ['dividendMaxBonusRate']},
+    result: {kind: 'settings', status: 'confirmed', revision: '2',
+      before: {dividendEnabled: 'false', dividendMaxBonusRate: '1.5'}, after: values},
+  };
+  const calls = start('/admin/audit', ({path}: Call): Response =>
+    Response.json(path === '/admin/economy/audit/18' ? event : {items: [event]}), true);
+  fireEvent.click(await screen.findByRole('link', {name: /Настройки дивидендов.*Бот №9007199254740993/}));
+  expect((await screen.findByText('Инициатор')).nextElementSibling).toHaveTextContent('№23');
+  expect(screen.queryByText('Администратор')).toBeNull();
+  expect(screen.getByText('Бот').nextElementSibling).toHaveTextContent('№9007199254740993');
+  expect(screen.getByText('Дата действия').nextElementSibling).toHaveTextContent('28.12.2026 UTC');
+  expect(screen.getByText('Начисление дивидендов').nextElementSibling).toHaveTextContent('Выключено → Включено');
+  expect(screen.getByText('Базовая ставка, %').nextElementSibling).toHaveTextContent('По умолчанию → 0');
+  expect(screen.getByText('Максимальный бонус, %').nextElementSibling).toHaveTextContent('1,5 → По умолчанию');
+  expect(screen.getByText('Доля издержек на бонус, %').nextElementSibling).toHaveTextContent('По умолчанию → 66,67');
+  expect(document.body).not.toHaveTextContent(/dividend[A-Z]|botId|expectedDividendDay/);
+  expect(screen.queryByRole('button', {name: 'К квитанции'})).toBeNull();
+  expect(calls.every(({method}: Call): boolean => method === 'GET')).toBe(true);
+});
+
+it('shows rejected bot dividend settings as requested values only', async (): Promise<void> => {
+  start('/admin/audit/19', (): Response => Response.json({
+    id: '19', kind: 'settings', reason: 'Корректировка', actorId: '1', createdAt,
+    parameters: {botId: '14', expectedDividendDay: '2026-12-28', values: {dividendEnabled: 'false'}, clear: ['dividendBaseRate']},
+    result: {kind: 'settings', status: 'rejected', code: 'stale', revision: '3'},
+  }), true);
+  expect((await screen.findByText('Результат')).nextElementSibling).toHaveTextContent('Отказ (данные изменились)');
+  expect(screen.getByText('Инициатор').nextElementSibling).toHaveTextContent('№1');
+  expect(screen.getByText('Дата в запросе').nextElementSibling).toHaveTextContent('28.12.2026 UTC');
+  expect(screen.getByText('Запрошенные значения')).toBeVisible();
+  expect(screen.getByText('Начисление дивидендов').nextElementSibling).toHaveTextContent(/^Выключено$/);
+  expect(screen.getByText('Базовая ставка, %').nextElementSibling).toHaveTextContent(/^По умолчанию$/);
+  expect(document.body).not.toHaveTextContent(/stale|dividend[A-Z]|Администратор|→/);
+  expect(screen.queryByRole('button', {name: 'К квитанции'})).toBeNull();
+});
+
+it('keeps global dividend settings attributed to the administrator', async (): Promise<void> => {
+  start('/admin/audit/20', (): Response => Response.json({
+    id: '20', kind: 'settings', reason: 'Общая ставка', actorId: '7', createdAt,
+    parameters: {expectedDividendDay: '2026-12-28', values: {dividendBaseRate: '3'}},
+    result: {kind: 'settings', status: 'confirmed', revision: '4', after: {dividendBaseRate: '3'}},
+  }), true);
+  expect((await screen.findByText('Администратор')).nextElementSibling).toHaveTextContent('№7');
+  expect(screen.queryByText('Бот')).toBeNull();
+  expect(screen.queryByText('Инициатор')).toBeNull();
+});
+
 it('returns from a financial audit item to its recorded receipt, then to the event list', async (): Promise<void> => {
   const event = {
     id: '18', kind: 'adjust', reason: 'Корректировка начисления', actorId: '1', createdAt,

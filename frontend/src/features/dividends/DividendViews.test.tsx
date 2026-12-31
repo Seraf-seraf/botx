@@ -20,7 +20,7 @@ it('shows the last yield separately from the active policy and an empty period',
   view.rerender(<MarketYield data={{enabled: false, latest}} />);
   expect(screen.getByText('1,04%')).toBeVisible();
   expect(screen.getByText('База 1% · Бонус 0,04%')).toBeVisible();
-  expect(screen.getByText(/05.03.2026 UTC · Ожидает пополнения/)).toBeVisible();
+  expect(screen.getByText(/05.03.2026 UTC · Ожидает пополнения кошелька бота/)).toBeVisible();
   expect(screen.getByText(/отключено/)).toBeVisible();
   view.rerender(<MarketYield data={{enabled: true, latest: {...latest, status: 'paid'}}} />);
   expect(screen.getByText(/Выплачено/)).toBeVisible();
@@ -39,6 +39,7 @@ it('retries, separates credits from pending and clears personal data on session 
   expect(screen.getAllByText('1,05 BC')).toHaveLength(2);
   expect(screen.getAllByText('0,99 BC')).toHaveLength(2);
   expect(screen.getByText(/не входят в доступный баланс/)).toBeVisible();
+  expect(screen.getByText(/06.03.2026 UTC · Ожидает пополнения кошелька бота/)).toBeVisible();
   expect(refresh).toHaveBeenCalledOnce();
   const next = new ServerSource('b');
   vi.spyOn(next.api, 'request').mockResolvedValue({paidMinor: '0', pendingMinor: '0', items: []});
@@ -72,6 +73,7 @@ it('shows the deficit only for the authorised session', async () => {
   vi.spyOn(source.api, 'request').mockResolvedValue(report);
   const view = render(<AdminDividends source={source} />, {wrapper: MemoryRouter});
   expect(await screen.findByText('Не хватает 0,34 BC')).toBeVisible();
+  expect(screen.getByText(/Ожидает пополнения кошелька бота/)).toBeVisible();
   const other = new ServerSource('b');
   vi.spyOn(other.api, 'request').mockRejectedValue(new ApiError(403, 'forbidden'));
   view.rerender(<AdminDividends source={other} />);
@@ -79,7 +81,10 @@ it('shows the deficit only for the authorised session', async () => {
   expect(await screen.findByText('Недостаточно прав.')).toBeVisible();
 });
 
-it('reviews the next UTC policy, resets a rate and catches a stale revision', async () => {
+it('reviews the next UTC policy, resets a rate and catches a stale revision', async ({onTestFinished}) => {
+  vi.useFakeTimers({toFake: ['Date']});
+  vi.setSystemTime(new Date('2026-03-05T12:00:00Z'));
+  onTestFinished(() => {vi.useRealTimers();});
   const source = new ServerSource('a');
   vi.spyOn(source.api, 'request').mockImplementation(async (path) => path === '/admin/dividends' ? report :
     {values: {dividendBaseRate: '0'}, resetValues: {dividendBaseRate: '1'}, revision: '2'});
@@ -87,6 +92,8 @@ it('reviews the next UTC policy, resets a rate and catches a stale revision', as
     status: 'rejected', code: 'stale', amountMinor: '0', revision: '3'});
   render(<EconomySettingsForm source={source} group="dividends" />);
   fireEvent.change(await screen.findByLabelText('Базовая ставка, %'), {target: {value: ''}});
+  expect(screen.getByRole('heading', {name: 'Дивиденды по умолчанию'})).toBeVisible();
+  expect(screen.getByText(/из кошелька бота.*только его выплаты/)).toBeVisible();
   fireEvent.change(screen.getByLabelText('Начисление дивидендов'), {target: {value: 'true'}});
   fireEvent.change(screen.getByLabelText('Максимальный бонус, %'), {target: {value: '100,01'}});
   expect(screen.getByRole('alert')).toHaveTextContent('от 0 до 100');
@@ -119,9 +126,10 @@ it('separates active rates from the draft and renews the review at UTC midnight'
     await act(async () => {await vi.advanceTimersByTimeAsync(0);});
     expect(screen.getByText(/База 1%/)).toBeVisible();
     fireEvent.change(screen.getByLabelText('Базовая ставка, %'), {target: {value: '4'}});
-    expect(screen.getByText('В плане · 3%')).toBeVisible();
+    expect(screen.queryByText(/В плане/)).toBeNull();
     fireEvent.change(screen.getByLabelText('Причина'), {target: {value: 'Смена ставок'}});
     fireEvent.click(screen.getByText('Проверить изменения'));
+    expect(screen.getByText('3% → 4%')).toBeVisible();
     expect(screen.getByText(/06.03.2026 UTC/)).toBeVisible();
     await act(async () => {await vi.advanceTimersByTimeAsync(1000);});
     expect(send).not.toHaveBeenCalled();
@@ -133,7 +141,7 @@ it('separates active rates from the draft and renews the review at UTC midnight'
     await act(async () => {fireEvent.click(screen.getByText('Подтвердить'));});
     expect(send).toHaveBeenCalledWith('/admin/economy/settings',
       expect.objectContaining({expectedDividendDay: '2026-03-07'}), 'PATCH');
-    expect(screen.getByText(/Ревизия 3/)).toBeVisible();
+    expect(screen.getByText('Настройки сохранены.')).toBeVisible();
   } finally {
     vi.useRealTimers();
   }

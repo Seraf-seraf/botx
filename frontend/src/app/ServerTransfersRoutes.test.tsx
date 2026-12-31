@@ -546,6 +546,42 @@ it('links the full wallet row to each receipt and keeps the initial grant read-o
   expect(window.location.hash).toBe('#/wallet/history');
 });
 
+it('shows dividend debits and their receipts in the issuing bot wallet', async (): Promise<void> => {
+  const entry = {
+    kind: 'dividend', operationId: '52', amountMinor: '-150', afterMinor: '50', createdAt,
+    dividend: {marketId: '4', ticker: 'NAVI', day: '2026-12-26', baseMinor: '100', bonusMinor: '50'},
+  };
+  const history = '/wallet/history?botId=' + bot.id;
+  start(history, ({path}: Call): Response => {
+    if (path === history) return Response.json({items: []});
+    if (path === history + '&kind=dividend') return Response.json({items: [entry]});
+    if (path === '/operations/52?botId=' + bot.id) return Response.json(entry);
+    return missing();
+  });
+  await click('Дивиденды');
+  const payment = await screen.findByRole('link', {name: /NAVI · за 26.12.2026 UTC/});
+  expect(payment).toHaveTextContent('−1,50 BC');
+  fireEvent.click(payment);
+  expect(await screen.findByRole('heading', {name: 'Чек №52'})).toBeVisible();
+  expect(screen.getByText('−1,50 BC')).toBeVisible();
+  expect(screen.getByText('1,00 BC')).toBeVisible();
+  await click('История операций');
+  expect(await screen.findByRole('button', {name: 'Дивиденды'})).toHaveAttribute('aria-pressed', 'true');
+});
+
+it.each([
+  ['', '-150'], ['?botId=' + bot.id, '150'], ['?botId=' + bot.id, '-149'],
+])('rejects a dividend receipt with an inconsistent sign or amount (%s, %s)', async (query, amountMinor) => {
+  const entry = {
+    kind: 'dividend', operationId: '52', amountMinor, afterMinor: '50', createdAt,
+    dividend: {marketId: '4', ticker: 'NAVI', day: '2026-12-26', baseMinor: '100', bonusMinor: '50'},
+  };
+  const path = '/operations/52' + query;
+  start(path, (call: Call): Response => call.path === path ? Response.json(entry) : missing());
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Не удалось получить данные/);
+  expect(screen.queryByText('NAVI')).toBeNull();
+});
+
 it('loads both kinds of transfers, follows cursors and keeps private fields out of incoming receipts', async (): Promise<void> => {
   const entry = {
     kind: 'transfer', operationId: '51', amountMinor: '25000', afterMinor: '35000', feeMinor: '125', createdAt,

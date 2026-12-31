@@ -132,7 +132,7 @@ func agentEnvWithMarkets(t *testing.T, audience string, count int) *clientEnv {
 	e := &clientEnv{db: db, admin: player(1), player: player(2), owner: player(3)}
 	e.clock.Store(time.Now().UTC().Truncate(time.Second).UnixMicro())
 	services := integrations.NewTestServices(db, e.now)
-	services.Dividends = dividends.NewService(db, e.now, services.Trades.ReleaseExpiredTx)
+	services.Dividends = dividends.NewService(db, e.now)
 	e.svc = integrations.NewService(db, e.now, services)
 	e.trade = services.Trades
 	e.money = services.Money
@@ -883,12 +883,18 @@ func TestClientDividendTools(t *testing.T) {
 	}
 	e.rejected(t, "list_my_dividends", object{"userId": "3"})
 	e.settings(t, map[string]string{"dividendEnabled": "true"})
+	funding := object{"recipient": object{"kind": "bot", "id": "1"}, "amountMinor": "10000", "message": "dividends"}
+	funding["confirmation"] = e.call(t, "get_transfer_quote", funding)["confirmation"]
+	funding["requestId"] = "fund-bot"
+	if result := e.call(t, "transfer_bc", funding); result["status"] != "confirmed" {
+		t.Fatal(result)
+	}
 	q := e.quote(t, "buy")
 	i := e.call(t, "buy_shares", object{"requestId": "buy", "quoteId": q["quoteId"]})
 	e.decide(t, i, "confirm", 200)
 	// Advance settlement alone so the short-lived HTTP and OAuth grants remain valid.
 	clock := func() time.Time { return e.now().Add(48 * time.Hour) }
-	check(t, dividends.NewService(e.db, clock, e.trade.ReleaseExpiredTx).RunDue(t.Context()))
+	check(t, dividends.NewService(e.db, clock).RunDue(t.Context()))
 	mine := e.call(t, "list_my_dividends", object{})
 	if mine["paidMinor"] == "0" || !reflect.DeepEqual(mine, e.http(t, "GET", "/dividends/me", nil, 200)) {
 		t.Fatal(mine)

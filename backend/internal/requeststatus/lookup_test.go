@@ -20,6 +20,7 @@ func TestLookup(t *testing.T) {
 	admin := identity.NewPolicy([]int64{user.TelegramID}).Player(user)
 	bot := economy.WalletRef{Kind: "bot", ID: 7}
 	const reward = `{"kind":"reward","quote":{"sender":{"kind":"bot","id":"7"}}}`
+	const dividends = `{"kind":"settings","botId":"7","status":"confirmed"}`
 	for _, tc := range []struct {
 		name    string
 		actor   identity.Principal
@@ -55,6 +56,16 @@ func TestLookup(t *testing.T) {
 		{name: "reserve admin", actor: admin, raw: `{"kind":"reserve"}`,
 			want: economy.Result{Kind: "reserve"}},
 		{name: "reserve role lost", actor: player, raw: `{"kind":"reserve"}`,
+			wantErr: identity.ErrForbidden},
+		{name: "bot dividend receipt", actor: player, raw: dividends, botIDs: []int64{bot.ID},
+			want: economy.Result{Kind: "settings", BotID: bot.ID, Status: "confirmed"}},
+		{name: "bot dividend administrator", actor: admin, raw: dividends,
+			want: economy.Result{Kind: "settings", BotID: bot.ID, Status: "confirmed"}},
+		{name: "bot dividend receipt after ownership loss", actor: player, raw: dividends, botIDs: []int64{bot.ID}, botErr: economy.ErrMissing,
+			wantErr: economy.ErrMissing},
+		{name: "bot dividend ownership check failed", actor: player, raw: dividends, botIDs: []int64{bot.ID}, botErr: context.Canceled,
+			wantErr: context.Canceled},
+		{name: "global settings remain private", actor: player, raw: `{"kind":"settings","before":{"issueUser":"true"}}`,
 			wantErr: identity.ErrForbidden},
 		{name: "pause", actor: admin, raw: `{"kind":"permission_pause"}`,
 			wantErr: economy.ErrMissing},

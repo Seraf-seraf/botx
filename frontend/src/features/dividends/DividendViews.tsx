@@ -11,7 +11,7 @@ import styles from './DividendViews.module.css';
 const status: Record<DividendDay['status'], string> = {
   paid: 'Выплачено',
   calculated: 'Ожидает выплаты',
-  pending_reserve: 'Ожидает пополнения резерва',
+  pending_reserve: 'Ожидает пополнения кошелька бота',
   no_payout: 'Без выплаты',
 };
 

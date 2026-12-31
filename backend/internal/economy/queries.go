@@ -60,11 +60,9 @@ func RequestKind(raw json.RawMessage) (string, error) {
 }
 
 func (s *Service) lookup(ctx context.Context, p identity.Principal, key string) (Result, error) {
-	raw, _, err := (Actor{UserID: p.ID}).Request(ctx, s.db, key)
-	if err != nil {
-		return Result{}, err
-	}
-	return DecodeResult(p, raw)
+	return ReadUserRequest(ctx, s.beginCommand, p, key, func(raw json.RawMessage, authorizeBot func(int64) error) (Result, error) {
+		return DecodeUserResult(p, raw, authorizeBot)
+	})
 }
 
 // A participant sees only their own leg of an operation.

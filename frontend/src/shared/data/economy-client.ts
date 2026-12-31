@@ -256,6 +256,8 @@ export interface EconomyEvent {
   createdAt: string;
   kind: string;
   parameters: {
+    botId?: string;
+    expectedDividendDay?: string;
     target?: string;
     ownerId?: string;
     amountMinor?: string;

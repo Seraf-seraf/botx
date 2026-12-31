@@ -1,4 +1,4 @@
-import type {EconomyClient} from './economy-client';
+import type {EconomyClient, Policy as EconomyPolicy} from './economy-client';
 import {count, decimal, positiveInt64, record} from './wire-values';
 
 export interface DividendReceipt {
@@ -27,6 +27,29 @@ interface Page<T> {items: T[]; nextCursor?: string}
 export interface MyDividends extends Page<Credit> {paidMinor: string; pendingMinor: string}
 interface Policy {day: string; enabled: boolean; baseRate: string; maxBonusRate: string; costShareRate: string}
 export interface DividendReport extends Page<DividendDay> {current: Policy; next: Policy}
+export interface BotDividendSettings extends EconomyPolicy {
+  botId: string;
+  username: string;
+  defaultRevision: string;
+  resetValues: Record<string, string>;
+  current: Policy;
+  effectiveDay: string;
+}
+
+export function botDividendSettingsPath(botId: string): string {
+  if (!positiveInt64(botId)) throw Error('Invalid bot ID');
+  return '/bots/' + botId + '/dividends/settings';
+}
+
+const dividendRates = ['dividendBaseRate', 'dividendMaxBonusRate', 'dividendCostShareRate'];
+
+function settingsValues(values: unknown, defaults: boolean): boolean {
+  if (!record(values)) return false;
+  if (defaults && !['dividendEnabled', ...dividendRates].every((key) => key in values)) return false;
+  return Object.entries(values).every(([key, value]) => key === 'dividendEnabled' ?
+    value === 'true' || value === 'false' :
+    dividendRates.includes(key) && typeof value === 'string' && /^\d+(\.\d+)?$/.test(value));
+}
 
 function date(v: unknown): v is string {
   return typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(Date.parse(v));
@@ -77,6 +100,18 @@ function query(cursor: string): string {
 
 export class DividendsClient {
   constructor(private readonly api: EconomyClient) {}
+
+  async botSettings(botId: string, signal: AbortSignal): Promise<BotDividendSettings> {
+    const settings = await this.api.request<BotDividendSettings>(botDividendSettingsPath(botId), 'GET', undefined,
+      {signal, keepSessionOnForbidden: true});
+    if (!record(settings) || settings.botId !== botId || typeof settings.username !== 'string' ||
+      !/^[a-zA-Z0-9_]+$/.test(settings.username) || !count(settings.revision) || !count(settings.defaultRevision) ||
+      !settingsValues(settings.values, false) || !settingsValues(settings.resetValues, true) ||
+      !policy(settings.current) || !date(settings.effectiveDay) || settings.effectiveDay <= settings.current.day) {
+      throw Error('Invalid bot dividend settings');
+    }
+    return settings;
+  }
 
   async market(id: string, signal: AbortSignal): Promise<MarketDividends> {
     const v = await this.api.request<MarketDividends>('/dividends/markets/' + encodeURIComponent(id), 'GET', undefined, {signal});

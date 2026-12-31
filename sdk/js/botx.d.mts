@@ -56,6 +56,13 @@ export interface Operation {
   afterMinor: string;
   createdAt: string;
   transfer?: Terms;
+  dividend?: {
+    marketId: string;
+    ticker: string;
+    day: string;
+    baseMinor: string;
+    bonusMinor: string;
+  };
 }
 
 export interface InvoiceCommand {
@@ -190,7 +197,7 @@ export type RequestResult = Receipt | RefundReceipt |
 
 export interface OperationFilter {
   kind?: 'grant' | 'issuance' | 'adjust' | 'buy' | 'sell' |
-      'transfer' | 'payment' | 'reward' | 'refund';
+      'transfer' | 'payment' | 'reward' | 'refund' | 'dividend';
   direction?: 'incoming' | 'outgoing';
   cursor?: string;
 }

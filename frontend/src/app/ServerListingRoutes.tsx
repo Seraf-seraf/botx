@@ -17,6 +17,7 @@ import {AppShell} from '../shared/ui/AppShell';
 import {Button} from '../shared/ui/Button';
 import {Pagination} from '../shared/ui/Pagination';
 import {Card} from '../shared/ui/Card';
+import {MenuLink} from '../shared/ui/MenuLink';
 import styles from '../features/owner/OwnerDashboard.module.css';
 
 interface ScreenProps {
@@ -313,6 +314,8 @@ function AdminScreen({client, backRef, onHeaderChange, reload}: ScreenProps): Re
       {record.market && <Link to={'/admin/markets/' + record.market.id} state={{fromTrading: true}}>
         Управление торгами · {record.market.ticker}
       </Link>}
+      {!returning && record.verification.status === 'verified' && record.botId && positiveId(record.botId) &&
+        <MenuLink to={'/admin/bots/' + record.botId + '/dividends'} state={{fromBotSettings: true}}>Дивиденды</MenuLink>}
       {historyFailed && (
         <div className={styles.page}>
           <p role="status">Решение сохранено. История пока недоступна.</p>

@@ -28,7 +28,7 @@ func Lookup(ctx context.Context, read Reader, p identity.Principal, key string) 
 		case trading.IsTradingResult(kind):
 			return trading.DecodeResult(p, kind, raw)
 		default:
-			return economy.DecodeResult(p, raw)
+			return economy.DecodeUserResult(p, raw, authorizeBot)
 		}
 	})
 }

@@ -11,18 +11,18 @@ import (
 )
 
 type Service struct {
-	db      *pgxpool.Pool
-	now     func() time.Time
-	release economy.ReleaseCover
+	db  *pgxpool.Pool
+	now func() time.Time
 }
 
-func NewService(db *pgxpool.Pool, now func() time.Time, release economy.ReleaseCover) *Service {
-	return &Service{db: db, now: now, release: release}
+func NewService(db *pgxpool.Pool, now func() time.Time) *Service {
+	return &Service{db: db, now: now}
 }
 
 type period struct {
-	market int64
-	day    time.Time
+	market                int64
+	day                   time.Time
+	revision, botRevision *int64
 	rules
 }
 

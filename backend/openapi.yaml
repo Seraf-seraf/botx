@@ -8,7 +8,8 @@ info:
     Для команд управления разрешениями, создания и отмены счёта используйте GET /payments/requests/{key}.
     Для команд листинга используйте GET /listing/requests/{requestId}.
     Для голосования и модерации используйте GET /rating/requests/{requestId}.
-    Для кабинета, подписок и публикаций используйте GET /news/requests/{requestId}.
+    Для настроек дивидендов бота используйте GET /requests/{key}.
+    Для профиля бота, подписок и публикаций используйте GET /news/requests/{requestId}.
     Для внешнего HTTP API используйте /api/bot/v1 и отдельный Bearer-ключ проверенного бота.
     Для публикаций бота используйте GET /api/bot/v1/publication-requests/{requestId},
     для его финансовых команд — GET /api/bot/v1/requests/{key}.
@@ -761,13 +762,16 @@ paths:
   /api/bot/v1/operations:
     get:
       summary: История кошелька бота
-      description: Нужно право history. Сначала выдаются последние проводки.
+      description: >
+        Нужно право history. Сначала выдаются последние проводки.
+        Для списаний дивидендов укажите kind=dividend и direction=outgoing.
+        Одна проводка соответствует выплате одному держателю акций.
       servers: [{url: /}]
       security: [{botKey: []}]
       parameters:
       - $ref: '#/components/parameters/ListingCursor'
       - {in: query, name: direction, schema: {type: string, enum: [incoming, outgoing]}}
-      - {in: query, name: kind, schema: {type: string, enum: [grant, issuance, adjust, buy, sell, transfer, payment, reward, refund]}}
+      - {in: query, name: kind, schema: {type: string, enum: [grant, issuance, adjust, buy, sell, transfer, payment, reward, refund, dividend]}}
       responses:
         '200':
           description: Результат чтения.
@@ -1780,6 +1784,69 @@ paths:
         '404': {$ref: '#/components/responses/TradingMissing'}
         '405': {$ref: '#/components/responses/TradingMethod'}
         '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /bots/{botId}/dividends/settings:
+    get:
+      summary: Настройки дивидендов бота на сегодня и завтра
+      description: >
+        Доступно владельцу бота с правом bots.read.owner и администратору с правом economy.settings.
+        Укажите ID бота в BOTX. Параметры строки запроса не принимаются.
+        Для чужого или незарегистрированного бота игрок получит 404 not_found.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      responses:
+        '200':
+          description: Действующие сегодня условия, настройки бота и общие значения на следующий день UTC.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotDividendSettings'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '503': {$ref: '#/components/responses/MarketUnavailable'}
+    patch:
+      summary: Изменить настройки дивидендов бота с ближайшей полуночи UTC
+      description: >
+        Доступно владельцу бота с правом bots.read.owner и администратору с правом economy.settings.
+        Укажите ID бота в BOTX. Параметры строки запроса не принимаются.
+        Для чужого или незарегистрированного бота игрок получит 404 not_found.
+        Для каждого поля можно задать своё значение или вернуться к общему.
+        При любых ставках база и бонус списываются с кошелька этого бота.
+        Отключение начислений сохраняет обязательства за предыдущие дни.
+        При потере ответа проверьте GET /requests/{key} с исходным requestId.
+      parameters:
+      - $ref: '#/components/parameters/PaymentBotID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BotDividendChange'}
+      responses:
+        '200':
+          description: Сохранённые настройки бота или результат точного повтора команды.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BotDividendResult'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/ListingMissing'}
+        '405': {$ref: '#/components/responses/ListingMethod'}
+        '409':
+          description: >
+            При смене даты или одной из ревизий сервер возвращает stale. Перечитайте настройки
+            и заново подтвердите изменения с новым requestId. Повтор ключа с другими параметрами
+            возвращает idempotency_conflict.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/BotDividendResult'
+                - $ref: '#/components/schemas/Error'
+        '413': {$ref: '#/components/responses/ListingTooLarge'}
+        '415': {$ref: '#/components/responses/ListingUnsupported'}
+        '503': {$ref: '#/components/responses/ListingUnavailable'}
   /dividends/markets/{id}:
     get:
       summary: Последние рассчитанные дивиденды рынка
@@ -2727,6 +2794,9 @@ paths:
   /wallet/history:
     get:
       summary: Текущий игрок · wallet/history
+      description: >
+        При kind=dividend личная история показывает зачисления игроку.
+        С параметром botId владелец видит списания с кошелька своего бота.
       responses:
         '200':
           description: Успех или сохранённый результат запроса
@@ -2773,7 +2843,11 @@ paths:
   /requests/{key}:
     get:
       summary: Результат моей команды
-      description: Требуется wallet.read.self. Для административных команд проверяется текущая роль администратора. Возвращает исходный результат выдачи торговой котировки, сделки, перевода, оплаты или награды, включая сохранённый отказ и личный чек. Для нефинансовых команд разрешений и счетов используйте /payments/requests/{key}.
+      description: >
+        Требуется wallet.read.self. Для административных команд проверяется текущая роль администратора.
+        Возвращает исходный результат выдачи торговой котировки, сделки, перевода, оплаты или награды,
+        включая сохранённый отказ и личный чек. Для настроек дивидендов бота возвращает результат
+        с kind=settings и botId. Для нефинансовых команд разрешений и счетов используйте /payments/requests/{key}.
       responses:
         '200':
           description: Успех или сохранённый результат запроса
@@ -6056,7 +6130,13 @@ components:
       - confirmation
     Settings:
       type: object
-      description: dividendEnabled по умолчанию false. dividendBaseRate, dividendMaxBonusRate и dividendCostShareRate задаются строкой от 0 до 100 процентов, по умолчанию 1, 2 и 66.67. Применяются со следующей полуночи UTC. По умолчанию transferRate и paymentRate равны 0.5%, rewardRate и adminRate равны 0%. Ставка adminRate сохраняется, но не применяется. Значение false у transferEnabled, paymentEnabled или rewardEnabled запрещает соответствующую операцию. Отсутствие флага разрешает её при наличии прав.
+      description: >
+        Общие настройки дивидендов применяются с ближайшей полуночи UTC к полям без индивидуальных
+        значений. Исходное значение dividendEnabled равно false. dividendBaseRate,
+        dividendMaxBonusRate и dividendCostShareRate задаются строкой от 0 до 100 процентов,
+        по умолчанию 1, 2 и 66.67. По умолчанию transferRate и paymentRate равны 0.5%, rewardRate и adminRate равны 0%.
+        Ставка adminRate сохраняется, но не применяется. Значение false у transferEnabled, paymentEnabled
+        или rewardEnabled запрещает соответствующую операцию. Отсутствие флага разрешает её при наличии прав.
       additionalProperties: false
       properties:
         revision:
@@ -6112,6 +6192,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        botId:
+          description: ID бота в результате изменения его настроек дивидендов (kind=settings).
+          allOf: [{$ref: '#/components/schemas/ListingPositive'}]
         requestId:
           type: string
           pattern: ^[a-zA-Z0-9_-]{1,128}$
@@ -6177,6 +6260,10 @@ components:
       - ready
     DividendReceipt:
       type: object
+      description: >
+        Разбивка одной выплаты за день UTC. База и бонус указаны без знака минус в сотых BC.
+        В проводке игрока amountMinor равен их сумме, в проводке бота — той же сумме со знаком минус.
+        Комиссия равна нулю. afterMinor относится только к запрошенному кошельку.
       required: [marketId, ticker, day, baseMinor, bonusMinor]
       properties:
         marketId: {type: string}
@@ -6186,6 +6273,13 @@ components:
         bonusMinor: {type: string}
     DividendDay:
       type: object
+      description: >
+        Дивиденды за день выплачиваются всем получателям рынка одной транзакцией
+        из доступного остатка бота. Системный резерв и кошелёк владельца не расходуются.
+        Для каждого бота выплаты идут от старых дней к новым. При нехватке BC старейший
+        неоплаченный день получает статус pending_reserve, сохранённый для совместимости.
+        Следующие дни с начислениями остаются в calculated. После пополнения сервер сам
+        повторяет выплату по сохранённым суммам. Другие боты платят независимо.
       required: [marketId, ticker, day, baseMinor, bonusMinor, status, baseRate, bonusRate, rate, averageMinor, weightMinorMicros, costsMinor]
       properties:
         marketId: {type: string}
@@ -6200,9 +6294,17 @@ components:
         averageMinor: {type: string, description: Средняя стоимость акций у игроков до восьми десятичных знаков.}
         weightMinorMicros: {type: string, description: Точная сумма весов в сотых BC на микросекунды.}
         costsMinor: {type: string}
-        deficitMinor: {type: string, description: Только для администратора.}
+        deficitMinor:
+          type: string
+          description: >
+            Только в /admin/dividends. При pending_reserve показывает, сколько сотых BC
+            не хватало на кошельке бота для выплаты за этот день при последней попытке.
+            В остальных состояниях равно "0".
     DividendCredit:
       type: object
+      description: >
+        Начисление игрока за день UTC. Статус pending_reserve означает ожидание пополнения
+        кошелька бота. Сумма доступна игроку и имеет operationId после выплаты (paid).
       required: [marketId, ticker, day, baseMinor, bonusMinor, status, amountMinor]
       properties:
         marketId: {type: string}
@@ -6213,6 +6315,110 @@ components:
         status: {type: string, enum: [calculated, pending_reserve, paid, no_payout]}
         amountMinor: {type: string}
         operationId: {type: string}
+    DividendRate:
+      type: string
+      description: Процент от 0 до 100 включительно. Дробную часть отделяйте точкой.
+      pattern: '^0*([0-9]{1,2}(\.[0-9]+)?|100(\.0+)?)$'
+    BotDividendValues:
+      type: object
+      additionalProperties: false
+      properties:
+        dividendEnabled: {type: string, enum: ['true', 'false']}
+        dividendBaseRate: {$ref: '#/components/schemas/DividendRate'}
+        dividendMaxBonusRate: {$ref: '#/components/schemas/DividendRate'}
+        dividendCostShareRate: {$ref: '#/components/schemas/DividendRate'}
+    BotDividendSettings:
+      type: object
+      additionalProperties: false
+      required: [botId, username, revision, defaultRevision, values, resetValues, current, effectiveDay]
+      description: >
+        revision и defaultRevision относятся к настройкам бота и общим настройкам дивидендов
+        на effectiveDay. Для каждого набора без сохранённой ревизии сервер возвращает строку "0".
+      properties:
+        botId: {$ref: '#/components/schemas/ListingPositive'}
+        username: {type: string}
+        revision: {$ref: '#/components/schemas/MarketCount'}
+        defaultRevision: {$ref: '#/components/schemas/MarketCount'}
+        effectiveDay: {type: string, format: date, description: Дата вступления изменений в силу в 00:00 UTC.}
+        values:
+          description: Только собственные значения бота на effectiveDay. Отсутствующее поле берётся из resetValues.
+          allOf: [{$ref: '#/components/schemas/BotDividendValues'}]
+        resetValues:
+          description: Все четыре общих значения на effectiveDay.
+          allOf:
+          - $ref: '#/components/schemas/BotDividendValues'
+          - type: object
+            required: [dividendEnabled, dividendBaseRate, dividendMaxBonusRate, dividendCostShareRate]
+        current:
+          type: object
+          description: Фактические настройки бота на текущий день UTC.
+          additionalProperties: false
+          required: [day, enabled, baseRate, maxBonusRate, costShareRate]
+          properties:
+            day: {type: string, format: date}
+            enabled: {type: boolean}
+            baseRate: {$ref: '#/components/schemas/DividendRate'}
+            maxBonusRate: {$ref: '#/components/schemas/DividendRate'}
+            costShareRate: {$ref: '#/components/schemas/DividendRate'}
+      example:
+        botId: '7'
+        username: service_bot
+        revision: '3'
+        defaultRevision: '8'
+        effectiveDay: '2027-01-02'
+        current: {day: '2027-01-01', enabled: true, baseRate: '1', maxBonusRate: '3', costShareRate: '66.67'}
+        values: {dividendMaxBonusRate: '3'}
+        resetValues: {dividendEnabled: 'true', dividendBaseRate: '1', dividendMaxBonusRate: '2', dividendCostShareRate: '66.67'}
+    BotDividendChange:
+      type: object
+      additionalProperties: false
+      description: >
+        Передайте revision, defaultRevision и effectiveDay из GET в соответствующих полях expected.
+        В values задайте новые значения, в clear перечислите собственные настройки бота для сброса к общим.
+        Требуется хотя бы одно изменение. Нельзя очищать отсутствующее поле или передавать его одновременно
+        в values и clear. Строки "false" и "0" задают собственные значения.
+      required: [requestId, expectedRevision, expectedDefaultRevision, expectedDividendDay, reason, confirmed]
+      anyOf:
+      - required: [values]
+        properties:
+          values: {type: object, minProperties: 1}
+      - required: [clear]
+        properties:
+          clear: {type: array, minItems: 1, items: {type: string}}
+      properties:
+        requestId: {$ref: '#/components/schemas/TradeKey'}
+        expectedRevision: {$ref: '#/components/schemas/MarketCount'}
+        expectedDefaultRevision: {$ref: '#/components/schemas/MarketCount'}
+        expectedDividendDay: {type: string, format: date}
+        reason: {type: string, pattern: '\S'}
+        confirmed: {type: boolean, enum: [true]}
+        values: {$ref: '#/components/schemas/BotDividendValues'}
+        clear:
+          type: array
+          uniqueItems: true
+          items: {type: string, enum: [dividendEnabled, dividendBaseRate, dividendMaxBonusRate, dividendCostShareRate]}
+      example:
+        requestId: dividend-settings-1
+        expectedRevision: '3'
+        expectedDefaultRevision: '8'
+        expectedDividendDay: '2027-01-02'
+        values: {dividendBaseRate: '1.5'}
+        clear: [dividendMaxBonusRate]
+        reason: Изменить базовую ставку и вернуть общий предел бонуса
+        confirmed: true
+    BotDividendResult:
+      description: >
+        При успехе revision содержит новую ревизию бота, before и after содержат только его собственные
+        значения до и после изменения. При отказе stale сервер возвращает ревизию бота на следующий день.
+      allOf:
+      - $ref: '#/components/schemas/Result'
+      - type: object
+        required: [botId]
+        properties:
+          kind: {type: string, enum: [settings]}
+          revision: {$ref: '#/components/schemas/MarketCount'}
+          before: {$ref: '#/components/schemas/BotDividendValues'}
+          after: {$ref: '#/components/schemas/BotDividendValues'}
     DividendPolicy:
       type: object
       required: [day, enabled, baseRate, maxBonusRate, costShareRate, revision]
@@ -6225,6 +6431,7 @@ components:
         revision: {type: string}
     MarketDividends:
       type: object
+      description: enabled учитывает настройки бота на сегодня. latest относится к последнему рассчитанному дню.
       required: [enabled, latest]
       properties:
         enabled: {type: boolean}
@@ -6239,6 +6446,7 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/DividendCredit'}}
     AdminDividends:
       type: object
+      description: current и next показывают общие настройки дивидендов. Расчёты рынков учитывают индивидуальные настройки ботов.
       required: [current, next, items]
       properties:
         current: {$ref: '#/components/schemas/DividendPolicy'}

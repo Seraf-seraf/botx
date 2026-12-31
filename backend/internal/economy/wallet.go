@@ -55,23 +55,30 @@ func (l *ledger) move(kind string, owner int64, amount Amount, reason string) (R
 			return Result{}, ErrInvalid
 		}
 		accounts = accounts[len(accounts)-1:]
-	case "adjust", "grant", "dividend":
+	case "adjust", "grant":
 		if len(accounts) != 2 {
 			return Result{}, ErrInvalid
 		}
 	default:
 		return Result{}, ErrInvalid
 	}
-	abs := amount
-	if abs < 0 {
-		abs, err = Amount(0).Sub(amount)
+	var held Amount
+	if kind == "user" && amount < 0 {
+		held, err = tradeBuyHold(l.ctx, l.tx, owner, l.at)
 		if err != nil {
 			return Result{}, err
 		}
 	}
-	var held Amount
-	if kind == "user" && amount < 0 {
-		held, err = tradeBuyHold(l.ctx, l.tx, owner, l.at)
+	return l.moveLocked(accounts, amount, held)
+}
+
+// With two locked wallets the first funds the second. A single wallet
+// is used only for reserve creation and issuance.
+func (l *ledger) moveLocked(accounts []balance, amount, held Amount) (Result, error) {
+	var err error
+	abs := amount
+	if abs < 0 {
+		abs, err = Amount(0).Sub(amount)
 		if err != nil {
 			return Result{}, err
 		}
@@ -92,7 +99,7 @@ func (l *ledger) move(kind string, owner int64, amount Amount, reason string) (R
 			return reject("overflow"), nil
 		}
 		minimum := Amount(0)
-		if kind == "user" && a.Kind == "user" && a.Owner == owner {
+		if a.Kind == "user" {
 			minimum = held
 		}
 		if a.Available < minimum {

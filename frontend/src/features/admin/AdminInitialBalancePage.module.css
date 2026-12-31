@@ -1,4 +1,7 @@
 .page { composes: pageLayout pageHeading from './AdminShared.module.css'; }
+.dividendTitle { overflow-wrap: anywhere; }
+.dividendSummary { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.dividendSummary strong { margin-block-start: 6px; font: var(--botx-font-body); font-weight: 600; }
 .currentRate { display: block; color: var(--botx-muted); font: var(--botx-font-tiny); }
 
 .label { composes: fieldLabel fieldControls from './AdminShared.module.css'; color: var(--botx-muted); font: var(--botx-font-caption); }

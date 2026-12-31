@@ -66,6 +66,7 @@ export function ConnectedOwnerBot({bot}: {bot: RegisteredBot}): ReactElement {
       {row('Публикации', path + '/publications')}
       {row('Профиль бота', path + '/profile')}
       {row('Кошелёк бота', path + '/wallet')}
+      {row('Дивиденды', path + '/dividends')}
       {row('Награды', path + '/rewards')}
       {row('Подключения', path + '/connections')}
       {row('История операций', '/wallet/history?botId=' + bot.botId)}

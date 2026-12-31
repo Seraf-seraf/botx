@@ -110,7 +110,7 @@ func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, no
 func newServices(pool *pgxpool.Pool, now func() time.Time) integrations.Services {
 	trades := trading.NewService(pool, now)
 	return integrations.Services{
-		Dividends: dividends.NewService(pool, now, trades.ReleaseExpiredTx),
+		Dividends: dividends.NewService(pool, now),
 		Wallet:    economy.NewService(pool, now).WithCoverRelease(trades.ReleaseExpiredTx),
 		Money:     payments.NewService(pool, now).WithCoverRelease(trades.ReleaseExpiredTx),
 		Trades:    trades,

@@ -25,9 +25,21 @@ func (s *Service) payNext(ctx context.Context) (more bool, err error) {
 		return false, err
 	}
 	var total economy.Amount
-	err = tx.QueryRow(ctx, `SELECT market_id,day,policy_revision,base_minor+bonus_minor
- FROM dividend_market_days WHERE status IN ('calculated','pending_reserve')
- ORDER BY day,market_id LIMIT 1 FOR UPDATE`).Scan(&p.market, &p.day, &p.revision, &total)
+	var revision int64
+	// Each bot has one market. Only its oldest unpaid day may compete for
+	// funds. Prioritize funded days and retry a deficit when the balance
+	// changes. PostDividendsTx checks the actual funds under wallet locks.
+	err = tx.QueryRow(ctx, `WITH heads AS (
+ SELECT market_id,min(day) AS day FROM dividend_market_days
+ WHERE status IN ('calculated','pending_reserve') GROUP BY market_id
+ )
+ SELECT d.market_id,d.day,COALESCE(d.policy_revision,d.bot_policy_revision),d.base_minor+d.bonus_minor
+ FROM heads h JOIN dividend_market_days d USING(market_id,day)
+ JOIN markets m ON m.id=d.market_id
+ LEFT JOIN wallets w ON w.kind='bot' AND w.owner_id=m.bot_id
+ WHERE d.status='calculated' OR d.base_minor+d.bonus_minor-d.deficit_minor<>COALESCE(w.available_minor,0)
+ ORDER BY (COALESCE(w.available_minor,0)>=d.base_minor+d.bonus_minor) DESC,d.day,d.market_id
+ LIMIT 1 FOR UPDATE OF d`).Scan(&p.market, &p.day, &revision, &total)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -35,9 +47,6 @@ func (s *Service) payNext(ctx context.Context) (more bool, err error) {
 		return false, err
 	}
 	now := s.now().UTC().Truncate(time.Microsecond)
-	if err = s.release(ctx, tx, now); err != nil {
-		return false, err
-	}
 	rows, err := tx.Query(ctx, `SELECT player_id,base_minor+bonus_minor FROM dividend_entitlements
  WHERE market_id=$1 AND day=$2 AND operation_id IS NULL AND base_minor+bonus_minor>0 ORDER BY player_id`, p.market, p.day)
 	if err != nil {
@@ -56,7 +65,7 @@ func (s *Service) payNext(ctx context.Context) (more bool, err error) {
 	if total != 0 {
 		return false, errSource
 	}
-	ids, deficit, err := economy.PostDividendsTx(ctx, tx, p.market, p.day, now, p.revision, payments)
+	ids, deficit, err := economy.PostDividendsTx(ctx, tx, p.market, p.day, now, revision, payments)
 	if err != nil {
 		return false, err
 	}
@@ -66,7 +75,7 @@ func (s *Service) payNext(ctx context.Context) (more bool, err error) {
 		if err != nil {
 			return false, err
 		}
-		return false, tx.Commit(ctx)
+		return true, tx.Commit(ctx)
 	}
 	owners, operations := make([]int64, 0, len(ids)), make([]int64, 0, len(ids))
 	for player, id := range ids {

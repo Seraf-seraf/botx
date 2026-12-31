@@ -97,9 +97,24 @@ func (s *Service) Lookup(ctx context.Context, p identity.Principal, key string) 
 }
 
 func DecodeResult(p identity.Principal, raw json.RawMessage) (Result, error) {
+	return DecodeUserResult(p, raw, nil)
+}
+
+// DecodeUserResult allows owners to recover only bot-scoped settings while
+// the request reader can still verify ownership in the same transaction.
+func DecodeUserResult(p identity.Principal, raw json.RawMessage, authorizeBot func(int64) error) (Result, error) {
 	var r Result
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return Result{}, err
+	}
+	if r.Kind == "settings" && r.BotID > 0 && !identity.Can(p, identity.WriteSettings) {
+		if authorizeBot == nil || !identity.Can(p, identity.ReadOwnerBots) {
+			return Result{}, identity.ErrForbidden
+		}
+		if err := authorizeBot(r.BotID); err != nil {
+			return Result{}, err
+		}
+		return r, nil
 	}
 	if r.Kind != "grant" && !identity.Can(p, identity.ReadEconomy) {
 		return Result{}, identity.ErrForbidden

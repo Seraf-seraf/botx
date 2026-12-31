@@ -15,7 +15,6 @@ const dayLength = 24 * time.Hour
 var errSource = errors.New("inconsistent dividend sources")
 
 type rules struct {
-	revision           int64
 	base, bonus, share string
 }
 type holding struct {

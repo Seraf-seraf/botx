@@ -8,22 +8,38 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Each enabled interval contributes at most one candidate per market. Skip
-// inactive gaps without generating a row for every intervening calendar day.
+// Resolve complete snapshots for bot m.bot_id and UTC date d.day. A NULL
+// override follows the global policy on that day, even after a later reset.
+const policiesOnDay = `
+ LEFT JOIN LATERAL (SELECT * FROM dividend_policies
+ WHERE effective_day<=d.day ORDER BY effective_day DESC LIMIT 1) g ON true
+ LEFT JOIN LATERAL (SELECT * FROM bot_dividend_policies
+ WHERE bot_id=m.bot_id AND effective_day<=d.day ORDER BY effective_day DESC LIMIT 1) o ON true`
+
+// Only the first unclosed day and changes in either policy can start the
+// next enabled interval. Skip inactive gaps without enumerating every day.
 func nextPeriod(ctx context.Context, tx pgx.Tx, now time.Time) (period, error) {
 	var p period
-	err := tx.QueryRow(ctx, `WITH periods AS (
- SELECT *,lead(effective_day,1,$1::date) OVER(ORDER BY effective_day) AS until_day FROM dividend_policies
- ), candidates AS (
- SELECT m.market_id,r.*,greatest(r.effective_day, (first_at AT TIME ZONE 'UTC')::date,
- (b.closed_until AT TIME ZONE 'UTC')::date) AS due
- FROM market_price_state m LEFT JOIN dividend_boundaries b USING(market_id)
- CROSS JOIN LATERAL (SELECT effective_at AS first_at FROM dividend_quote_times t
- WHERE t.market_id=m.market_id ORDER BY effective_at,revision LIMIT 1) first_price
- CROSS JOIN periods r WHERE r.enabled AND r.effective_day<$1
+	defaults := defaultPolicy()
+	err := tx.QueryRow(ctx, `WITH starts AS (
+ SELECT s.market_id,l.bot_id,greatest((q.effective_at AT TIME ZONE 'UTC')::date,
+ (b.closed_until AT TIME ZONE 'UTC')::date) AS first_day
+ FROM market_price_state s JOIN markets l ON l.id=s.market_id
+ LEFT JOIN dividend_boundaries b ON b.market_id=s.market_id
+ CROSS JOIN LATERAL (SELECT effective_at FROM dividend_quote_times t
+ WHERE t.market_id=s.market_id ORDER BY effective_at,revision LIMIT 1) q
  )
- SELECT market_id,due,revision,base_rate::text,max_bonus_rate::text,cost_share_rate::text
- FROM candidates WHERE due<least(until_day,$1) ORDER BY due,market_id LIMIT 1`, now).Scan(&p.market, &p.day, &p.revision, &p.base, &p.bonus, &p.share)
+ SELECT m.market_id,d.day,g.revision,o.revision,COALESCE(o.base_rate::text,g.base_rate::text,$3),
+ COALESCE(o.max_bonus_rate::text,g.max_bonus_rate::text,$4),COALESCE(o.cost_share_rate::text,g.cost_share_rate::text,$5)
+ FROM starts m CROSS JOIN LATERAL (
+ SELECT m.first_day AS day
+ UNION SELECT effective_day FROM dividend_policies WHERE effective_day>m.first_day AND effective_day<$1::date
+ UNION SELECT effective_day FROM bot_dividend_policies
+ WHERE bot_id=m.bot_id AND effective_day>m.first_day AND effective_day<$1::date
+ ) d`+policiesOnDay+`
+ WHERE d.day<$1::date AND COALESCE(o.enabled,g.enabled,$2)
+ ORDER BY d.day,m.market_id LIMIT 1`, now.UTC(), defaults.Enabled, defaults.BaseRate, defaults.MaxBonusRate, defaults.CostShareRate).
+		Scan(&p.market, &p.day, &p.revision, &p.botRevision, &p.base, &p.bonus, &p.share)
 	return p, err
 }
 
@@ -131,10 +147,11 @@ func save(ctx context.Context, tx pgx.Tx, p period, c *calculation, now time.Tim
 	if c.base+c.bonus == 0 {
 		status = "no_payout"
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO dividend_market_days(market_id,day,policy_revision,price_revision,
- weight,costs_minor,base_minor,bonus_minor,status,calculated_at)
- VALUES($1,$2,$3,$4,$5::text::numeric,$6::text::numeric,$7,$8,$9,$10)`,
-		p.market, p.day, p.revision, c.revision, c.weight.String(), c.costs.String(), c.base, c.bonus, status, now)
+	_, err := tx.Exec(ctx, `INSERT INTO dividend_market_days(market_id,day,policy_revision,bot_policy_revision,price_revision,
+ weight,costs_minor,base_minor,bonus_minor,status,calculated_at,base_rate,max_bonus_rate,cost_share_rate)
+ VALUES($1,$2,$3,$4,$5,$6::text::numeric,$7::text::numeric,$8,$9,$10,$11,$12::text::numeric,$13::text::numeric,$14::text::numeric)`,
+		p.market, p.day, p.revision, p.botRevision, c.revision, c.weight.String(), c.costs.String(), c.base, c.bonus,
+		status, now, p.base, p.bonus, p.share)
 	if err != nil {
 		return err
 	}

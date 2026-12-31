@@ -123,7 +123,7 @@ export function ConnectedHistory({source, botId}: {source: ServerSource; botId: 
     <h1>История операций</h1>
     {botId && <p>Кошелёк бота №{botId}</p>}
     <div className={styles.filters} role="group" aria-label="Вид операции">
-      {kinds.filter(([key]) => !botId || key !== 'dividend').map(([key, label]): ReactElement => <button key={key} type="button" aria-pressed={kind === key}
+      {kinds.map(([key, label]): ReactElement => <button key={key} type="button" aria-pressed={kind === key}
         onClick={(): void => select('kind', key)}>{label}</button>)}
     </div>
     <div className={styles.filters} role="group" aria-label="Направление">

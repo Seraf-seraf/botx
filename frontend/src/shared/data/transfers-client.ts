@@ -143,6 +143,7 @@ export class TransfersClient extends WalletCommands<TransferOutcome> {
   }
 
   private belongsTo(entry: WalletEntry, botId: string): boolean {
+    if (entry.dividend) return entry.amountMinor.startsWith('-') === Boolean(botId);
     if (!entry.transfer) return true;
     const owner = entry.amountMinor.startsWith('-') ? entry.transfer.sender : entry.transfer.recipient;
     return botId ? owner.kind === 'bot' && owner.id === botId : owner.kind === 'user' && owner.id === this.userId;

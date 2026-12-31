@@ -60,6 +60,7 @@ func (s Service) WithCommandTx(tx pgx.Tx) *Service {
 
 type Result struct {
 	RequestID   string          `json:"requestId"`
+	BotID       int64           `json:"botId,string,omitempty"`
 	OperationID int64           `json:"operationId,string,omitempty"`
 	Kind        string          `json:"kind"`
 	Status      string          `json:"status"`
@@ -84,10 +85,15 @@ type ledger struct {
 	at                  time.Time
 }
 
-// All current writes depend on one policy and one common reserve. Lock the
-// policy first, then wallets in id order. READ COMMITTED gives a waiting
+// Lock the policy first, then wallets in id order. READ COMMITTED gives a waiting
 // request a fresh snapshot for the replay check after acquiring this lock.
 func (s *Service) execute(ctx context.Context, p identity.Principal, key, kind string, input any, apply func(*ledger) (Result, error)) (Result, error) {
+	return s.executeAuthorized(ctx, p, key, kind, input, nil, apply)
+}
+
+// Mutable access, such as bot ownership, must be checked before even an
+// exact replay. Keep the authorization lock until the receipt is committed.
+func (s *Service) executeAuthorized(ctx context.Context, p identity.Principal, key, kind string, input any, authorize func(pgx.Tx) error, apply func(*ledger) (Result, error)) (Result, error) {
 	var r Result
 	if !requestKey.MatchString(key) {
 		return r, ErrInvalid
@@ -106,6 +112,11 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key, kind s
 	err = tx.QueryRow(ctx, "SELECT revision,values_json FROM economy_settings WHERE singleton FOR UPDATE").Scan(&l.revision, &l.settings)
 	if err != nil {
 		return r, err
+	}
+	if authorize != nil {
+		if err = authorize(tx); err != nil {
+			return r, err
+		}
 	}
 	l.at = s.instant()
 	a := Actor{UserID: p.ID}
@@ -135,7 +146,7 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key, kind s
 	if r.Kind == "" {
 		r.Kind = kind
 	}
-	if r.Revision == 0 {
+	if r.Revision == 0 && r.BotID == 0 {
 		r.Revision = l.revision
 	}
 	if r.Created.IsZero() {

@@ -64,7 +64,7 @@ func seedFixture(t *testing.T, db *pgxpool.Pool, at time.Time) *fixture {
 	f := &fixture{at: at}
 	now := func() time.Time { return f.at }
 	f.trades = trading.NewService(db, now)
-	f.Service = NewService(db, now, f.trades.ReleaseExpiredTx)
+	f.Service = NewService(db, now)
 	f.money = economy.NewService(db, now)
 	f.settings(t, map[string]string{"tradeEnabled": "true", "startMinor": "500000"})
 	order := economy.Order{Kind: "reserve", Target: "system", Amount: 5000000}
@@ -102,9 +102,13 @@ func (f *fixture) settings(t *testing.T, values map[string]string) {
 }
 func (f *fixture) trade(t *testing.T, id int64, side string, n int64) {
 	t.Helper()
+	f.tradeMarket(t, 1, id, side, n)
+}
+func (f *fixture) tradeMarket(t *testing.T, marketID, id int64, side string, n int64) {
+	t.Helper()
 	f.seq++
 	p := actor(id)
-	q, err := f.trades.IssueQuote(t.Context(), p, trading.IssueCommand{RequestID: fmt.Sprint("quote", f.seq), Order: trading.Order{MarketID: 1, Side: side, Quantity: n}})
+	q, err := f.trades.IssueQuote(t.Context(), p, trading.IssueCommand{RequestID: fmt.Sprint("quote", f.seq), Order: trading.Order{MarketID: marketID, Side: side, Quantity: n}})
 	check(t, err)
 	if q.Code != "" {
 		t.Fatal(q.Code)

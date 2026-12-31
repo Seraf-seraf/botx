@@ -64,9 +64,19 @@ type PersonalPage struct {
 	NextCursor string   `json:"nextCursor,omitempty"`
 }
 
-func policyAt(ctx context.Context, tx pgx.Tx, date time.Time) (Policy, error) {
+func defaultPolicy() Policy {
 	d := economy.Settings{}
-	p := Policy{Day: date.UTC().Format(time.DateOnly), BaseRate: d.EffectiveValue("dividendBaseRate"), MaxBonusRate: d.EffectiveValue("dividendMaxBonusRate"), CostShareRate: d.EffectiveValue("dividendCostShareRate")}
+	return Policy{
+		Enabled:       d.EffectiveValue("dividendEnabled") == "true",
+		BaseRate:      d.EffectiveValue("dividendBaseRate"),
+		MaxBonusRate:  d.EffectiveValue("dividendMaxBonusRate"),
+		CostShareRate: d.EffectiveValue("dividendCostShareRate"),
+	}
+}
+
+func policyAt(ctx context.Context, tx pgx.Tx, date time.Time) (Policy, error) {
+	p := defaultPolicy()
+	p.Day = date.UTC().Format(time.DateOnly)
 	err := tx.QueryRow(ctx, `SELECT revision,enabled,base_rate::text,max_bonus_rate::text,cost_share_rate::text FROM dividend_policies
  WHERE effective_day<=$1 ORDER BY effective_day DESC LIMIT 1`, date.UTC()).Scan(&p.Revision, &p.Enabled, &p.BaseRate, &p.MaxBonusRate, &p.CostShareRate)
 	if err == pgx.ErrNoRows {
@@ -163,10 +173,11 @@ func rateString(value *big.Rat) string {
 }
 
 func readDays(ctx context.Context, tx pgx.Tx, market int64, date time.Time, id int64, limit int) ([]Day, error) {
-	rows, err := tx.Query(ctx, `SELECT d.market_id,m.ticker,d.day::text,d.status,r.base_rate::text,
+	rows, err := tx.Query(ctx, `SELECT d.market_id,m.ticker,d.day::text,d.status,COALESCE(d.base_rate,g.base_rate)::text,
  d.weight::text,d.costs_minor::text,d.base_minor,d.bonus_minor,d.deficit_minor,
- r.max_bonus_rate::text,r.cost_share_rate::text
- FROM dividend_market_days d JOIN dividend_policies r ON d.policy_revision=r.revision JOIN markets m ON m.id=d.market_id
+ COALESCE(d.max_bonus_rate,g.max_bonus_rate)::text,COALESCE(d.cost_share_rate,g.cost_share_rate)::text
+ FROM dividend_market_days d JOIN markets m ON m.id=d.market_id
+ LEFT JOIN dividend_policies g ON g.revision=d.policy_revision
  WHERE ($1::bigint=0 OR d.market_id=$1) AND ($3::bigint=0 OR (d.day,d.market_id)<($2,$3))
  ORDER BY d.day DESC,d.market_id DESC LIMIT $4`, market, date, id, limit)
 	if err != nil {
@@ -238,18 +249,16 @@ func (s *Service) Market(ctx context.Context, p identity.Principal, id int64) (M
 		return v, err
 	}
 	defer tx.Rollback(ctx)
-	var exists bool
-	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM market_price_state WHERE market_id=$1)", id).Scan(&exists); err != nil {
-		return v, err
-	}
-	if !exists {
+	err = tx.QueryRow(ctx, `SELECT COALESCE(o.enabled,g.enabled,$3)
+ FROM market_price_state s JOIN markets m ON m.id=s.market_id
+ CROSS JOIN (SELECT $2::date AS day) d`+policiesOnDay+`
+ WHERE s.market_id=$1`, id, s.now().UTC(), defaultPolicy().Enabled).Scan(&v.Enabled)
+	if err == pgx.ErrNoRows {
 		return v, economy.ErrMissing
 	}
-	current, err := policyAt(ctx, tx, s.now())
 	if err != nil {
 		return v, err
 	}
-	v.Enabled = current.Enabled
 	items, err := readDays(ctx, tx, id, time.Time{}, 0, 1)
 	if len(items) > 0 {
 		v.Latest = &items[0]

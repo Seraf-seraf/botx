@@ -91,8 +91,8 @@ const entriesSQL = `SELECT o.id,o.kind,p.delta_minor,COALESCE(t.fee_minor,o.fee_
  COALESCE(o.original_operation_id,0),COALESCE(refund.id,0),
  COALESCE(d.market_id,0),COALESCE(m.ticker,''),COALESCE(d.day::text,''),COALESCE(d.base_minor,0),COALESCE(d.bonus_minor,0)
  FROM wallets w JOIN postings p ON p.wallet_id=w.id JOIN operations o ON o.id=p.operation_id
- LEFT JOIN dividend_entitlements d ON d.operation_id=o.id AND d.player_id=w.user_id
- LEFT JOIN markets m ON m.id=d.market_id
+ LEFT JOIN (dividend_entitlements d JOIN markets m ON m.id=d.market_id)
+   ON d.operation_id=o.id AND (d.player_id=w.user_id OR (w.kind='bot' AND m.bot_id=w.owner_id))
  LEFT JOIN trade_receipts t ON t.operation_id=o.id AND t.player_id=w.user_id
  LEFT JOIN transfer_receipts r ON r.operation_id=o.id AND w.id IN (r.sender_wallet_id,r.recipient_wallet_id)
  LEFT JOIN wallets src ON src.id=r.sender_wallet_id LEFT JOIN wallets dst ON dst.id=r.recipient_wallet_id
@@ -119,11 +119,7 @@ func (s *Service) walletEntries(ctx context.Context, a economy.Actor, f HistoryF
 		return HistoryPage{}, economy.ErrInvalid
 	}
 	switch f.Kind {
-	case "dividend":
-		if f.BotID != 0 {
-			return HistoryPage{}, economy.ErrInvalid
-		}
-	case "", "grant", "issuance", "adjust", "buy", "sell", "transfer", "payment", "reward", "refund":
+	case "", "grant", "issuance", "adjust", "buy", "sell", "transfer", "payment", "reward", "refund", "dividend":
 	default:
 		return HistoryPage{}, economy.ErrInvalid
 	}
@@ -170,7 +166,11 @@ func readEntries(ctx context.Context, tx pgx.Tx, ref economy.WalletRef, f Histor
 			break
 		}
 		if e.Kind == "dividend" {
-			if dividend.MarketID == 0 || dividend.Base+dividend.Bonus != int64(e.Amount) {
+			amount := int64(e.Amount)
+			if ref.Kind == "bot" {
+				amount = -amount
+			}
+			if linked || dividend.MarketID == 0 || amount <= 0 || dividend.Base+dividend.Bonus != amount {
 				return HistoryPage{}, errors.New("inconsistent dividend receipt")
 			}
 			e.Dividend = &dividend

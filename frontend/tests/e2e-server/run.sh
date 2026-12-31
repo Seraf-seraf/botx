@@ -242,14 +242,21 @@ func TestDividendDays(t *testing.T) {
 	if !strings.HasPrefix(db.Config().ConnConfig.Database, "dividends_") {
 		t.Fatal("expected disposable dividend database")
 	}
+	const (
+		botID         = 1
+		firstMinor    = 1108
+		secondMinor   = 1224
+		leftoverMinor = 100
+	)
 	if os.Getenv("BOTX_E2E_DIVIDEND_PHASE") == "restart" {
 		// Restore the shortfall. Only the next real serve process may pay it.
-		f := &fixture{money: economy.NewService(db, time.Now)}
-		f.adjust(t, -1124, "top-up")
+		f := &fixture{Service: NewService(db, time.Now), money: economy.NewService(db, time.Now)}
+		f.fundBot(t, botID, secondMinor-leftoverMinor, "top-up")
 		return
 	}
 	start := time.Now().UTC().Truncate(dayLength).Add(-60 * time.Hour)
 	f := seedFixture(t, db, start)
+	f.fundBot(t, botID, firstMinor+leftoverMinor, "fund-bot")
 	f.trade(t, 2, "buy", 10)
 	f.settings(t, map[string]string{"dividendEnabled": "true"})
 	f.at = start.Add(36 * time.Hour)
@@ -259,9 +266,6 @@ func TestDividendDays(t *testing.T) {
 	f.at = f.at.Add(6 * time.Hour)
 	f.trade(t, 2, "sell", 5)
 	f.settings(t, map[string]string{"dividendEnabled": "false"})
-	v, err := f.money.GetEconomy(ctx, actor(1))
-	check(t, err)
-	f.adjust(t, v.Reserve-100, "drain")
 	f.at = f.at.Add(12 * time.Hour)
 	check(t, f.RunDue(ctx))
 	check(t, f.RunDue(ctx))

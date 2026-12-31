@@ -19,12 +19,14 @@ import (
 )
 
 const admin = "/api/v1/admin/economy"
+const botDividendSettingsPath = "/api/v1/bots/{botId}/dividends/settings"
 
 func RegisterEconomy(mux *http.ServeMux, auth *identity.Service, svc *economy.Service, money *payments.Service, trades *trading.Service) {
 	for path, methods := range map[string]string{
 		"/api/v1/wallet": "GET", "/api/v1/wallet/history": "GET", "/api/v1/wallet/initial-grant": "POST",
 		"/api/v1/operations/{id}": "GET", "/api/v1/requests/{key}": "GET",
-		admin: "GET", admin + "/settings": "GET, PATCH", admin + "/preview": "POST", admin + "/reserve": "POST",
+		botDividendSettingsPath: "GET, PATCH",
+		admin:                   "GET", admin + "/settings": "GET, PATCH", admin + "/preview": "POST", admin + "/reserve": "POST",
 		admin + "/issuance": "POST", admin + "/adjustments": "POST", admin + "/audit": "GET", admin + "/audit/{id}": "GET",
 	} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +128,14 @@ func commandStatus(v any) int {
 	}
 }
 
+func dividendBotID(r *http.Request) (int64, error) {
+	id, err := marketNumber(r.PathValue("botId"))
+	if err != nil || r.URL.RawQuery != "" {
+		return 0, economy.ErrInvalid
+	}
+	return id, nil
+}
+
 func readEconomy(r *http.Request, s *economy.Service, money *payments.Service, trades *trading.Service, p identity.Principal, path string) (any, error) {
 	ctx := r.Context()
 	var id, cursor int64
@@ -144,6 +154,12 @@ func readEconomy(r *http.Request, s *economy.Service, money *payments.Service, t
 		cursor = n
 	}
 	switch path {
+	case botDividendSettingsPath:
+		botID, err := dividendBotID(r)
+		if err != nil {
+			return nil, err
+		}
+		return s.BotDividendSettings(ctx, p, botID)
 	case "/api/v1/wallet":
 		return s.Wallet(ctx, p)
 	case "/api/v1/wallet/history", "/api/v1/operations/{id}":
@@ -199,6 +215,13 @@ func readEconomy(r *http.Request, s *economy.Service, money *payments.Service, t
 func writeEconomy(r *http.Request, s *economy.Service, p identity.Principal, path string, raw []byte) (any, error) {
 	ctx := r.Context()
 	switch path {
+	case botDividendSettingsPath:
+		botID, err := dividendBotID(r)
+		var c economy.BotDividendChange
+		if err != nil || decodeCommand(raw, &c) != nil {
+			return nil, economy.ErrInvalid
+		}
+		return s.ChangeBotDividends(ctx, p, botID, c)
 	case "/api/v1/wallet/initial-grant":
 		var c struct {
 			RequestID string `json:"requestId"`

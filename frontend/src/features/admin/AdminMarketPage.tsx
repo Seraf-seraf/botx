@@ -193,6 +193,7 @@ export function ConnectedMarketManagement({market: m, select}: {
       <Button onClick={(): void => select('resume')}>{m.status === 'sell_only' ? 'Отменить исключение' : 'Возобновить торги'}</Button>}
     <div>
       {m.status !== 'settled' && m.status !== 'delisted' && <MenuLink to={root + '/limits'}>Лимит сделки</MenuLink>}
+      <MenuLink to={root + '/dividends'} state={{fromBotSettings: true}}>Дивиденды</MenuLink>
       <MenuLink to={root + '/delisting'}>Исключение и выкуп</MenuLink>
       <MenuLink to={root + '/trades'}>Сделки рынка</MenuLink>
       <MenuLink to={root + '/events'}>История изменений</MenuLink>

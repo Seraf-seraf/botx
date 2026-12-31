@@ -52,8 +52,8 @@ func logSettlementFailure(logger *slog.Logger, err error) {
 	logger.Warn("dividend settlement failed", "reason", reason)
 }
 
-// RunDue closes days independently of funding. A shortfall blocks only the
-// ordered payment queue. Each transaction releases the common policy lock.
+// RunDue closes days independently of funding. A shortfall delays only that
+// bot's later payouts. Each transaction releases the common policy lock.
 func (s *Service) RunDue(ctx context.Context) error {
 	for _, step := range []func(context.Context) (bool, error){s.closeNext, s.payNext} {
 		for range batchDays {

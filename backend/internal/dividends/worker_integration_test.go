@@ -5,6 +5,7 @@ package dividends
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -31,6 +32,7 @@ func checkFailure(t *testing.T, err error, phase, reason string) {
 
 func TestAutomaticDividend(t *testing.T) {
 	f := newFixture(t)
+	f.fundBot(t, 1, 1108, "fund")
 	f.trade(t, 2, "buy", 10)
 	f.settings(t, map[string]string{"dividendEnabled": "true"})
 	f.at = f.at.Add(36 * time.Hour)
@@ -46,15 +48,18 @@ func TestAutomaticDividend(t *testing.T) {
 	}
 	after, err := f.money.GetEconomy(ctx, actor(1))
 	check(t, err)
-	if before.Supply != after.Supply || before.Locked != after.Locked || before.Reserve-after.Reserve != 1108 {
+	if before.Supply != after.Supply || before.Locked != after.Locked || before.Reserve != after.Reserve {
 		t.Fatal(before, after)
 	}
 }
 
-func (f *fixture) adjust(t *testing.T, amount economy.Amount, key string) {
+func (f *fixture) fundBot(t *testing.T, botID int64, amount economy.Amount, key string) {
 	t.Helper()
 	ctx := t.Context()
-	o := economy.Order{Kind: "adjust", Target: "user", Owner: 1, Amount: amount}
+	_, err := f.db.Exec(ctx, `INSERT INTO wallets(kind,owner_id) VALUES('bot',$1)
+ ON CONFLICT(kind,owner_id) DO NOTHING`, botID)
+	check(t, err)
+	o := economy.Order{Kind: "adjust", Target: "bot", Owner: botID, Amount: amount}
 	v, err := f.money.Preview(ctx, actor(1), o)
 	check(t, err)
 	r, err := f.money.Submit(ctx, actor(1), economy.TreasuryCommand{Order: o, RequestID: key, Confirmed: true, Reason: "test", Confirmation: v.Confirmation})
@@ -64,19 +69,114 @@ func (f *fixture) adjust(t *testing.T, amount economy.Amount, key string) {
 	}
 }
 
-func TestReserveQueue(t *testing.T) {
+func TestIndependentBotPayouts(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	f.openSecondMarket(t)
+	f.trade(t, 2, "buy", 10)
+	f.tradeMarket(t, 2, 3, "buy", 10)
+	f.settings(t, map[string]string{"dividendEnabled": "true"})
+	f.at = f.at.Add(36 * time.Hour)
+	f.fundBot(t, 1, 108, "fund-first")
+	f.fundBot(t, 3, 1108, "fund-second")
+
+	verify := func(firstStatus string, deficit, firstBalance, operations int) {
+		t.Helper()
+		before, err := f.money.GetEconomy(ctx, actor(1))
+		check(t, err)
+		check(t, f.RunDue(ctx))
+		after, err := f.money.GetEconomy(ctx, actor(1))
+		check(t, err)
+		if before.Reserve != after.Reserve || before.Locked != after.Locked || before.Supply != after.Supply {
+			t.Fatal("dividends changed the system wallet or supply", before, after)
+		}
+		var first, second string
+		var short, bot1, bot3, paid int
+		check(t, f.db.QueryRow(ctx, `SELECT a.status,a.deficit_minor,b.status,
+ (SELECT available_minor FROM wallets WHERE kind='bot' AND owner_id=1),
+ (SELECT available_minor FROM wallets WHERE kind='bot' AND owner_id=3),
+ (SELECT count(*) FROM operations WHERE kind='dividend')
+ FROM dividend_market_days a JOIN dividend_market_days b ON b.day=a.day
+ WHERE a.market_id=1 AND b.market_id=2 AND a.day='2026-01-02'`).Scan(&first, &short, &second, &bot1, &bot3, &paid))
+		if first != firstStatus || short != deficit || second != "paid" || bot1 != firstBalance || bot3 != 0 || paid != operations {
+			t.Fatal(first, short, second, bot1, bot3, paid)
+		}
+	}
+	verify("pending_reserve", 1000, 108, 1)
+	verify("pending_reserve", 1000, 108, 1)
+	f.fundBot(t, 1, 999, "partial")
+	verify("pending_reserve", 1, 1107, 1)
+	f.fundBot(t, 1, 1, "full")
+	verify("paid", 0, 0, 2)
+	verify("paid", 0, 0, 2)
+}
+
+func TestFundedBotBeyondBlockedBatch(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	const lastMarket = batchDays + 2
+	_, err := f.db.Exec(ctx, `WITH added AS (
+ INSERT INTO bots(telegram_id,owner_user_id,username)
+ SELECT 50+n,3,'bot_'||n FROM generate_series(2,$1::int) n RETURNING id
+ ), approved AS (
+ INSERT INTO listing_applications(owner_user_id,bot_id,draft,status,verification_status,
+ verification_requested_at,verification_decided_at,verification_reason)
+ SELECT 3,id,'{}','approved','verified',now(),now(),'test' FROM added RETURNING id,bot_id
+ ), listed AS (
+ INSERT INTO markets(application_id,bot_id,ticker,base_price_minor,issued_quantity,reserve_quantity)
+ SELECT id,bot_id,'BOT'||bot_id,10000,100,100 FROM approved ORDER BY bot_id RETURNING id
+ )
+ INSERT INTO trading_markets(market_id,reserve_quantity) SELECT id,100 FROM listed`, lastMarket)
+	check(t, err)
+	for id := int64(2); id <= lastMarket; id++ {
+		r, err := f.trades.OpenMarket(ctx, actor(1), id, trading.MarketCommand{RequestID: fmt.Sprint("open", id), ExpectedRevision: 1, Reason: "test"})
+		check(t, err)
+		if r.Status != "confirmed" {
+			t.Fatal(r)
+		}
+	}
+	for id := int64(1); id <= lastMarket; id++ {
+		f.tradeMarket(t, id, 2+id%2, "buy", 1)
+	}
+	f.settings(t, map[string]string{"dividendEnabled": "true"})
+	f.at = f.at.Add(36 * time.Hour)
+	// All days are already calculated when the payment worker starts.
+	for range lastMarket {
+		ok, err := f.closeNext(ctx)
+		check(t, err)
+		if !ok {
+			t.Fatal("missing period")
+		}
+	}
+	f.fundBot(t, lastMarket, 1108, "fund-last")
+	check(t, f.RunDue(ctx))
+	var status string
+	check(t, f.db.QueryRow(ctx, "SELECT status FROM dividend_market_days WHERE market_id=$1", lastMarket).Scan(&status))
+	if status != "paid" {
+		t.Fatal(status)
+	}
+	check(t, f.RunDue(ctx))
+	var blocked int
+	check(t, f.db.QueryRow(ctx, "SELECT count(*) FROM dividend_market_days WHERE status='pending_reserve' AND deficit_minor=base_minor").Scan(&blocked))
+	if blocked != lastMarket-1 {
+		t.Fatal(blocked)
+	}
+}
+
+func TestBotPayoutQueue(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	f.trade(t, 2, "buy", 10)
 	f.trade(t, 3, "buy", 10)
 	f.settings(t, map[string]string{"dividendEnabled": "true"})
-	f.at = f.at.Add(60 * time.Hour)
+	f.at = f.at.Add(dayLength)
+	f.settings(t, map[string]string{"dividendBaseRate": "0.5"})
+	f.at = f.at.Add(36 * time.Hour)
 	f.settings(t, map[string]string{"dividendEnabled": "false"})
-	v, err := f.money.GetEconomy(ctx, actor(1))
-	check(t, err)
-	f.adjust(t, v.Reserve-1500, "drain")
+	f.fundBot(t, 1, 1500, "fund")
 	check(t, f.RunDue(ctx))
-	// 20 * 12346 minor * 1% = 2469.20. No partial payment.
+	// 20 * 12346 minor * 1% = 2469.20. The second day costs only 1234.
+	// Neither partial payment nor paying the second day first is allowed.
 	verify := func(pending, shortfall, credited int) {
 		t.Helper()
 		var n, waiting, deficit, paid int
@@ -87,16 +187,16 @@ func TestReserveQueue(t *testing.T) {
 		}
 	}
 	verify(1, 969, 0)
-	f.adjust(t, -969, "restore")
-	restart := NewService(f.db, f.now, f.release)
+	f.fundBot(t, 1, 969, "restore")
+	restart := NewService(f.db, f.now)
 	check(t, restart.RunDue(ctx))
-	verify(1, 2469, 2)
+	verify(1, 1234, 2)
 	var day string
 	check(t, f.db.QueryRow(ctx, "SELECT day::text FROM dividend_market_days WHERE status='paid'").Scan(&day))
 	if day != "2026-01-02" {
 		t.Fatal(day)
 	}
-	f.adjust(t, -2469, "restore-more")
+	f.fundBot(t, 1, 1234, "restore-more")
 	check(t, restart.RunDue(ctx))
 	verify(0, 0, 4)
 	check(t, restart.RunDue(ctx))
@@ -105,6 +205,7 @@ func TestReserveQueue(t *testing.T) {
 
 func TestDividendRollbackAndConcurrentRetry(t *testing.T) {
 	f := newFixture(t)
+	f.fundBot(t, 1, 2469, "fund")
 	ctx := t.Context()
 	f.trade(t, 2, "buy", 10)
 	f.trade(t, 3, "buy", 10)
@@ -125,7 +226,7 @@ func TestDividendRollbackAndConcurrentRetry(t *testing.T) {
 	check(t, err)
 	done := make(chan error, 2)
 	for range 2 {
-		go func() { done <- NewService(f.db, f.now, f.release).RunDue(ctx) }()
+		go func() { done <- NewService(f.db, f.now).RunDue(ctx) }()
 	}
 	f.settings(t, map[string]string{"dividendEnabled": "false"})
 	for range 2 {
@@ -138,8 +239,9 @@ func TestDividendRollbackAndConcurrentRetry(t *testing.T) {
 	}
 }
 
-func TestDividendReleasesExpiredCover(t *testing.T) {
+func TestDividendLeavesExpiredCoverToTrading(t *testing.T) {
 	f := newFixture(t)
+	f.fundBot(t, 1, 2*1108, "fund")
 	ctx := t.Context()
 	f.trade(t, 2, "buy", 10)
 	f.settings(t, map[string]string{"dividendEnabled": "true"})
@@ -160,11 +262,17 @@ func TestDividendReleasesExpiredCover(t *testing.T) {
 	state("active")
 	f.at = q.ExpiresAt.Add(dayLength)
 	check(t, f.RunDue(ctx))
-	state("released")
+	state("active")
+	var paid int
+	check(t, f.db.QueryRow(ctx, "SELECT count(*) FROM dividend_market_days WHERE status='paid'").Scan(&paid))
+	if paid != 2 {
+		t.Fatal(paid)
+	}
 }
 
 func TestDividendConcurrentSaleAndGrant(t *testing.T) {
 	f := newFixture(t)
+	f.fundBot(t, 1, 1108, "fund")
 	ctx := t.Context()
 	f.trade(t, 2, "buy", 10)
 	f.settings(t, map[string]string{"dividendEnabled": "true"})
@@ -200,7 +308,7 @@ func TestDividendConcurrentSaleAndGrant(t *testing.T) {
 		t.Fatal(sale)
 	}
 	// The first worker's return value is not needed to recover a committed payment.
-	restart := NewService(f.db, f.now, f.release)
+	restart := NewService(f.db, f.now)
 	check(t, restart.RunDue(ctx))
 	var base, bonus, operations, shares int64
 	check(t, f.db.QueryRow(ctx, `SELECT base_minor,bonus_minor,

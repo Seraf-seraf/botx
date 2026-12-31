@@ -1,5 +1,7 @@
 import type {EconomyEvent} from '../../shared/data/economy-client';
 import {bc} from '../../shared/data/economy-client';
+import {positiveInt64} from '../../shared/data/wire-values';
+import {period} from '../dividends/DividendViews';
 import type {ServerSource} from '../../shared/data/server-source';
 import {useCallback, useState} from 'react';
 import {useWalletData} from '../wallet/WalletPage';
@@ -63,29 +65,52 @@ export function operationAuditPath(kind: string, operationId: string): string {
     kind === 'reserve' ? '/admin/settings/reserve' : '/admin/economy/mint';
   return base + '/' + encodeURIComponent(operationId);
 }
+function isBotSettings(event: EconomyEvent): boolean {
+  return event.kind === 'settings' && positiveInt64(event.parameters?.botId);
+}
+
+function eventName(event: EconomyEvent): string {
+  return isBotSettings(event) ? 'Настройки дивидендов' : names[event.kind] ?? 'Операция';
+}
+
+function dividendValue(value?: string): string {
+  if (!value) return 'По умолчанию';
+  if (value === 'true') return 'Включено';
+  if (value === 'false') return 'Выключено';
+  return value.replace('.', ',');
+}
+
 function EventDetail({event}: {event: EconomyEvent}): ReactElement {
   const {result: r, parameters: p} = event;
+  const botSettings = isBotSettings(event);
+  const requestedOnly = botSettings && r.status === 'rejected';
+  const rejection = botSettings ? (r.code === 'stale' ? 'Отказ (данные изменились)' : 'Отказ') :
+    'Отказ (' + r.code + ')';
   const before = Array.isArray(r.before) ? undefined : r.before;
   const after = Array.isArray(r.after) ? undefined : r.after;
   const balances = Array.isArray(r.before) ? r.before : [];
   const changed = [...Object.keys(p.values ?? {}), ...(p.clear ?? [])];
   return <div className={styles.details}>
-    <strong>{names[event.kind] ?? 'Операция'} · №{event.id}</strong>
-    <Pair label="Администратор" value={'№' + event.actorId} />
+    <strong>{eventName(event)} · №{event.id}</strong>
+    <Pair label={botSettings ? 'Инициатор' : 'Администратор'} value={'№' + event.actorId} />
+    {botSettings && <Pair label="Бот" value={'№' + p.botId} />}
+    {botSettings && typeof p.expectedDividendDay === 'string' &&
+      <Pair label={requestedOnly ? 'Дата в запросе' : 'Дата действия'} value={period(p.expectedDividendDay)} />}
     <Pair label="Время" value={new Date(event.createdAt).toLocaleString('ru-RU')} />
     <Pair label="Причина" value={event.reason} />
-    <Pair label="Результат" value={r.status === 'confirmed' ? 'Выполнено' : 'Отказ (' + r.code + ')'} />
+    <Pair label="Результат" value={r.status === 'confirmed' ? 'Выполнено' : rejection} />
     <Pair label="Версия настроек" value={String(r.revision)} />
     {p.target && <>
       <Pair label="Получатель" value={p.target === 'system' ? 'Резерв' : (p.target === 'user' ? 'Игрок №' : 'Бот №') + p.ownerId} />
       <Pair label="Сумма" value={bc(p.amountMinor!)} />
     </>}
-    {changed.map((key) => {
+    {requestedOnly && changed.length > 0 && <strong>Запрошенные значения</strong>}
+    {changed.map((key: string): ReactElement => {
       const field = Object.values(groups).map((group) => group.fields).flat().find((field) => field[0] === key);
-      const show = (value?: string): string => !value ? 'Не задано' : key.endsWith('Minor') ? bc(value) :
+      const show = botSettings ? dividendValue : (value?: string): string => !value ? 'Не задано' : key.endsWith('Minor') ? bc(value) :
         value === 'true' ? 'Разрешено' : value === 'false' ? 'Запрещено' : value;
-      return <Pair key={key} label={field?.[1] ?? key}
-        value={show(before?.[key]) + ' → ' + show(after?.[key] ?? p.values?.[key])} />;
+      return <Pair key={key} label={field?.[1] ?? (botSettings ? 'Параметр дивидендов' : key)}
+        value={requestedOnly ? show(p.values?.[key]) : show(before?.[key]) + ' → ' + show(after?.[key] ?? p.values?.[key])} />;
     })}
     {Array.isArray(r.after) && r.after.map((balance) => {
       const previous = balances.find((item) => item.walletId === balance.walletId);
@@ -187,7 +212,8 @@ export function ConnectedAudit({source}: {source: ServerSource}): ReactElement {
       {data && !items.length && <p>Нет записей</p>}
       {items.map((e) => (
         <Link className={styles.row} key={e.id} to={'/admin/audit/' + e.id} state={{fromAuditList: true}}>
-          <strong>{names[e.kind] ?? 'Операция'} · №{e.id}</strong>
+          <strong>{eventName(e)} · №{e.id}</strong>
+          {isBotSettings(e) && <span>Бот №{e.parameters.botId}</span>}
           {e.reason && <span>{e.reason}</span>}
           <span className={styles.meta}>
             <time dateTime={e.createdAt}>{new Date(e.createdAt).toLocaleString('ru-RU')}</time>
