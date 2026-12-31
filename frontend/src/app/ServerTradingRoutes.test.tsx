@@ -270,6 +270,10 @@ it('shows the remaining shares on rejection and recalculates without selling aut
       priceMinor: '0', grossMinor: '0', feeMinor: '0', netMinor: '0', rate: '', priceBasis: undefined,
     }, {status: 422});
   });
+  await screen.findByRole('button', {name: 'Зафиксировать цену на 3 секунды'});
+  expect(screen.getByLabelText('Количество акций')).toHaveValue('2');
+  expect(screen.queryByRole('alert')).toBeNull();
+  await click('Увеличить количество');
   expect(await screen.findByRole('alert')).toHaveTextContent('Доступно для продажи: 2 шт.');
   await click('Указать 2 шт.');
   expect(await screen.findByRole('button', {name: 'Зафиксировать цену на 3 секунды'})).toBeEnabled();

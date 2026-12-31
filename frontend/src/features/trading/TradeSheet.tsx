@@ -317,6 +317,7 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
   const navigate = useNavigate();
   const input = useId();
   const [quantity, setQuantity] = useState(positiveInt64(recalculationQuantity) ? recalculationQuantity : String(START_QUANTITY));
+  const initialQuantity = useRef(!positiveInt64(recalculationQuantity));
   const confirmation = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [preview, setPreview] = useState<PreviewState>();
@@ -371,6 +372,13 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
           }
           const value = await source.trading.preview(id, side, quantity, controller.signal);
           if (controller.signal.aborted) return;
+          if (initialQuantity.current && !buying && value.code === 'insufficient_shares' &&
+              positiveInt64(value.positionQuantity) && BigInt(value.positionQuantity) < BigInt(quantity)) {
+            initialQuantity.current = false;
+            setQuantity(value.positionQuantity);
+            return;
+          }
+          initialQuantity.current = false;
           setPreview({quote: value, until: 0});
           setNow(performance.now());
         } catch (requestFailure: unknown) {
@@ -382,7 +390,7 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [source, id, side, valid, quantity, attempt, canceling, unknown, navigate]);
+  }, [source, id, side, buying, valid, quantity, attempt, canceling, unknown, navigate]);
 
   useEffect((): (() => void) | undefined => {
     if (!q?.quoteId) return;
@@ -444,6 +452,7 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
 
   function change(value: string): void {
     if (quantity === value || quantityLocked) return;
+    initialQuantity.current = false;
     setError('');
     if (q?.quoteId) {
       setQuantity(value);
