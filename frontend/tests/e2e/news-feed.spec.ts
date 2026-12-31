@@ -9,6 +9,16 @@ test('profile opens news and switches between feed filters', async ({page}) => {
   await expect(page.getByRole('heading', {name: 'Подписки'})).toBeVisible();
 });
 
+test('the card and article show a single Telegram username prefix', async ({page}) => {
+  await page.goto('/?scenario=news-all&session=news-username#/news');
+  const card = page.getByRole('link', {name: /Встречайте командные квесты/});
+  await expect(card.getByText('@quest_bot', {exact: true})).toBeVisible();
+  await card.click();
+  await expect(page.getByRole('heading', {name: 'Встречайте командные квесты'})).toBeVisible();
+  await expect(page.getByText(/QuestBot · @quest_bot/)).toBeVisible();
+  await expect(page.getByText(/@@quest_bot/)).toHaveCount(0);
+});
+
 test('bot categories and error retry preserve bot and filter', async ({page}) => {
   await page.goto('/?scenario=news-error&session=error#/news/bots/QST?category=events');
   await expect(page.getByText('Не удалось загрузить новости')).toBeVisible();

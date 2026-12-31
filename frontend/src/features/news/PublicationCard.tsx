@@ -22,7 +22,7 @@ export function PublicationCard({publication, bot, summary}: CardProps): ReactEl
   const text = 'content' in publication ? publication.content.body : summary ?? publication.summary;
   const system = publication.source === 'system';
   const name = system ? 'BOTX' : article?.botName || bot?.name || 'Бот недоступен';
-  const username = system ? undefined : article?.username || bot?.username;
+  const username = system ? undefined : article?.username ? '@' + article.username : bot?.username;
   const duplicateAuthor = !system && name !== 'Бот недоступен' && publication.authorName === name;
   const parts = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
     timeZone: 'Asia/Omsk'}).formatToParts(new Date(publication.publishedAt));
@@ -34,7 +34,7 @@ export function PublicationCard({publication, bot, summary}: CardProps): ReactEl
       <Card className={styles.publication ?? ''}>
         <div className={styles.byline}><Icon name="robot" size={32} /><div>
           <strong>{name}</strong>
-          {username && <small>@{username}</small>}
+          {username && <small>{username}</small>}
           <small>{!article && system && category === 'announcement' ? 'Обновление' : categories[category]} · {date}</small>
         </div></div>
         <h2>{title}</h2><p>{article && text.length > 240 ? text.slice(0, 240) + '…' : text}</p>

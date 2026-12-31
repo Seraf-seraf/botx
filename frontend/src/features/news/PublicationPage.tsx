@@ -53,7 +53,7 @@ export function PublicationPage({snapshot, source}: {snapshot: AppSnapshot; sour
   return <div className={styles.page}>
     <h1>{post.title}</h1>
     {post.publicationId === 'botx-history' ? <p className={styles.meta}>{post.authorName} · {dateTime.format(post.publishedAt).replace(' г.', '').replace(' в ', ', ')}</p> : <>
-      <p className={styles.meta}>{[bot?.name ?? (post.source === 'system' ? 'BOTX' : ''), bot?.username ? '@' + bot.username : '', categories[post.category], post.version ? `Версия ${post.version}` : ''].filter(Boolean).join(' · ')}</p>
+      <p className={styles.meta}>{[bot?.name ?? (post.source === 'system' ? 'BOTX' : ''), bot?.username, categories[post.category], post.version ? `Версия ${post.version}` : ''].filter(Boolean).join(' · ')}</p>
       <div className={styles.muted}>{(post.category === 'patchnote' || post.source === 'system') && showAuthor ? <p>{post.authorName}</p> : null}<p>{post.category !== 'patchnote' && post.source !== 'system' && showAuthor ? `${post.authorName} · ` : ''}{dateTime.format(post.publishedAt).replace(' г.', '').replace(' в ', ', ')}{post.updatedAt > post.publishedAt ? ` · Обновлено ${post.source === 'system' ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(post.updatedAt).replace(' в ', ', ') : `в ${time.format(post.updatedAt)}`}` : ''}</p></div>
     </>}
     {revision.notice && <div className={`${styles.notice} ${post.category === 'maintenance' && post.source === 'bot' ? styles.info : ''}`}><strong>{revision.notice}</strong>{revision.paragraphs[0] && <p>{revision.paragraphs[0]}</p>}</div>}
