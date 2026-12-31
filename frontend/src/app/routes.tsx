@@ -38,10 +38,9 @@ import {BotConnectionsPage} from '../features/owner/BotConnectionsPage';
 import {ListingSubmissionPage} from '../features/owner/ListingSubmissionPage';
 import {ListingStatusPage} from '../features/owner/ListingStatusPage';
 import {BotVerificationPage} from '../features/owner/BotVerificationPage';
-import {PublicationPage} from '../features/news/PublicationPage';
+import {PublicationPage, RedirectToPublication} from '../features/news/PublicationPage';
 import {ListingFormPage} from '../features/owner/ListingFormPage';
 import {OwnerDashboardPage} from '../features/owner/OwnerDashboardPage';
-import {PublicationHistoryPage} from '../features/news/PublicationHistoryPage';
 import {SystemNewsPage} from '../features/news/SystemNewsPage';
 import type {ReactElement} from 'react';
 import {useRef, useState} from 'react';
@@ -119,7 +118,6 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
   const ownerFormBack = useRef<(() => void) | undefined>(undefined);
   const [ownerFormHeader, setOwnerFormHeader] = useState('Мои боты');
   const newsPostMatch = useMatch('/news/posts/:publicationId');
-  const newsHistoryMatch = useMatch('/news/posts/:publicationId/history');
   const newsSystemMatch = useMatch('/news/system');
   const newsBotMatch = useMatch('/news/bots/:botId');
   const assetMatch = useMatch('/asset/:symbol/:side?');
@@ -241,10 +239,6 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
     } else if (ownerMatch) {
       if (location.state?.ownerBack) void navigate(-1);
       else void navigate('/profile', {replace: true, state: {ownerReturn: true}});
-    } else if (newsHistoryMatch && location.state?.newsBack) {
-      void navigate(-1);
-    } else if (newsHistoryMatch) {
-      void navigate(`/news/posts/${encodeURIComponent(newsHistoryMatch.params.publicationId ?? '')}${location.search}`, {replace: true});
     } else if ((newsPostMatch || newsSystemMatch) && location.state?.newsBack) {
       void navigate(-1);
     } else if (newsPostMatch || newsSystemMatch) {
@@ -371,7 +365,7 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
       backInDialog={Boolean(tradeSheetSide || paymentMatch && paymentConfirmation)}
       compactHeader={Boolean(adminFees && adminHeader.brand === 'Администрирование')}
       pausedAsset={Boolean(integrationApi || integrationMcp || adminList && !adminListBlocked || (adminReview || adminFees) && !adminEntryDenied || paymentMatch || showTradePortfolio || receipt || paused && (!side || tradeSide))}
-      {...(initialGrantBalance ? {title: 'BOTX', onBack: back} : walletMatch || walletHistory || transferMatch || transferResultMatch || rewards || rewardNew || rewardHistory || rewardResult || rewardReceipt ? {title: 'BOTX', onBack: back} : publicationPage ? {title: ownerPublicationNew || ownerPublicationEdit || ownerPublicationRevision || ownerPublicationPreview ? publicationHeader : 'BOTX', onBack: back} : ownerBot || ownerBotHistory || ownerBotEdit || ownerBotListing || ownerBotConnections ? {title: 'BOTX', onBack: back} : ownerNew || ownerEdit || ownerVerification || ownerReview || ownerStatus ? {title: ownerFormHeader, onBack: back} : ownerMatch ? {title: 'BOTX', onBack: back} : newsMatch || newsBotMatch || newsPostMatch || newsHistoryMatch || newsSystemMatch ? {title: newsPostMatch ? (snapshot.news.publications.find((item) => item.publicationId === newsPostMatch.params.publicationId)?.source === 'system' ? 'Новости BOTX' : snapshot.news.publications.some((item) => item.publicationId === newsPostMatch.params.publicationId) ? 'Новости' : 'BOTX') : newsSystemMatch ? 'BOTX' : 'BOTX', onBack: back} : integrationApi || integrationMcp ? {...integrationHeader, onBack: back} : adminHome || adminListingReturn || adminPublications || adminPublication || adminEconomy || adminSettings || adminAdjustment || adminAdjustmentResult || adminIdentityPage || adminUserActivity || adminBotActivity || adminActivityDetail || adminUserPermissions || adminPermission || adminAudit || adminAuditEvent || adminMarkets || adminMarket || adminMarketLimits || adminMarketMetrics || adminMarketReserve || adminMarketPrice || adminMarketHistory || adminDelisting || adminVotes || adminVotesMarket || adminVote ? {title: adminAdjustmentPending && (adminAdjustment || adminAdjustmentResult) || adminMintPending && adminMint || adminMarketPending && (adminMarkets || adminMarket || adminMarketLimits) ? 'Акция' : 'BOTX', onBack: back} : adminList ? adminListBlocked ? {title: 'BOTX', onBack: back} : {title: listingDecided ? 'Листинг' : 'BOTX', brand: listingDecided ? 'BOTX' : 'Администрирование', onBack: back} : adminReview || adminFees ? adminEntryDenied ? {title: 'BOTX', onBack: back} : {...adminHeader, onBack: back} : paymentMatch ? {title: 'Оплата услуги', onBack: back} : showTradePortfolio ? {title: 'Портфель', onBack: back} : asset ? {title: title ?? 'Акция', onBack: back} : {})}
+      {...(initialGrantBalance ? {title: 'BOTX', onBack: back} : walletMatch || walletHistory || transferMatch || transferResultMatch || rewards || rewardNew || rewardHistory || rewardResult || rewardReceipt ? {title: 'BOTX', onBack: back} : publicationPage ? {title: ownerPublicationNew || ownerPublicationEdit || ownerPublicationRevision || ownerPublicationPreview ? publicationHeader : 'BOTX', onBack: back} : ownerBot || ownerBotHistory || ownerBotEdit || ownerBotListing || ownerBotConnections ? {title: 'BOTX', onBack: back} : ownerNew || ownerEdit || ownerVerification || ownerReview || ownerStatus ? {title: ownerFormHeader, onBack: back} : ownerMatch ? {title: 'BOTX', onBack: back} : newsMatch || newsBotMatch || newsPostMatch || newsSystemMatch ? {title: newsPostMatch ? (snapshot.news.publications.find((item) => item.publicationId === newsPostMatch.params.publicationId)?.source === 'system' ? 'Новости BOTX' : snapshot.news.publications.some((item) => item.publicationId === newsPostMatch.params.publicationId) ? 'Новости' : 'BOTX') : newsSystemMatch ? 'BOTX' : 'BOTX', onBack: back} : integrationApi || integrationMcp ? {...integrationHeader, onBack: back} : adminHome || adminListingReturn || adminPublications || adminPublication || adminEconomy || adminSettings || adminAdjustment || adminAdjustmentResult || adminIdentityPage || adminUserActivity || adminBotActivity || adminActivityDetail || adminUserPermissions || adminPermission || adminAudit || adminAuditEvent || adminMarkets || adminMarket || adminMarketLimits || adminMarketMetrics || adminMarketReserve || adminMarketPrice || adminMarketHistory || adminDelisting || adminVotes || adminVotesMarket || adminVote ? {title: adminAdjustmentPending && (adminAdjustment || adminAdjustmentResult) || adminMintPending && adminMint || adminMarketPending && (adminMarkets || adminMarket || adminMarketLimits) ? 'Акция' : 'BOTX', onBack: back} : adminList ? adminListBlocked ? {title: 'BOTX', onBack: back} : {title: listingDecided ? 'Листинг' : 'BOTX', brand: listingDecided ? 'BOTX' : 'Администрирование', onBack: back} : adminReview || adminFees ? adminEntryDenied ? {title: 'BOTX', onBack: back} : {...adminHeader, onBack: back} : paymentMatch ? {title: 'Оплата услуги', onBack: back} : showTradePortfolio ? {title: 'Портфель', onBack: back} : asset ? {title: title ?? 'Акция', onBack: back} : {})}
     >
       <Routes>
         <Route path="/" element={<MarketPage snapshot={snapshot} onRetry={() => source.reloadMarket()} />} />
@@ -390,7 +384,7 @@ export function AppRoutes({source}: {source: AppDataSource}): ReactElement {
         <Route path="/payments/:requestId" element={<PaymentPage request={source.getPaymentRequest(paymentMatch?.params.requestId ?? '')} snapshot={snapshot} onPay={payService} onCancel={cancelPayment} onCheck={checkPayment} onCheckTrade={(id) => source.checkTrade(id)} onCheckWallet={(id) => source.checkWalletOperation(id)} onDone={back} onPendingChange={setPaymentPending} onConfirmationChange={setPaymentConfirmation} />} />
         <Route path="/news" element={<NewsFeedPage snapshot={snapshot} source={source} />} />
         <Route path="/news/posts/:publicationId" element={<PublicationPage snapshot={snapshot} source={source} />} />
-        <Route path="/news/posts/:publicationId/history" element={<PublicationHistoryPage snapshot={snapshot} />} />
+        <Route path="/news/posts/:publicationId/history" element={<RedirectToPublication />} />
         <Route path="/news/system" element={<SystemNewsPage snapshot={snapshot} source={source} />} />
         <Route path="/news/bots/:botId" element={<NewsFeedPage snapshot={snapshot} source={source} />} />
         <Route path="/profile" element={<ProfilePage />} />

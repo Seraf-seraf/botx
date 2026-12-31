@@ -144,8 +144,8 @@ export class NewsClient {
     return page;
   }
 
-  async post(botId: string, id: string, cursor: string, signal: AbortSignal): Promise<PublicationRecord> {
-    const post = await this.get<PublicationRecord>('/owner/publications/' + id + query(cursor), signal);
+  async post(botId: string, id: string, signal: AbortSignal): Promise<PublicationRecord> {
+    const post = await this.get<PublicationRecord>('/owner/publications/' + id, signal);
     validatePost(post);
     if (post.publicationId !== id || post.botId !== botId) throw new ApiError(404, 'not_found');
     return post;

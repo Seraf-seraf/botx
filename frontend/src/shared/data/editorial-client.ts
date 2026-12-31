@@ -25,9 +25,8 @@ export class EditorialClient {
     return page;
   }
 
-  async publication(id: string, cursor: string, signal: AbortSignal): Promise<PublicationRecord> {
-    const query = cursor ? '?cursor=' + encodeURIComponent(cursor) : '';
-    const post = await this.news.get<PublicationRecord>('/admin/publications/' + id + query, signal);
+  async publication(id: string, signal: AbortSignal): Promise<PublicationRecord> {
+    const post = await this.news.get<PublicationRecord>('/admin/publications/' + id, signal);
     validatePost(post);
     if (post.publicationId !== id || post.source !== 'bot' || post.status === 'draft') throw Error('publication');
     return post;

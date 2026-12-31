@@ -5,8 +5,7 @@ import {ListingRecovery} from './ServerListingRoutes';
 import {ConnectedFeed, ConnectedFeedHeader, ConnectedSubscriptions, NewsSkeletons} from '../features/news/NewsFeedPage';
 import {ConnectedOwnerPublications} from '../features/news/OwnerPublicationsPage';
 import {ConnectedEditor} from '../features/news/PublicationEditorPage';
-import {ConnectedPublicationHistory} from '../features/news/PublicationHistoryPage';
-import {ChannelActions, ConnectedArticle} from '../features/news/PublicationPage';
+import {ChannelActions, ConnectedArticle, RedirectToPublication} from '../features/news/PublicationPage';
 import {ConnectedPreview} from '../features/news/PublicationPreviewPage';
 import {ConnectedPublicationStatus} from '../features/news/PublicationStatusPage';
 import {ConnectedSystemNews} from '../features/news/SystemNewsPage';
@@ -220,11 +219,8 @@ function OwnerScreen({id, section, action, author}: {
     </NewsResource>;
   }
   if (!validId(postId) || extra) return <Navigate replace to={'/owner/bots/' + id} />;
-  if (view === 'history') return <NewsList key={id + ':' + postId} load={async (cursor, signal) => {
-    const post = await client.post(id, postId, cursor, signal);
-    return post.history ?? {items: []};
-  }}>{(items) => <ConnectedPublicationHistory items={items} />}</NewsList>;
-  return <NewsResource load={(signal) => client.post(id, postId, '', signal)}>
+  if (view === 'history') return <RedirectToPublication />;
+  return <NewsResource load={(signal) => client.post(id, postId, signal)}>
     {(post): ReactElement => {
       if (view === 'edit') return <ConnectedEditor botId={id} name={post.botName || 'Бот недоступен'}
         username={post.username ?? ''} author={post.authorName} post={post} action={action} />;
@@ -315,10 +311,7 @@ function ReaderScreen({action}: {action: NewsAction}): ReactElement {
     return <section className={feedStyles.page}><ConnectedFeedHeader />{list}</section>;
   }
   if (!validId(id)) return <Navigate replace to="/news" />;
-  if (match?.params['*'] === 'history') return <NewsList key={id}
-    load={(cursor, signal) => client.articles('/news/' + id + '/history', '', cursor, signal)}>
-    {(items) => <ConnectedPublicationHistory items={items} />}
-  </NewsList>;
+  if (match?.params['*'] === 'history') return <RedirectToPublication />;
   return <NewsResource load={(signal) => client.article(id, signal)}>
     {(post): ReactElement => {
       const {botId} = post;
@@ -338,7 +331,6 @@ function backPath(path: string, search: string): string {
     if (path.endsWith('/preview')) return path.slice(0, -'preview'.length) + 'edit';
     return path.slice(0, path.lastIndexOf('/'));
   }
-  if (path.endsWith('/history')) return path.slice(0, -'/history'.length) + search;
   const origin = new URLSearchParams(search).get('origin');
   if (origin && /^\/news(?:[/?]|$)/.test(origin)) return origin;
   if (path === '/news' && origin && /^\/asset\/[1-9]\d*(?:\?range=(?:1h|1d|7d|30d))?$/.test(origin)) return origin;

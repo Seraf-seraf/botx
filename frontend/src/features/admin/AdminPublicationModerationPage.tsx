@@ -82,8 +82,7 @@ export function AdminPublicationModerationPage({snapshot, source, backRef, onPen
   if (step === 'success') return <section className={styles.page}><h1>{decision === 'approve' ? 'Публикация одобрена' : decision === 'return' ? 'Отправлено на доработку' : 'Публикация отклонена'}</h1><div className={styles.success}><span><Icon name="check" size={24} /></span><h2>{decision === 'approve' ? 'Опубликовано' : decision === 'return' ? 'Возвращено автору' : 'Решение сохранено'}</h2><p>{title}</p></div>{decision === 'reject' && <div className={styles.notice}><strong>Причина отказа</strong><p>{reason}</p></div>}<Card className={styles.card ?? ''}><strong>{decision === 'reject' ? 'Проверка' : 'Решение'}</strong><Pair label="Модератор" value={event?.actorName ?? '—'} /><Pair label="Время" value={event ? date.format(event.time).replace(' в ', ', ') : '—'} />{decision === 'approve' && <Pair label="Причина" value={reason} />}</Card>{decision === 'return' && <p className={styles.caption}>{reason}</p>}{decision === 'approve' && <Row title="Открыть публикацию" meta={`${botName} · ${category[draft?.category ?? '']} ${version}`} onClick={() => void navigate(`/news/posts/${encodeURIComponent(publicationId)}`)} />}<Button onClick={() => void navigate('/admin')}>К администрированию</Button></section>;
   if (step !== 'detail') return <section className={styles.page}><h1>{decisionHeading[step]}</h1>{details}<label className={styles.label}>Причина<textarea aria-invalid={Boolean(reasonError)} value={reason} disabled={busy} onChange={(e) => {setReason(e.target.value); setError('');}} /></label>{(reasonError || error) && <p role="alert" className={styles.error}>{reasonError || error}</p>}<Button busy={busy} disabled={Boolean(reasonError)} onClick={() => void submit()}>{step === 'approve' ? 'Подтвердить' : step === 'return' ? 'Подтвердить возврат' : 'Подтвердить отказ'}</Button></section>;
   const published = !canReview && publicItem;
-  const revisions = snapshot.news.revisions.filter((entry) => entry.publicationId === publicationId);
-  return <section className={styles.page}><h1>{title}</h1><Card className={styles.card ?? ''}><strong>Публикация</strong><Pair label="Бот" value={botName} /><Pair label="Автор" value={publicItem?.authorName ?? 'Алексей Морозов'} /><Pair label="Категория" value={category[draft?.category ?? publicItem?.category ?? ''] ?? '—'} /><Pair label="Версия бота" value={version} /><Pair label={published ? 'Статус' : 'Отправлена'} value={published ? 'Опубликовано' : selected ? date.format(selected.updatedAt).replace(' в ', ', ') : '—'} /><Pair label={published ? 'Дата' : 'Статус'} value={published ? date.format(publicItem.publishedAt).replace(' в ', ', ') : canReview ? 'На проверке' : selected?.status === 'rejected' ? 'Отклонено' : 'На доработке'} /></Card>{canReview ? <><p className={styles.body}>{draft?.body}</p><div className={styles.info}><strong>{selected?.publishedRevisionId ? 'Новая редакция' : 'Первая редакция'}</strong><p>{selected?.publishedRevisionId ? 'Прежняя версия остаётся доступной.' : 'Материал ещё не опубликован.'}</p></div><div className={styles.actions}><Button onClick={() => choose('approve')}>Одобрить</Button><Button variant="secondary" onClick={() => choose('return')}>Вернуть на доработку</Button><Button variant="secondary" onClick={() => choose('reject')}>Отклонить</Button></div></> : published ? <><p className={styles.caption}>{publicItem.botSummary ?? publicItem.summary}</p><Row title="История изменений" meta={`${revisions.length} редакции публикации`} onClick={() => void navigate(`/news/posts/${encodeURIComponent(publicationId)}/history?revision=${encodeURIComponent(publicItem.revisionId)}`, {state: {newsBack: true}})} /><Row title="Открыть в ленте" meta="Публичная запись" onClick={() => void navigate(`/news/posts/${encodeURIComponent(publicationId)}`, {state: {newsBack: true}})} /></> : <p className={styles.caption}>{selected?.decision?.reason}</p>}</section>;
+  return <section className={styles.page}><h1>{title}</h1><Card className={styles.card ?? ''}><strong>Публикация</strong><Pair label="Бот" value={botName} /><Pair label="Автор" value={publicItem?.authorName ?? 'Алексей Морозов'} /><Pair label="Категория" value={category[draft?.category ?? publicItem?.category ?? ''] ?? '—'} /><Pair label="Версия бота" value={version} /><Pair label={published ? 'Статус' : 'Отправлена'} value={published ? 'Опубликовано' : selected ? date.format(selected.updatedAt).replace(' в ', ', ') : '—'} /><Pair label={published ? 'Дата' : 'Статус'} value={published ? date.format(publicItem.publishedAt).replace(' в ', ', ') : canReview ? 'На проверке' : selected?.status === 'rejected' ? 'Отклонено' : 'На доработке'} /></Card>{canReview ? <><p className={styles.body}>{draft?.body}</p><div className={styles.info}><strong>{selected?.publishedRevisionId ? 'Новая редакция' : 'Первая редакция'}</strong><p>{selected?.publishedRevisionId ? 'Прежняя версия остаётся доступной.' : 'Материал ещё не опубликован.'}</p></div><div className={styles.actions}><Button onClick={() => choose('approve')}>Одобрить</Button><Button variant="secondary" onClick={() => choose('return')}>Вернуть на доработку</Button><Button variant="secondary" onClick={() => choose('reject')}>Отклонить</Button></div></> : published ? <><p className={styles.caption}>{publicItem.botSummary ?? publicItem.summary}</p><Row title="Открыть в ленте" meta="Публичная запись" onClick={() => void navigate(`/news/posts/${encodeURIComponent(publicationId)}`, {state: {newsBack: true}})} /></> : <p className={styles.caption}>{selected?.decision?.reason}</p>}</section>;
 }
 
 const queue = '/admin/publications';
@@ -128,7 +127,6 @@ export function PublishedBotRows({items}: {items: NewsArticle[]}): ReactElement 
 }
 
 export function PublishedBotPost({post}: {post: NewsArticle}): ReactElement {
-  const navigate = useNavigate();
   if (post.source !== 'bot') return <p role="alert">Публикация бота недоступна.</p>;
   return <article className={styles.page}>
     <h1>{post.content.title}</h1>
@@ -140,9 +138,6 @@ export function PublishedBotPost({post}: {post: NewsArticle}): ReactElement {
       <Pair label="Дата" value={date.format(new Date(post.publishedAt))} />
     </Card>
     <ArticleText content={post.content} />
-    <Row title="История изменений" onClick={(): void => {
-      void navigate('/news/posts/' + post.publicationId + '/history', {state: {newsBack: true}});
-    }} />
     <OpenArticle id={post.publicationId} />
   </article>;
 }
@@ -166,8 +161,6 @@ export function ApprovedPublication({post, moderator, at, reason}: {
 }
 
 export function ConnectedPublicationReview({post, ...props}: DecisionProps & {post: PublicationRecord}): ReactElement {
-  const navigate = useNavigate();
-  const {state} = useLocation();
   return <section className={styles.page}>
     <ArticleByline post={post} />
     <h1>{post.draft.title}</h1>
@@ -177,9 +170,6 @@ export function ConnectedPublicationReview({post, ...props}: DecisionProps & {po
       {post.activeRevision && <p>Опубликована редакция {post.activeRevision}</p>}
     </div>
     <ArticleText content={post.draft} />
-    <Row title="История модерации" onClick={(): void => {
-      void navigate('/admin/publications/' + post.publicationId + '/history', {state});
-    }} />
     {post.activeRevision && <OpenArticle id={post.publicationId} />}
     {post.status === 'in_review' && <DecisionForm {...props} labels={decisionHeading} />}
   </section>;

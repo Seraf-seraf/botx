@@ -731,6 +731,7 @@ it('distinguishes a pending revision from a first submission and opens the appro
   expect(await screen.findByRole('button', {name: /Первый урок.*На проверке/})).not.toHaveTextContent('Опубликовано');
   await click(/Уроки.*Опубликовано · Изменения на проверке/);
   await screen.findByRole('heading', {name: 'Изменения отправлены'});
+  expect(screen.queryByText('История изменений')).toBeNull();
   await click('Открыть текущую версию');
   await screen.findByText(content.body);
   expect(screen.queryByText(pending.draft.body)).toBeNull();
@@ -739,6 +740,21 @@ it('distinguishes a pending revision from a first submission and opens the appro
   expect(window.location.hash).toBe('#' + posts + '/11');
   await click('К публикациям');
   await screen.findByRole('heading', {name: 'Мои публикации'});
+});
+
+it.each([posts + '/11', '/news/posts/11'])('redirects an old history link to the current post at %s', async (path) => {
+  const calls: string[] = [];
+  start(path + '/history', (url: string): Response => {
+    calls.push(url);
+    if (url === '/owner/publications/11') return Response.json(post);
+    if (url === '/news/11') return Response.json(article);
+    if (url === '/news/bots/' + id) return Response.json({...bot, subscribed: false});
+    return Response.json({}, {status: 404});
+  });
+  await waitFor(() => expect(window.location.hash).toBe('#' + path));
+  expect(await screen.findByText(content.body)).toBeVisible();
+  expect(screen.queryByText('История изменений')).toBeNull();
+  expect(calls.some((url) => url.includes('/history'))).toBe(false);
 });
 
 it('opens the public post from the owner status and returns to the private decision', async (): Promise<void> => {
@@ -751,6 +767,7 @@ it('opens the public post from the owner status and returns to the private decis
     return Response.json({}, {status: 404});
   });
   expect(await screen.findByText(reason)).toBeVisible();
+  expect(screen.queryByText('История изменений')).toBeNull();
   await click('Открыть в ленте');
   await screen.findByText('Все новости бота');
   expect(window.location.hash).toBe('#/news/posts/11');

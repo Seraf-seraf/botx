@@ -1,4 +1,7 @@
 import {expect, test} from '@playwright/test';
+import type {Page} from '@playwright/test';
+
+const publicationHistory = /История (изменений|модерации)/;
 
 test('approves the pending revision and publishes it in the news feed', async ({page}) => {
   await page.goto('/?scenario=admin-publication-moderation&session=approve-ui#/admin/publications');
@@ -32,17 +35,28 @@ for (const [action, confirm, result, authorResult] of [['Вернуть на д�
   });
 }
 
-test('opens the existing public article, its two revisions and system news', async ({page}) => {
+test('opens a public article and returns to the admin list without history controls', async ({page}: {page: Page}): Promise<void> => {
   await page.goto('/?scenario=admin-publication-moderation&session=all-ui#/admin/publications');
   await page.getByRole('button', {name: /Все публикации ботов/}).click();
   await page.getByRole('button', {name: /Встречайте командные квесты/}).click();
   await expect(page.getByText('2.4', {exact: true})).toBeVisible();
-  await page.getByRole('button', {name: /История изменений/}).click();
-  await expect(page.getByRole('heading', {name: 'История изменений'})).toBeVisible();
-  await expect(page.getByText('Версия', {exact: true})).toHaveCount(2);
-  await page.goto('/?scenario=admin-publication-moderation&session=all-ui#/admin/publications/botx');
+  await expect(page.getByText(publicationHistory)).toHaveCount(0);
+  await page.getByRole('button', {name: /Открыть в ленте/}).click();
+  await expect(page.getByText('Версия 2.4')).toBeVisible();
+  await page.getByRole('button', {name: 'Назад'}).click();
+  await expect(page.getByRole('button', {name: /Открыть в ленте/})).toBeVisible();
+  await page.getByRole('button', {name: 'Назад'}).click();
+  await page.getByRole('button', {name: 'BOTX', exact: true}).click();
   await expect(page.getByRole('button', {name: /История операций стала удобнее/})).toBeVisible();
   await expect(page.getByRole('button', {name: /Короткое обслуживание ночью/})).toBeVisible();
+});
+
+test('redirects an old history link to the current article', async ({page}: {page: Page}): Promise<void> => {
+  await page.goto('/?scenario=admin-publication-moderation&session=old-link#/news/posts/quest-team/history');
+  await expect(page).toHaveURL(/#\/news\/posts\/quest-team$/);
+  await expect(page.getByRole('heading', {name: 'Встречайте командные квесты'})).toBeVisible();
+  await expect(page.getByText('Версия 2.4')).toBeVisible();
+  await expect(page.getByText(publicationHistory)).toHaveCount(0);
 });
 
 test('keeps reason on validation and conflict and uses the selected revision', async ({page}) => {
@@ -74,13 +88,13 @@ test('supports keyboard navigation and back to the selected publication', async 
   await expect(page.getByRole('heading', {name: 'Новые маршруты декабря'})).toBeVisible();
 });
 
-for (const [action, confirm, outcome, versions] of [
-  ['Отклонить', 'Подтвердить отказ', 'Редакция отклонена', 2],
-  ['Вернуть на доработку', 'Подтвердить возврат', 'Нужны изменения', 2],
-  ['Одобрить', 'Подтвердить', 'Публикация доступна', 3],
+for (const [action, confirm, outcome] of [
+  ['Отклонить', 'Подтвердить отказ', 'Редакция отклонена'],
+  ['Вернуть на доработку', 'Подтвердить возврат', 'Нужны изменения'],
+  ['Одобрить', 'Подтвердить', 'Публикация доступна'],
 ] as const) {
-  test(`${action} a published article revision preserves the public article and shows the decision`, async ({page}) => {
-    const session = `published-${versions}-${action}`;
+  test(`${action} a published article revision preserves the public article and shows the decision`, async ({page}: {page: Page}): Promise<void> => {
+    const session = `published-${action}`;
     const prefix = `/?scenario=publication-revision-review&session=${encodeURIComponent(session)}`;
     await page.goto(`${prefix}#/admin/publications`);
     await page.getByRole('button', {name: /Встречайте командные квесты/}).click();
@@ -94,21 +108,24 @@ for (const [action, confirm, outcome, versions] of [
     await page.reload();
     await expect(page.getByRole('heading', {name: outcome})).toBeVisible();
     await expect(page.getByText('Решение по редакции')).toBeVisible();
+    await expect(page.getByText(publicationHistory)).toHaveCount(0);
     if (action === 'Одобрить') {
-      await page.getByRole('button', {name: /История изменений/}).click();
-      await expect(page.getByText('Версия', {exact: true})).toHaveCount(3);
+      await expect(page.getByRole('button', {name: 'Редактировать'})).toBeEnabled();
+      await page.getByRole('link', {name: /Встречайте командные квесты/}).click();
     } else {
       await page.getByRole('button', {name: 'Открыть публикацию'}).click();
-      await expect(page.getByText('Версия 2.4')).toBeVisible();
     }
+    await expect(page.getByText('Версия 2.4')).toBeVisible();
+    await page.getByRole('button', {name: 'Назад'}).click();
+    await expect(page.getByRole('heading', {name: outcome})).toBeVisible();
     await page.goto(`${prefix}#/news`);
     await page.getByRole('heading', {name: 'Встречайте командные квесты'}).click();
     await expect(page.getByText('Версия 2.4')).toBeVisible();
-    await expect(page.getByText('История изменений')).toHaveCount(0);
+    await expect(page.getByText(publicationHistory)).toHaveCount(0);
     await page.goto(`${prefix}#/admin/publications`);
     await page.getByRole('button', {name: /Все публикации ботов/}).click();
     await page.getByRole('button', {name: /Встречайте командные квесты/}).click();
-    await page.getByRole('button', {name: /История изменений/}).click();
-    await expect(page.getByText('Версия', {exact: true})).toHaveCount(versions);
+    await expect(page.getByRole('button', {name: /Открыть в ленте/})).toBeVisible();
+    await expect(page.getByText(publicationHistory)).toHaveCount(0);
   });
 }

@@ -7,7 +7,7 @@ import {
 } from '../features/admin/AdminPublicationModerationPage';
 import {BotProfileReview} from '../features/admin/BotProfileReview';
 import {SystemNewsEditor} from '../features/admin/SystemNewsEditor';
-import {ConnectedPublicationHistory} from '../features/news/PublicationHistoryPage';
+import {RedirectToPublication} from '../features/news/PublicationPage';
 import {EditorialSystemNews, PublishedSystemNews} from '../features/news/SystemNewsPage';
 import {ApiError} from '../shared/data/economy-client';
 import type {EditorialDecision} from '../shared/data/admin-contracts';
@@ -44,7 +44,6 @@ export function ServerEditorialRoutes({source}: {source: ServerSource}): ReactEl
   const client = source.editorial;
   const back = (): void => {
     if (article) void navigate(system);
-    else if (history) void navigate(queue + '/' + history, {state});
     else if (published || state?.fromAll) void navigate(queue + '?view=all');
     else if (all || state?.fromQueue) void navigate(queue);
     else if (pathname === queue || pathname === profiles || pathname === system) void navigate('/admin');
@@ -112,12 +111,9 @@ export function ServerEditorialRoutes({source}: {source: ServerSource}): ReactEl
     if (validId(article)) return <NewsResource load={(signal) => source.news.article(article, signal)}>
       {(post) => <PublishedSystemNews post={post} />}
     </NewsResource>;
-    if (validId(history)) return <NewsList load={async (cursor, signal) => {
-      const post = await client.publication(history, cursor, signal);
-      return post.history ?? {items: []};
-    }}>{(items) => <ConnectedPublicationHistory items={items} />}</NewsList>;
+    if (validId(history)) return <RedirectToPublication />;
     if (!validId(postId)) return <Navigate replace to={queue} />;
-    return <NewsResource load={(signal) => client.publication(postId, '', signal)}>
+    return <NewsResource load={(signal) => client.publication(postId, signal)}>
       {(post) => <ConnectedPublicationReview post={post} busy={action.busy} onDecision={(input: EditorialDecision): void =>
         decide(() => client.decidePublication(post, input), postResult[input.decision], input.reason)} />}
     </NewsResource>;

@@ -92,13 +92,13 @@ it('returns the reviewed version with a private reason visible only to the owner
   expect(screen.queryByText('Редактор')).toBeNull();
 });
 
-it('keeps new submissions separate from approved articles in the bot catalog and its public history', async (): Promise<void> => {
+it('keeps new submissions separate from the published article without linking past versions', async (): Promise<void> => {
   const article = {publicationId: '91', source: 'bot', botId: bot.botId, botName: bot.name, authorName: post.authorName,
     revision: post.activeRevision, publishedAt: date, content: {...draft, title: 'Вводный урок', body: 'Введение'}};
   start(queue, (path: string): Response => {
     if (path === queue) return Response.json({items: [post]});
     if (path === queue + '/91') return Response.json(post);
-    if (path === '/news?feed=bots' || path === '/news/91/history') return Response.json({items: [article]});
+    if (path === '/news?feed=bots') return Response.json({items: [article]});
     if (path === '/news?feed=system') return Response.json({items: []});
     if (path === '/news/91') return Response.json(article);
     if (path === '/news/bots/37') return Response.json({...bot, subscribed: false});
@@ -112,10 +112,7 @@ it('keeps new submissions separate from approved articles in the bot catalog and
   expect(await screen.findByText('Введение')).toBeVisible();
   expect(screen.queryByText('Каждую пятницу')).toBeNull();
   expect(screen.queryByText('Одобрить')).toBeNull();
-  await click('История изменений');
-  expect(await screen.findByRole('heading', {name: 'История изменений'})).toBeVisible();
-  expect(screen.queryByText('Каждую пятницу')).toBeNull();
-  await click('Назад');
+  expect(screen.queryByText(/История (изменений|модерации)/)).toBeNull();
   await click('Открыть в ленте');
   expect(await screen.findByText('Все новости бота')).toBeVisible();
   expect(screen.queryByText('Каждую пятницу')).toBeNull();
@@ -325,12 +322,13 @@ it('replaces the profile comparison after a conflict and closes the decision for
   expect(await screen.findByText('Новости BOTX')).toBeInTheDocument();
 });
 
-it('shows who reviewed the text in the internal history, with the reviewed content and reason', async (): Promise<void> => {
+it('opens the current submission for old moderation links without showing earlier drafts', async (): Promise<void> => {
   const submitted = {...post, history: {items: [{id: '48', actorId: '44', actorName: 'Ирина',
     kind: 'publication_return', contentRevision: '2', content: {...draft, body: 'Суббота'}, reason, createdAt: date}]}};
-  start(queue + '/91', (): Response => Response.json(submitted));
-  await click('История модерации');
-  expect(await screen.findByText('Ирина · №44')).toBeInTheDocument();
-  expect(screen.getByText('Суббота')).toBeInTheDocument();
-  expect(screen.getByText(reason)).toBeInTheDocument();
+  start(queue + '/91/history', (): Response => Response.json(submitted));
+  await waitFor(() => expect(window.location.hash).toBe('#' + queue + '/91'));
+  expect(await screen.findByText(draft.body)).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Одобрить'})).toBeVisible();
+  expect(screen.queryByText(/История (изменений|модерации)|Ирина|Суббота/)).toBeNull();
+  expect(screen.queryByText(reason)).toBeNull();
 });

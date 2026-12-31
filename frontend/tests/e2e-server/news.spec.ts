@@ -26,6 +26,7 @@ const profileText = 'Карточки слов и тренировка прои�
 const ownerRoute = '/owner/bots/';
 const publications = '/owner/publications/';
 const queue = '/admin/publications/';
+const publicationHistory = /История (изменений|модерации)/;
 
 interface Account {
   page: Page;
@@ -236,6 +237,7 @@ async function submit(page: Page, id: string, revision = false): Promise<void> {
   const result: NewsReceipt = await (await sent).json();
   expect(result.publication).toMatchObject({publicationId: id, status: 'in_review'});
   await expect(page.getByText('На проверке', {exact: true})).toBeVisible();
+  await expect(page.getByText(publicationHistory)).toHaveCount(0);
 }
 
 async function edit(page: Page, id: string, revision: boolean): Promise<void> {
@@ -269,6 +271,7 @@ async function decide(page: Page, id: string, approve: boolean): Promise<void> {
   await page.getByRole('button', {name: /StudyBot.*Произношение слов/}).click();
   await expect(page).toHaveURL(new RegExp('#/admin/publications/' + id + '$'));
   await heading(page, title);
+  await expect(page.getByText(publicationHistory)).toHaveCount(0);
   await click(page, approve ? 'Одобрить' : 'Вернуть на доработку');
   await page.getByLabel('Причина').fill(approve ? 'Инструкция проверена' : privateReason);
   if (!approve) await capture(page, 'moderation');
@@ -386,7 +389,7 @@ async function feeds(page: Page, state: State): Promise<void> {
   await study.getByRole('link').click();
   await expect(page.getByText('Отписаться')).toBeVisible();
   await heading(page, title);
-  await expect(page.getByText('История изменений')).toHaveCount(0);
+  await expect(page.getByText(publicationHistory)).toHaveCount(0);
   await expect(page.getByText(first)).toHaveCount(0);
   await expect(page.getByText(latest)).toBeVisible();
   await expect(page.getByText(privateReason)).toHaveCount(0);
@@ -407,7 +410,7 @@ async function feeds(page: Page, state: State): Promise<void> {
   await heading(page, marketTitle);
   const botPage = page.getByRole('button', {name: 'К странице бота'});
   await expect(botPage).toBeVisible();
-  await expect(page.getByText('История изменений')).toHaveCount(0);
+  await expect(page.getByText(publicationHistory)).toHaveCount(0);
   await capture(page, 'bot-article');
   await botPage.click();
   await heading(page, 'ZEN');
@@ -432,7 +435,7 @@ async function feeds(page: Page, state: State): Promise<void> {
   await expect(posts).toHaveAttribute('data-publication-id', state.systemId);
   await posts.getByRole('link').click();
   await heading(page, systemTitle);
-  await expect(page.getByText('История изменений')).toHaveCount(0);
+  await expect(page.getByText(publicationHistory)).toHaveCount(0);
   await expect(page.getByText('Команда BOTX')).toBeVisible();
   await expect(page.getByText(systemText)).toBeVisible();
   await expect(page.getByText(moderator)).toHaveCount(0);
@@ -481,6 +484,7 @@ test('news initial', async ({browser}: {browser: Browser}): Promise<void> => {
   await api(reader, '/news/' + publicationId, undefined, 404);
   await click(owner.page, 'Обновить');
   await expect(owner.page.getByText(privateReason)).toBeVisible();
+  await expect(owner.page.getByText(publicationHistory)).toHaveCount(0);
   await capture(owner.page, 'returned');
   await edit(owner.page, publicationId, false);
   await decide(admin.page, publicationId, true);
@@ -493,6 +497,8 @@ test('news initial', async ({browser}: {browser: Browser}): Promise<void> => {
   const article = await api<NewsArticle>(reader, '/news/' + publicationId);
   expect(article.content.body).toBe(first);
   await click(owner.page, 'Обновить');
+  await expect(owner.page.getByRole('button', {name: 'Новая редакция'})).toBeEnabled();
+  await expect(owner.page.getByText(publicationHistory)).toHaveCount(0);
   await click(owner.page, 'Открыть в ленте');
   await expect(owner.page.getByText('Все новости бота')).toBeVisible();
   await expect(owner.page.getByText('Инструкция проверена')).toHaveCount(0);
@@ -532,11 +538,12 @@ test('news restart', async ({browser}: {browser: Browser}): Promise<void> => {
   await click(owner.page, 'Публикации');
   await owner.page.getByRole('button', {name: new RegExp(title)}).click();
   await expect(owner.page.getByText(latest)).toBeVisible();
-  await click(owner.page, 'История изменений');
-  await heading(owner.page, 'История изменений');
-  await expect(owner.page.getByText(privateReason)).toBeVisible();
-  await expect(owner.page.getByText(/Создан черновик/)).toHaveCount(1);
-  await capture(owner.page, 'history-owner');
+  await expect(owner.page.getByText(publicationHistory)).toHaveCount(0);
+  await expect(owner.page.getByText(privateReason)).toHaveCount(0);
+  await expect(owner.page.getByText('Создан черновик')).toHaveCount(0);
+  await expect(owner.page.getByRole('button', {name: 'Открыть в ленте'})).toBeVisible();
+  await expect(owner.page.getByRole('button', {name: 'Новая редакция'})).toBeEnabled();
+  await capture(owner.page, 'owner-published-detail');
   await click(admin.page, 'Администрирование');
   await admin.page.getByRole('link', {name: 'Новости BOTX'}).click();
   await admin.page.getByRole('button', {name: new RegExp(systemTitle)}).click();
@@ -549,15 +556,17 @@ test('news restart', async ({browser}: {browser: Browser}): Promise<void> => {
   await capture(admin.page, 'moderation-published-list');
   await published.click();
   await expect(admin.page.getByText(latest)).toBeVisible();
+  await expect(admin.page.getByText(publicationHistory)).toHaveCount(0);
+  await expect(admin.page.getByText(first)).toHaveCount(0);
   await expect(admin.page.getByText(privateReason)).toHaveCount(0);
   await capture(admin.page, 'moderation-published-detail');
-  await click(admin.page, 'История изменений');
-  await expect(admin.page.getByText(first)).toBeVisible();
-  await expect(admin.page.getByText(latest)).toBeVisible();
-  await expect(admin.page.getByText(privateReason)).toHaveCount(0);
-  await click(admin.page, 'Назад');
   await click(admin.page, 'Открыть в ленте');
   await expect(admin.page.getByText('Все новости бота')).toBeVisible();
+  await expect(admin.page.getByText(latest)).toBeVisible();
+  await click(admin.page, 'Назад');
+  await expect(admin.page.getByRole('button', {name: 'Открыть в ленте'})).toBeVisible();
+  await click(admin.page, 'Назад');
+  await expect(published).toBeVisible();
   expect(await api(admin, '/admin/publications')).toEqual({items: []});
   expect(await api(admin, '/admin/bot-profiles')).toEqual({items: []});
   expect(financialState(admin.rejectedGrant)).toEqual(state.balances);

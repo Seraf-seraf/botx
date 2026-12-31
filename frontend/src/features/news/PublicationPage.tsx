@@ -3,7 +3,7 @@ import type {NewsAction} from '../../shared/data/news-client';
 import {categories as labels} from './PublicationEditorPage';
 import {useState} from 'react';
 import type {ReactElement} from 'react';
-import {useLocation, useNavigate, useParams} from 'react-router-dom';
+import {Navigate, useLocation, useNavigate, useParams} from 'react-router-dom';
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
 import {readPublication} from '../../shared/data/demo-news';
 import {Button} from '../../shared/ui/Button';
@@ -13,6 +13,14 @@ import styles from './NewsReading.module.css';
 const categories = {update: 'Обновление', patchnote: 'Патчноут', integration: 'Интеграция', maintenance: 'Технические работы', incident: 'Инцидент', announcement: 'Анонс'};
 const dateTime = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'});
 const time = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'});
+
+// Older links should open the current post and preserve where the reader came from.
+export function RedirectToPublication(): ReactElement {
+  const {pathname, search, state} = useLocation();
+  const params = new URLSearchParams(search);
+  params.delete('revision');
+  return <Navigate replace to={{pathname: pathname.replace(/\/history\/*$/i, ''), search: params.toString()}} state={state} />;
+}
 
 export function PublicationPage({snapshot, source}: {snapshot: AppSnapshot; source: AppDataSource}): ReactElement {
   const {publicationId = ''} = useParams();

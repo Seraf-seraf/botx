@@ -56,13 +56,10 @@ export function ConnectedPublicationStatus({post}: {post: PublicationRecord}): R
   const navigate = useNavigate();
   const base = '/owner/bots/' + post.botId + '/publications';
   const path = base + '/' + post.publicationId;
-  const actions = <>
-    <Button variant="secondary" onClick={(): void => {void navigate(path + '/history');}}>История изменений</Button>
-    <Button variant="secondary" onClick={(): void => {void navigate(path, {replace: true});}}>Обновить</Button>
-  </>;
+  const refresh = <Button variant="secondary" onClick={(): void => {void navigate(path, {replace: true});}}>Обновить</Button>;
   if (post.status === 'in_review' && post.activeRevision) {
     return <RevisionSubmitted base={base} publicationId={post.publicationId} title={post.draft.title}>
-      {actions}
+      {refresh}
     </RevisionSubmitted>;
   }
   const edit = {draft: 'Редактировать', published: 'Новая редакция', changes_requested: 'Исправить',
@@ -83,6 +80,6 @@ export function ConnectedPublicationStatus({post}: {post: PublicationRecord}): R
     {edit && <Button onClick={(): void => {void navigate(path + '/edit');}}>{edit}</Button>}
     {post.status === 'draft' && <Button variant="secondary"
       onClick={(): void => {void navigate(path + '/preview');}}>Предпросмотр</Button>}
-    {actions}
+    {refresh}
   </section>;
 }
