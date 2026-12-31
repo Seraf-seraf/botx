@@ -122,7 +122,7 @@ func (s *Service) OpenTx(ctx context.Context, tx pgx.Tx, id int64) (Quote, error
 		return Quote{}, err
 	}
 	q = Quote{Projection: p, Revision: 1, SourceStatus: snap.Status, ActivityTrusted: true}
-	return q, saveQuote(ctx, tx, id, "open", "open", nil, q)
+	return q, s.publishQuote(ctx, tx, id, "open", "open", nil, q)
 }
 
 // UpgradeOpenMarketsTx appends one V3 publication for each active market that
@@ -407,7 +407,11 @@ func (s *Service) ApplyFillTx(ctx context.Context, tx pgx.Tx, fill Fill, p Trade
 	if err != nil {
 		return Quote{}, err
 	}
-	return q, saveQuote(ctx, tx, fill.MarketID, "fill", fill.EventID, &p.frame.input, q)
+	if err := s.publishQuote(ctx, tx, fill.MarketID, "fill", fill.EventID, &p.frame.input, q); err != nil {
+		return Quote{}, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO dividend_fills(event_id,market_id,revision) VALUES($1,$2,$3)`, fill.EventID, fill.MarketID, q.Revision)
+	return q, err
 }
 
 func fillQuote(ctx context.Context, tx pgx.Tx, p TradeProjection, gross economy.Amount, agreed *[2]Input) (Quote, error) {
@@ -494,5 +498,16 @@ func (s *Service) ApplyBuyoutTx(ctx context.Context, tx pgx.Tx, runID int64, gro
 	if err != nil {
 		return Quote{}, err
 	}
-	return q, saveQuote(ctx, tx, p.order.MarketID, "fill", event, &p.frame.input, q)
+	if err := s.publishQuote(ctx, tx, p.order.MarketID, "fill", event, &p.frame.input, q); err != nil {
+		return Quote{}, err
+	}
+	linked, err := tx.Exec(ctx, `INSERT INTO dividend_fills(event_id,market_id,revision)
+ SELECT event_id,market_id,$3 FROM market_fills WHERE market_id=$1 AND run_id=$2`, p.order.MarketID, runID, q.Revision)
+	if err != nil {
+		return Quote{}, err
+	}
+	if linked.RowsAffected() != int64(len(p.buyout)) {
+		return Quote{}, ErrActivity
+	}
+	return q, nil
 }

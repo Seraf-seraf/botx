@@ -15,6 +15,7 @@ database="be03_${BASHPID}_${RANDOM}"
 server=''
 provider=''
 created=''
+dividend_db=''
 stop_server() {
   if [[ -n "$server" ]]; then
     kill "$server" 2>/dev/null || true
@@ -30,6 +31,9 @@ cleanup() {
   fi
   if [[ -n "$created" ]]; then
     dropdb --if-exists "$database"
+  fi
+  if [[ -n "$dividend_db" ]]; then
+    dropdb --if-exists "$dividend_db"
   fi
   rm -rf -- "$tmp"
 }
@@ -84,6 +88,7 @@ link="-X=github.com/Seraf-seraf/botx/backend/internal/pricing.bybitURL=$endpoint
 # supplies the helper from this run's private directory, outside the checkout.
 cat > "$tmp/overlay.json" <<JSON
 {"Replace":{
+  "internal/dividends/be11_e2e_test.go":"$tmp/dividends_test.go",
   "internal/pricing/be05_e2e_test.go":"$tmp/fixture_test.go",
   "internal/pricing/be07_e2e_test.go":"$tmp/rating_test.go",
   "cmd/botx/be10_e2e_test.go":"$tmp/agent_test.go"
@@ -215,8 +220,56 @@ func TestBE07Snapshot(t *testing.T) {
 	}
 }
 GO
+# Reuse integration helpers with an injected clock in an isolated migrated DB.
+cat > "$tmp/dividends_test.go" <<'GO'
+package dividends
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Seraf-seraf/botx/backend/internal/economy"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestBE11Days(t *testing.T) {
+	ctx := t.Context()
+	db, err := pgxpool.New(ctx, os.Getenv("BOTX_DATABASE_URL"))
+	check(t, err)
+	defer db.Close()
+	if !strings.HasPrefix(db.Config().ConnConfig.Database, "be11_") {
+		t.Fatal("expected disposable BE11 database")
+	}
+	if os.Getenv("BE11_PHASE") == "restart" {
+		// Restore the shortfall. Only the next real serve process may pay it.
+		f := &fixture{money: economy.NewService(db, time.Now)}
+		f.adjust(t, -1124, "top-up")
+		return
+	}
+	start := time.Now().UTC().Truncate(dayLength).Add(-60 * time.Hour)
+	f := seedFixture(t, db, start)
+	f.trade(t, 2, "buy", 10)
+	f.settings(t, map[string]string{"dividendEnabled": "true"})
+	f.at = start.Add(36 * time.Hour)
+	check(t, f.RunDue(ctx))
+	f.at = f.at.Add(6 * time.Hour)
+	f.trade(t, 2, "sell", 5)
+	f.at = f.at.Add(6 * time.Hour)
+	f.trade(t, 2, "sell", 5)
+	f.settings(t, map[string]string{"dividendEnabled": "false"})
+	v, err := f.money.GetEconomy(ctx, actor(1))
+	check(t, err)
+	f.adjust(t, v.Reserve-100, "drain")
+	f.at = f.at.Add(12 * time.Hour)
+	check(t, f.RunDue(ctx))
+	check(t, f.RunDue(ctx))
+}
+GO
 (cd ../backend && go build -ldflags "$link" -o "$tmp/botx" ./cmd/botx &&
   go test -c -overlay "$tmp/overlay.json" -ldflags "$link" -o "$tmp/fixture" ./internal/pricing &&
+  go test -c -tags=integration -overlay "$tmp/overlay.json" -o "$tmp/dividends" ./internal/dividends &&
   go test -c -tags=integration -overlay "$tmp/overlay.json" -o "$BOTX_E2E_MCP" ./cmd/botx)
 "$tmp/botx" migrate -config "$tmp/config.yaml"
 "$tmp/fixture" -test.run '^TestBE05Snapshot$'
@@ -224,9 +277,21 @@ GO
 VITE_DATA_SOURCE=server npm run build -- --outDir "$BOTX_TEST_DIST" --emptyOutDir
 for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing' \
     'be05 initial' 'be05 restart' 'be06 initial' 'be06 restart' 'be07 initial' 'be07 restart' \
-    'be08 initial' 'be08 restart' 'be09 initial' 'be09 restart' 'be10 initial' 'be10 restart'; do
+    'be08 initial' 'be08 restart' 'be09 initial' 'be09 restart' 'be10 initial' 'be10 restart' \
+    'be11 initial' 'be11 restart'; do
   kill -0 "$provider"
-  if [[ "$scenario" == 'be05 initial' ]]; then
+  if [[ "$scenario" == 'be11 initial' ]]; then
+    name="be11_${BASHPID}_${RANDOM}"
+    createdb "$name"
+    dividend_db=$name
+    export PGDATABASE="$name" BOTX_DATABASE_URL="host=$PGHOST port=5432 dbname=$name user=botx_test sslmode=disable"
+    sed -e 's/127.0.0.1:8090/127.0.0.1:18093/' -e 's/admin_telegram_ids: \[\]/admin_telegram_ids: [10]/' \
+      ../backend/config.example.yaml > "$tmp/config.yaml"
+    "$tmp/botx" migrate -config "$tmp/config.yaml"
+    BE11_PHASE=initial "$tmp/dividends" -test.run '^TestBE11Days$'
+  elif [[ "$scenario" == 'be11 restart' ]]; then
+    BE11_PHASE=restart "$tmp/dividends" -test.run '^TestBE11Days$'
+  elif [[ "$scenario" == 'be05 initial' ]]; then
     postings_before=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
     "$tmp/fixture" -test.run '^TestBE05Open$'
   elif [[ "$scenario" == 'be06 initial' ]]; then

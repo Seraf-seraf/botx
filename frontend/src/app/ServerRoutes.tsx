@@ -178,7 +178,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   if (transferRoute) return <ServerTransfersRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (ratingRoute) return <ServerRatingRoutes key={state.user.id + pathname} source={source} admin={admin} />;
   if (tradingRoute) return <ServerTradingRoutes key={state.user.id} source={source} admin={admin} />;
-  if (pricingRoute) return <ServerPricingRoutes key={state.user.id} client={source.pricing} admin={admin}
+  if (pricingRoute) return <ServerPricingRoutes key={state.user.id} client={source.pricing} dividends={source.dividends} admin={admin}
     balance={state.error || source.balancePending ? undefined : state.wallet?.availableMinor} />;
   if (adminListings && !admin) return <Navigate replace to="/balance" />;
   if (ownerRoute || adminListings) {
@@ -187,7 +187,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
   return (
     <AppShell title={'BOTX · ' + state.user.id} navigation={pathname === '/balance' || pathname === '/profile' ? 'server' : null}
       {...(pathname !== '/balance' ? {onBack: back} : {})}>
-      <div key={pathname.startsWith('/admin/audit/') ? '/admin/audit' : pathname} className={styles.page}>
+      <div key={state.user.id + (pathname.startsWith('/admin/audit/') ? '/admin/audit' : pathname)} className={styles.page}>
         {state.recovered && state.recovered.kind !== 'grant' && (
           <p role="status">
             Восстановлен результат{' '}
@@ -263,6 +263,7 @@ function SessionRoutes({source}: {source: ServerSource}): ReactElement {
                 path="/admin/economy/initial-balance"
                 element={<EconomySettingsForm source={source} group="start" />}
               />
+              <Route path="/admin/settings/dividends" element={<EconomySettingsForm source={source} group="dividends" />} />
               <Route path="/admin/fees" element={<EconomySettingsForm source={source} group="fees" />} />
               <Route
                 path="/admin/settings/limits"

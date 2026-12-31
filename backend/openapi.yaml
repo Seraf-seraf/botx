@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: BOTX BC, листинг, котировки, торги, рейтинг, платежи, новости и интеграции
-  version: 1.10.0
+  version: 1.11.0
   description: >
     Денежные поля Minor в сотых BC. Ставки в процентах. Вход через
     POST /api/v1/auth/telegram. Для финансовых и торговых команд проверяйте GET /requests/{key}.
@@ -1775,6 +1775,57 @@ paths:
         '404': {$ref: '#/components/responses/TradingMissing'}
         '405': {$ref: '#/components/responses/TradingMethod'}
         '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /dividends/markets/{id}:
+    get:
+      summary: Последние рассчитанные дивиденды рынка
+      parameters:
+      - $ref: '#/components/parameters/MarketID'
+      responses:
+        '200':
+          description: Дивиденды по акциям за сутки UTC.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MarketDividends'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /dividends/me:
+    get:
+      summary: Мои начисления по убыванию даты и ID рынка, до 20 за запрос
+      parameters:
+      - {name: cursor, in: query, schema: {type: string}, description: Значение nextCursor предыдущей страницы.}
+      responses:
+        '200':
+          description: Дивиденды по акциям за сутки UTC.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PersonalDividends'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
+  /admin/dividends:
+    get:
+      summary: Правила и расчёты по рынкам за закрытые сутки UTC для economy.read
+      parameters:
+      - {name: cursor, in: query, schema: {type: string}, description: Значение nextCursor предыдущей страницы.}
+      responses:
+        '200':
+          description: Дивиденды по акциям за сутки UTC.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminDividends'}
+        '400': {$ref: '#/components/responses/MarketInvalid'}
+        '401': {$ref: '#/components/responses/MarketSession'}
+        '403': {$ref: '#/components/responses/MarketForbidden'}
+        '404': {$ref: '#/components/responses/MarketMissing'}
+        '405': {$ref: '#/components/responses/TradingMethod'}
+        '503': {$ref: '#/components/responses/TradingUnavailable'}
   /portfolio:
     get:
       summary: Мой портфель
@@ -2690,7 +2741,7 @@ paths:
       - $ref: '#/components/parameters/BotWalletFilter'
       - in: query
         name: kind
-        schema: {type: string, enum: [grant, issuance, adjust, buy, sell, transfer, payment, reward, refund]}
+        schema: {type: string, enum: [grant, issuance, adjust, buy, sell, transfer, payment, reward, refund, dividend]}
       - in: query
         name: direction
         schema: {type: string, enum: [incoming, outgoing]}
@@ -5990,7 +6041,7 @@ components:
       - confirmation
     Settings:
       type: object
-      description: По умолчанию transferRate и paymentRate равны 0.5%, rewardRate и adminRate равны 0%. Ставка adminRate сохраняется, но не применяется. Значение false у transferEnabled, paymentEnabled или rewardEnabled запрещает соответствующую операцию. Отсутствие флага разрешает её при наличии прав.
+      description: dividendEnabled по умолчанию false. dividendBaseRate, dividendMaxBonusRate и dividendCostShareRate задаются строкой от 0 до 100 процентов, по умолчанию 1, 2 и 66.67. Применяются со следующей полуночи UTC. По умолчанию transferRate и paymentRate равны 0.5%, rewardRate и adminRate равны 0%. Ставка adminRate сохраняется, но не применяется. Значение false у transferEnabled, paymentEnabled или rewardEnabled запрещает соответствующую операцию. Отсутствие флага разрешает её при наличии прав.
       additionalProperties: false
       properties:
         revision:
@@ -6025,6 +6076,10 @@ components:
         expectedRevision:
           type: string
           pattern: ^-?[0-9]+$
+        expectedDividendDay:
+          type: string
+          format: date
+          description: При смене ожидаемой даты действия дивидендов сервер отклоняет команду как устаревшую.
         values:
           type: object
           additionalProperties:
@@ -6105,10 +6160,81 @@ components:
       - lockedMinor
       - granted
       - ready
+    DividendReceipt:
+      type: object
+      required: [marketId, ticker, day, baseMinor, bonusMinor]
+      properties:
+        marketId: {type: string}
+        ticker: {type: string}
+        day: {type: string, format: date}
+        baseMinor: {type: string}
+        bonusMinor: {type: string}
+    DividendDay:
+      type: object
+      required: [marketId, ticker, day, baseMinor, bonusMinor, status, baseRate, bonusRate, rate, averageMinor, weightMinorMicros, costsMinor]
+      properties:
+        marketId: {type: string}
+        ticker: {type: string}
+        day: {type: string, format: date}
+        baseMinor: {type: string}
+        bonusMinor: {type: string}
+        status: {type: string, enum: [calculated, pending_reserve, paid, no_payout]}
+        baseRate: {type: string}
+        bonusRate: {type: string, description: Конечная дробь передаётся точно. Для периодической оставляем 12 знаков после запятой плюс положительная разница длин знаменателя и числителя сокращённой дроби.}
+        rate: {type: string, description: Сумма отображаемых процентов базы и бонуса до денежного округления.}
+        averageMinor: {type: string, description: Средняя стоимость акций у игроков до восьми десятичных знаков.}
+        weightMinorMicros: {type: string, description: Точная сумма весов в сотых BC на микросекунды.}
+        costsMinor: {type: string}
+        deficitMinor: {type: string, description: Только для администратора.}
+    DividendCredit:
+      type: object
+      required: [marketId, ticker, day, baseMinor, bonusMinor, status, amountMinor]
+      properties:
+        marketId: {type: string}
+        ticker: {type: string}
+        day: {type: string, format: date}
+        baseMinor: {type: string}
+        bonusMinor: {type: string}
+        status: {type: string, enum: [calculated, pending_reserve, paid, no_payout]}
+        amountMinor: {type: string}
+        operationId: {type: string}
+    DividendPolicy:
+      type: object
+      required: [day, enabled, baseRate, maxBonusRate, costShareRate, revision]
+      properties:
+        day: {type: string, format: date}
+        enabled: {type: boolean}
+        baseRate: {type: string}
+        maxBonusRate: {type: string}
+        costShareRate: {type: string}
+        revision: {type: string}
+    MarketDividends:
+      type: object
+      required: [enabled, latest]
+      properties:
+        enabled: {type: boolean}
+        latest: {nullable: true, allOf: [{$ref: '#/components/schemas/DividendDay'}]}
+    PersonalDividends:
+      type: object
+      required: [paidMinor, pendingMinor, items]
+      properties:
+        paidMinor: {type: string}
+        pendingMinor: {type: string}
+        nextCursor: {type: string}
+        items: {type: array, items: {$ref: '#/components/schemas/DividendCredit'}}
+    AdminDividends:
+      type: object
+      required: [current, next, items]
+      properties:
+        current: {$ref: '#/components/schemas/DividendPolicy'}
+        next: {$ref: '#/components/schemas/DividendPolicy'}
+        nextCursor: {type: string}
+        items: {type: array, items: {$ref: '#/components/schemas/DividendDay'}}
     Entry:
       type: object
       additionalProperties: false
       properties:
+        dividend: {$ref: '#/components/schemas/DividendReceipt'}
         transfer: {$ref: '#/components/schemas/TransferTerms'}
         originalOperationId: {$ref: '#/components/schemas/ListingPositive'}
         refundOperationId: {$ref: '#/components/schemas/ListingPositive'}

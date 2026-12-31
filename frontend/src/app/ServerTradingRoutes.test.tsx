@@ -114,6 +114,7 @@ function start(path: string, reply: Reply, admin = false, user = '1'): Call[] {
     calls.push(call);
     if (call.path === '/wallet')
       return Response.json({availableMinor: '328000', lockedMinor: '0', granted: true, ready: true});
+    if (call.path === '/dividends/markets/' + marketId) return Response.json({enabled: false, latest: null});
     if (call.path.startsWith('/trade/quotes?marketId=')) return Response.json(null);
     if (call.path === '/trade/preview') {
       const response = await reply({...call, path: '/trade/quotes'});

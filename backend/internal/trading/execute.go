@@ -289,6 +289,15 @@ func (s *Service) fill(ctx context.Context, tx pgx.Tx, p identity.Principal, pri
 	if err = saveReceipt(ctx, tx, p.ID, &r); err != nil {
 		return err
 	}
+	spread, err := pricing.AMMSpreadCost(v.Before, v.After, r.GrossMinor)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO dividend_costs(operation_id,player_id,market_id,revision,fee_minor,spread_minor)
+ VALUES($1,$2,$3,$4,$5,$6)`, post.OperationID, p.ID, v.MarketID, published.Revision, r.FeeMinor, spread)
+	if err != nil {
+		return err
+	}
 	result.Status, result.Code, result.Receipt = "confirmed", "", &r
 	return nil
 }

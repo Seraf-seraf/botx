@@ -71,7 +71,7 @@ func checkToolCatalog(t *testing.T, issuer, audience, token string, status int) 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]int{"client": 39, "admin": 32, "bot": 16}
+	expected := map[string]int{"client": 41, "admin": 33, "bot": 16}
 	if len(result.Result.Tools) != expected[audience] || result.Result.NextCursor != "" {
 		t.Fatalf("unexpected %s catalog size: %d", audience, len(result.Result.Tools))
 	}
@@ -106,6 +106,11 @@ func checkToolCatalog(t *testing.T, issuer, audience, token string, status int) 
 			if got := tool.Annotations[hint]; got == nil || *got != want {
 				t.Fatalf("%s/%s: expected explicit %s=%t", audience, tool.Name, hint, want)
 			}
+		}
+	}
+	for name, owner := range map[string]string{"get_market_dividends": "client", "list_my_dividends": "client", "list_dividend_days": "admin"} {
+		if slices.Contains(names, name) != (audience == owner) {
+			t.Fatalf("unexpected visibility for %s in %s", name, audience)
 		}
 	}
 	t.Logf("%s tools/list: %d tools, %d read-only", audience, len(names), reads)

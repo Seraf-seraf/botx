@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/config"
+	"github.com/Seraf-seraf/botx/backend/internal/dividends"
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/httpapi"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
@@ -131,6 +132,7 @@ func agentEnvWithMarkets(t *testing.T, audience string, count int) *clientEnv {
 	e := &clientEnv{db: db, admin: player(1), player: player(2), owner: player(3)}
 	e.clock.Store(time.Now().UTC().Truncate(time.Second).UnixMicro())
 	services := integrations.NewTestServices(db, e.now)
+	services.Dividends = dividends.NewService(db, e.now, services.Trades.ReleaseExpiredTx)
 	e.svc = integrations.NewService(db, e.now, services)
 	e.trade = services.Trades
 	e.money = services.Money
@@ -191,6 +193,7 @@ func agentEnvWithMarkets(t *testing.T, audience string, count int) *clientEnv {
 	_, err = db.Exec(ctx, `INSERT INTO auth_sessions(token_hash,init_hash,user_id,created_at,expires_at,replay_until) VALUES($1,$1,$2,$3,$4,$3)`, digest[:], actor.ID, e.now(), e.now().Add(time.Hour))
 	check(t, err)
 	httpapi.RegisterPayments(mux, sessions, e.money)
+	httpapi.RegisterDividends(mux, sessions, services.Dividends)
 	httpapi.RegisterNews(mux, sessions, services.News)
 	httpapi.RegisterPricing(mux, sessions, e.markets, services.Source)
 	httpapi.RegisterRating(mux, sessions, e.ratings)
@@ -797,5 +800,42 @@ func TestClientMarketFilters(t *testing.T) {
 		if !got.IsError || !ok || data["code"] != tc.code {
 			t.Errorf("%s %v returned %v, want %s", tc.name, tc.args, got.StructuredContent, tc.code)
 		}
+	}
+}
+
+func TestClientDividendTools(t *testing.T) {
+	e := newClientEnv(t)
+	e.http(t, "GET", "/admin/dividends", nil, 403)
+	e.http(t, "GET", "/dividends/me?userId=1", nil, 400)
+	e.http(t, "GET", "/dividends/me?cursor=invalid", nil, 400)
+	e.http(t, "GET", "/dividends/me?cursor=a&cursor=b", nil, 400)
+	e.http(t, "GET", "/dividends/markets/0", nil, 400)
+	e.http(t, "GET", "/dividends/markets/99999", nil, 404)
+	if got := e.http(t, "GET", "/dividends/me", nil, 200); got["items"] == nil || got["pendingMinor"] != "0" {
+		t.Fatal(got)
+	}
+	e.http(t, "GET", "/dividends/markets/1", nil, 200)
+	if e.call(t, "list_my_dividends", object{})["paidMinor"] != "0" {
+		t.Fatal("unexpected dividend")
+	}
+	if e.call(t, "get_market_dividends", object{"marketId": "1"})["latest"] != nil {
+		t.Fatal("unexpected day")
+	}
+	e.rejected(t, "list_my_dividends", object{"userId": "3"})
+	e.settings(t, map[string]string{"dividendEnabled": "true"})
+	q := e.quote(t, "buy")
+	i := e.call(t, "buy_shares", object{"requestId": "buy", "quoteId": q["quoteId"]})
+	e.decide(t, i, "confirm", 200)
+	// Advance settlement alone so the short-lived HTTP and OAuth grants remain valid.
+	clock := func() time.Time { return e.now().Add(48 * time.Hour) }
+	check(t, dividends.NewService(e.db, clock, e.trade.ReleaseExpiredTx).RunDue(t.Context()))
+	mine := e.call(t, "list_my_dividends", object{})
+	if mine["paidMinor"] == "0" || !reflect.DeepEqual(mine, e.http(t, "GET", "/dividends/me", nil, 200)) {
+		t.Fatal(mine)
+	}
+	item := mine["items"].([]any)[0].(object)
+	receipt := e.call(t, "get_operation", object{"id": item["operationId"]})
+	if receipt["kind"] != "dividend" || receipt["dividend"].(object)["day"] != item["day"] {
+		t.Fatal(receipt)
 	}
 }

@@ -1,0 +1,26 @@
+.block, .row {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.block small {
+  color: var(--botx-muted);
+  font: var(--botx-font-caption);
+}
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.row {
+  border-block-start: 1px solid var(--botx-border);
+  padding-block: 12px;
+}
+.row a {
+  justify-self: start;
+  padding-block: 8px;
+}

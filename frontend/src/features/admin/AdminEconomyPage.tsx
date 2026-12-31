@@ -1,6 +1,7 @@
 import {MenuLink} from '../../shared/ui/MenuLink';
 import {useCallback} from 'react';
 import {useWalletData} from '../wallet/WalletPage';
+import {AdminDividends} from '../dividends/DividendViews';
 import type {ServerSource} from '../../shared/data/server-source';
 import type {TreasurySummary} from '../../shared/data/economy-client';
 import {bc} from '../../shared/data/economy-client';
@@ -136,6 +137,7 @@ export function ConnectedEconomy({source, setup = false}: {source: ServerSource;
           <Pair label="Стартовое начисление" value={data.startCovered ? 'Покрыто' : 'Недостаточно средств'} />
         </>}
       </Details>
+      <AdminDividends source={source} />
       <Details title="За всё время">
         <Pair label="Оборот" value={bc(data.turnoverMinor)} />
         <Pair label="Комиссии" value={bc(data.feesMinor)} />

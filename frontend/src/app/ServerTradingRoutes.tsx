@@ -37,7 +37,7 @@ function PortfolioScreen({source, cursor}: Screen & {cursor: string}): ReactElem
   const page = data ?? pendingPage;
   return <>
     {!pendingPage && notice}
-    {page && <ConnectedPortfolio portfolio={page} loading={!!pendingPage} />}
+    {page && <ConnectedPortfolio source={source} portfolio={page} loading={!!pendingPage} />}
   </>;
 }
 

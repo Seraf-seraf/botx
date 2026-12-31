@@ -1,3 +1,4 @@
+import {period} from '../dividends/DividendViews';
 import {bc} from '../../shared/data/economy-client';
 import {useCallback, useState} from 'react';
 import type {WalletEntry} from '../../shared/data/wallet-contracts';
@@ -35,7 +36,7 @@ export function WalletHistoryPage({snapshot}: {snapshot: AppSnapshot}): ReactEle
 const historyLabels: Record<string, string> = {
   grant: 'Стартовое начисление', issuance: 'Эмиссия', adjust: 'Корректировка',
   buy: 'Покупка акций', sell: 'Продажа или выкуп акций', transfer: 'Перевод', reward: 'Награда', payment: 'Оплата услуги',
-  refund: 'Возврат',
+  refund: 'Возврат', dividend: 'Дивиденды',
 };
 
 function WalletEntries({source, botId, kind, direction}: {
@@ -72,6 +73,9 @@ function WalletEntries({source, botId, kind, direction}: {
         <h2>{title}</h2>
         <p>{amount} · Остаток {bc(item.afterMinor)}</p>
         <small>{time}</small>
+        {item.dividend && <p><Link to={'/operations/' + item.operationId + search} state={{fromWallet: true}}>
+          {item.dividend.ticker} · за {period(item.dividend.day)} · Чек №{item.operationId}
+        </Link></p>}
         {(item.kind === 'buy' || item.kind === 'sell') && <p>
           <Link to={'/trades?operationId=' + item.operationId} state={{fromTrading: true}}>Мой чек по операции №{item.operationId}</Link>
         </p>}
@@ -81,7 +85,7 @@ function WalletEntries({source, botId, kind, direction}: {
   </>;
 }
 
-const kinds = [['', 'Все'], ['transfer', 'Переводы'], ['payment', 'Оплаты'], ['refund', 'Возвраты'], ['reward', 'Награды']] as const;
+const kinds = [['', 'Все'], ['transfer', 'Переводы'], ['payment', 'Оплаты'], ['refund', 'Возвраты'], ['reward', 'Награды'], ['dividend', 'Дивиденды']] as const;
 const directions = [['', 'Оба'], ['incoming', 'Входящие'], ['outgoing', 'Исходящие']] as const;
 
 export function ConnectedHistory({source, botId}: {source: ServerSource; botId: string}): ReactElement {
@@ -101,7 +105,7 @@ export function ConnectedHistory({source, botId}: {source: ServerSource; botId: 
     <h1>История операций</h1>
     {botId && <p>Кошелёк бота №{botId}</p>}
     <div className={styles.filters} role="group" aria-label="Вид операции">
-      {kinds.map(([key, label]): ReactElement => <button key={key} type="button" aria-pressed={kind === key}
+      {kinds.filter(([key]) => !botId || key !== 'dividend').map(([key, label]): ReactElement => <button key={key} type="button" aria-pressed={kind === key}
         onClick={(): void => select('kind', key)}>{label}</button>)}
     </div>
     <div className={styles.filters} role="group" aria-label="Направление">
@@ -143,6 +147,12 @@ export function ConnectedOperation({source, operationId, botId}: {
           <WalletPair label="Инициатор" value={(terms.initiator === 'bot' ? 'Бот' : terms.initiator === 'owner' ?
             'Владелец бота' : 'Игрок') + ' №' + terms.initiatorId} />
           {terms.paymentId && <WalletPair label="Счёт" value={'№' + terms.paymentId} />}
+        </>}
+        {data.dividend && <>
+          <WalletPair label="Акция" value={data.dividend.ticker} />
+          <WalletPair label="За сутки" value={period(data.dividend.day)} />
+          <WalletPair label="Базовая часть" value={bc(data.dividend.baseMinor)} />
+          <WalletPair label="Бонус" value={bc(data.dividend.bonusMinor)} />
         </>}
         <WalletPair label="Изменение баланса" value={bc(data.amountMinor)} />
         <WalletPair label="Остаток после операции" value={bc(data.afterMinor)} />

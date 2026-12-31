@@ -253,6 +253,14 @@ func registerClientTools(srv *mcp.Server, c *integrations.ClientTools, votes *ra
 	addTool(srv, toolRead, "get_balance", "Текущий баланс игрока в сотых BC.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.Wallet.Wallet(ctx, a.Principal)
 	})
+	addTool(srv, toolRead, "get_market_dividends", "Ставка и фонды последнего рассчитанного дня рынка.", func(ctx context.Context, a integrations.AgentAccess, in struct {
+		MarketID int64 `json:"marketId,string"`
+	}) (any, error) {
+		return c.Dividends.Market(ctx, a.Principal, in.MarketID)
+	})
+	addTool(srv, toolRead, "list_my_dividends", "Мои дивиденды по акциям, включая закрытые позиции.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
+		return c.Dividends.Mine(ctx, a.Principal, in.Cursor)
+	})
 	addTool(srv, toolRead, "get_portfolio", "Позиции и стоимость портфеля игрока.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
 		return c.Trades.Portfolio(ctx, a.Principal, in.Cursor)
 	})
@@ -559,6 +567,9 @@ func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, markets *
 }
 
 func registerAdminEconomy(srv *mcp.Server, c *integrations.AdminTools) {
+	addTool(srv, toolRead, "list_dividend_days", "Правила и расчёты дивидендов по рынкам за закрытые сутки UTC.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
+		return c.Dividends.Admin(ctx, a.Principal, in.Cursor)
+	})
 	addTool(srv, toolRead, "get_economy", "Резерв, объём BC в обращении, оборот и комиссии за 24 часа и за всё время, ревизия настроек.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
 		return c.Wallet.GetEconomy(ctx, a.Principal)
 	})

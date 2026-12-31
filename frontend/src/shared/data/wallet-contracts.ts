@@ -1,3 +1,4 @@
+import type {DividendReceipt} from './dividends-client';
 import type {Operation, PendingFinancialOperation, WalletPageData, WalletRef, WalletResultHeader} from './contracts';
 import type {Account} from './storage';
 
@@ -92,6 +93,7 @@ export interface WalletReceipt extends WalletResultHeader {
   operationId?: string;
 }
 export interface WalletEntry {
+  dividend?: DividendReceipt;
   operationId: string;
   originalOperationId?: string;
   refundOperationId?: string;

@@ -216,6 +216,7 @@ const serverRanges = [
 ] as const;
 
 interface ConnectedAssetProps {
+  dividends: ReactElement;
   asset: AssetData;
   admin: boolean;
   requestedAt: number;
@@ -263,7 +264,7 @@ function Buyout({quote, canSell, refresh}: {
   </>;
 }
 
-export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, refresh, changeRange}: ConnectedAssetProps): ReactElement {
+export function ConnectedAssetPage({asset, admin, dividends, requestedAt, viewedAt, refresh, changeRange}: ConnectedAssetProps): ReactElement {
   const navigate = useNavigate();
   const {pathname, search} = useLocation();
   const {quote, series} = asset;
@@ -314,6 +315,7 @@ export function ConnectedAssetPage({asset, admin, requestedAt, viewedAt, refresh
         </div>
       </div>
     </>}
+    {dividends}
     {sellOnly ? <Buyout quote={quote} canSell={!!canSell} refresh={refresh} /> : <Holding quote={quote} />}
     {quote.buyoutReceiptId && <MenuLink to={'/trades/' + quote.buyoutReceiptId}
       state={{fromTrading: true}}>Чек выкупа</MenuLink>}

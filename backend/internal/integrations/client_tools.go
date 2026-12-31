@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Seraf-seraf/botx/backend/internal/dividends"
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
@@ -25,12 +26,13 @@ var (
 // can propose a trade, but only the authenticated decision path can execute it.
 type ClientTools struct {
 	*Service
-	Wallet   *economy.Service
-	Markets  *pricing.Service
-	Trades   *trading.Service
-	Money    *payments.Service
-	News     *news.Service
-	Listings *listing.Service
+	Dividends *dividends.Service
+	Wallet    *economy.Service
+	Markets   *pricing.Service
+	Trades    *trading.Service
+	Money     *payments.Service
+	News      *news.Service
+	Listings  *listing.Service
 }
 
 const agentTradeIntentLifetime = 30 * time.Second
@@ -49,13 +51,14 @@ type AgentTradeQuoteCommand struct {
 
 func (s *Service) ClientTools() *ClientTools {
 	return &ClientTools{
-		Service:  s,
-		Wallet:   s.services.Wallet,
-		Markets:  s.services.Markets,
-		Trades:   s.services.Trades,
-		Money:    s.services.Money,
-		News:     s.services.News,
-		Listings: s.services.Listings,
+		Service:   s,
+		Dividends: s.services.Dividends,
+		Wallet:    s.services.Wallet,
+		Markets:   s.services.Markets,
+		Trades:    s.services.Trades,
+		Money:     s.services.Money,
+		News:      s.services.News,
+		Listings:  s.services.Listings,
 	}
 }
 

@@ -454,3 +454,22 @@ func TestAdminMCPInvalidListingDoesNotHidePending(t *testing.T) {
 		t.Fatal("changed invalid listing")
 	}
 }
+
+func TestAdminDividendTools(t *testing.T) {
+	e := newAgentEnv(t, "admin")
+	rev := e.call(t, "get_platform_settings", object{})["revision"]
+	request := object{"requestId": "dividends", "reason": "test", "expectedRevision": rev, "values": object{"dividendEnabled": "true"}}
+	e.rejected(t, "set_fee_rules", object{"requestId": "wrong-family", "reason": "test", "expectedRevision": rev, "values": object{"dividendBaseRate": "2"}})
+	intent := e.pending(t, "set_platform_settings", request)
+	if e.call(t, "list_dividend_days", object{})["next"].(object)["enabled"] != false {
+		t.Fatal("applied before confirmation")
+	}
+	e.decide(t, intent, "confirm", 200)
+	days := e.call(t, "list_dividend_days", object{})
+	if !reflect.DeepEqual(days, e.http(t, "GET", "/admin/dividends", nil, 200)) {
+		t.Fatal(days)
+	}
+	if days["current"].(object)["enabled"] != false || days["next"].(object)["enabled"] != true {
+		t.Fatal(days)
+	}
+}

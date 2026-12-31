@@ -1,3 +1,6 @@
+import {useLocation, useSearchParams} from 'react-router-dom';
+import {PersonalDividends} from '../features/dividends/DividendViews';
+import type {ServerSource} from '../shared/data/server-source';
 import {Pagination} from '../shared/ui/Pagination';
 import type {PersonalReceipt, Portfolio, PortfolioPosition, TradingPage} from '../shared/data/contracts';
 import {bc} from '../shared/data/economy-client';
@@ -112,45 +115,62 @@ function WeeklyChange({position}: {position: PortfolioPosition}): ReactElement |
   return trend ? <small>Цена акции за 7 дней · {trend.label}</small> : null;
 }
 
-export function ConnectedPortfolio({portfolio: pf, loading}: {portfolio: Portfolio; loading: boolean}): ReactElement {
+const portfolioTabs = [{value: 'assets', label: 'Активы'}, {value: 'dividends', label: 'Дивиденды'}] as const;
+
+export function ConnectedPortfolio({source, portfolio: pf, loading}: {
+  source: ServerSource;
+  portfolio: Portfolio;
+  loading: boolean;
+}): ReactElement {
+  const [params, setParams] = useSearchParams();
+  const {state} = useLocation();
+  const tab = params.get('tab') === 'dividends' ? 'dividends' : 'assets';
   const marketPath = useMarketPath();
   return <section className={styles.page}>
     <div className={styles.heading}>
       <h1>Портфель</h1>
       <Link to="/trades" state={{fromTrading: true}}>История сделок</Link>
     </div>
-    <dl className={styles.portfolioOverview}>
-      <div className={styles.portfolioValue}><dt>Оценка по текущим котировкам</dt><dd>{bc(pf.valueMinor)}</dd></div>
-      <div><dt>Доступно</dt><dd>{bc(pf.availableMinor)}</dd></div>
-      <div><dt>Себестоимость</dt><dd>{bc(pf.costMinor)}</dd></div>
-      <div><dt>Изменение стоимости</dt><dd>
-        {bc(pf.unrealizedMinor)}{pf.returnPercent && ' · ' + pf.returnPercent.replace('.', ',') + '%'}
-      </dd></div>
-      <div><dt>Результат продаж</dt><dd>{bc(pf.realizedMinor)}</dd></div>
-    </dl>
-    <Pagination next={pf.nextCursor} loading={loading} />
-    {!pf.items.length ? <EmptyState icon="briefcase" title="Пока нет акций" description="Выберите первого бота на бирже">
-      <Link to={marketPath} className={styles.emptyAction}>На биржу</Link>
-    </EmptyState> : <>
-      <h2>Мои акции</h2>
-      <ul className={styles.connectedPositions}>{!loading && pf.items.map((p: PortfolioPosition): ReactElement => <li key={p.marketId}>
-        <Link className={styles.connectedPosition}
-        to={'/asset/' + p.marketId} state={{fromPricing: true}}>
-        <span className={styles.positionHeading}><strong>{p.ticker}</strong><strong className={styles.positionValue}>{bc(p.valueMinor)}</strong></span>
-        <small>@{p.username} · {p.quantity} шт. × {bc(p.priceMinor)}</small>
-        <WeeklyChange position={p} />
-        <dl className={styles.positionDetails}>
-          <div><dt>Себестоимость</dt><dd>{bc(p.costMinor)}</dd></div>
-          <div><dt>Изменение стоимости</dt><dd>{bc(p.unrealizedMinor)}{p.returnPercent && ' · ' + p.returnPercent.replace('.', ',') + '%'}</dd></div>
-          <div><dt>Результат продаж</dt><dd>{bc(p.realizedMinor)}</dd></div>
-          <div><dt>Доля</dt><dd>{p.sharePercent.replace('.', ',')}% портфеля</dd></div>
-          <div><dt>Выпуск</dt><dd>{p.issuePercent.replace('.', ',')}%</dd></div>
-        </dl>
-        {p.status === 'sell_only' && <strong>Идёт исключение. {p.buyoutPending
-          ? 'Выкуп отложен. Акции останутся у вас до пополнения резерва.' : 'Условия на странице рынка.'}</strong>}
-        {p.status === 'suspended' && <strong>Торги приостановлены</strong>}
-        </Link>
-      </li>)}</ul>
+    <FilterChips label="Портфель" options={portfolioTabs} value={tab} onChange={(value): void => {
+      const next = new URLSearchParams(params);
+      if (value === 'assets') next.delete('tab');
+      else next.set('tab', value);
+      void setParams(next, {replace: true, state});
+    }} />
+    {tab === 'dividends' ? <PersonalDividends source={source} /> : <>
+      <dl className={styles.portfolioOverview}>
+        <div className={styles.portfolioValue}><dt>Оценка по текущим котировкам</dt><dd>{bc(pf.valueMinor)}</dd></div>
+        <div><dt>Доступно</dt><dd>{bc(pf.availableMinor)}</dd></div>
+        <div><dt>Себестоимость</dt><dd>{bc(pf.costMinor)}</dd></div>
+        <div><dt>Изменение стоимости</dt><dd>
+          {bc(pf.unrealizedMinor)}{pf.returnPercent && ' · ' + pf.returnPercent.replace('.', ',') + '%'}
+        </dd></div>
+        <div><dt>Результат продаж</dt><dd>{bc(pf.realizedMinor)}</dd></div>
+      </dl>
+      <Pagination next={pf.nextCursor} loading={loading} />
+      {!pf.items.length ? <EmptyState icon="briefcase" title="Пока нет акций" description="Выберите первого бота на бирже">
+        <Link to={marketPath} className={styles.emptyAction}>На биржу</Link>
+      </EmptyState> : <>
+        <h2>Мои акции</h2>
+        <ul className={styles.connectedPositions}>{!loading && pf.items.map((p: PortfolioPosition): ReactElement => <li key={p.marketId}>
+          <Link className={styles.connectedPosition}
+          to={'/asset/' + p.marketId} state={{fromPricing: true}}>
+          <span className={styles.positionHeading}><strong>{p.ticker}</strong><strong className={styles.positionValue}>{bc(p.valueMinor)}</strong></span>
+          <small>@{p.username} · {p.quantity} шт. × {bc(p.priceMinor)}</small>
+          <WeeklyChange position={p} />
+          <dl className={styles.positionDetails}>
+            <div><dt>Себестоимость</dt><dd>{bc(p.costMinor)}</dd></div>
+            <div><dt>Изменение стоимости</dt><dd>{bc(p.unrealizedMinor)}{p.returnPercent && ' · ' + p.returnPercent.replace('.', ',') + '%'}</dd></div>
+            <div><dt>Результат продаж</dt><dd>{bc(p.realizedMinor)}</dd></div>
+            <div><dt>Доля</dt><dd>{p.sharePercent.replace('.', ',')}% портфеля</dd></div>
+            <div><dt>Выпуск</dt><dd>{p.issuePercent.replace('.', ',')}%</dd></div>
+          </dl>
+          {p.status === 'sell_only' && <strong>Идёт исключение. {p.buyoutPending
+            ? 'Выкуп отложен. Акции останутся у вас до пополнения резерва.' : 'Условия на странице рынка.'}</strong>}
+          {p.status === 'suspended' && <strong>Торги приостановлены</strong>}
+          </Link>
+        </li>)}</ul>
+      </>}
     </>}
   </section>;
 }

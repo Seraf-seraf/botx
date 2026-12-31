@@ -336,12 +336,13 @@ it('opens a settings category from its URL and exposes all administrator destina
   expect(window.location.hash).toBe('#/admin?group=management');
   fireEvent.click(returned.getByRole('button', {name: 'Экономика'}));
   expect(await screen.findByRole('link', {name: 'Комиссии'})).toHaveAttribute('href', '#/admin/fees');
-  expect(screen.getAllByRole('link')).toHaveLength(5);
+  expect(screen.getByRole('link', {name: 'Дивиденды'})).toHaveAttribute('href', '#/admin/settings/dividends');
+  expect(screen.getAllByRole('link')).toHaveLength(6);
   expect(window.location.hash).toBe('#/admin?group=economy');
   fireEvent.click(returned.getByRole('button', {name: 'Все'}));
   await screen.findByRole('link', {name: 'Рынки'});
   expect(window.location.hash).toBe('#/admin');
   const destinations = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
-  expect(new Set(destinations).size).toBe(15);
+  expect(new Set(destinations).size).toBe(16);
   expect(screen.getByRole('button', {name: 'Выйти'})).toBeEnabled();
 });

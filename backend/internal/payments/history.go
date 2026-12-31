@@ -17,7 +17,16 @@ type HistoryFilter struct {
 	Kind, Direction string
 }
 
+type DividendReceipt struct {
+	MarketID int64  `json:"marketId,string"`
+	Ticker   string `json:"ticker"`
+	Day      string `json:"day"`
+	Base     int64  `json:"baseMinor,string"`
+	Bonus    int64  `json:"bonusMinor,string"`
+}
+
 type Entry struct {
+	Dividend *DividendReceipt `json:"dividend,omitempty"`
 	economy.Entry
 	Transfer            *Terms `json:"transfer,omitempty"`
 	OriginalOperationID int64  `json:"originalOperationId,string,omitempty"`
@@ -79,8 +88,11 @@ func receipt(page HistoryPage, err error) (Entry, error) {
 const entriesSQL = `SELECT o.id,o.kind,p.delta_minor,COALESCE(t.fee_minor,o.fee_minor),p.after_minor,o.created_at,
  r.operation_id IS NOT NULL,COALESCE(src.kind,''),COALESCE(src.owner_id,0),COALESCE(dst.kind,''),COALESCE(dst.owner_id,0),
  o.amount_minor,o.fee_minor,o.total_minor,COALESCE(o.rate::text,''),o.reason,o.initiator,COALESCE(o.actor_id,o.actor_bot_id),COALESCE(pay.id,0),
- COALESCE(o.original_operation_id,0),COALESCE(refund.id,0)
+ COALESCE(o.original_operation_id,0),COALESCE(refund.id,0),
+ COALESCE(d.market_id,0),COALESCE(m.ticker,''),COALESCE(d.day::text,''),COALESCE(d.base_minor,0),COALESCE(d.bonus_minor,0)
  FROM wallets w JOIN postings p ON p.wallet_id=w.id JOIN operations o ON o.id=p.operation_id
+ LEFT JOIN dividend_entitlements d ON d.operation_id=o.id AND d.player_id=w.user_id
+ LEFT JOIN markets m ON m.id=d.market_id
  LEFT JOIN trade_receipts t ON t.operation_id=o.id AND t.player_id=w.user_id
  LEFT JOIN transfer_receipts r ON r.operation_id=o.id AND w.id IN (r.sender_wallet_id,r.recipient_wallet_id)
  LEFT JOIN wallets src ON src.id=r.sender_wallet_id LEFT JOIN wallets dst ON dst.id=r.recipient_wallet_id
@@ -107,6 +119,10 @@ func (s *Service) walletEntries(ctx context.Context, a economy.Actor, f HistoryF
 		return HistoryPage{}, economy.ErrInvalid
 	}
 	switch f.Kind {
+	case "dividend":
+		if f.BotID != 0 {
+			return HistoryPage{}, economy.ErrInvalid
+		}
 	case "", "grant", "issuance", "adjust", "buy", "sell", "transfer", "payment", "reward", "refund":
 	default:
 		return HistoryPage{}, economy.ErrInvalid
@@ -141,16 +157,23 @@ func readEntries(ctx context.Context, tx pgx.Tx, ref economy.WalletRef, f Histor
 	for rows.Next() {
 		var e Entry
 		var terms Terms
+		var dividend DividendReceipt
 		var linked bool
 		if err := rows.Scan(&e.OperationID, &e.Kind, &e.Amount, &e.Fee, &e.After, &e.Created,
 			&linked, &terms.Sender.Kind, &terms.Sender.ID, &terms.Recipient.Kind, &terms.Recipient.ID, &terms.Amount, &terms.Fee,
 			&terms.Total, &terms.Rate, &terms.Message, &terms.Initiator, &terms.InitiatorID, &terms.PaymentID,
-			&e.OriginalOperationID, &e.RefundOperationID); err != nil {
+			&e.OriginalOperationID, &e.RefundOperationID, &dividend.MarketID, &dividend.Ticker, &dividend.Day, &dividend.Base, &dividend.Bonus); err != nil {
 			return HistoryPage{}, err
 		}
 		if len(page.Items) == pageSize {
 			page.NextCursor = page.Items[pageSize-1].OperationID
 			break
+		}
+		if e.Kind == "dividend" {
+			if dividend.MarketID == 0 || dividend.Base+dividend.Bonus != int64(e.Amount) {
+				return HistoryPage{}, errors.New("inconsistent dividend receipt")
+			}
+			e.Dividend = &dividend
 		}
 		if linked {
 			e.Transfer = &terms

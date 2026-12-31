@@ -113,6 +113,19 @@ func restore(q Quote) (Quote, error) {
 	return q, nil
 }
 
+// publishQuote runs under the market lock. The legacy 0017 cutover calls
+// saveQuote directly, before 0020 anchors the then-current revisions.
+func (s *Service) publishQuote(ctx context.Context, tx pgx.Tx, id int64, kind, eventID string, before *Input, q Quote) error {
+	if err := saveQuote(ctx, tx, id, kind, eventID, before, q); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO dividend_quote_times(market_id,revision,effective_at)
+ VALUES ($1,$2,GREATEST($3::timestamptz,
+ (SELECT effective_at FROM dividend_quote_times WHERE market_id=$1 AND revision=$2::bigint-1),
+ (SELECT closed_until FROM dividend_boundaries WHERE market_id=$1)))`, id, q.Revision, s.instant())
+	return err
+}
+
 // Each increase in the maximum saves the preceding range in before_input,
 // atomically with the fill. The current range is already in the locked quote.
 func saveQuote(ctx context.Context, tx pgx.Tx, id int64, kind, eventID string, before *Input, q Quote) error {

@@ -27,6 +27,7 @@ type Settings struct {
 }
 
 var settingDefaults = map[string]string{
+	"dividendEnabled": "false", "dividendBaseRate": "1", "dividendMaxBonusRate": "2", "dividendCostShareRate": "66.67",
 	"transferRate": "0.5", "paymentRate": "0.5", "rewardRate": "0", "adminRate": "0",
 	"tradeEnabled": "false", "issueUser": "false", "issueBot": "false", "issueSystem": "false",
 	"transferEnabled": "true", "paymentEnabled": "true", "rewardEnabled": "true",
@@ -42,12 +43,13 @@ func (s Settings) EffectiveValue(key string) string {
 }
 
 type Change struct {
-	RequestID string            `json:"requestId"`
-	Revision  int64             `json:"expectedRevision,string"`
-	Reason    string            `json:"reason"`
-	Confirmed bool              `json:"confirmed"`
-	Values    map[string]string `json:"values"`
-	Clear     []string          `json:"clear"`
+	ExpectedDividendDay string            `json:"expectedDividendDay,omitempty"`
+	RequestID           string            `json:"requestId"`
+	Revision            int64             `json:"expectedRevision,string"`
+	Reason              string            `json:"reason"`
+	Confirmed           bool              `json:"confirmed"`
+	Values              map[string]string `json:"values"`
+	Clear               []string          `json:"clear"`
 }
 
 func validSetting(k, v string) bool {
@@ -61,7 +63,10 @@ func validSetting(k, v string) bool {
 	case "buyRate", "sellRate", "transferRate", "paymentRate", "rewardRate", "adminRate":
 		_, err := percentage(v, k == "sellRate")
 		return err == nil
-	case "issueSystem", "issueUser", "issueBot", "tradeEnabled", "transferEnabled", "paymentEnabled", "rewardEnabled":
+	case "dividendBaseRate", "dividendMaxBonusRate", "dividendCostShareRate":
+		_, err := percentage(v, true)
+		return err == nil
+	case "dividendEnabled", "issueSystem", "issueUser", "issueBot", "tradeEnabled", "transferEnabled", "paymentEnabled", "rewardEnabled":
 		return v == "true" || v == "false"
 	}
 	return false
@@ -133,7 +138,7 @@ func (s *Service) ChangeSettings(ctx context.Context, p identity.Principal, c Ch
 	}
 	return s.execute(ctx, p, c.RequestID, "settings", c, func(l *ledger) (Result, error) {
 		l.reason = c.Reason
-		if c.Revision != l.revision {
+		if c.Revision != l.revision || c.ExpectedDividendDay != "" && c.ExpectedDividendDay != l.dividendDay() {
 			return reject("stale"), nil
 		}
 		var v map[string]string
@@ -144,9 +149,12 @@ func (s *Service) ChangeSettings(ctx context.Context, p identity.Principal, c Ch
 			// Confirmed commands keep their existing error contract.
 			return Result{}, ErrInvalid
 		}
-		r := Result{Status: "confirmed", Before: l.settings}
+		r := Result{Status: "confirmed", Before: l.settings, Created: l.at}
 		err := l.tx.QueryRow(ctx, `UPDATE economy_settings SET revision=revision+1, values_json=$1 WHERE singleton RETURNING revision,values_json`, v).Scan(&r.Revision, &r.After)
-		return r, err
+		if err != nil {
+			return Result{}, err
+		}
+		return r, l.scheduleDividends(ctx, c, Settings{Revision: r.Revision, Values: v})
 	})
 }
 

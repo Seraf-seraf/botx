@@ -5,6 +5,7 @@ package economy
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
 )
@@ -101,5 +102,59 @@ func TestConcurrentPolicies(t *testing.T) {
 	must(t, e)
 	if grant.Revision != 2 || grant.Amount != 100 && grant.Amount != 200 {
 		t.Fatal(grant)
+	}
+}
+
+func TestDividendSettings(t *testing.T) {
+	s := fixture(t)
+	ctx, p := t.Context(), player(1)
+	now := time.Date(2026, 1, 1, 23, 59, 59, 999999000, time.UTC)
+	s.now = func() time.Time { return now }
+	before, err := s.GetSettings(ctx, p)
+	must(t, err)
+	if before.EffectiveValue("dividendEnabled") != "false" || before.ResetValues["dividendCostShareRate"] != "66.67" {
+		t.Fatal(before)
+	}
+	c := Change{RequestID: "enable", Revision: before.Revision, Confirmed: true, Reason: "test", Values: map[string]string{"dividendEnabled": "true", "dividendBaseRate": "2"}}
+	r, err := s.ChangeSettings(ctx, p, c)
+	must(t, err)
+	if r.Status != "confirmed" || !r.Created.Equal(now) {
+		t.Fatal(r)
+	}
+	c.Revision = r.Revision
+	c.Values = map[string]string{"dividendCostShareRate": "100.001"}
+	c.RequestID = "invalid"
+	if _, err = s.ChangeSettings(ctx, p, c); err != ErrInvalid {
+		t.Fatal(err)
+	}
+	c.RequestID = "replace"
+	c.Values = map[string]string{"dividendBaseRate": "1.75"}
+	r, err = s.ChangeSettings(ctx, p, c)
+	must(t, err)
+	now = now.Add(time.Microsecond)
+	c.RequestID = "cross-midnight"
+	c.ExpectedDividendDay = "2026-01-02"
+	c.Revision = r.Revision
+	stale, err := s.ChangeSettings(ctx, p, c)
+	must(t, err)
+	if stale.Status != "rejected" || stale.Code != "stale" || stale.Revision != r.Revision {
+		t.Fatal(stale)
+	}
+	c.RequestID = "reset"
+	c.ExpectedDividendDay = "2026-01-03"
+	c.Values = nil
+	c.Clear = []string{"dividendEnabled", "dividendBaseRate"}
+	c.Revision = r.Revision
+	r, err = s.ChangeSettings(ctx, p, c)
+	must(t, err)
+	if r.Status != "confirmed" {
+		t.Fatal(r)
+	}
+	var days int
+	must(t, s.db.QueryRow(ctx, `SELECT count(*) FROM dividend_policies WHERE
+ (effective_day='2026-01-02' AND enabled AND base_rate=1.75 AND revision=$1) OR
+ (effective_day='2026-01-03' AND NOT enabled AND base_rate=1 AND revision=$2)`, r.Revision-1, r.Revision).Scan(&days))
+	if days != 2 {
+		t.Fatal(days)
 	}
 }

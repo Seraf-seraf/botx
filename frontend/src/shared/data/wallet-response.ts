@@ -1,3 +1,4 @@
+import {dividendReceipt} from './dividends-client';
 import type {WalletPageData, WalletRef, WalletResultHeader} from './contracts';
 import type {BotBalance, WalletEntry, WalletQuote, WalletReceipt, WalletTerms} from './wallet-contracts';
 import {sameWallet} from './wallet-values';
@@ -53,6 +54,9 @@ export function walletEntry(v: unknown): v is WalletEntry {
       typeof v.amountMinor !== 'string' || !/^-?\d+$/.test(v.amountMinor) ||
       typeof v.kind !== 'string' || v.feeMinor !== undefined && !count(v.feeMinor)) return false;
   const t = v.transfer;
+  if (v.kind === 'dividend') return t === undefined && v.originalOperationId === undefined &&
+    v.refundOperationId === undefined && dividendReceipt(v.dividend, v.amountMinor);
+  if (v.dividend !== undefined) return false;
   if (v.kind === 'refund') {
     return id(v.originalOperationId) && v.originalOperationId !== v.operationId && v.refundOperationId === undefined &&
       terms(t) && priced(t) && t.sender.kind === 'bot' && t.recipient.kind === 'user' &&

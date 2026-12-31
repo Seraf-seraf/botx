@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"github.com/Seraf-seraf/botx/backend/internal/dividends"
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/listing"
 	"github.com/Seraf-seraf/botx/backend/internal/news"
@@ -12,11 +13,12 @@ import (
 // Services holds the application services shared by the Mini App and agents.
 // Transaction-bound copies belong to individual decisions.
 type Services struct {
-	Wallet   *economy.Service
-	Money    *payments.Service
-	Trades   *trading.Service
-	Markets  *pricing.Service
-	Source   *pricing.Source
-	Listings *listing.Service
-	News     *news.Service
+	Dividends *dividends.Service
+	Wallet    *economy.Service
+	Money     *payments.Service
+	Trades    *trading.Service
+	Markets   *pricing.Service
+	Source    *pricing.Source
+	Listings  *listing.Service
+	News      *news.Service
 }

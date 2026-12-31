@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Seraf-seraf/botx/backend/internal/config"
+	"github.com/Seraf-seraf/botx/backend/internal/dividends"
 	"github.com/Seraf-seraf/botx/backend/internal/economy"
 	"github.com/Seraf-seraf/botx/backend/internal/httpapi"
 	"github.com/Seraf-seraf/botx/backend/internal/identity"
@@ -86,6 +87,7 @@ func serve(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, token str
 	running.Go(func() { services.Source.Run(workers) })
 	running.Go(func() { services.Markets.Run(workers) })
 	running.Go(func() { services.Trades.Run(workers) })
+	running.Go(func() { services.Dividends.Run(workers) })
 	running.Go(func() { ratings.Run(workers) })
 	running.Go(func() { services.Money.Run(workers) })
 	running.Go(func() { connections.RunWebhooks(workers) })
@@ -108,13 +110,14 @@ func appHandlerWithClock(cfg config.Config, pool *pgxpool.Pool, token string, no
 func newServices(pool *pgxpool.Pool, now func() time.Time) integrations.Services {
 	trades := trading.NewService(pool, now)
 	return integrations.Services{
-		Wallet:   economy.NewService(pool, now).WithCoverRelease(trades.ReleaseExpiredTx),
-		Money:    payments.NewService(pool, now).WithCoverRelease(trades.ReleaseExpiredTx),
-		Trades:   trades,
-		Markets:  pricing.NewService(pool, now),
-		Source:   pricing.NewSource(pool, now),
-		Listings: listing.NewService(pool),
-		News:     news.NewService(pool, now),
+		Dividends: dividends.NewService(pool, now, trades.ReleaseExpiredTx),
+		Wallet:    economy.NewService(pool, now).WithCoverRelease(trades.ReleaseExpiredTx),
+		Money:     payments.NewService(pool, now).WithCoverRelease(trades.ReleaseExpiredTx),
+		Trades:    trades,
+		Markets:   pricing.NewService(pool, now),
+		Source:    pricing.NewSource(pool, now),
+		Listings:  listing.NewService(pool),
+		News:      news.NewService(pool, now),
 	}
 }
 
@@ -142,6 +145,7 @@ func appRoutes(cfg config.Config, pool *pgxpool.Pool, token string, now func() t
 	httpapi.RegisterEconomy(mux, svc, services.Wallet, services.Money, services.Trades)
 	httpapi.RegisterPayments(mux, svc, services.Money)
 	httpapi.RegisterTrading(mux, svc, services.Trades)
+	httpapi.RegisterDividends(mux, svc, services.Dividends)
 	httpapi.RegisterListing(mux, svc, services.Listings)
 	httpapi.RegisterNews(mux, svc, services.News)
 	httpapi.RegisterRating(mux, svc, ratings)

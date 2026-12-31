@@ -1,5 +1,7 @@
-import {useCallback, useState} from 'react';
+import type {DividendReport} from '../../shared/data/dividends-client';
+import {useCallback, useEffect, useState} from 'react';
 import type {ReactElement} from 'react';
+import {period} from '../dividends/DividendViews';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {useWalletData} from '../wallet/WalletPage';
@@ -14,6 +16,16 @@ import {AdminGlobalLimitsPageFields} from './AdminGlobalLimitsPage';
 import {AdminExchangeSettingsPageFields} from './AdminExchangeSettingsPage';
 
 export const groups = {
+  dividends: {
+    title: 'Дивиденды',
+    path: 'settings/dividends',
+    fields: [
+      ['dividendEnabled', 'Начисление дивидендов', 'flag'],
+      ['dividendBaseRate', 'Базовая ставка, %', 'rate'],
+      ['dividendMaxBonusRate', 'Максимальный бонус, %', 'rate'],
+      ['dividendCostShareRate', 'Доля издержек на бонус, %', 'rate'],
+    ] as const,
+  },
   start: {title: 'Стартовый баланс', path: 'economy/initial-balance', fields: AdminInitialBalancePageFields},
   fees: {title: 'Комиссии', path: 'fees', fields: FeesPageFields},
   limits: {
@@ -75,18 +87,37 @@ export function EconomySettingsForm({
   const [message, setMessage] = useState('');
   const [review, setReview] = useState(false);
   const path = '/admin/economy/settings';
-  const read = useCallback((signal: AbortSignal): Promise<Policy> =>
-    source.api.request<Policy>(path, 'GET', undefined, {signal}), [source]);
+  const read = useCallback(async (signal: AbortSignal): Promise<Policy & {dividends?: Pick<DividendReport, 'current' | 'next'>}> => {
+    const policy = await source.api.request<Policy>(path, 'GET', undefined, {signal});
+    if (group !== 'dividends') return policy;
+    const {current, next} = await source.dividends.report('', signal);
+    return {...policy, dividends: {current, next}};
+  }, [source, group]);
   const {data: policy, notice, refresh} = useWalletData(read);
   const {busy, pending, send} = useAdminCommand(source, (result): void => {
     setReview(false);
     if (result.status === 'confirmed') {
       setDraft({});
       setReason('');
-      setMessage('Настройки сохранены.');
+      setMessage(group === 'dividends' ? 'Настройки сохранены. Ревизия ' + result.revision + '.' : 'Настройки сохранены.');
     } else setMessage('Данные изменились. Сверьте значения и подтвердите заново.');
     refresh();
   });
+  const currentPolicy = policy?.dividends?.current;
+  const effectiveDay = policy?.dividends?.next.day;
+  useEffect((): (() => void) | undefined => {
+    if (!effectiveDay || busy || pending) return;
+    const untilMidnightMs = Date.parse(effectiveDay) - Date.now();
+    // The server also checks the reviewed date under the settings lock,
+    // including after a suspended WebView or a client clock change.
+    if (untilMidnightMs <= 0) return;
+    const timer = window.setTimeout((): void => {
+      setReview(false);
+      setMessage('Наступили новые сутки. Проверьте дату и подтвердите изменения заново.');
+      refresh();
+    }, untilMidnightMs);
+    return (): void => window.clearTimeout(timer);
+  }, [effectiveDay, busy, pending, refresh]);
   const heading = <>
     <h1>{group === 'issuance' ? 'Выпуск BC' : title}</h1>
     {message && <p role="status">{message}</p>}
@@ -106,6 +137,10 @@ export function EconomySettingsForm({
     }
     if (!v && ['startMinor', 'buyRate', 'sellRate'].includes(key)) {
       errors[key] = key === 'startMinor' ? 'Укажите стартовый баланс.' : 'Укажите комиссию.';
+      continue;
+    }
+    if (group === 'dividends' && kind === 'rate' && v && exceedsSaleRate(v)) {
+      errors[key] = 'Укажите ставку от 0 до 100%.';
       continue;
     }
     if (key === 'sellRate' && exceedsSaleRate(v)) {
@@ -136,7 +171,8 @@ export function EconomySettingsForm({
     try {
       await send(
         path,
-        {values, clear, reason, confirmed: true, expectedRevision: policy.revision},
+        {values, clear, reason, confirmed: true, expectedRevision: policy.revision,
+          ...(effectiveDay ? {expectedDividendDay: effectiveDay} : {})},
         'PATCH',
       );
     } catch {
@@ -155,6 +191,7 @@ export function EconomySettingsForm({
       setMessage('');
     };
     const current = readable(kind, policy.values[key], policy.resetValues?.[key]);
+    const baseline = (effectiveDay ? 'В плане' : 'Сейчас') + ' · ' + current;
     const changed = value !== display(kind, policy.values[key]);
     if (kind === 'rate') {
       return (
@@ -162,7 +199,7 @@ export function EconomySettingsForm({
           <span>
             {label.replace(', %', '')}
             {errors[key] ? <small role="alert" className={`${styles.currentRate} ${styles.error}`}>{errors[key]}</small> :
-              (changed || !policy.values[key]) && <small className={styles.currentRate}>Сейчас · {current}</small>}
+              (changed || !policy.values[key]) && <small className={styles.currentRate}>{baseline}</small>}
           </span>
           <span className={styles.rateField}>
             <input aria-label={label} aria-invalid={Boolean(errors[key])} inputMode="decimal" value={value}
@@ -187,13 +224,21 @@ export function EconomySettingsForm({
           )}
         </label>
         {errors[key] ? <small role="alert" className={styles.error}>{errors[key]}</small> :
-          changed && <small className={styles.caption}>Сейчас · {current}</small>}
+          changed && <small className={styles.caption}>{baseline}</small>}
       </div>
     );
   });
   return (
     <div className={styles.page}>
       {heading}
+      {currentPolicy && effectiveDay && <>
+        <p className={styles.caption}>
+          Сегодня · {currentPolicy.enabled ? 'Начисление включено' : 'Начисление отключено'}<br />
+          База {readable('rate', currentPolicy.baseRate)} · Бонус до {readable('rate', currentPolicy.maxBonusRate)} · Доля издержек {readable('rate', currentPolicy.costShareRate)}
+        </p>
+        <p>План на {period(effectiveDay)} с 00:00</p>
+        {!review && <p className={styles.caption}>Чтобы вернуть исходную ставку, очистите поле.</p>}
+      </>}
       {group === 'start' && <p className={styles.caption}>Новая сумма действует со следующего начисления.</p>}
       {group === 'issuance' && <p className={styles.caption}>Каждый выпуск BC нужно подтвердить отдельно.</p>}
       {group === 'fees' && <p className={styles.caption}>Комиссии покупки и продажи применяются к новым сделкам.</p>}
@@ -216,7 +261,12 @@ export function EconomySettingsForm({
         </>
       ) : (
         <>
-          {group === 'fees' ? (
+          {group === 'dividends' ? <>
+            {inputs[0]}
+            <section className={styles.fees}>
+              {inputs.slice(1)}
+            </section>
+          </> : group === 'fees' ? (
             <>
               <section className={styles.fees}>
                 <h2>Торговля акциями</h2>

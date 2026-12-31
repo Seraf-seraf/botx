@@ -194,12 +194,12 @@ func (c *AdminTools) RequestSettings(ctx context.Context, a AgentAccess, kind st
 	}
 	if kind == "set_fee_rules" {
 		for key := range in.Values {
-			if !strings.HasSuffix(key, "Rate") {
+			if !strings.HasSuffix(key, "Rate") || strings.HasPrefix(key, "dividend") {
 				return AgentAction{}, economy.ErrInvalid
 			}
 		}
 		for _, key := range in.Clear {
-			if !strings.HasSuffix(key, "Rate") {
+			if !strings.HasSuffix(key, "Rate") || strings.HasPrefix(key, "dividend") {
 				return AgentAction{}, economy.ErrInvalid
 			}
 		}

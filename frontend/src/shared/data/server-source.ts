@@ -1,3 +1,4 @@
+import {DividendsClient} from './dividends-client';
 import {EditorialClient} from './editorial-client';
 import {IntegrationsClient} from './integrations-client';
 import {NewsClient} from './news-client';
@@ -52,6 +53,7 @@ export class ServerSource {
   readonly editorial = new EditorialClient(this.news);
   readonly pricing = new PricingClient(this.api);
   readonly rating = new RatingClient(this.api);
+  readonly dividends = new DividendsClient(this.api);
   readonly payments = new PaymentsClient(this.api);
   readonly transfers = new TransfersClient(this.api);
   readonly trading = new TradingClient(this.api);

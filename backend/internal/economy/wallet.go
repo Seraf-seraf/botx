@@ -55,7 +55,7 @@ func (l *ledger) move(kind string, owner int64, amount Amount, reason string) (R
 			return Result{}, ErrInvalid
 		}
 		accounts = accounts[len(accounts)-1:]
-	case "adjust", "grant":
+	case "adjust", "grant", "dividend":
 		if len(accounts) != 2 {
 			return Result{}, ErrInvalid
 		}

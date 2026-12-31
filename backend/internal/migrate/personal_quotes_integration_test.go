@@ -95,7 +95,7 @@ func TestPersonalQuotesMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 19 || files[17].name != "0018_bot_publications.sql" || files[18].name != "0019_personal_quotes.sql" {
+	if len(files) < 19 || files[17].name != "0018_bot_publications.sql" || files[18].name != "0019_personal_quotes.sql" {
 		t.Fatalf("unexpected migration sequence: %d files", len(files))
 	}
 	prior := fstest.MapFS{}

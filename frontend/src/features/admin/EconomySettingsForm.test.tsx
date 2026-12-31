@@ -6,7 +6,8 @@ describe('Настройки экономики', () => {
   it('distinguishes all supported values from missing fields', () => {
     const fields = Object.values(groups).map((group) => group.fields).flat();
     const names = new Set<string>(fields.map((f) => f[0]));
-    expect(names.size).toBe(18);
+    expect(names.size).toBe(22);
+    expect(names.has('dividendEnabled')).toBe(true);
     expect(names.has('rewardEnabled')).toBe(true);
     expect(names.has('rewardRate')).toBe(true);
     for (const key of ['rewardLimitMinor', 'rewardBudgetMinor', 'rewardPeriodSeconds']) expect(names.has(key)).toBe(false);

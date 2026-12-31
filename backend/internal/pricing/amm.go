@@ -102,26 +102,11 @@ func AMMTrade(before, after Projection, delta int64) (economy.Amount, economy.Am
 		delta < 0 && (after.Q >= before.Q || after.Q < 0) {
 		return 0, 0, ErrInvalid
 	}
-	adjustment := new(big.Rat).Set(before.K)
-	if delta > 0 {
-		adjustment.Add(adjustment, big.NewRat(ammHalfSpread, 100))
-	} else {
-		adjustment.Sub(adjustment, big.NewRat(ammHalfSpread, 100))
-	}
-	base := mul(integer(int64(before.BasePriceMinor)), adjustment)
-	if base.Cmp(integer(1)) < 0 {
-		base = integer(1)
-	}
-	change := new(big.Rat).Sub(ammCurveFactor(before.IssuedQuantity, after.Q),
-		ammCurveFactor(before.IssuedQuantity, before.Q))
-	if change.Sign() < 0 {
-		change.Neg(change)
-	}
 	rounding := roundUp
 	if delta < 0 {
 		rounding = roundDown
 	}
-	gross, err := roundedAmount(mul(base, change), rounding)
+	gross, err := roundedAmount(ammPackage(before.Input, after.Input, true), rounding)
 	if err != nil || gross <= 0 {
 		return 0, 0, ErrInvalid
 	}
@@ -202,4 +187,40 @@ func roundedAmount(value *big.Rat, rounding amountRounding) (economy.Amount, err
 		return 0, ErrInvalid
 	}
 	return economy.Amount(quotient.Int64()), nil
+}
+
+func ammPackage(before, after Input, spread bool) *big.Rat {
+	adjustment := new(big.Rat).Set(before.K)
+	if spread && after.Q > before.Q {
+		adjustment.Add(adjustment, big.NewRat(ammHalfSpread, 100))
+	} else if spread {
+		adjustment.Sub(adjustment, big.NewRat(ammHalfSpread, 100))
+	}
+	base := mul(integer(int64(before.BasePriceMinor)), adjustment)
+	if base.Cmp(integer(1)) < 0 {
+		base = integer(1)
+	}
+	change := new(big.Rat).Sub(ammCurveFactor(before.IssuedQuantity, after.Q),
+		ammCurveFactor(before.IssuedQuantity, before.Q))
+	if change.Sign() < 0 {
+		change.Neg(change)
+	}
+
+	return mul(base, change)
+}
+
+// AMMSpreadCost compares the actual rounded gross with the exact neutral
+// package on the agreed curve. Only whole minor units are distributable.
+func AMMSpreadCost(before, after Input, gross economy.Amount) (economy.Amount, error) {
+	if !validAMMInput(before) || !validAMMInput(after) || !sameAMMMarket(before, after) || before.Q == after.Q || gross <= 0 {
+		return 0, ErrInvalid
+	}
+	cost := new(big.Rat).Sub(integer(int64(gross)), ammPackage(before, after, false))
+	if after.Q < before.Q {
+		cost.Neg(cost)
+	}
+	if cost.Sign() <= 0 {
+		return 0, nil
+	}
+	return roundedAmount(cost, roundDown)
 }

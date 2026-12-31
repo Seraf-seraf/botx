@@ -165,6 +165,9 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, key, kind s
 func reject(code string) Result { return Result{Status: "rejected", Code: code} }
 
 func (l *ledger) record(r *Result) error {
+	if l.kind == "dividend" {
+		return l.recordAs(r, "BOTX", nil, &l.at)
+	}
 	initiator := "admin"
 	if l.kind == "grant" {
 		initiator = "BOTX"

@@ -22,7 +22,7 @@ func currentTick(at time.Time) time.Time {
 
 func nextTick(at time.Time) time.Time { return currentTick(at).Add(tickInterval) }
 
-func tickMarket(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
+func (s *Service) tickMarket(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
 	market, err := lockMarket(ctx, tx, id)
 	if err != nil {
 		return err
@@ -55,7 +55,7 @@ func tickMarket(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
 	}
 	q := Quote{Projection: p, Revision: f.revision + 1, T24h: f.activity.trades,
 		TurnoverMinor: f.activity.turnover, LastGrowthAt: f.lastGrowth, SourceStatus: f.source, ActivityTrusted: true}
-	return saveQuote(ctx, tx, id, "tick", at.Format(time.RFC3339Nano), &prior.Input, q)
+	return s.publishQuote(ctx, tx, id, "tick", at.Format(time.RFC3339Nano), &prior.Input, q)
 }
 
 func (s *Service) tick(ctx context.Context) error {
@@ -78,7 +78,7 @@ WHERE s.market_id>$1 AND COALESCE(t.status,'') NOT IN ('settled','delisted')
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return tickMarket(ctx, tx, id, at) })
+			err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.tickMarket(ctx, tx, id, at) })
 			if err != nil {
 				failures = errors.Join(failures, err)
 			}

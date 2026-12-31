@@ -4,6 +4,8 @@ import {Link, Navigate, useLocation, useMatch, useNavigate, useSearchParams} fro
 import {ConnectedAdminMarket} from '../features/admin/AdminMarketMetricsPage';
 import {ConnectedQuoteSource} from '../features/admin/AdminQuoteSourcesPage';
 import {ConnectedMarketMetrics} from '../features/market/MarketMetricsPage';
+import type {DividendsClient, MarketDividends} from '../shared/data/dividends-client';
+import {MarketYield} from '../features/dividends/DividendViews';
 import {ConnectedAssetPage} from '../pages/AssetPage';
 import {ConnectedMarketPage, marketSearchError} from '../pages/MarketPage';
 import type {MarketDiagnostics, QuoteSourceInfo} from '../shared/data/admin-contracts';
@@ -124,16 +126,23 @@ function Markets({client, admin, balance}: MarketProps): ReactElement {
   </section>;
 }
 
-function Asset({client, admin, id}: ScreenProps & {id: string}): ReactElement {
+function Asset({client, admin, id, dividends}: ScreenProps & {id: string; dividends: DividendsClient}): ReactElement {
   const [params, setParams] = useSearchParams();
   const {state} = useLocation();
   const selected = params.get('range');
   const range = selected === '1h' || selected === '7d' || selected === '30d' ? selected : '1d';
   const request = useCallback((signal: AbortSignal): Promise<AssetData> => client.asset(id, range, signal), [client, id, range]);
+  const income = useCallback((signal: AbortSignal): Promise<MarketDividends> =>
+    dividends.market(id, signal), [dividends, id]);
+  const yieldView = useLiveData(income);
   const {data, requestedAt, viewedAt, notice, refresh} = useLiveData(request);
   return <section className={styles.section}>
     {notice}
-    {data && <ConnectedAssetPage asset={data} admin={admin} requestedAt={requestedAt} viewedAt={viewedAt} refresh={refresh}
+    {data && <ConnectedAssetPage asset={data} admin={admin}
+      dividends={<>
+        {yieldView.notice && <section><h2>Дивиденды</h2>{yieldView.notice}</section>}
+        {yieldView.data && <MarketYield data={yieldView.data} />}
+      </>} requestedAt={requestedAt} viewedAt={viewedAt} refresh={refresh}
       changeRange={(next: MarketRange): void => {void setParams({range: next}, {replace: true, state});}} />}
   </section>;
 }
@@ -173,7 +182,7 @@ export function isPricingRoute(path: string): boolean {
     path.startsWith('/admin/markets/') || path === '/admin/settings/quotes';
 }
 
-export function ServerPricingRoutes({client, admin, balance}: MarketProps): ReactElement {
+export function ServerPricingRoutes({client, admin, balance, dividends}: MarketProps & {dividends: DividendsClient}): ReactElement {
   const marketPath = useMarketPath();
   const {pathname, state} = useLocation();
   const navigate = useNavigate();
@@ -190,7 +199,7 @@ export function ServerPricingRoutes({client, admin, balance}: MarketProps): Reac
     else void navigate(internal ? '/admin' : '/balance', {replace: true});
   };
   return <AppShell onBack={back} navigation={pathname === '/markets' ? 'server' : null}>
-    {asset ? <Asset id={asset.params.id ?? ''} client={client} admin={admin} /> :
+    {asset ? <Asset dividends={dividends} id={asset.params.id ?? ''} client={client} admin={admin} /> :
       playerMetrics ? <PlayerMetrics id={playerMetrics.params.id ?? ''} client={client} /> :
       adminMetrics ? <AdminMetrics id={adminMetrics.params.id ?? ''} client={client} /> :
       pathname === '/admin/settings/quotes' ? <Source client={client} /> :
