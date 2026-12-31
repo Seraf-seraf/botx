@@ -52,10 +52,8 @@ export function ConnectedTradeReceipt({receipt: r}: {receipt: PersonalReceipt}):
   const compare = !r.runId && r.executionMode !== undefined;
   const quotedGross = !compare || r.quotedGrossMinor === undefined ? undefined : BigInt(r.quotedGrossMinor);
   const quotedNet = !compare || r.quotedNetMinor === undefined ? undefined : BigInt(r.quotedNetMinor);
-  const grossDifference = quotedGross === undefined ? undefined : buying
-    ? BigInt(r.grossMinor) - quotedGross : quotedGross - BigInt(r.grossMinor);
-  const netDifference = quotedNet === undefined ? undefined : buying
-    ? BigInt(r.netMinor) - quotedNet : quotedNet - BigInt(r.netMinor);
+  const grossDifference = quotedGross === undefined ? undefined : BigInt(r.grossMinor) - quotedGross;
+  const netDifference = quotedNet === undefined ? undefined : BigInt(r.netMinor) - quotedNet;
   return <section className={styles.receipt} style={{gridTemplateColumns: 'minmax(0, 1fr)'}}>
     <div className={styles.icon}><Icon name="check" size={24} /></div>
     <h1>{r.runId ? 'Выкуп акций' : buying ? 'Покупка исполнена' : 'Продажа исполнена'}</h1>

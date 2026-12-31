@@ -298,6 +298,14 @@ it('retries a failed preview for the edited quantity without issuing a quote', a
   expect(screen.getByLabelText('Количество акций')).toHaveValue('5');
   expect(calls.filter(({method}) => method === 'POST').map(({path}) => path)).toEqual(['/trade/preview', '/trade/preview']);
 });
+it.each([['24000', '−24,00 BC', '−21,60 BC'], ['25000', '+6,00 BC', '+5,40 BC']])(
+  'shows actual sale proceeds less the quote at %s', async (price, gross, net): Promise<void> => {
+    const sale = {...receipt('sell', price), executionMode: 'market', quotedGrossMinor: '74400',
+      quotedFeeMinor: '7440', quotedNetMinor: '66960'};
+    start('/trades/84', (): Response => Response.json(sale));
+    expect((await screen.findByText('Отклонение стоимости')).parentElement).toHaveTextContent(gross!);
+    expect(screen.getByText('Изменение итоговой суммы').parentElement).toHaveTextContent(net!);
+  });
 it('keeps the same quote after expiry and requires explicit market execution consent', async (): Promise<void> => {
   vi.useFakeTimers({toFake: ['setInterval', 'clearInterval', 'Date', 'performance']});
   vi.setSystemTime(new Date('2029-01-03T00:00:00Z'));
