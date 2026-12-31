@@ -625,6 +625,20 @@ it('restores a receipt for its account only, without persisting or reconstructin
   expect(checks).toHaveLength(1);
 });
 
+it('explains an empty news recovery link and returns to the feed', async (): Promise<void> => {
+  const requests: string[] = [];
+  start('/news/recovery', (path: string, method: string): Response => {
+    requests.push(method + ' ' + path);
+    return Response.json({items: [article]});
+  });
+  expect(await screen.findByText('Нет действий для проверки.')).toBeVisible();
+  expect(screen.queryByRole('button', {name: /Проверить результат/})).toBeNull();
+  expect(requests).toEqual([]);
+  await click('К новостям', 'link');
+  expect(await screen.findByRole('link', {name: /StudyBot.*Уроки/})).toBeVisible();
+  expect(requests).toEqual(['GET /news?feed=all']);
+});
+
 it('uses only the public system credit, including in history', async (): Promise<void> => {
   const item = {publicationId: '12', source: 'system', authorName: 'Команда BOTX', revision: '1', publishedAt: date,
     content: {...content, title: 'Версия приложения'}};

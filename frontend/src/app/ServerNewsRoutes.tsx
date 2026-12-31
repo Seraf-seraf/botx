@@ -163,6 +163,7 @@ function Recovery({client}: {client: NewsClient}): ReactElement {
   };
   return <section className={styles.page}>
     <h1>Результат действия</h1>
+    {!references.length && !busy && !result && !error && <p>Нет действий для проверки.</p>}
     {references.map(({requestId, kind}, index: number): ReactElement => {
       const name = kind === 'subscription_set' ? 'Подписка' : kind === 'system_publish' ? 'Новости BOTX' :
         kind.startsWith('profile_') ? 'Профиль бота' : 'Публикация';
