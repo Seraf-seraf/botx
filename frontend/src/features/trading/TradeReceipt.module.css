@@ -4,9 +4,9 @@
 .caption { color: var(--botx-muted); font: var(--botx-font-caption); }
 .summary { inline-size: 100%; border: 0; border-block-start: 1px solid var(--botx-border); border-radius: 0; padding: 8px 0; background: transparent; text-align: start; }
 .summary dl { display: grid; gap: 0; }
-.summary dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 62%); align-items: baseline; gap: 8px; padding-block: 9px; color: var(--botx-muted); font: var(--botx-font-caption); }
+.summary dl > div { display: grid; grid-template-columns: minmax(min-content, 1fr) fit-content(62%); align-items: baseline; gap: 8px; padding-block: 9px; color: var(--botx-muted); font: var(--botx-font-caption); }
 .summary dl > div + div { border-block-start: 1px solid var(--botx-border); }
-.summary dl dt { min-inline-size: 0; }
+.summary dl dt { min-inline-size: 0; overflow-wrap: normal; }
 .summary .total:not(:first-child) { border-block-start: 1px solid var(--botx-border); padding-block-start: 12px; }
 .summary .total dd { color: var(--botx-green); }
 .summary dd { min-inline-size: 0; color: var(--botx-text); text-align: end; font: 600 clamp(11px, 3.6vw, 14px) / 18px Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
