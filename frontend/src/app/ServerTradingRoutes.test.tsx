@@ -284,6 +284,20 @@ it('shows the remaining shares on rejection and recalculates without selling aut
   expect(calls.some(({path}: Call): boolean => path === '/trades')).toBe(false);
 });
 
+it('retries a failed preview for the edited quantity without issuing a quote', async (): Promise<void> => {
+  let available = false;
+  const calls = start('/asset/' + marketId + '/buy', ({body}: Call): Response => {
+    if (!available) throw TypeError('offline');
+    return Response.json(quote('buy', String(body.quantity)));
+  });
+  fireEvent.change(await screen.findByLabelText('Количество акций'), {target: {value: '5'}});
+  await screen.findByRole('alert');
+  available = true;
+  await click('Повторить расчёт');
+  expect(await screen.findByRole('button', {name: 'Зафиксировать цену на 3 секунды'})).toBeEnabled();
+  expect(screen.getByLabelText('Количество акций')).toHaveValue('5');
+  expect(calls.filter(({method}) => method === 'POST').map(({path}) => path)).toEqual(['/trade/preview', '/trade/preview']);
+});
 it('keeps the same quote after expiry and requires explicit market execution consent', async (): Promise<void> => {
   vi.useFakeTimers({toFake: ['setInterval', 'clearInterval', 'Date', 'performance']});
   vi.setSystemTime(new Date('2029-01-03T00:00:00Z'));

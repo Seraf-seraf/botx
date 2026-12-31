@@ -535,6 +535,11 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
     }
   }
 
+  function retryPreview(): void {
+    setPreview(undefined);
+    setError('');
+    setAttempt((value: number): number => value + 1);
+  }
   const availableShares = q?.code === 'insufficient_shares' && q.positionQuantity !== '0' && q.positionQuantity !== quantity
     ? q.positionQuantity : undefined;
   const canFix = Boolean(q && !q.code && !q.quoteId && valid && q.quantity === quantity && !busy && !canceling && !fixingGuard);
@@ -577,7 +582,7 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
             </p>}
             {availableShares && <Button disabled={busy || canceling} variant="secondary"
               onClick={(): void => change(availableShares)}>Указать {availableShares} шт.</Button>}
-            {q?.quoteId ? <>
+            {preview.message && !q ? <Button onClick={retryPreview}>Повторить расчёт</Button> : q?.quoteId ? <>
               {q.agent ? <Button variant="secondary" disabled={busy || canceling}
                 onClick={(): void => {void navigate('/integrations/mcp');}}>К поручениям</Button> : <Button key={expired ? 'market' : 'fixed'} busy={busy} disabled={!canSubmit} onClick={(): void => {void submit();}}>
                 {busy ? (buying ? 'Покупаем…' : 'Продаём…') : expired ? 'Исполнить по текущей цене' : buying ? 'Подтвердить покупку' : 'Подтвердить продажу'}
