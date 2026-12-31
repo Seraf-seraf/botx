@@ -17,15 +17,25 @@ export function isTransferRoute(path: string): boolean {
     path.startsWith('/operations/');
 }
 
+const repeatLabels: Record<string, string> = {
+  transfer: 'Повторить перевод',
+  permission_grant: 'Повторить выдачу разрешения',
+  permission_update: 'Повторить изменение лимитов',
+  permission_pause: 'Повторить приостановку',
+  permission_resume: 'Повторить возобновление',
+  permission_revoke: 'Повторить отзыв',
+  permission_admin_revoke: 'Повторить отзыв',
+};
+
 export function TransferRecovery({source}: {source: ServerSource}): ReactElement {
   const navigate = useNavigate();
   const [result, setResult] = useState<TransferOutcome>();
   const started = useRef(false);
   const busy = Boolean(source.snapshot().transferBusy);
   useBlocker((): boolean => Boolean(source.snapshot().transferBusy));
-  const check = useCallback(async (requestId?: string): Promise<void> => {
+  const check = useCallback(async (requestId?: string, retry?: {retryId: string}): Promise<void> => {
     try {
-      setResult(await source.transfer(undefined, requestId));
+      setResult(await source.transfer(retry, requestId));
     } catch {
       // The reference is still unresolved. A fresh key could duplicate the debit.
     }
@@ -36,7 +46,8 @@ export function TransferRecovery({source}: {source: ServerSource}): ReactElement
     void check();
   }, [source, check]);
   const pending = source.transfers.references;
-  const debit = pending.find(({kind}) => kind === 'transfer')?.debit;
+  const transfer = pending.find(({kind}) => kind === 'transfer');
+  const debit = transfer?.debit;
   const sender = result && 'quote' in result ? result.quote.sender : debit?.sender;
   const leave = (path: string): void => {
     const state = debit && path === '/wallet/history' ? {origin: 'wallet'} : null;
@@ -51,7 +62,7 @@ export function TransferRecovery({source}: {source: ServerSource}): ReactElement
         <PermissionResult receipt={result} done={(): void => leave(result.kind === 'permission_admin_revoke'
           ? '/admin/permissions' : '/wallet/permissions')} />
     ) : <>
-      {debit ? <PendingDebitDetails debit={debit} kind="transfer" /> : <>
+      {debit ? <PendingDebitDetails debit={debit} kind="transfer" retryable={transfer.retryable} /> : <>
         <h1>Результат пока неизвестен</h1>
         <p>Проверьте статус перед новой командой.</p>
       </>}
@@ -59,6 +70,11 @@ export function TransferRecovery({source}: {source: ServerSource}): ReactElement
         <Button key={requestId} onClick={(): void => {void check(requestId);}}>
           {kind === 'transfer' ? 'Проверить перевод' : 'Проверить изменение разрешения №' + (index + 1)}
         </Button>) : <Button onClick={(): void => {void check();}}>Проверить статус</Button>}
+      {pending.map(({kind, requestId, retryable}, index) => retryable &&
+        <Button key={'retry-' + requestId} variant="secondary"
+          onClick={(): void => {void check(undefined, {retryId: requestId});}}>
+          {repeatLabels[kind]}{pending.length > 1 && kind !== 'transfer' && ' №' + (index + 1)}
+        </Button>)}
       <PendingWalletHistory wallet={debit?.sender} leave={leave} />
       <Button variant="secondary" onClick={home}>К балансу</Button>
     </>}

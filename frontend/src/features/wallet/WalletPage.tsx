@@ -107,15 +107,20 @@ export function PendingDebitNotice({source, debit, kind}: {
 
 const debitTitles = {transfer: 'Проверяем перевод', reward: 'Проверяем награду', payment: 'Проверяем платёж'};
 
-export function PendingDebitDetails({debit, kind}: {debit: PendingDebit; kind: keyof typeof debitTitles}): ReactElement {
+export function PendingDebitDetails({debit, kind, retryable}: {
+  debit: PendingDebit;
+  kind: keyof typeof debitTitles;
+  retryable: boolean;
+}): ReactElement {
   const {invoice} = debit;
   return <>
     <h1>{debitTitles[kind]}</h1>
     <div className={styles.center}>
       <Icon name="help-circle" />
       <h2>Результат пока неизвестен</h2>
-      <p className={styles.caption}>{invoice ? 'Не оплачивайте повторно. Проверьте статус исходного платежа.' :
-        'Проверьте статус перед повторной отправкой.'}</p>
+      <p className={styles.caption}>{retryable
+        ? 'Сервер пока не нашёл операцию. Повтор отправит тот же запрос и может списать средства.'
+        : 'Проверка статуса не списывает средства.'}</p>
     </div>
     <Card className={styles.card ?? ''}>
       <strong>{invoice?.purpose ?? 'Операция'}</strong>
@@ -123,6 +128,7 @@ export function PendingDebitDetails({debit, kind}: {debit: PendingDebit; kind: k
         <WalletPair label="Счёт" value={'№' + invoice.id} />
         <WalletPair label="Поставщик" value={'@' + invoice.providerUsername + ' · ' + walletName(debit.recipient)} />
       </> : <WalletPair label="Получатель" value={walletName(debit.recipient)} />}
+      {debit.message && <WalletPair label={kind === 'reward' ? 'За что' : 'Сообщение'} value={debit.message} />}
       <WalletPair label="Сумма" value={bc(debit.amountMinor)} />
       {debit.totalMinor && <WalletPair label="Сумма с комиссией" value={bc(debit.totalMinor)} />}
       {debit.sender.kind === 'bot' && <WalletPair label="Источник" value={walletName(debit.sender)} />}

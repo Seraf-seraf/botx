@@ -118,12 +118,18 @@ interface ServerDraft {
 export function ConnectedTransferForm({source, botId}: {source: ServerSource; botId: string}): ReactElement {
   const navigate = useNavigate();
   const walletHome = useWalletHome();
-  const [recipient, setRecipient] = useState<WalletRecipient>();
-  const [amount, setAmount] = useState('');
-  const [message, setMessage] = useState('');
+  const [correction] = useState(source.snapshot().transferCorrection);
+  const original = correction?.debit;
+  const [recipient, setRecipient] = useState<WalletRecipient | undefined>(
+    original && {...original.recipient, username: ''});
+  const [amount, setAmount] = useState(original ? bc(original.amountMinor).replace(/\s|BC/g, '') : '');
+  const [message, setMessage] = useState(original?.message ?? '');
+  useEffect((): void => {
+    if (correction) source.showTransferRecovery(false);
+  }, [source, correction]);
   const [draft, setDraft] = useState<ServerDraft>();
   const [result, setResult] = useState<WalletReceipt>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState(correction ? walletError(correction.reason) : '');
   const amountMinor = minorUnits(amount);
   const state = source.snapshot();
   const busy = Boolean(state.transferBusy);
@@ -194,6 +200,10 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
         </>}
       </> : <>
         <h1>Новый перевод</h1>
+        {error && <>
+          <p role="alert">{error}</p>
+          <Button onClick={(): void => setError('')}>Изменить</Button>
+        </>}
         {bot.notice}
         {balanceError && <>
           <p role="alert">{balanceError}</p>

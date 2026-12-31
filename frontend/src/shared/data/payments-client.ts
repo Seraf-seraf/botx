@@ -93,7 +93,8 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
         (r: PaymentOutcome): boolean => 'quote' in r && r.quote.sender.id === botId && r.quote.recipient.id === recipientId &&
           r.quote.amountMinor === amountMinor && r.quote.message === reason &&
           (r.status === 'rejected' || r.quote.rate === expectedRate && r.quote.feeMinor === walletFee(amountMinor, expectedRate)),
-        {sender: {kind: 'bot', id: botId}, recipient: {kind: 'user', id: recipientId}, amountMinor});
+        {sender: {kind: 'bot', id: botId}, recipient: {kind: 'user', id: recipientId}, amountMinor,
+          totalMinor: String(BigInt(amountMinor) + BigInt(walletFee(amountMinor, expectedRate))), message: reason});
     }
     const {invoice: value} = action;
     const expectedRevision = value.revision;
@@ -110,6 +111,6 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
       (r: PaymentOutcome): boolean => 'quote' in r && paymentTerms(value, r.quote) &&
         (r.status === 'rejected' || r.quote.confirmation === confirmation),
       {sender: value.payer, recipient: quote.recipient, amountMinor: value.amountMinor, totalMinor: quote.totalMinor,
-        invoice: {id, providerUsername, purpose}});
+        invoice: {id, providerUsername, purpose, expiresAt: value.expiresAt}});
   }
 }

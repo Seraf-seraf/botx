@@ -13,13 +13,15 @@ function restrictsAccess(kind: string): boolean {
 
 export type PendingDebit = Pick<WalletTerms, 'sender' | 'recipient' | 'amountMinor'> & {
   totalMinor?: string;
-  invoice?: Pick<Invoice, 'id' | 'providerUsername' | 'purpose'>;
+  message?: string;
+  invoice?: Pick<Invoice, 'id' | 'providerUsername' | 'purpose' | 'expiresAt'>;
 };
 
 export interface WalletReference {
   kind: string;
   requestId: string;
   debit: PendingDebit | undefined;
+  retryable: boolean;
 }
 
 interface Pending<R> {
@@ -28,6 +30,7 @@ interface Pending<R> {
   requestId: string;
   kind: string;
   debit?: PendingDebit;
+  retryable?: boolean;
   send?: () => Promise<unknown>;
   matches?: (result: R) => boolean;
 }
@@ -55,7 +58,8 @@ export class WalletCommands<R extends WalletResultHeader> {
   }
 
   get references(): WalletReference[] {
-    return this.pending.map(({kind, requestId, debit}: Pending<R>): WalletReference => ({kind, requestId, debit}));
+    return this.pending.map(({kind, requestId, debit, retryable = false}: Pending<R>): WalletReference =>
+      ({kind, requestId, debit, retryable}));
   }
 
   open(user: Session['user']): void {
@@ -157,22 +161,32 @@ export class WalletCommands<R extends WalletResultHeader> {
     const command = requestId ? this.pending.find((item: Pending<R>): boolean => item.requestId === requestId) : this.pending[0];
     if (!command) invalidWalletData();
     const path = ['transfer', 'reward', 'payment'].includes(command.kind) ? '/requests/' : '/payments/requests/';
+    command.retryable = false;
     try {
       return this.finish(await this.read(path + command.requestId), command);
     } catch (error: unknown) {
-      if (!(error instanceof ApiError) || error.status !== 404 || !this.pending.includes(command) || !command.send) throw error;
-      try {
-        return this.finish(await command.send(), command);
-      } catch (failure: unknown) {
-        // These deterministic format errors reject the same body before execution.
-        // Auth changes, storage errors or another lost reply leave the outcome unknown.
-        if (failure instanceof ApiError && (
-          failure.status === 400 && failure.code === 'invalid_request' ||
-          failure.status === 413 && failure.code === 'payload_too_large' ||
-          failure.status === 415 && failure.code === 'unsupported_media_type'
-        )) this.clear(command);
-        throw failure;
-      }
+      // A lookup can race a delayed command. Keep its key even on a genuine miss.
+      command.retryable = Boolean(command.send && error instanceof ApiError &&
+        error.status === 404 && error.code === 'not_found');
+      throw error;
+    }
+  }
+
+  async retry(requestId: string): Promise<R> {
+    const command = this.pending.find((item: Pending<R>): boolean => item.requestId === requestId);
+    if (!command?.retryable || !command.send) invalidWalletData();
+    command.retryable = false;
+    if (command.debit?.invoice && Date.parse(command.debit.invoice.expiresAt) <= Date.now()) invalidWalletData();
+    try {
+      return this.finish(await command.send(), command);
+    } catch (failure: unknown) {
+      // Only a deterministic rejection of the identical body rules out execution.
+      if (failure instanceof ApiError && (
+        failure.status === 400 && failure.code === 'invalid_request' ||
+        failure.status === 413 && failure.code === 'payload_too_large' ||
+        failure.status === 415 && failure.code === 'unsupported_media_type'
+      )) this.clear(command);
+      throw failure;
     }
   }
 

@@ -4,6 +4,7 @@ import {IntegrationsClient} from './integrations-client';
 import {NewsClient} from './news-client';
 import type {PersonalReceipt} from './contracts';
 import {PaymentsClient} from './payments-client';
+import type {PendingDebit} from './wallet-commands';
 import {TransfersClient} from './transfers-client';
 import type {PaymentAction, PaymentOutcome, TransferAction, TransferOutcome} from './wallet-contracts';
 import {TradingClient} from './trading-client';
@@ -25,6 +26,7 @@ interface State {
   tradeRecovery?: boolean;
   tradeBusy?: boolean;
   transferBusy?: boolean;
+  transferCorrection?: {debit: PendingDebit; reason: unknown} | undefined;
   paymentBusy?: boolean;
   paymentRecovery?: boolean | 'restore';
   transferRecovery?: boolean | 'restore';
@@ -175,15 +177,19 @@ export class ServerSource {
     this.update({wallet: undefined, error: ''});
     void this.refresh();
   }
-  async transfer(command?: TransferAction, recoveryId?: string): Promise<TransferOutcome> {
+  async transfer(command?: TransferAction | {retryId: string}, recoveryId?: string): Promise<TransferOutcome> {
     if (!this.state.user || this.state.transferBusy) throw Error('pending');
-    this.update({transferBusy: true});
+    const retry = command && 'retryId' in command
+      ? this.transfers.references.find(({requestId}) => requestId === command.retryId) : undefined;
+    this.update({transferBusy: true, transferCorrection: undefined});
     try {
-      const result = command ? await this.transfers.submit(command) : await this.transfers.recover(recoveryId);
+      const result = !command ? await this.transfers.recover(recoveryId) :
+        'retryId' in command ? await this.transfers.retry(command.retryId) : await this.transfers.submit(command);
       if (result.kind === 'transfer' && result.status === 'confirmed') this.refreshAfterTransaction();
       return result;
     } catch (error: unknown) {
-      this.update({transferRecovery: this.transfers.unresolved});
+      const transferCorrection = retry?.debit && !this.transfers.unresolved ? {debit: retry.debit, reason: error} : undefined;
+      this.update({transferRecovery: this.transfers.unresolved, transferCorrection});
       throw error;
     } finally {
       this.update({transferBusy: false});
@@ -191,14 +197,15 @@ export class ServerSource {
   }
 
   showTransferRecovery(transferRecovery: boolean): void {
-    this.update({transferRecovery});
+    this.update({transferRecovery, transferCorrection: undefined});
   }
 
-  async payment(command?: PaymentAction): Promise<PaymentOutcome> {
+  async payment(command?: PaymentAction | {retryId: string}): Promise<PaymentOutcome> {
     if (!this.state.user || this.state.paymentBusy) throw Error('pending');
     this.update({paymentBusy: true});
     try {
-      const result = command ? await this.payments.submit(command) : await this.payments.recover();
+      const result = !command ? await this.payments.recover() :
+        'retryId' in command ? await this.payments.retry(command.retryId) : await this.payments.submit(command);
       if ('quote' in result && result.status === 'confirmed') this.refreshAfterTransaction();
       return result;
     } catch (error: unknown) {

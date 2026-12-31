@@ -187,7 +187,7 @@ it('limits BC input to integer hundredths, shows a shortfall and lets the user c
   expect(calls.filter((c: Call): boolean => c.path === '/transfers')).toHaveLength(0);
 });
 
-it('replays only the exact live command after 404, then restores by key only and separates accounts', async (): Promise<void> => {
+it('separates status from explicit retry of the same transfer and restores by key only', async (): Promise<void> => {
   const calls = start('/balance', ({path}: Call): Response => {
     if (path === '/transfers/quote') return Response.json(quote);
     if (path === '/transfers') throw new Error('lost');
@@ -195,7 +195,12 @@ it('replays only the exact live command after 404, then restores by key only and
   });
   await draft();
   await click('Подтвердить перевод');
-  expect(await screen.findByText('Результат пока неизвестен')).toBeInTheDocument();
+  await click('Проверить статус');
+  await screen.findByText('Результат пока неизвестен');
+  expect(calls.filter((c: Call): boolean => c.path === '/transfers')).toHaveLength(1);
+  expect(calls.filter((c: Call): boolean => c.path.startsWith('/requests/'))).toHaveLength(2);
+  await click('Повторить перевод');
+  await screen.findByText('Результат пока неизвестен');
   const posts = calls.filter((c: Call): boolean => c.path === '/transfers');
   expect(posts).toHaveLength(2);
   expect(posts[0]).toEqual(posts[1]);
@@ -206,6 +211,7 @@ it('replays only the exact live command after 404, then restores by key only and
   expect(await screen.findByText('Результат пока неизвестен')).toBeInTheDocument();
   expect(reloaded.some((c: Call): boolean => c.path === '/requests/' + requestId)).toBe(true);
   expect(reloaded.some((c: Call): boolean => c.method !== 'GET')).toBe(false);
+  expect(screen.queryByRole('button', {name: 'Повторить перевод'})).toBeNull();
   cleanup();
   const other = start('/balance', missing, {userId: '2'});
   await screen.findByRole('heading', {name: 'Баланс'});
@@ -736,6 +742,7 @@ it('allows correction after a lost response, missing key and definitive payload 
   });
   await draft();
   await click('Подтвердить перевод');
+  await click('Повторить перевод');
   await waitFor((): void => expect(writes).toBe(2));
   const posts = calls.filter((c: Call): boolean => c.path === '/transfers');
   expect(posts[0]).toEqual(posts[1]);

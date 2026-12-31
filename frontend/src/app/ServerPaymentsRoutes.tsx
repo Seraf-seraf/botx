@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Navigate, useBlocker, useLocation, useMatch, useNavigate} from 'react-router-dom';
+import {useInvoiceExpired} from '../features/payments/useInvoiceExpired';
 import {ConnectedInvoiceForm, ConnectedPaymentPage, ConnectedPaymentResult, OpenInvoicePage} from '../features/payments/PaymentPage';
 import {ConnectedBotRewards, ConnectedBotWallet} from '../features/wallet/BotRewardsPage';
 import {ConnectedRewardForm} from '../features/wallet/RewardFormPage';
@@ -22,9 +23,9 @@ export function PaymentRecovery({source}: {source: ServerSource}): ReactElement 
   const started = useRef(false);
   const busy = Boolean(source.snapshot().paymentBusy);
   useBlocker((): boolean => Boolean(source.snapshot().paymentBusy));
-  const check = useCallback(async (): Promise<void> => {
+  const check = useCallback(async (retry?: {retryId: string}): Promise<void> => {
     try {
-      setResult(await source.payment());
+      setResult(await source.payment(retry));
     } catch {
       // No new command while a receipt is missing.
     }
@@ -40,6 +41,8 @@ export function PaymentRecovery({source}: {source: ServerSource}): ReactElement 
   };
   const home = (): void => leave('/balance');
   const pending = source.payments.references[0];
+  const expired = useInvoiceExpired(pending?.debit?.invoice?.expiresAt);
+  const retryable = Boolean(pending?.retryable && !expired);
   const reward = pending?.kind === 'reward' ? pending.debit : undefined;
   const rewardBotId = result?.kind === 'reward' ? result.quote.sender.id : reward?.sender.id;
   const back = (): void => leave(rewardBotId ? '/owner/bots/' + rewardBotId + '/rewards' : '/balance');
@@ -49,11 +52,16 @@ export function PaymentRecovery({source}: {source: ServerSource}): ReactElement 
         <ConnectedPaymentResult result={result} leave={leave} />
     ) : <>
       {pending?.debit && (pending.kind === 'reward' || pending.kind === 'payment') ?
-        <PendingDebitDetails debit={pending.debit} kind={pending.kind} /> : <>
+        <PendingDebitDetails debit={pending.debit} kind={pending.kind} retryable={retryable} /> : <>
         <h1>Результат пока неизвестен</h1>
         <p>Проверьте статус перед новой командой.</p>
       </>}
       <Button onClick={(): void => {void check();}}>Проверить статус</Button>
+      {expired && <p>Срок оплаты истёк. Доступна только проверка исходного платежа.</p>}
+      {pending && retryable && <Button variant="secondary" onClick={(): void => {void check({retryId: pending.requestId});}}>
+        {reward ? 'Повторить выдачу награды' : pending.kind === 'payment' ? 'Повторить оплату' :
+          pending.kind === 'payment_create' ? 'Повторить создание счёта' : 'Повторить отмену счёта'}
+      </Button>}
       <PendingWalletHistory wallet={pending?.debit?.sender} reward={Boolean(reward)} leave={leave} />
       <Button variant="secondary" onClick={home}>К балансу</Button>
     </>}

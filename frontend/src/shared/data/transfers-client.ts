@@ -102,7 +102,7 @@ export class TransfersClient extends WalletCommands<TransferOutcome> {
         'quote' in r && sameWallet(r.quote.recipient, recipient) && sameWallet(r.quote.sender, sender) &&
         r.quote.amountMinor === amountMinor && r.quote.message === message &&
         (r.status === 'rejected' || r.quote.confirmation === confirmation),
-      {sender, recipient, amountMinor, totalMinor: action.quote.totalMinor});
+      {sender, recipient, amountMinor, message, totalMinor: action.quote.totalMinor});
     }
     const {expectedRevision} = action;
     if (kind === 'permission_admin_revoke') {

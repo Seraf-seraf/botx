@@ -690,7 +690,7 @@ it.each(['open', 'confirmation', 'late click'])('stops payment when an invoice e
   expect(calls.filter(({path}) => path === '/payments/3')).toHaveLength(2);
 });
 
-it('replays the exact payment only after an authoritative 404 for its key', async (): Promise<void> => {
+it('requires an explicit payment retry after a read-only status check returns 404', async (): Promise<void> => {
   let writes = 0;
   const calls = start('/payments/3', ({path, body}: Call): Response => {
     if (path === '/payments/3') return Response.json({...invoice, quote});
@@ -699,12 +699,16 @@ it('replays the exact payment only after an authoritative 404 for its key', asyn
     return receipt(body.requestId);
   });
   await pay();
+  await click('Проверить статус');
+  await screen.findByText('Результат пока неизвестен');
+  expect(writes).toBe(1);
+  await click('Повторить оплату');
   expect(await screen.findByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
   const sequence = calls.filter((c: Call): boolean => c.method === 'POST' || c.path.startsWith('/requests/'));
   expect(sequence.map((c: Call): string => c.path)).toEqual([
-    '/payments/3/pay', '/requests/' + sequence[0]!.body.requestId, '/payments/3/pay',
+    '/payments/3/pay', '/requests/' + sequence[0]!.body.requestId, '/requests/' + sequence[0]!.body.requestId, '/payments/3/pay',
   ]);
-  expect(sequence[0]).toEqual(sequence[2]);
+  expect(sequence[0]).toEqual(sequence[3]);
 });
 
 it('does not invent a payment command after reload when the original key is missing', async (): Promise<void> => {
