@@ -137,6 +137,10 @@ export function OpenArticle({id, label = 'Открыть в ленте'}: {id: s
   }}>{label}</Button>;
 }
 
+export function ArticleDate({publishedAt}: {publishedAt: string}): ReactElement {
+  return <p className={styles.muted}>{dateTime.format(new Date(publishedAt))}</p>;
+}
+
 export function ConnectedArticle({post}: {post: NewsArticle}): ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
@@ -145,7 +149,7 @@ export function ConnectedArticle({post}: {post: NewsArticle}): ReactElement {
   return <article className={styles.page}>
     <ArticleByline post={post} />
     <h1>{post.content.title}</h1>
-    <p className={styles.muted}>{dateTime.format(new Date(post.publishedAt))}</p>
+    <ArticleDate publishedAt={post.publishedAt} />
     <ArticleText content={post.content} />
     {post.source === 'bot' && !post.symbol && !new URLSearchParams(location.search).has('origin') &&
       <Button onClick={(): void => {void navigate('/news', {state: {newsBack: true}});}}>К новостям</Button>}

@@ -1,5 +1,5 @@
 import type {PublicationRecord} from '../../shared/data/news-contracts';
-import {ArticleByline, ArticleText, OpenArticle} from './PublicationPage';
+import {ArticleByline, ArticleDate, ArticleText, OpenArticle} from './PublicationPage';
 import type {ReactElement} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
 import type {AppSnapshot} from '../../shared/data/contracts';
@@ -68,13 +68,17 @@ export function ConnectedPublicationStatus({post}: {post: PublicationRecord}): R
   return <section className={styles.page}>
     <ArticleByline post={post} />
     <h1>{post.draft.title || 'Без заголовка'}</h1>
-    <div className={styles.notice}>
-      <strong>{publicationLabels[post.status]}</strong>
-      <p>Редакция {post.latestRevision} · {publicationDate(Date.parse(post.updatedAt))}</p>
-      {decision?.reason && <><p>{decision.reason}</p><small>{decision.actorName}</small></>}
-    </div>
-    {post.activeRevision && post.activeRevision !== post.latestRevision &&
-      <p>Читатели видят редакцию {post.activeRevision}. Изменения ещё не опубликованы.</p>}
+    {post.status === 'published' ? (
+      post.publishedAt && <ArticleDate publishedAt={post.publishedAt} />
+    ) : <>
+      <div className={styles.notice}>
+        <strong>{publicationLabels[post.status]}</strong>
+        <p>Редакция {post.latestRevision} · {publicationDate(Date.parse(post.updatedAt))}</p>
+        {decision?.reason && <><p>{decision.reason}</p><small>{decision.actorName}</small></>}
+      </div>
+      {post.activeRevision && post.activeRevision !== post.latestRevision &&
+        <p>Читатели видят редакцию {post.activeRevision}. Изменения ещё не опубликованы.</p>}
+    </>}
     <ArticleText content={post.draft} />
     {post.activeRevision && <OpenArticle id={post.publicationId} />}
     {edit && <Button onClick={(): void => {void navigate(path + '/edit');}}>{edit}</Button>}

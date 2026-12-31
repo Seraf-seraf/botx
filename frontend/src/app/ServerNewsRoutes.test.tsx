@@ -757,16 +757,22 @@ it.each([posts + '/11', '/news/posts/11'])('redirects an old history link to the
   expect(calls.some((url) => url.includes('/history'))).toBe(false);
 });
 
-it('opens the public post from the owner status and returns to the private decision', async (): Promise<void> => {
+it('keeps approval details out of the published post before and after opening the feed', async (): Promise<void> => {
   const reason = 'Проверили описание';
   start(posts + '/11', (path: string): Response => {
-    if (path === '/owner/publications/11') return Response.json({...post, history: {items: [{reason, actorName: 'Редактор'}]}});
+    if (path === '/owner/publications/11') return Response.json({...post, updatedAt: '2026-03-20T13:15:00Z',
+      history: {items: [{reason, actorName: 'Редактор'}]}});
     if (path === '/news/11') return Response.json(article);
     if (path === '/news?feed=all') return Response.json({items: [article]});
     if (path === '/news/bots/' + id) return Response.json({...bot, subscribed: false});
     return Response.json({}, {status: 404});
   });
-  expect(await screen.findByText(reason)).toBeVisible();
+  expect(await screen.findByText(content.body)).toBeVisible();
+  expect(screen.queryByText('Опубликовано')).toBeNull();
+  expect(screen.queryByText(/Редакция 1/)).toBeNull();
+  expect(screen.queryByText(reason)).toBeNull();
+  expect(screen.queryByText('Редактор')).toBeNull();
+  expect(screen.getByText(/19 марта/)).toBeVisible();
   expect(screen.queryByText('История изменений')).toBeNull();
   await click('Открыть в ленте');
   await screen.findByText('Все новости бота');
@@ -779,7 +785,8 @@ it('opens the public post from the owner status and returns to the private decis
   await click('Назад');
   await screen.findByText('Все новости бота');
   await click('Назад');
-  expect(await screen.findByText(reason)).toBeVisible();
+  expect(await screen.findByRole('button', {name: 'Новая редакция'})).toBeEnabled();
+  expect(screen.queryByText(reason)).toBeNull();
 });
 
 it('creates a new version of a published post and preserves the active reader edition', async (): Promise<void> => {
