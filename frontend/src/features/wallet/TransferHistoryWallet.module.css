@@ -1,5 +1,6 @@
 .page { display: grid; gap: 16px; align-content: start; }
 .filters { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; padding: 4px; border: 1px solid var(--botx-border); border-radius: var(--botx-radius-12); background: var(--botx-surface); }
+.filters:has(> :nth-child(6)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .filters button { flex: 1 0 auto; min-width: 0; min-height: 34px; border: 0; border-radius: var(--botx-radius-8); padding-inline: 8px; color: var(--botx-muted); background: transparent; white-space: nowrap; font: var(--botx-font-caption-bold); transition: background var(--botx-motion-tab), color var(--botx-motion-tab); }
 @media (max-width: 410px) {
   .filters:has(:nth-child(5)) button { flex-basis: 27%; padding-inline: 3px; }
@@ -7,6 +8,7 @@
 .filters button[aria-pressed='true'] { color: var(--botx-white); background: var(--botx-action); }
 .group { display: grid; gap: 12px; }
 .row { display: grid; gap: 8px; width: 100%; padding: 12px 0; text-align: left; color: var(--botx-text); border: 0; border-block-end: 1px solid var(--botx-border); border-radius: 0; background: transparent; font: var(--botx-font-body); }
+a.row { text-decoration: none; }
 .row > span:first-child { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .caption, .empty p { color: var(--botx-muted); font: var(--botx-font-caption); }
 .empty { display: grid; gap: 16px; justify-items: center; padding-top: 24px; text-align: center; }

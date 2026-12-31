@@ -521,6 +521,31 @@ it('preserves the wallet deep link and returns to it from filtered history', asy
   expect(window.location.hash).toBe('#/wallet');
 });
 
+it('links the full wallet row to each receipt and keeps the initial grant read-only', async (): Promise<void> => {
+  const dividend = {marketId: '4', ticker: 'NAVI', day: '2026-12-26', baseMinor: '100', bonusMinor: '50'};
+  const items = [
+    {kind: 'buy', operationId: '54', amountMinor: '-500', afterMinor: '9750', createdAt},
+    {kind: 'sell', operationId: '53', amountMinor: '100', afterMinor: '10250', createdAt},
+    {kind: 'dividend', operationId: '52', amountMinor: '150', afterMinor: '10150', createdAt, dividend},
+    {kind: 'grant', operationId: '51', amountMinor: '10000', afterMinor: '10000', createdAt},
+  ];
+  start('/wallet/history', ({path}: Call): Response => path === '/wallet/history' ? Response.json({items}) : missing());
+  const buy = await screen.findByRole('link', {name: 'Мой чек по операции №54'});
+  expect(buy).toHaveAttribute('href', '#/trades?operationId=54');
+  expect(buy).toContainElement(screen.getByText('Покупка акций · №54'));
+  expect(buy).toHaveTextContent('−5,00 BC');
+  const sell = screen.getByRole('link', {name: 'Мой чек по операции №53'});
+  expect(sell).toHaveAttribute('href', '#/trades?operationId=53');
+  expect(sell).toContainElement(screen.getByText('Продажа или выкуп акций · №53'));
+  const payout = screen.getByRole('link', {name: /NAVI · за 26.12.2026 UTC/});
+  expect(payout).toHaveAttribute('href', '#/operations/52');
+  expect(payout).toContainElement(screen.getByText('Дивиденды · №52'));
+  const grant = screen.getByText('Стартовое начисление · №51');
+  expect(grant.closest('a, button')).toBeNull();
+  fireEvent.click(grant);
+  expect(window.location.hash).toBe('#/wallet/history');
+});
+
 it('loads both kinds of transfers, follows cursors and keeps private fields out of incoming receipts', async (): Promise<void> => {
   const entry = {
     kind: 'transfer', operationId: '51', amountMinor: '25000', afterMinor: '35000', feeMinor: '125', createdAt,

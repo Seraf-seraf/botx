@@ -57,7 +57,9 @@ it('links a filtered dividend to an itemised receipt with consistent amounts', a
   vi.spyOn(source.transfers, 'receipt').mockResolvedValue(entry);
   const view = render(<ConnectedHistory source={source} botId="" />, {wrapper: MemoryRouter});
   fireEvent.click(screen.getByRole('button', {name: 'Дивиденды'}));
-  expect(await screen.findByText(/BOT · за /)).toHaveAttribute('href', '/operations/11?kind=dividend');
+  const receipt = await screen.findByRole('link', {name: /BOT · за /});
+  expect(receipt).toHaveAttribute('href', '/operations/11?kind=dividend');
+  expect(screen.getByText('BOT · за 05.03.2026 UTC')).toBeVisible();
   expect(read).toHaveBeenLastCalledWith('', 'dividend', '', '', expect.any(AbortSignal));
   view.rerender(<ConnectedOperation source={source} operationId="11" botId="" />);
   expect(await screen.findByText('Базовая часть')).toBeVisible();

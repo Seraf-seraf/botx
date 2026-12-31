@@ -13,7 +13,6 @@ import {Button} from '../../shared/ui/Button';
 import {Icon} from '../../shared/ui/Icon';
 import {Pagination} from '../../shared/ui/Pagination';
 import {formatTransferBc as formatBc} from './TransferConfirmation';
-import ui from '../../shared/ui/ui.module.css';
 import styles from './TransferHistoryWallet.module.css';
 
 export function WalletHistoryPage({snapshot}: {snapshot: AppSnapshot}): ReactElement {
@@ -71,27 +70,32 @@ function WalletEntries({source, botId, kind, direction}: {
     <Pagination next={data?.nextCursor} scope={botId + '/' + kind + '/' + direction} loading={loading} />
     {data && !data.items.length && !pending && <p>Операций пока нет</p>}
     {data?.items.map((item: WalletEntry): ReactElement => {
-      const title = (historyLabels[item.kind] ?? 'Операция') + ' · №' + item.operationId;
+      const label = historyLabels[item.kind] ?? 'Операция';
+      const title = label + ' · №' + item.operationId;
       const incoming = !item.amountMinor.startsWith('-');
       const amount = (incoming ? '+' : '') + bc(item.amountMinor);
       const time = new Date(item.createdAt).toLocaleString('ru-RU');
-      if (item.transfer) return <button type="button" className={styles.row} key={item.operationId}
-        onClick={(): void => {void navigate('/operations/' + item.operationId + search, {state: {fromWallet: true, fromWalletHistory: true}});}}>
-        <span>{title}<Icon name="chevron-right" /></span>
-        <span>{amount} · {incoming ? 'Отправитель' : 'Получатель'} · {walletName(incoming ? item.transfer.sender : item.transfer.recipient)}</span>
+      const trade = item.kind === 'buy' || item.kind === 'sell';
+      const hasReceipt = item.transfer || item.dividend || trade;
+      const details = item.transfer
+        ? (incoming ? 'Отправитель' : 'Получатель') + ' · ' + walletName(incoming ? item.transfer.sender : item.transfer.recipient)
+        : 'Остаток ' + bc(item.afterMinor);
+      const row = <>
+        <span>{title}{hasReceipt && <Icon name="chevron-right" />}</span>
+        <span>{amount} · {details}</span>
+        {item.dividend && <span>{item.dividend.ticker} · за {period(item.dividend.day)}</span>}
         <small className={styles.caption}>{time}{item.refundOperationId && ' · Возврат №' + item.refundOperationId}</small>
-      </button>;
-      return <div key={item.operationId}>
-        <h2>{title}</h2>
-        <p>{amount} · Остаток {bc(item.afterMinor)}</p>
-        <small>{time}</small>
-        {item.dividend && <p><Link className={ui.touchLink} to={'/operations/' + item.operationId + search} state={{fromWallet: true, fromWalletHistory: true}}>
-          {item.dividend.ticker} · за {period(item.dividend.day)} · Чек №{item.operationId}
-        </Link></p>}
-        {(item.kind === 'buy' || item.kind === 'sell') && <p>
-          <Link className={ui.touchLink} to={'/trades?operationId=' + item.operationId} state={{fromTrading: true}}>Мой чек по операции №{item.operationId}</Link>
-        </p>}
-      </div>;
+      </>;
+      if (!hasReceipt) return <div key={item.operationId} className={styles.row}>{row}</div>;
+      if (trade) return <Link key={item.operationId} className={styles.row}
+        to={'/trades?operationId=' + item.operationId} state={{fromTrading: true}}
+        aria-label={'Мой чек по операции №' + item.operationId}
+        aria-description={`${label}, ${amount}, ${details}, ${time}`}>{row}</Link>;
+      const to = '/operations/' + item.operationId + search;
+      const state = {fromWallet: true, fromWalletHistory: true};
+      if (item.dividend) return <Link key={item.operationId} className={styles.row} to={to} state={state}>{row}</Link>;
+      return <button type="button" key={item.operationId} className={styles.row}
+        onClick={(): void => {void navigate(to, {state});}}>{row}</button>;
     })}
     {notice}
   </>;
