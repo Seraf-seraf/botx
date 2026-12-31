@@ -148,7 +148,7 @@ it('reloads the effective settings after recovering an accepted change', async (
   expect(calls.filter(({method}) => method === 'PATCH')).toHaveLength(1);
 });
 
-it('identifies the bot, initiator and UTC day for a dividend settings audit event', async (): Promise<void> => {
+it('identifies the bot, initiator and the local start for a dividend settings audit event', async (): Promise<void> => {
   const values = {dividendEnabled: 'true', dividendBaseRate: '0', dividendCostShareRate: '66.67'};
   const event = {
     id: '18', kind: 'settings', reason: 'Настройка выплат', actorId: '23', createdAt,
@@ -163,7 +163,9 @@ it('identifies the bot, initiator and UTC day for a dividend settings audit even
   expect((await screen.findByText('Инициатор')).nextElementSibling).toHaveTextContent(/^№23$/);
   expect(screen.queryByText('Администратор')).toBeNull();
   expect(screen.getByText('Бот').nextElementSibling).toHaveTextContent('№9007199254740993');
-  expect(screen.getByText('Дата действия').nextElementSibling).toHaveTextContent('28.12.2026 UTC');
+  expect(screen.getByText('Дата действия').nextElementSibling).toHaveTextContent(
+    new Date('2026-12-28T00:00:00Z').toLocaleString('ru-RU', {dateStyle: 'short', timeStyle: 'short'}),
+  );
   expect(screen.getByText('Начисление дивидендов').nextElementSibling).toHaveTextContent('Выключено → Включено');
   expect(screen.getByText('Базовая ставка, %').nextElementSibling).toHaveTextContent('По умолчанию → 0');
   expect(screen.getByText('Максимальный бонус, %').nextElementSibling).toHaveTextContent('1,5 → По умолчанию');
@@ -201,7 +203,9 @@ it('shows rejected bot dividend settings as requested values only', async (): Pr
   expect((await screen.findByText('Результат')).nextElementSibling).toHaveTextContent('Отказ (данные изменились)');
   expect(screen.getByText('Инициатор').nextElementSibling).toHaveTextContent(/^№14$/);
   expect(screen.getByText('Бот').nextElementSibling).toHaveTextContent('№14');
-  expect(screen.getByText('Дата в запросе').nextElementSibling).toHaveTextContent('28.12.2026 UTC');
+  expect(screen.getByText('Дата в запросе').nextElementSibling).toHaveTextContent(
+    new Date('2026-12-28T00:00:00Z').toLocaleString('ru-RU', {dateStyle: 'short', timeStyle: 'short'}),
+  );
   expect(screen.getByText('Запрошенные значения')).toBeVisible();
   expect(screen.getByText('Начисление дивидендов').nextElementSibling).toHaveTextContent(/^Выключено$/);
   expect(screen.getByText('Базовая ставка, %').nextElementSibling).toHaveTextContent(/^По умолчанию$/);

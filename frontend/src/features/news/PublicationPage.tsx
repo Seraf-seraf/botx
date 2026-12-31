@@ -1,3 +1,4 @@
+import {localDateTime, localTime, sameLocalDay} from '../../shared/ui/local-time';
 import type {NewsArticle, NewsChannel, PublicationDraft} from '../../shared/data/news-contracts';
 import type {NewsAction} from '../../shared/data/news-client';
 import {categories as labels} from './PublicationEditorPage';
@@ -11,8 +12,7 @@ import {EmptyState} from '../../shared/ui/EmptyState';
 import styles from './NewsReading.module.css';
 
 const categories = {update: 'Обновление', patchnote: 'Патчноут', integration: 'Интеграция', maintenance: 'Технические работы', incident: 'Инцидент', announcement: 'Анонс'};
-const dateTime = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'});
-const time = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'});
+const dateTime = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit'});
 
 // Older links should open the current post and preserve where the reader came from.
 export function RedirectToPublication(): ReactElement {
@@ -61,7 +61,7 @@ export function PublicationPage({snapshot, source}: {snapshot: AppSnapshot; sour
     <h1>{post.title}</h1>
     {post.publicationId === 'botx-history' ? <p className={styles.meta}>{post.authorName} · {dateTime.format(post.publishedAt).replace(' г.', '').replace(' в ', ', ')}</p> : <>
       <p className={styles.meta}>{[bot?.name ?? (post.source === 'system' ? 'BOTX' : ''), bot?.username, categories[post.category], post.version ? `Версия ${post.version}` : ''].filter(Boolean).join(' · ')}</p>
-      <div className={styles.muted}>{(post.category === 'patchnote' || post.source === 'system') && showAuthor ? <p>{post.authorName}</p> : null}<p>{post.category !== 'patchnote' && post.source !== 'system' && showAuthor ? `${post.authorName} · ` : ''}{dateTime.format(post.publishedAt).replace(' г.', '').replace(' в ', ', ')}{post.updatedAt > post.publishedAt ? ` · Обновлено ${post.source === 'system' ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(post.updatedAt).replace(' в ', ', ') : `в ${time.format(post.updatedAt)}`}` : ''}</p></div>
+      <div className={styles.muted}>{(post.category === 'patchnote' || post.source === 'system') && showAuthor ? <p>{post.authorName}</p> : null}<p>{post.category !== 'patchnote' && post.source !== 'system' && showAuthor ? `${post.authorName} · ` : ''}{dateTime.format(post.publishedAt).replace(' г.', '').replace(' в ', ', ')}{post.updatedAt > post.publishedAt ? ` · Обновлено ${post.source === 'system' || !sameLocalDay(post.publishedAt, post.updatedAt) ? localDateTime(post.updatedAt) : `в ${localTime(post.updatedAt)}`}` : ''}</p></div>
     </>}
     {revision.notice && <div className={`${styles.notice} ${post.category === 'maintenance' && post.source === 'bot' ? styles.info : ''}`}><strong>{revision.notice}</strong>{revision.paragraphs[0] && <p>{revision.paragraphs[0]}</p>}</div>}
     <div className={styles.article}>{(revision.notice ? revision.paragraphs.slice(1) : revision.paragraphs).map((paragraph, index) => <div key={paragraph}><p>{paragraph}</p>{index === 0 && revision.heading && <><p>{revision.heading}</p><ul>{revision.bullets?.map((bullet) => <li key={bullet}>{bullet}</li>)}</ul></>}</div>)}</div>

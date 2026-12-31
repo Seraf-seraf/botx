@@ -1,3 +1,4 @@
+import {localSettlementStart, localTime} from '../../shared/ui/local-time';
 import {useCallback, useEffect} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useNavigate, useSearchParams} from 'react-router-dom';
@@ -24,7 +25,7 @@ export function BotRewardHistoryPage({snapshot, botId, backRef}: {snapshot: AppS
   const unknown = items.some((item) => item.status === 'unknown');
   const latest = items.find((item) => item.status === 'confirmed');
   const previousToday = latest && budget && rewardDayKey(latest.createdAt) === budget.dayKey ? Math.max(0, budget.usedTodayMinor - latest.amountMinor) : undefined;
-  return <div className={styles.page}><h1>История наград</h1><p className={styles.caption}>{bot?.name}</p>{budget && !unknown && <Card className={styles.card ?? ''}><strong>Сегодня</strong><RewardPair label="Выдано" value={formatBc(budget.usedTodayMinor)} /></Card>}{items.filter((item) => !unknown || item.status === 'unknown').map((item) => item.status ? <button className={styles.row} key={item.id} onClick={() => void navigate(`${base}/${encodeURIComponent(item.id)}`)}><span>{item.recipientLabel} · {formatBc(item.amountMinor)}</span><span className={styles.caption}>{item.status === 'unknown' ? `Результат уточняется · ${item.number}` : `${item.reason} · Выполнено · ${new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(item.createdAt)}`}</span></button> : <Card key={item.id} className={styles.card ?? ''}><strong>{item.recipientLabel} · {formatBc(item.amountMinor)}</strong><span className={styles.caption}>{item.reason} · Выполнено</span></Card>)}{previousToday !== undefined && <p className={styles.caption}>До этой награды сегодня выдано {formatBc(previousToday)}.</p>}</div>;
+  return <div className={styles.page}><h1>История наград</h1><p className={styles.caption}>{bot?.name}</p>{budget && !unknown && <Card className={styles.card ?? ''}><strong>С {localSettlementStart(budget.dayKey)}</strong><RewardPair label="Выдано" value={formatBc(budget.usedTodayMinor)} /></Card>}{items.filter((item) => !unknown || item.status === 'unknown').map((item) => item.status ? <button className={styles.row} key={item.id} onClick={() => void navigate(`${base}/${encodeURIComponent(item.id)}`)}><span>{item.recipientLabel} · {formatBc(item.amountMinor)}</span><span className={styles.caption}>{item.status === 'unknown' ? `Результат уточняется · ${item.number}` : `${item.reason} · Выполнено · ${localTime(item.createdAt)}`}</span></button> : <Card key={item.id} className={styles.card ?? ''}><strong>{item.recipientLabel} · {formatBc(item.amountMinor)}</strong><span className={styles.caption}>{item.reason} · Выполнено</span></Card>)}{previousToday !== undefined && <p className={styles.caption}>До этой награды выдано {formatBc(previousToday)}.</p>}</div>;
 }
 
 export function ConnectedRewardHistory({source, botId}: {source: ServerSource; botId: string}): ReactElement {
@@ -40,7 +41,7 @@ export function ConnectedRewardHistory({source, botId}: {source: ServerSource; b
     {notice}
     {data && <Card className={styles.card ?? ''}>
         <strong>@{data.username}</strong>
-        <RewardPair label="Выдано сегодня (UTC)" value={bc(data.todayMinor)} />
+        <RewardPair label={'Выдано с ' + localSettlementStart(data.dayKey)} value={bc(data.todayMinor)} />
         <RewardPair label="Доступно" value={bc(data.availableMinor)} />
     </Card>}
     {pending && !cursor && <PendingDebitNotice source={source} debit={pending} kind="reward" />}

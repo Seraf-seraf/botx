@@ -1,3 +1,4 @@
+import {localDateTime} from '../../shared/ui/local-time';
 import type {ReactElement} from 'react';
 import {Link, useLocation} from 'react-router-dom';
 import type {NewsArticle, NewsBot, NewsPublication} from '../../shared/data/news-contracts';
@@ -24,10 +25,7 @@ export function PublicationCard({publication, bot, summary}: CardProps): ReactEl
   const name = system ? 'BOTX' : article?.botName || bot?.name || 'Бот недоступен';
   const username = system ? undefined : article?.username ? '@' + article.username : bot?.username;
   const duplicateAuthor = !system && name !== 'Бот недоступен' && publication.authorName === name;
-  const parts = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
-    timeZone: 'Asia/Omsk'}).formatToParts(new Date(publication.publishedAt));
-  const part = (type: Intl.DateTimeFormatPartTypes): string => parts.find((item) => item.type === type)?.value ?? '';
-  const date = part('day') + ' ' + part('month') + ', ' + part('hour') + ':' + part('minute');
+  const date = localDateTime(new Date(publication.publishedAt).getTime());
   return <article data-publication-id={publication.publicationId}>
     <Link className={reading.cardLink} to={'/news/posts/' + encodeURIComponent(publication.publicationId) + '?' + params}
       state={{newsBack: true}}>

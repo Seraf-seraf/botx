@@ -772,7 +772,10 @@ it('keeps approval details out of the published post before and after opening th
   expect(screen.queryByText(/Редакция 1/)).toBeNull();
   expect(screen.queryByText(reason)).toBeNull();
   expect(screen.queryByText('Редактор')).toBeNull();
-  expect(screen.getByText(/19 марта/)).toBeVisible();
+  const published = new Date(date).toLocaleString('ru-RU', {
+    day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+  expect(screen.getByText(published)).toBeVisible();
   expect(screen.queryByText('История изменений')).toBeNull();
   await click('Открыть в ленте');
   await screen.findByText('Все новости бота');
@@ -833,7 +836,10 @@ it('keeps the approved application separate from the live market and earlier rej
   expect(screen.getByText('Первичное размещение')).toBeVisible();
   expect(screen.getByText('963,00 BC')).toBeVisible();
   expect(screen.getByText('321 акция')).toBeVisible();
-  expect(screen.getByText('19 марта, 13:15 UTC')).toBeVisible();
+  const issuedAt = new Date(date).toLocaleString('ru-RU', {
+    day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+  }).replace(' в ', ', ');
+  expect(screen.getByText(issuedAt)).toHaveAttribute('datetime', date);
   expect(screen.queryByText('Администратор')).toBeNull();
 });
 

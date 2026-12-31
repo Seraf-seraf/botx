@@ -1,3 +1,4 @@
+import {localDateTime} from '../../shared/ui/local-time';
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
@@ -23,14 +24,6 @@ type Props = (DemoReturn | AdminListingActions) & {backRef: MutableRefObject<(()
 
 function Pair({label, value}: {label: string; value: string}): ReactElement {
   return <div className={styles.pair}><span>{label}</span><strong>{value}</strong></div>;
-}
-
-function date(time: number | undefined, server: boolean): string {
-  if (time === undefined) return '—';
-  const display = new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: server ? 'UTC' : 'Asia/Omsk',
-  }).format(time).replace(' в ', ', ');
-  return server ? display + ' UTC' : display;
 }
 
 export function AdminListingReturnPage(props: Props): ReactElement {
@@ -136,7 +129,7 @@ export function AdminListingReturnPage(props: Props): ReactElement {
           <Card className={styles.card ?? ''}>
             <strong>Решение</strong>
             <Pair label="Модератор" value={current.moderator ?? '—'} />
-            <Pair label="Время" value={date(current.decisionAt, server)} />
+            <Pair label="Время" value={localDateTime(current.decisionAt)} />
           </Card>
           <p className={styles.caption}>{explanation}</p>
           <Button onClick={() => void navigate('/admin')}>К администрированию</Button>

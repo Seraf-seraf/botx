@@ -217,7 +217,7 @@ export interface AppDataSource {
   checkAdminFinancialOperation(requestId: string): Promise<AdminFinancialResult>;
   setInitialBalance(amountMinor: number, reason: string, expectedRevision: number, requestId: string): Promise<AdminSettingsResult>;
   getEconomyView(): EconomyResult;
-  getAdminMarketMetrics(symbol: Symbol): {ok: true; metrics: MarketMetrics & {symbol: Symbol; name: string; priceMinor: number; reserveShares: number; capitalizationMinor: number; lastBuyAt?: number; priceFixture?: {priceMinor: number; basePriceMinor: number; holders: string; activity: string; crypto: string; accumulatedDemand: string; demand: string; strategy: string; calculatedAt: string; cryptoAt: string; lastBuyAt: string}}} | {ok: false; reason: 'denied' | 'not-found' | 'error'};
+  getAdminMarketMetrics(symbol: Symbol): {ok: true; metrics: MarketMetrics & {symbol: Symbol; name: string; priceMinor: number; reserveShares: number; capitalizationMinor: number; lastBuyAt?: number; priceFixture?: {priceMinor: number; basePriceMinor: number; holders: string; activity: string; crypto: string; accumulatedDemand: string; demand: string; strategy: string; calculatedAt: number; cryptoAt: number; lastBuyAt: number}}} | {ok: false; reason: 'denied' | 'not-found' | 'error'};
   delistMarket(command: import('./admin-contracts').DelistCommand): Promise<import('./admin-contracts').DelistResult>;
   getPendingDelist(symbol: Symbol): string | undefined;
   checkDelist(requestId: string): Promise<import('./admin-contracts').DelistResult>;

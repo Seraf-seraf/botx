@@ -1,6 +1,8 @@
 import {expect, test} from '@playwright/test';
 import {slide} from './slide';
 
+test.use({timezoneId: 'Europe/Moscow'});
+
 test('profile opens news and switches between feed filters', async ({page}) => {
   await page.goto('/?scenario=news-all&session=feed#/profile');
   await page.getByRole('link', {name: 'Новости'}).click();
@@ -131,12 +133,24 @@ test('selection row opens bot directly; confirmation Back opens subscriptions', 
   await expect(page.getByRole('heading', {name: 'Подписки'})).toBeVisible();
 });
 
+test.describe('local publication time', () => {
+  test.use({timezoneId: 'America/New_York'});
+
+  test('shows the previous calendar date in both the feed and the post', async ({page}) => {
+    await page.goto('/?scenario=news-all&session=local-news#/news');
+    const card = page.getByText('Патчноут · 28 ноября, 23:30');
+    await expect(card).toBeVisible();
+    await card.click();
+    await expect(page.getByText(/28 ноября 2026, 23:30/)).toBeVisible();
+  });
+});
+
 test('reset from subscriptions opens all news and publication date uses design format', async ({page}) => {
   await page.goto('/?scenario=news-following&session=reset#/news');
   await page.getByRole('button', {name: /Мои подписки/}).click();
   await page.getByRole('button', {name: 'Сбросить выбор'}).click();
   await expect(page.getByRole('heading', {name: 'Новости', exact: true})).toBeVisible({timeout: 2000});
-  await expect(page.getByText('Патчноут · 29 ноября, 10:30')).toBeVisible();
+  await expect(page.getByText('Патчноут · 29 ноября, 07:30')).toBeVisible();
 });
 
 test('bot filter closes when its 180ms exit animation completes', async ({page}) => {

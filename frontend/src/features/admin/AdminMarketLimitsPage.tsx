@@ -1,3 +1,4 @@
+import {localDateTime} from '../../shared/ui/local-time';
 import {bc} from '../../shared/data/economy-client';
 import {positiveInt64} from '../../shared/data/wire-values';
 import {parseSetting} from './EconomySettingsForm';
@@ -78,7 +79,7 @@ export function AdminMarketLimitsPage({snapshot, source, backRef, onPendingChang
   if (!snapshot.admin.context.permissions.includes('economy')) return <section className={styles.page}><h1>Недостаточно прав</h1><Button onClick={home}>К администрированию</Button></section>;
   if (!market || !quote || !baseline) return <section className={styles.page}><h1>Рынок не найден</h1><Button onClick={home}>К администрированию</Button></section>;
   const oldValue = baseline.maxOrderGrossMinor === undefined ? 'Не установлен' : formatBc(baseline.maxOrderGrossMinor);
-  const savedTime = event ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(event.time).replace(' в ', ', ') : '';
+  const savedTime = event ? localDateTime(event.time) : '';
   return <section key={step} className={`${styles.page} ${backwards ? styles.back : styles.forward}`}>
     {step === 'edit' && <><h1>Торговые ограничения</h1><div className={styles.card}><strong>Сейчас</strong><Pair label="Максимум сделки" value={oldValue} /></div>
       <label className={`${styles.label} ${styles.amountLabel}`}>Максимум сделки<div className={styles.input}><input inputMode="decimal" value={amount} onChange={(e) => { setAmount(e.target.value); setError(''); }} /><span>BC</span></div></label>

@@ -1,3 +1,4 @@
+import {localDateTime} from '../../shared/ui/local-time';
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
@@ -72,7 +73,7 @@ export function AdminInitialBalancePage({snapshot, source, backRef, onPendingCha
   };
   if (!snapshot.admin.context.permissions.includes('economy')) return <section className={styles.page}><h1>Недостаточно прав</h1><Button onClick={home}>К администрированию</Button></section>;
   if (!baseline) return <section className={styles.page}><h1>Стартовый баланс</h1><p role="alert">Не удалось загрузить настройку.</p><Button onClick={home}>К администрированию</Button></section>;
-  const savedTime = event ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(event.time).replace(' в ', ', ') : '';
+  const savedTime = event ? localDateTime(event.time) : '';
   return <section key={step} className={`${styles.page} ${backwards ? styles.back : styles.forward}`}>
     {step === 'edit' && <><h1>Стартовый баланс</h1><Card className={styles.card ?? ''}><strong>Текущее значение</strong><Pair label="Однократно" value={formatBc(baseline.amountMinor)} /></Card>
       <label className={`${styles.label} ${styles.amountLabel}`}>Новое начисление<div className={styles.input}><input inputMode="decimal" value={amount} onChange={(e) => { setAmount(e.target.value); setError(''); }} /><span>BC</span></div></label>

@@ -1,5 +1,7 @@
 import {expect, test} from '@playwright/test';
 
+test.use({timezoneId: 'Europe/Moscow'});
+
 test('opens a patchnote without revision controls and returns to the same filtered feed', async ({page}) => {
   await page.goto('/?scenario=news-subscribed&session=read-history#/news?tab=following');
   await page.getByRole('heading', {name: 'Встречайте командные квесты'}).click();
@@ -79,7 +81,7 @@ test('reading supports Telegram Back, keyboard focus and narrow and wide layouts
 
 test('Muse integration displays the assigned publication time', async ({page}) => {
   await page.goto('/?scenario=news-reading&session=muse-time#/news/posts/muse-telegram');
-  await expect(page.getByText('Анна Белова · 28 ноября 2026, 18:20')).toBeVisible();
+  await expect(page.getByText('Анна Белова · 28 ноября 2026, 15:20')).toBeVisible();
 });
 
 test('subscribing from either patchnote opens confirmation and persists the subscription', async ({page}) => {

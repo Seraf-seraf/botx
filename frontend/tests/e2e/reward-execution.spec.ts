@@ -1,6 +1,8 @@
 import {pressTelegramBack} from './telegram-back';
 import {expect, test} from '@playwright/test';
 
+test.use({timezoneId: 'Europe/Moscow'});
+
 test('issues a reward and continues with current balances', async ({page}) => {
   await page.goto('/?scenario=reward-success&session=reward-success-test#/owner/bots/telegram-1001/rewards/new');
   await page.getByRole('button', {name: 'Продолжить'}).click();
@@ -119,18 +121,18 @@ test('wallet actions are available and back returns to profile', async ({page}) 
 
 test('shows the reward time and previous daily total in history', async ({page}) => {
   await page.goto('/?scenario=reward-received&session=reward-history-details#/owner/bots/telegram-1001/rewards/history');
-  await expect(page.getByRole('button', {name: /Seraf · 50 BC/})).toContainText('14:05');
-  await expect(page.getByText('До этой награды сегодня выдано 450 BC.')).toBeVisible();
+  await expect(page.getByRole('button', {name: /Seraf · 50 BC/})).toContainText('11:05');
+  await expect(page.getByText('До этой награды выдано 450 BC.')).toBeVisible();
 });
 
 test('shows the latest reward time in the bot budget', async ({page}) => {
   await page.goto('/?scenario=reward-received&session=reward-time-bot#/owner/bots/telegram-1001/rewards');
-  await expect(page.getByRole('button', {name: /Seraf получил 50 BC/})).toContainText('Последняя награда · 14:05');
+  await expect(page.getByRole('button', {name: /Seraf получил 50 BC/})).toContainText('Последняя награда · 11:05');
 });
 
 test('shows the reward date and time in the recipient wallet', async ({page}) => {
   await page.goto('/?scenario=reward-received&session=reward-time-user#/wallet');
-  await expect(page.getByRole('button', {name: /Квитанция награды/})).toContainText('+50 BC · Сегодня, 14:05');
+  await expect(page.getByRole('button', {name: /Квитанция награды/})).toContainText('+50 BC · Сегодня, 11:05');
 });
 
 test('identifies the bot on the next reward form', async ({page}) => {

@@ -1,3 +1,4 @@
+import {localDateTime, localSettlementPeriod, settlementStart} from '../../shared/ui/local-time';
 import {useCallback, useEffect, useRef} from 'react';
 import type {ReactElement} from 'react';
 import {Link, useSearchParams} from 'react-router-dom';
@@ -15,16 +16,9 @@ const status: Record<DividendDay['status'], string> = {
   no_payout: 'Без выплаты',
 };
 
-export function period(day: string): string {
-  return day.split('-').reverse().join('.') + ' UTC';
-}
-
 export function DividendStart({day}: {day: string}): ReactElement {
-  const start = day + 'T00:00:00Z';
-  const local = new Date(start).toLocaleString('ru-RU', {
-    day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
-  });
-  return <time dateTime={start}>{local.replace(' в ', ', ')}</time>;
+  const start = settlementStart(day);
+  return <time dateTime={start}>{localDateTime(Date.parse(start))}</time>;
 }
 
 function percent(value: string): string {
@@ -37,7 +31,7 @@ export function MarketYield({data}: {data: MarketDividends}): ReactElement {
     {latest && <>
       <div className={styles.line}><span>Дивидендная доходность</span><strong>{percent(latest.rate)}</strong></div>
       <small>База {percent(latest.baseRate)} · Бонус {percent(latest.bonusRate)}</small>
-      <small>За {period(latest.day)} · {status[latest.status]}</small>
+      <small>За {localSettlementPeriod(latest.day)} · {status[latest.status]}</small>
     </>}
     {!data.enabled ? <small>Начисление дивидендов отключено</small> :
       !latest && <small>Дивиденды ещё не рассчитаны</small>}
@@ -69,7 +63,7 @@ export function PersonalDividends({source}: {source: ServerSource}): ReactElemen
     <Pagination param="dividendsCursor" next={data?.nextCursor} loading={!data} />
     {data?.items.map((item) => <div key={item.marketId + item.day} className={styles.row}>
       <div className={styles.line}><strong>{item.ticker}</strong><strong>{bc(item.amountMinor)}</strong></div>
-      <small>За {period(item.day)} · {status[item.status]}</small>
+      <small>За {localSettlementPeriod(item.day)} · {status[item.status]}</small>
       {item.operationId && <Link to={'/operations/' + item.operationId} state={{fromWallet: true}}>
         Чек №{item.operationId}
       </Link>}
@@ -88,7 +82,7 @@ export function AdminDividends({source}: {source: ServerSource}): ReactElement {
     {notice}
     {data && <>
       {[data.current, data.next].map((p) => <small key={p.day}>
-        {period(p.day)} · {p.enabled ? 'База ' + percent(p.baseRate) + ', бонус до ' + percent(p.maxBonusRate) +
+        {localDateTime(Date.parse(settlementStart(p.day)))} · {p.enabled ? 'База ' + percent(p.baseRate) + ', бонус до ' + percent(p.maxBonusRate) +
           ', доля издержек ' + percent(p.costShareRate) : 'Отключены'}
       </small>)}
       {!data.items.length && <p>Расчётов пока нет</p>}
@@ -96,7 +90,7 @@ export function AdminDividends({source}: {source: ServerSource}): ReactElement {
     <Pagination param="dividendsCursor" next={data?.nextCursor} loading={!data} />
     {data?.items.map((item) => <div key={item.marketId + item.day} className={styles.row}>
       <div className={styles.line}><strong>{item.ticker}</strong><span>{percent(item.rate)}</span></div>
-      <small>За {period(item.day)} · {status[item.status]}</small>
+      <small>За {localSettlementPeriod(item.day)} · {status[item.status]}</small>
       <span>База {bc(item.baseMinor)} · Бонус {bc(item.bonusMinor)}</span>
       {item.status === 'pending_reserve' && item.deficitMinor && <strong>Не хватает {bc(item.deficitMinor)}</strong>}
     </div>)}

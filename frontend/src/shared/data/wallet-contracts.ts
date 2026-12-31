@@ -177,6 +177,7 @@ export interface InvoiceResult extends WalletResultHeader {
 }
 export interface RewardPage extends BotBalance, WalletPageData<WalletEntry> {
   todayMinor: string;
+  dayKey: string;
   rewardRate: string;
   enabled: boolean;
 }

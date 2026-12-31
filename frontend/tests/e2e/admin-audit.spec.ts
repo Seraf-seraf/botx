@@ -1,5 +1,7 @@
 import {expect, test} from '@playwright/test';
 
+test.use({timezoneId: 'Europe/Moscow'});
+
 test('opens audit history and both immutable event details, including after reload', async ({page}) => {
   await page.goto('/?scenario=admin-audit-history&session=audit-history#/admin');
   await page.getByRole('link', {name: /Аудит/}).click();
@@ -9,7 +11,7 @@ test('opens audit history and both immutable event details, including after relo
   await expect(page.getByText('Эмиссия BX-E-500')).toBeVisible();
   await expect(page.getByText('10 000 BC')).toBeVisible();
   await expect(page.getByText('250 000 BC')).toBeVisible();
-  await expect(page.getByText('27 ноября, 12:00')).toBeVisible();
+  await expect(page.getByText('27 ноября, 09:00')).toBeVisible();
   await page.reload();
   await expect(page.getByText('250 000 BC')).toBeVisible();
   await page.getByRole('button', {name: 'Назад'}).click();

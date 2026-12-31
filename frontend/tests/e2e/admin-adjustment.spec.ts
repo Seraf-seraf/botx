@@ -1,5 +1,7 @@
 import {expect, test} from '@playwright/test';
 
+test.use({timezoneId: 'Europe/Moscow'});
+
 test('transfers to the selected user and retains the receipt and audit after reload', async ({page}) => {
   await page.goto('/?scenario=admin-adjustment&session=adjust-success#/admin/users/U-104');
   await page.getByRole('button', {name: 'Корректировка баланса'}).click();
@@ -13,7 +15,7 @@ test('transfers to the selected user and retains the receipt and audit after rel
   await page.reload();
   await expect(page.getByText('3 380 BC')).toBeVisible();
   await expect(page.getByText('2 000 000 BC')).toBeVisible();
-  await expect(page.getByText('29 ноября, 14:35')).toBeVisible();
+  await expect(page.getByText('29 ноября, 11:35')).toBeVisible();
   await page.getByRole('button', {name: 'Событие аудита'}).click();
   await expect(page.getByText('Исправление начисления')).toBeVisible();
   await page.getByRole('button', {name: 'К квитанции'}).click();

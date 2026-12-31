@@ -1,3 +1,4 @@
+import {localDateTime} from '../../shared/ui/local-time';
 import {MenuLink} from '../../shared/ui/MenuLink';
 import {useCallback} from 'react';
 import {useWalletData} from '../wallet/WalletPage';
@@ -27,7 +28,7 @@ function Row({title, meta, to}: {title: string; meta?: string; to?: string}): Re
   return to ? <Link className={styles.row} to={to}>{content}</Link> : <button className={styles.row} type="button" disabled>{content}</button>;
 }
 function timestamp(value: number): string {
-  return `На ${new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(value).replace(' в ', ', ')}`;
+  return `На ${localDateTime(value)}`;
 }
 
 export function AdminEconomyPage({source}: Props): ReactElement {

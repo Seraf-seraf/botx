@@ -1,3 +1,4 @@
+import {localDate, localTime, sameLocalDay} from '../../shared/ui/local-time';
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
 import type {OwnerApplication, OwnerCard} from '../../shared/data/listing-contracts';
@@ -12,14 +13,14 @@ export function OwnerBotCard({bot, application, now}: {bot: OwnerCard; applicati
     draft: 'Черновик заявки', pending: 'На рассмотрении', revision: 'Нужны изменения', approved: `Одобрен${suffix}`,
     listed: `Размещён${suffix}`, rejected: 'Заявка отклонена', suspended: `Торги приостановлены${suffix}`, delisted: 'Снят с торгов',
   } satisfies Record<OwnerApplication['status'], string>)[application.status];
-  const date = application.submittedAt === undefined ? '' : new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', timeZone: 'UTC'}).format(application.submittedAt);
+  const date = application.submittedAt === undefined ? '' : localDate(application.submittedAt);
   const dateSuffix = date ? ` · ${date}` : '';
-  const changed = bot.updatedAt === undefined ? '' : new Date(bot.updatedAt).toDateString() === new Date(now).toDateString()
-    ? `Изменён сегодня в ${new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit'}).format(bot.updatedAt)}`
-    : `Изменён ${new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long'}).format(bot.updatedAt)}`;
+  const changed = bot.updatedAt === undefined ? '' : sameLocalDay(bot.updatedAt, now)
+    ? `Изменён сегодня в ${localTime(bot.updatedAt)}`
+    : `Изменён ${localDate(bot.updatedAt)}`;
   const balance = bot.balanceMinor === undefined ? '' : `${(bot.balanceMinor / 100).toLocaleString('ru-RU')} BC`;
-  const listed = application.listedAt === undefined ? 'Торги открыты' : new Date(application.listedAt).toDateString() === new Date(now).toDateString()
-    ? 'Торги открыты сегодня' : `Торги открыты ${new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long'}).format(application.listedAt)}`;
+  const listed = application.listedAt === undefined ? 'Торги открыты' : sameLocalDay(application.listedAt, now)
+    ? 'Торги открыты сегодня' : `Торги открыты ${localDate(application.listedAt)}`;
   const approved = application.terms && 'id' in application.terms
     ? 'Заявка ' + (application.applicationNumber ?? application.id)
     : 'Торги ещё не открыты';

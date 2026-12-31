@@ -1,3 +1,4 @@
+import {localDateTime} from '../../shared/ui/local-time';
 import type {RegisteredBot} from '../../shared/data/owner-contracts';
 import {bc} from '../../shared/data/economy-client';
 import type {ReactElement} from 'react';
@@ -15,9 +16,6 @@ export function ConnectedListingParameters({bot}: {bot: RegisteredBot}): ReactEl
   const {issue} = bot;
   if (!issue) return <p role="alert">У бота нет выпуска акций.</p>;
   const capitalization = BigInt(issue.basePriceMinor) * BigInt(issue.issuedQuantity);
-  const issuedAt = new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
-  }).format(new Date(issue.createdAt)).replace(' в ', ', ');
   return <section className={styles.page}>
     <h1>Листинг {bot.name}</h1>
     <Card><div className={styles.details}>
@@ -29,7 +27,7 @@ export function ConnectedListingParameters({bot}: {bot: RegisteredBot}): ReactEl
     </div></Card>
     <h2>История выпуска</h2>
     <Card><div className={styles.details}>
-      <strong><time dateTime={issue.createdAt}>{issuedAt} UTC</time></strong>
+      <strong><time dateTime={issue.createdAt}>{localDateTime(Date.parse(issue.createdAt))}</time></strong>
       <p>Событие <b>Первичное размещение</b></p>
       <p>Выпуск <b>{shareQuantity(issue.issuedQuantity)}</b></p>
     </div></Card>

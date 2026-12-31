@@ -1,6 +1,8 @@
 import {pressTelegramBack} from './telegram-back';
 import {expect, test} from '@playwright/test';
 
+test.use({timezoneId: 'Europe/Moscow'});
+
 test('opens a permission, cancels and revokes it with a recorded reason', async ({page}) => {
   await page.goto('/?scenario=admin-permissions&session=permissions-flow#/admin/users/U-104');
   await page.getByRole('link', {name: 'Разрешения', exact: true}).click();
@@ -17,7 +19,7 @@ test('opens a permission, cancels and revokes it with a recorded reason', async 
   await page.getByRole('button', {name: 'Подтвердить отзыв'}).click();
   await expect(page.getByText('Событие BX-A-214')).toBeVisible();
   await expect(page.getByText('Доступ больше не требуется')).toBeVisible();
-  await expect(page.getByText('29 ноября, 14:45')).toBeVisible();
+  await expect(page.getByText('29 ноября, 11:45')).toBeVisible();
   await page.reload();
   await expect(page.getByText('Событие BX-A-214')).toBeVisible();
   await page.goto('/?scenario=admin-permissions&session=permissions-flow#/transfers/new');

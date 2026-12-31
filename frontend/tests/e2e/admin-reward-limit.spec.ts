@@ -2,7 +2,7 @@ import {expect, test} from '@playwright/test';
 
 test('shows actual issued amounts without a quota editor on the bot and connection', async ({page}) => {
   await page.goto('/?scenario=admin-identities&session=bot-activity#/admin/bots/telegram-1001');
-  await expect(page.getByText('Выдано сегодня, UTC')).toBeVisible();
+  await expect(page.getByText(/^Выдано с \d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}$/)).toBeVisible();
   await expect(page.getByText('12 500 BC', {exact: true})).toBeVisible();
   await expect(page.getByText(/Лимит наград/)).toHaveCount(0);
   await page.getByRole('link', {name: /Разрешения бота/}).click();
@@ -48,7 +48,7 @@ test('preserves ordinary session back, keyboard and responsive layouts for the b
   await page.getByRole('link', {name: /Боты/}).click();
   await page.getByRole('link', {name: /QuestBot/}).focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByText('Выдано сегодня, UTC')).toBeVisible();
+  await expect(page.getByText(/^Выдано с \d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}$/)).toBeVisible();
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({width, height: 844});
     const size = await page.locator('main').evaluate((element) => ({scroll: element.scrollWidth, client: element.clientWidth}));

@@ -14,7 +14,7 @@ test('finds users and bots and follows their distinct relationships', async ({pa
   await page.getByRole('link', {name: /QuestBot/}).click();
   await expect(page.getByText('6812345678')).toBeVisible();
   await expect(page.getByText('12 500 BC')).toBeVisible();
-  await expect(page.getByText('Выдано сегодня, UTC')).toBeVisible();
+  await expect(page.getByText(/^Выдано с \d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}$/)).toBeVisible();
   await page.getByRole('link', {name: /Владелец/}).click();
   await expect(page.getByText('U-208')).toBeVisible();
   await page.getByRole('link', {name: /QuestBot/}).click();

@@ -8,6 +8,10 @@ import {EconomySettingsForm} from '../admin/EconomySettingsForm';
 import {ConnectedHistory, ConnectedOperation} from '../wallet/WalletHistoryPage';
 import {AdminDividends, MarketYield, PersonalDividends} from './DividendViews';
 
+function localBoundary(day: number): string {
+  return new Date(Date.UTC(2026, 2, day)).toLocaleString('ru-RU', {dateStyle: 'short', timeStyle: 'short'});
+}
+
 const dividend = {marketId: '4', ticker: 'BOT', day: '2026-03-05', baseMinor: '101', bonusMinor: '4'};
 const latest = {...dividend, status: 'pending_reserve', rate: '1.04', baseRate: '1', bonusRate: '0.04'} as const;
 const paid = {...dividend, status: 'paid', amountMinor: '105', operationId: '11'};
@@ -20,10 +24,16 @@ it('shows the last yield separately from the active policy and an empty period',
   view.rerender(<MarketYield data={{enabled: false, latest}} />);
   expect(screen.getByText('1,04%')).toBeVisible();
   expect(screen.getByText('База 1% · Бонус 0,04%')).toBeVisible();
-  expect(screen.getByText(/05.03.2026 UTC · Ожидает пополнения кошелька бота/)).toBeVisible();
+  expect(screen.getByText('За ' + localBoundary(5) + ' – ' + localBoundary(6) + ' · Ожидает пополнения кошелька бота')).toBeVisible();
   expect(screen.getByText(/отключено/)).toBeVisible();
   view.rerender(<MarketYield data={{enabled: true, latest: {...latest, status: 'paid'}}} />);
   expect(screen.getByText(/Выплачено/)).toBeVisible();
+});
+
+it('formats both UTC boundaries independently when local clocks change', (): void => {
+  render(<MarketYield data={{enabled: true, latest: {...latest, day: '2026-03-08'}}} />);
+  expect(screen.getByText('За ' + localBoundary(8) + ' – ' + localBoundary(9) +
+    ' · Ожидает пополнения кошелька бота')).toBeVisible();
 });
 
 it('retries, separates credits from pending and clears personal data on session change', async () => {
@@ -39,7 +49,7 @@ it('retries, separates credits from pending and clears personal data on session 
   expect(screen.getAllByText('1,05 BC')).toHaveLength(2);
   expect(screen.getAllByText('0,99 BC')).toHaveLength(2);
   expect(screen.getByText(/не входят в доступный баланс/)).toBeVisible();
-  expect(screen.getByText(/06.03.2026 UTC · Ожидает пополнения кошелька бота/)).toBeVisible();
+  expect(screen.getByText('За ' + localBoundary(6) + ' – ' + localBoundary(7) + ' · Ожидает пополнения кошелька бота')).toBeVisible();
   expect(refresh).toHaveBeenCalledOnce();
   const next = new ServerSource('b');
   vi.spyOn(next.api, 'request').mockResolvedValue({paidMinor: '0', pendingMinor: '0', items: []});
@@ -60,7 +70,7 @@ it('links a filtered dividend to an itemised receipt with consistent amounts', a
   fireEvent.click(screen.getByRole('button', {name: 'Дивиденды'}));
   const receipt = await screen.findByRole('link', {name: /BOT · за /});
   expect(receipt).toHaveAttribute('href', '/operations/11?kind=dividend');
-  expect(screen.getByText('BOT · за 05.03.2026 UTC')).toBeVisible();
+  expect(screen.getByText('BOT · за ' + localBoundary(5) + ' – ' + localBoundary(6))).toBeVisible();
   expect(read).toHaveBeenLastCalledWith('', 'dividend', '', '', expect.any(AbortSignal));
   view.rerender(<ConnectedOperation source={source} operationId="11" botId="" />);
   expect(await screen.findByText('Базовая часть')).toBeVisible();

@@ -1,3 +1,4 @@
+import {localDateTime} from '../../shared/ui/local-time';
 import type {PublicationRecord} from '../../shared/data/news-contracts';
 import type {RegisteredBot} from '../../shared/data/owner-contracts';
 import type {ReactElement} from 'react';
@@ -8,7 +9,7 @@ import {Icon} from '../../shared/ui/Icon';
 import styles from './PublicationCreate.module.css';
 
 export function publicationDate(at: number): string {
-  return new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(at).replace(' в ', ', ');
+  return localDateTime(at);
 }
 
 const labels = {draft: 'Черновик', review: 'На проверке', revision: 'Нужны изменения', rejected: 'Отклонено', published: 'Опубликовано'};

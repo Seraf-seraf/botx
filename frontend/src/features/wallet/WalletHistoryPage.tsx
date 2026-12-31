@@ -1,4 +1,4 @@
-import {period} from '../dividends/DividendViews';
+import {localDate, localSettlementPeriod, localTime, sameLocalDay} from '../../shared/ui/local-time';
 import {bc} from '../../shared/data/economy-client';
 import {useCallback, useLayoutEffect} from 'react';
 import type {WalletEntry} from '../../shared/data/wallet-contracts';
@@ -27,8 +27,8 @@ export function WalletHistoryPage({snapshot}: {snapshot: AppSnapshot}): ReactEle
     <h1>История операций</h1>
     {history.length > 0 && <div className={styles.filters} aria-label="Фильтр операций">{[['all', 'Все'], ['transfers', 'Переводы'], ['rewards', 'Награды']].map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => select(value!)}>{label}</button>)}</div>}
     {history.length === 0 ? <div className={styles.empty}><span className={styles.emptyIcon}><Icon name="briefcase" /></span><h2>Сегодня операций нет</h2><p>Новые переводы и награды появятся здесь.</p><Button onClick={() => void navigate('/wallet', {state: {origin: location.state?.walletOrigin ?? (location.state?.origin === 'balance' ? 'balance' : undefined)}})}>К балансу</Button></div> : items.length === 0 ? <div className={styles.empty}><span className={styles.emptyIcon}><Icon name="briefcase" /></span><h2>{filter === 'rewards' ? 'Наград пока нет' : 'Переводов пока нет'}</h2><p>{filter === 'rewards' ? 'За выбранный период награды не поступали.' : 'За выбранный период переводов не было.'}</p><Button onClick={() => select('all')}>Показать все операции</Button></div> : <>
-      {items.map((item, index) => { const date = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', timeZone: 'Asia/Omsk'}).format(item.createdAt); const prior = items[index - 1]; const priorDate = prior ? new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', timeZone: 'Asia/Omsk'}).format(prior.createdAt) : ''; const time = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Omsk'}).format(item.createdAt); const title = item.kind === 'transfer' ? `${item.label === 'maria' ? 'Марии' : item.label} · ${item.status === 'confirmed' ? '−' : ''}${formatBc(item.amountMinor)}` : `Награда от ${item.label} · +${formatBc(item.amountMinor)}`; return <div key={item.id} className={styles.group}>{date !== priorDate && item.status === 'confirmed' && <p className={styles.caption}>{date}</p>}<button type="button" className={styles.row} onClick={() => void navigate(item.kind === 'transfer' ? `/transfers/${encodeURIComponent(item.id)}` : `/operations/${encodeURIComponent(item.id)}`, {state: {historySearch: location.search, historyOrigin: location.state?.origin, walletOrigin: location.state?.walletOrigin ?? (location.state?.origin === 'balance' ? 'balance' : undefined), fromHistory: true}})}><span>{title}<Icon name="chevron-right" /></span><span className={styles.caption}>{item.status === 'unknown' ? `Проверяем результат · ${item.number}` : item.kind === 'transfer' ? `Перевод · Выполнен · ${time}` : `${item.description} · ${time}`}</span></button></div>; })}
-      {history.length === 1 && history[0]?.status === 'confirmed' && <p className={styles.caption}>Показаны операции за сегодня</p>}
+      {items.map((item, index) => { const date = localDate(item.createdAt); const prior = items[index - 1]; const time = localTime(item.createdAt); const title = item.kind === 'transfer' ? `${item.label === 'maria' ? 'Марии' : item.label} · ${item.status === 'confirmed' ? '−' : ''}${formatBc(item.amountMinor)}` : `Награда от ${item.label} · +${formatBc(item.amountMinor)}`; return <div key={item.id} className={styles.group}>{(!prior || !sameLocalDay(item.createdAt, prior.createdAt)) && item.status === 'confirmed' && <p className={styles.caption}>{date}</p>}<button type="button" className={styles.row} onClick={() => void navigate(item.kind === 'transfer' ? `/transfers/${encodeURIComponent(item.id)}` : `/operations/${encodeURIComponent(item.id)}`, {state: {historySearch: location.search, historyOrigin: location.state?.origin, walletOrigin: location.state?.walletOrigin ?? (location.state?.origin === 'balance' ? 'balance' : undefined), fromHistory: true}})}><span>{title}<Icon name="chevron-right" /></span><span className={styles.caption}>{item.status === 'unknown' ? `Проверяем результат · ${item.number}` : item.kind === 'transfer' ? `Перевод · Выполнен · ${time}` : `${item.description} · ${time}`}</span></button></div>; })}
+      {history.length === 1 && history[0]?.status === 'confirmed' && sameLocalDay(history[0].createdAt, snapshot.now) && <p className={styles.caption}>Показаны операции за сегодня</p>}
     </>}
   </div>;
 }
@@ -83,7 +83,7 @@ function WalletEntries({source, botId, kind, direction}: {
       const row = <>
         <span>{title}{hasReceipt && <Icon name="chevron-right" />}</span>
         <span>{amount} · {details}</span>
-        {item.dividend && <span>{item.dividend.ticker} · за {period(item.dividend.day)}</span>}
+        {item.dividend && <span>{item.dividend.ticker} · за {localSettlementPeriod(item.dividend.day)}</span>}
         <small className={styles.caption}>{time}{item.refundOperationId && ' · Возврат №' + item.refundOperationId}</small>
       </>;
       if (!hasReceipt) return <div key={item.operationId} className={styles.row}>{row}</div>;
@@ -171,7 +171,7 @@ export function ConnectedOperation({source, operationId, botId}: {
         </>}
         {data.dividend && <>
           <WalletPair label="Акция" value={data.dividend.ticker} />
-          <WalletPair label="За сутки" value={period(data.dividend.day)} />
+          <WalletPair label="За сутки" value={localSettlementPeriod(data.dividend.day)} />
           <WalletPair label="Базовая часть" value={bc(data.dividend.baseMinor)} />
           <WalletPair label="Бонус" value={bc(data.dividend.bonusMinor)} />
         </>}

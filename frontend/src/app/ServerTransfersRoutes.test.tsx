@@ -537,7 +537,7 @@ it('links the full wallet row to each receipt and keeps the initial grant read-o
   const sell = screen.getByRole('link', {name: 'Мой чек по операции №53'});
   expect(sell).toHaveAttribute('href', '#/trades?operationId=53');
   expect(sell).toContainElement(screen.getByText('Продажа или выкуп акций · №53'));
-  const payout = screen.getByRole('link', {name: /NAVI · за 26.12.2026 UTC/});
+  const payout = screen.getByRole('link', {name: /NAVI · за .*\d{2}:\d{2} – .*\d{2}:\d{2}/});
   expect(payout).toHaveAttribute('href', '#/operations/52');
   expect(payout).toContainElement(screen.getByText('Дивиденды · №52'));
   const grant = screen.getByText('Стартовое начисление · №51');
@@ -559,7 +559,7 @@ it('shows dividend debits and their receipts in the issuing bot wallet', async (
     return missing();
   });
   await click('Дивиденды');
-  const payment = await screen.findByRole('link', {name: /NAVI · за 26.12.2026 UTC/});
+  const payment = await screen.findByRole('link', {name: /NAVI · за .*\d{2}:\d{2} – .*\d{2}:\d{2}/});
   expect(payment).toHaveTextContent('−1,50 BC');
   fireEvent.click(payment);
   expect(await screen.findByRole('heading', {name: 'Чек №52'})).toBeVisible();

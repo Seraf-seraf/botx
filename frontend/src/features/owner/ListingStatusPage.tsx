@@ -1,3 +1,4 @@
+import {localDateTime} from '../../shared/ui/local-time';
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
@@ -10,9 +11,6 @@ import {Icon} from '../../shared/ui/Icon';
 import {marketAvailable, shareQuantity, tradingLabels} from '../../shared/ui/market';
 import styles from './ListingSubmission.module.css';
 
-function date(value: number | undefined): string {
-  return value === undefined ? '—' : new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'UTC'}).format(value).replace(' г.', '').replace(' в ', ', ');
-}
 function quantity(value: string | undefined): string {
   return value === undefined ? '—' : shareQuantity(value);
 }
@@ -37,7 +35,7 @@ export function ListingStatusPage({source, application, backRef, onHeaderChange}
   };
   const row = (label: string, value: string): ReactElement => <div className={styles.row}><span>{label}</span><strong>{value}</strong></div>;
   const state = (title: string, body: string): ReactElement => <div className={styles.state}><span className={styles.symbol}><Icon name="check" size={28} /></span><h2>{title}</h2><p>{body}</p></div>;
-  const decision = <Card className={styles.card ?? ''}><strong>{item.applicationNumber ? 'Решение по заявке ' + item.applicationNumber : 'Решение'}</strong>{item.status === 'revision' && row('Бот', item.name)}{!source.server && row('Модератор', item.moderator ?? '—')}{row('Дата', date(item.decisionAt))}</Card>;
+  const decision = <Card className={styles.card ?? ''}><strong>{item.applicationNumber ? 'Решение по заявке ' + item.applicationNumber : 'Решение'}</strong>{item.status === 'revision' && row('Бот', item.name)}{!source.server && row('Модератор', item.moderator ?? '—')}{row('Дата', localDateTime(item.decisionAt))}</Card>;
   if (item.status === 'revision' || item.status === 'rejected') {
     const returned = item.status === 'revision';
     return <section className={`${styles.page} ${styles.forward}`}><h1>{returned ? 'Заявку нужно дополнить' : 'Заявка отклонена'}</h1>{returned ? <div className={`${styles.notice} ${styles.warning}`}><strong>{source.server ? 'Комментарий модератора' : 'Уточни описание'}</strong><span>{item.reason ?? '—'}</span></div> : <div className={`${styles.state} ${styles.rejected}`}><span className={styles.symbol}><Icon name="x" size={28} /></span><p>{item.reason ?? '—'}</p></div>}{decision}{returned && <button type="button" className={styles.linkRow} onClick={edit}><span>Данные заявки<Icon name="chevron-right" /></span></button>}<div className={styles.actions}><Button onClick={returned ? edit : goList}>{returned ? 'Исправить заявку' : 'К моим ботам'}</Button>
@@ -95,7 +93,7 @@ export function ListingStatusPage({source, application, backRef, onHeaderChange}
     {state('На рассмотрении', `${item.name} (${item.username})`)}
     <Card className={styles.card ?? ''}>
       <strong>{item.applicationNumber ? 'Заявка ' + item.applicationNumber : 'Данные заявки'}</strong>
-      {row('Отправлена', date(item.submittedAt))}
+      {row('Отправлена', localDateTime(item.submittedAt))}
       {row('Управление', item.managementVerification === 'verified' ? 'Подтверждено' : '—')}
       {row('Категория', item.draft?.category ?? '—')}
     </Card>

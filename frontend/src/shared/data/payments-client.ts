@@ -1,3 +1,4 @@
+import {rewardDayKey} from './wallet-operations';
 import type {EconomyClient} from './economy-client';
 import {WalletCommands} from './wallet-commands';
 import type {PendingDebit} from './wallet-commands';
@@ -66,7 +67,7 @@ export class PaymentsClient extends WalletCommands<PaymentOutcome> {
         !value.items.every((item: WalletEntry): boolean => item.kind === 'reward' && item.amountMinor.startsWith('-') &&
           item.transfer?.sender.kind === 'bot' && item.transfer.sender.id === botId &&
           item.transfer.recipient.kind === 'user')) invalidWalletData();
-    return {...value, todayMinor: value.todayMinor, rewardRate: value.rewardRate, enabled: value.enabled};
+    return {...value, dayKey: rewardDayKey(Date.now()), todayMinor: value.todayMinor, rewardRate: value.rewardRate, enabled: value.enabled};
   }
 
   pendingReward(botId: string): PendingDebit | undefined {

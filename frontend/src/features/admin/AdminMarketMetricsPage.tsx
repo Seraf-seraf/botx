@@ -1,3 +1,4 @@
+import {localTime} from '../../shared/ui/local-time';
 import {MenuLink} from '../../shared/ui/MenuLink';
 import {MarketValue, QuoteUpdate, RatingSummary} from '../market/MarketMetricsPage';
 import {bc} from '../../shared/data/economy-client';
@@ -26,19 +27,18 @@ export function AdminMarketMetricsPage({source, reserveOnly = false, priceOnly =
     return <section className={styles.page}><h1>Расчёт котировки</h1>{fixture ? <><div className={styles.card}><strong>{m.name} · {m.symbol}</strong>
       <Pair label="Котировка" value={`${(fixture.priceMinor / MINOR_UNITS_PER_BC).toLocaleString('ru-RU', {minimumFractionDigits: 2, maximumFractionDigits: 2})} BC`} /><Pair label="Базовая цена" value={formatBc(fixture.basePriceMinor)} />
       <Pair label="Держатели H" value={fixture.holders} /><Pair label="Активность L" value={fixture.activity} /><Pair label="Криптовалюты K" value={fixture.crypto} /><Pair label="Накопленный спрос S" value={fixture.accumulatedDemand} /><Pair label="Множитель спроса D" value={fixture.demand} />
-    </div><div className={styles.card}><strong>Состояние расчёта</strong><Pair label="Стратегия" value={fixture.strategy} /><Pair label="Время расчёта" value={fixture.calculatedAt} /><Pair label="Криптокотировки" value={fixture.cryptoAt} /><Pair label="Последняя покупка" value={fixture.lastBuyAt} /></div></> : <p role="status">Расчёт недоступен</p>}<Link className={styles.action} to={`/admin/markets/${encodeURIComponent(symbol)}`}>К рынку</Link></section>;
+    </div><div className={styles.card}><strong>Состояние расчёта</strong><Pair label="Стратегия" value={fixture.strategy} /><Pair label="Время расчёта" value={localTime(fixture.calculatedAt)} /><Pair label="Криптокотировки" value={localTime(fixture.cryptoAt)} /><Pair label="Последняя покупка" value={localTime(fixture.lastBuyAt)} /></div></> : <p role="status">Расчёт недоступен</p>}<Link className={styles.action} to={`/admin/markets/${encodeURIComponent(symbol)}`}>К рынку</Link></section>;
   }
   if (reserveOnly) return <section className={styles.page}><h1>Резервы {m.name}</h1><div className={styles.card}><strong>Резервы рынка</strong><Pair label="В резерве" value={`${count(m.reserveShares)} ${m.symbol}`} /><Pair label="У держателей" value={`${count(m.heldShares)} ${m.symbol}`} /></div><div className={styles.card}><strong>Рыночная оценка</strong><Pair label="Цена" value={formatBc(m.priceMinor)} /><Pair label="Выпуск" value={`${count(m.issuedShares)} ${m.symbol}`} /><Pair label="Капитализация" value={formatBc(m.capitalizationMinor)} /></div><Link to={`/admin/markets/${encodeURIComponent(symbol)}`}>К рынку</Link></section>;
-  const time = (value: number): string => new Date(value).toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
   const votes = source.getSnapshot().quotes.find((quote) => quote.symbol === symbol)?.votes;
   return <section className={styles.page}><h1>{m.name} · {m.symbol}</h1><div className={styles.card}><strong>Котировка</strong>
     <Pair label="Цена акции" value={formatBc(m.priceMinor)} /><Pair label="Базовая цена" value={formatBc(m.basePriceMinor)} />
-    <Pair label="Капитализация" value={formatBc(m.capitalizationMinor)} /><Pair label="Обновлено" value={time(m.quoteAsOf)} />
+    <Pair label="Капитализация" value={formatBc(m.capitalizationMinor)} /><Pair label="Обновлено" value={localTime(m.quoteAsOf)} />
   </div><div className={styles.card}><strong>Акции и сделки</strong>
     <Pair label="Выпуск" value={`${count(m.issuedShares)} ${m.symbol}`} /><Pair label="В резерве" value={`${count(m.reserveShares)} ${m.symbol}`} />
     <Pair label="У держателей" value={`${count(m.heldShares)} ${m.symbol}`} /><Pair label="Держатели" value={count(m.holders)} />
     <Pair label="Сделки за 24 ч" value={count(m.trades24h)} /><Pair label="Игроки за 24 ч" value={count(m.uniqueTraders24h)} />
-    <Pair label="Последняя покупка" value={m.lastBuyAt === undefined ? '—' : time(m.lastBuyAt)} />
+    <Pair label="Последняя покупка" value={m.lastBuyAt === undefined ? '—' : localTime(m.lastBuyAt)} />
   </div>{m.dataStatus === 'stale' && <p role="status">Данные устарели</p>}<Link className={styles.navigationRow} to={`/admin/markets/${encodeURIComponent(symbol)}/price`}><span>Расчёт котировки <Icon name="chevron-right" /></span>{m.priceFixture && <small>Стратегия {m.priceFixture.strategy}</small>}</Link><Link className={styles.navigationRow} to={`/admin/votes/${encodeURIComponent(symbol)}`}><span>Голосование <Icon name="chevron-right" /></span>{votes?.status === 'ready' && <small>{votes.count < 3 ? '—' : (votes.scoreNumerator / votes.scoreDenominator).toFixed(2).replace('.', ',')} · {pluralCount(votes.count, ['оценка', 'оценки', 'оценок'])}</small>}</Link></section>;
 }
 

@@ -329,7 +329,7 @@ test('listing initial', async ({browser}) => {
   await capture(admin, 'admin-confirm-return');
   await click(admin, 'Вернуть заявку');
   await heading(admin, 'Заявка возвращена');
-  await expect(admin.getByText(/ UTC$/).first()).toBeVisible();
+  await expect(admin.getByText('Время', {exact: true}).locator('..')).toHaveText(/^Время\d{1,2} [а-я]+, \d{2}:\d{2}$/);
   await capture(admin, 'admin-returned');
   await click(owner, 'Проверить статус');
   await heading(owner, 'Заявку нужно дополнить');

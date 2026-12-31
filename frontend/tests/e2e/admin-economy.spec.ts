@@ -1,11 +1,13 @@
 import {expect, test} from '@playwright/test';
 
+test.use({timezoneId: 'Europe/Moscow'});
+
 test('opens the economy, reserves, turnover and transfer parameters', async ({page}) => {
   await page.goto('/?scenario=admin-economy&session=economy-flow#/admin');
   await page.getByRole('link', {name: /Экономика/}).click();
   await expect(page.getByRole('heading', {name: 'Экономика'})).toBeVisible();
   await expect(page.getByText('2 000 000 BC')).toBeVisible();
-  await expect(page.getByText('На 29 ноября, 14:00')).toBeVisible();
+  await expect(page.getByText('На 29 ноября, 11:00')).toBeVisible();
   await page.getByRole('link', {name: /Резервы/}).click();
   await expect(page.getByText('250 000 BC')).toBeVisible();
   await page.getByRole('link', {name: /QuestBot · QST/}).click();

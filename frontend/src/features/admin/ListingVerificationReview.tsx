@@ -51,7 +51,7 @@ export function ListingHistory({record}: {record: ListingRecord}): ReactElement 
       {record.events?.map((event) => (
         <Card key={event.id} className={styles.card ?? ''}>
           <strong>{eventLabels[event.kind] ?? event.kind}</strong>
-          <time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString('ru-RU', {timeZone: 'UTC'})} UTC</time>
+          <time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString('ru-RU')}</time>
           {row('Исполнитель', '№' + event.actorId + ' · ' + event.roles?.join(', '))}
           {row('Версия', event.revision)}
           {row('Заявка', [event.previousStatus && statusLabels[event.previousStatus], statusLabels[event.status]].filter(Boolean).join(' → '))}

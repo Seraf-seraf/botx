@@ -1538,7 +1538,7 @@ export class DemoDataSource implements AppDataSource {
     if (!quote.metrics || quote.metrics.dataStatus === 'error' || quote.execution?.reserveShares === undefined || !Number.isSafeInteger(quote.price * quote.metrics.issuedShares)) return {ok: false, reason: 'error'};
     const lastBuyAt = this.account.operations.filter((item) => item.symbol === symbol && item.kind === 'buy' && item.date <= this.options.now() && item.id !== this.account.extras?.unknownTradeId).reduce<number | undefined>((latest, item) => latest === undefined || item.date > latest ? item.date : latest, undefined);
     const priceFixture = symbol === 'QST'
-      ? {priceMinor: 24_800, basePriceMinor: 14_000, holders: '0,5806', activity: '1,3846', crypto: '1,0000', accumulatedDemand: '0,0880', demand: '1,0440', strategy: 'V1', calculatedAt: '14:03', cryptoAt: '14:00', lastBuyAt: '14:02'} : undefined;
+      ? {priceMinor: 24_800, basePriceMinor: 14_000, holders: '0,5806', activity: '1,3846', crypto: '1,0000', accumulatedDemand: '0,0880', demand: '1,0440', strategy: 'V1', calculatedAt: Date.UTC(2026, 10, 29, 8, 3), cryptoAt: Date.UTC(2026, 10, 29, 8), lastBuyAt: Date.UTC(2026, 10, 29, 8, 2)} : undefined;
     return {ok: true, metrics: {...quote.metrics, symbol, name: quote.name, priceMinor: quote.price, reserveShares: quote.execution.reserveShares, capitalizationMinor: quote.price * quote.metrics.issuedShares, ...(lastBuyAt === undefined ? {} : {lastBuyAt}), ...(priceFixture ? {priceFixture} : {})}};
   };
 
