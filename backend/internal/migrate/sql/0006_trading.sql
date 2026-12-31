@@ -1,5 +1,5 @@
--- markets is the immutable BE04 issuance. Trading has its own revision,
--- separate from both the application and the BE05 price ticks.
+-- The original issuance in markets is immutable. Trading has its own
+-- revision, separate from the listing application and price ticks.
 CREATE TABLE trading_markets (
     market_id bigint PRIMARY KEY REFERENCES markets(id),
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),

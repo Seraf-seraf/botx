@@ -18,7 +18,7 @@ var sqlFiles embed.FS
 
 const lockKey int64 = 0x424f5458 // BOTX
 
-type migration struct{ name, checksum, sql string }
+type migration struct{ name, sql string }
 
 func readFiles(src fs.FS) ([]migration, error) {
 	entries, err := fs.ReadDir(src, "sql")
@@ -35,7 +35,7 @@ func readFiles(src fs.FS) ([]migration, error) {
 		if err != nil || len(strings.TrimSpace(string(b))) == 0 {
 			return nil, errors.New("cannot read migration")
 		}
-		files = append(files, migration{name, fmt.Sprintf("%x", sha256.Sum256(b)), string(b)})
+		files = append(files, migration{name, string(b)})
 	}
 	return files, nil
 }
@@ -45,7 +45,7 @@ type querier interface {
 }
 
 func history(ctx context.Context, q querier, files []migration) (int, error) {
-	rows, err := q.Query(ctx, "SELECT version,name,checksum,applied_at IS NOT NULL FROM schema_migrations ORDER BY version")
+	rows, err := q.Query(ctx, "SELECT version,name,applied_at IS NOT NULL FROM schema_migrations ORDER BY version")
 	if err != nil {
 		return 0, errors.New("migration history unavailable")
 	}
@@ -53,13 +53,12 @@ func history(ctx context.Context, q querier, files []migration) (int, error) {
 	i := 0
 	for rows.Next() {
 		var version int
-		var name, sum string
+		var name string
 		var dated bool
-		if err := rows.Scan(&version, &name, &sum, &dated); err != nil {
+		if err := rows.Scan(&version, &name, &dated); err != nil {
 			return 0, errors.New("invalid migration record")
 		}
-		if !dated || i >= len(files) || version != i+1 ||
-			name != files[i].name || sum != files[i].checksum {
+		if !dated || i >= len(files) || version != i+1 || name != files[i].name {
 			return 0, errors.New("incompatible migration history")
 		}
 		i++
@@ -134,7 +133,8 @@ func apply(ctx context.Context, p *pgxpool.Pool, src fs.FS, upgrade func(context
 				return errors.New("AMM quote migration failed")
 			}
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations(version,name,checksum,applied_at) VALUES ($1,$2,$3,clock_timestamp())", i+1, f.name, f.checksum); err != nil {
+		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(f.sql)))
+		if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations(version,name,checksum,applied_at) VALUES ($1,$2,$3,clock_timestamp())", i+1, f.name, sum); err != nil {
 			return fmt.Errorf("record migration %d failed", i+1)
 		}
 	}

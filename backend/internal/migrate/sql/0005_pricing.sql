@@ -56,7 +56,7 @@ CREATE TABLE quote_history (
 );
 CREATE INDEX market_quote_series ON quote_history(market_id, as_of, revision);
 
--- BE04's immutable markets row retains the original full reserve. Only
+-- The immutable markets row retains the original full reserve. Only
 -- OpenTx creates a current pointer, atomically with the first publication.
 CREATE TABLE market_price_state (
     market_id bigint PRIMARY KEY REFERENCES markets(id),
