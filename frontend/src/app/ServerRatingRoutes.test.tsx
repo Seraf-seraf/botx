@@ -260,6 +260,8 @@ it('prevents a duplicate submit, checks a lost response and retries the original
   click('Изменить оценку');
   expect(await screen.findByRole('button', {name: '5'})).toHaveAttribute('aria-pressed', 'true');
   click('4');
+  expect(screen.getByRole('button', {name: '4'})).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('Сохранённая оценка · 5 из 5')).toBeInTheDocument();
   click('Сохранить');
   await screen.findByRole('heading', {name: 'Оценка изменена'});
   expect(screen.getByText('Было').parentElement).toHaveTextContent('5 из 5');

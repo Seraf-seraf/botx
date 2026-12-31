@@ -18,6 +18,7 @@ interface ConnectedRatingProps {
 
 export function ConnectedBotRating({quote, vote, viewedAt, submit}: ConnectedRatingProps): ReactElement {
   const [selected, setSelected] = useState(vote.value);
+  const voteLabel = submit && vote.value ? 'Сохранённая оценка' : 'Ваша оценка';
   const save = (): void => {
     if (!submit || !selected || vote.blocked) return;
     submit({kind: 'set_vote', marketId: vote.marketId, value: selected, expectedRevision: vote.revision, previousValue: vote.value});
@@ -30,7 +31,7 @@ export function ConnectedBotRating({quote, vote, viewedAt, submit}: ConnectedRat
       <strong>{vote.deleted ? 'Аккаунт удалён' : 'Голосование за этого бота запрещено'}</strong>
       <p className={styles.error} role="alert">{vote.reason}</p>
     </> : <>
-      <strong>Ваша оценка{vote.value ? ' · ' + vote.value + ' из 5' : submit ? '' : ' · Пока нет'}</strong>
+      <strong>{voteLabel}{vote.value ? ' · ' + vote.value + ' из 5' : submit ? '' : ' · Пока нет'}</strong>
       {submit ? <>
         <div className={styles.stars} role="group" aria-label="Выберите оценку">
           {[1, 2, 3, 4, 5].map((value: number): ReactElement =>
