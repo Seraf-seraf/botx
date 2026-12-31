@@ -133,7 +133,7 @@ test('shows a stored operation number while processing with a blue busy button',
   await page.getByRole('button', {name: 'Продолжить'}).click();
   await page.getByRole('button', {name: 'Выпустить BC'}).click();
   const button = page.getByRole('button', {name: 'Выпускаем…'});
-  await expect(button).toHaveCSS('background-color', 'rgb(94, 144, 255)');
+  await expect(button).toHaveCSS('background-color', 'rgb(55, 103, 215)');
   await expect(page.getByText(/Системный кошелёк · BX-E-501/)).toBeVisible();
   const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('botx.scenario.mint-processing')!));
   expect(saved.extras.admin.mintRecords[0].result.receipt.number).toBe('BX-E-501');

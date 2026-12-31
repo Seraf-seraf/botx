@@ -3,4 +3,4 @@
 .actions { display: grid; gap: 8px; }
 .reason { font: var(--botx-font-body); }
 .primaryLink, .secondaryLink { display: flex; align-items: center; justify-content: center; min-height: 52px; border: 1px solid var(--botx-border); border-radius: var(--botx-radius-10); color: var(--botx-text); background: var(--botx-surface); font: var(--botx-font-body-bold); text-decoration: none; }
-.primaryLink { background: var(--botx-accent); border-color: var(--botx-accent); }
+.primaryLink { background: var(--botx-action); border-color: var(--botx-action); }

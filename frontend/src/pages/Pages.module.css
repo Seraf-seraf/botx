@@ -214,7 +214,7 @@
   inline-size: 100%;
   min-block-size: 52px;
   border-radius: var(--botx-radius-10);
-  background: var(--botx-accent);
+  background: var(--botx-action);
   color: var(--botx-on-accent);
   font: 600 16px / 22px Inter, system-ui, sans-serif;
   text-decoration: none;

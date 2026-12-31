@@ -10,4 +10,4 @@
 .summary .total:not(:first-child) { border-block-start: 1px solid var(--botx-border); padding-block-start: 12px; }
 .summary .total dd { color: var(--botx-green); }
 .summary dd { min-inline-size: 0; color: var(--botx-text); text-align: end; font: 600 clamp(11px, 3.6vw, 14px) / 18px Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.cta { display: grid; place-items: center; inline-size: 100%; min-block-size: 52px; border-radius: var(--botx-radius-10); background: var(--botx-accent); color: var(--botx-on-accent); font: 600 16px / 22px Inter, system-ui, sans-serif; text-decoration: none; }
+.cta { display: grid; place-items: center; inline-size: 100%; min-block-size: 52px; border-radius: var(--botx-radius-10); background: var(--botx-action); color: var(--botx-on-accent); font: 600 16px / 22px Inter, system-ui, sans-serif; text-decoration: none; }

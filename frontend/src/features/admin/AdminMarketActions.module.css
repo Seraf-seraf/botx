@@ -16,4 +16,4 @@
 .page textarea { color: var(--botx-text); font-size: 14px; resize: vertical; }
 
 .error { color: var(--botx-red); font: var(--botx-font-caption); }
-.primaryAction { border-color: var(--botx-accent); background: var(--botx-accent); color: var(--botx-on-accent); }
+.primaryAction { border-color: var(--botx-action); background: var(--botx-action); color: var(--botx-on-accent); }

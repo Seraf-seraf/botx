@@ -25,7 +25,7 @@
 .input { position: relative; }
 .input input { padding-inline-end: 48px; }
 .unit { position: absolute; inset-inline-end: 13px; inset-block-start: 13px; color: var(--botx-muted); font: var(--botx-font-caption); }
-.link { display: grid; place-items: center; min-height: 52px; border-radius: var(--botx-radius-10); background: var(--botx-accent); color: var(--botx-white); font: var(--botx-font-body-bold); text-decoration: none; }
+.link { display: grid; place-items: center; min-height: 52px; border-radius: var(--botx-radius-10); background: var(--botx-action); color: var(--botx-white); font: var(--botx-font-body-bold); text-decoration: none; }
 .secondaryLink { composes: link; border: 1px solid var(--botx-border); background: var(--botx-surface); color: var(--botx-text); }
 .result { display: grid; justify-items: start; gap: 12px; padding: 24px 0 16px; }
 .resultIcon { display: grid; place-items: center; justify-self: center; width: 64px; height: 64px; border-radius: var(--botx-radius-24); background: var(--botx-greenbg); color: var(--botx-green); }

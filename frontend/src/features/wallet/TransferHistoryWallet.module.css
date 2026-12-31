@@ -4,7 +4,7 @@
 @media (max-width: 410px) {
   .filters:has(:nth-child(5)) button { flex-basis: 27%; padding-inline: 3px; }
 }
-.filters button[aria-pressed='true'] { color: var(--botx-white); background: var(--botx-accent); }
+.filters button[aria-pressed='true'] { color: var(--botx-white); background: var(--botx-action); }
 .group { display: grid; gap: 12px; }
 .row { display: grid; gap: 8px; width: 100%; padding: 12px 0; text-align: left; color: var(--botx-text); border: 0; border-block-end: 1px solid var(--botx-border); border-radius: 0; background: transparent; font: var(--botx-font-body); }
 .row > span:first-child { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

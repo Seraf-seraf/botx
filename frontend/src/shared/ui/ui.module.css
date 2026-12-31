@@ -22,7 +22,7 @@
 }
 
 .primary {
-  background: var(--botx-accent);
+  background: var(--botx-action);
   color: var(--botx-on-accent);
 }
 
@@ -164,7 +164,7 @@
 }
 
 .chips button[aria-pressed='true'] {
-  background: var(--botx-accent);
+  background: var(--botx-action);
   color: var(--botx-on-accent);
 }
 

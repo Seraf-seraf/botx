@@ -21,5 +21,5 @@
 .success p { color: var(--botx-muted); font: var(--botx-font-caption); }
 .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tabs button { height: 32px; border: 1px solid var(--botx-border); border-radius: 8px; background: var(--botx-surface); color: var(--botx-muted); cursor: pointer; }
-.tabs button[aria-pressed='true'] { background: var(--botx-accent); border-color: var(--botx-accent); color: white; }
+.tabs button[aria-pressed='true'] { background: var(--botx-action); border-color: var(--botx-action); color: white; }
 .caption { composes: captionText from './AdminShared.module.css'; }

@@ -19,7 +19,7 @@
 .navigation small { color: var(--botx-muted); font: var(--botx-font-caption); }
 .actions { padding-top: var(--botx-space-8); }
 .actions button { width: 100%; }
-.actions button:disabled, .feedback section button:disabled { opacity: 1; background: var(--botx-accent); border-color: var(--botx-accent); color: var(--botx-on-accent); }
+.actions button:disabled, .feedback section button:disabled { opacity: 1; background: var(--botx-action); border-color: var(--botx-action); color: var(--botx-on-accent); }
 .feedback section { width: 100%; padding: var(--botx-space-24) 0 0; }
 .feedback section > span { display: none; }
 .feedback section > span > span { inline-size: 24px; block-size: 24px; }
