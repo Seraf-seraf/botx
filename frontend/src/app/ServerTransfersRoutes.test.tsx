@@ -187,6 +187,22 @@ it('limits BC input to integer hundredths, shows a shortfall and lets the user c
   expect(calls.filter((c: Call): boolean => c.path === '/transfers')).toHaveLength(0);
 });
 
+it('keeps the message and amount when selecting someone else after a self transfer', async (): Promise<void> => {
+  const calls = start('/transfers/new', ({path}: Call): Response => path === '/transfers/quote'
+    ? Response.json({...quote, recipient: user, code: 'self_transfer', confirmation: undefined}, {status: 422}) : missing());
+  await enter(/Username или ID/, '@service_bot');
+  await click('Найти');
+  await click(/@service_bot.*Игрок/);
+  await enter(/Сумма получателю/, '250');
+  await enter(/Сообщение/, 'Урок');
+  await click('Рассчитать');
+  await click('Изменить получателя');
+  await choose();
+  expect(screen.getByLabelText(/Сумма получателю/)).toHaveValue('250');
+  expect(screen.getByLabelText(/Сообщение/)).toHaveValue('Урок');
+  expect(calls.some(({path}) => path === '/transfers')).toBe(false);
+});
+
 it('separates status from explicit retry of the same transfer and restores by key only', async (): Promise<void> => {
   const calls = start('/balance', ({path}: Call): Response => {
     if (path === '/transfers/quote') return Response.json(quote);

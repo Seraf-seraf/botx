@@ -188,7 +188,10 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
         </p>}
         {quote?.code ? <>
           <TransferRefusal quote={quote} code={quote.code} />
-          <Button onClick={back}>Изменить сумму</Button>
+          {quote.code === 'self_transfer' ? <Button onClick={(): void => {
+            back();
+            setRecipient(undefined);
+          }}>Изменить получателя</Button> : <Button onClick={back}>Изменить сумму</Button>}
         </> : quote && <>
           {draft.recipient.username && <strong>@{draft.recipient.username}</strong>}
           <QuoteDetails quote={quote} />
