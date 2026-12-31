@@ -528,6 +528,16 @@ it('loads both kinds of transfers, follows cursors and keeps private fields out 
   expect(screen.getByText('350,00 BC')).toBeInTheDocument();
   expect(document.body).not.toHaveTextContent(/hide_this|private_token|secret/);
   expect(calls.some((c: Call): boolean => c.path === '/wallet/history?kind=transfer&direction=incoming&cursor=51')).toBe(true);
+  for (const action of ['Назад', 'История операций']) {
+    await click(action);
+    expect(await screen.findByText(/Перевод.*№38/)).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Входящие'})).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', {name: 'Предыдущая страница'})).toBeEnabled();
+    if (action === 'Назад') await click(/Перевод.*№38/);
+  }
+  await click('Оба');
+  expect(await screen.findByText(/Перевод.*№51/)).toBeInTheDocument();
+  expect(window.location.hash).toBe('#/wallet/history?kind=transfer');
 });
 
 it('retries failed searches, drops stale responses and respects an expired session', async (): Promise<void> => {

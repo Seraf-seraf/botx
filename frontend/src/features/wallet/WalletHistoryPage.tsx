@@ -1,6 +1,6 @@
 import {period} from '../dividends/DividendViews';
 import {bc} from '../../shared/data/economy-client';
-import {useCallback, useState} from 'react';
+import {useCallback, useLayoutEffect} from 'react';
 import type {WalletEntry} from '../../shared/data/wallet-contracts';
 import type {ServerSource} from '../../shared/data/server-source';
 import {Card} from '../../shared/ui/Card';
@@ -39,6 +39,8 @@ const historyLabels: Record<string, string> = {
   refund: 'Возврат', dividend: 'Дивиденды',
 };
 
+const historyScroll = new WeakMap<ServerSource, {key: string; top: number}>();
+
 function WalletEntries({source, botId, kind, direction}: {
   source: ServerSource;
   botId: string;
@@ -46,17 +48,26 @@ function WalletEntries({source, botId, kind, direction}: {
   direction: string;
 }): ReactElement {
   const navigate = useNavigate();
-  const {search} = useLocation();
-  const [cursor, setCursor] = useState('');
+  const {key, search} = useLocation();
+  const [params] = useSearchParams();
+  const cursor = params.get('cursor') ?? '';
   const read = useCallback((signal: AbortSignal): Promise<WalletPageData<WalletEntry>> =>
     source.transfers.history(botId, kind, direction, cursor, signal), [source, botId, kind, direction, cursor]);
   const {data, loading, notice} = useWalletData(read);
+  useLayoutEffect((): (() => void) | undefined => {
+    const main = document.getElementById('main-content');
+    if (!data || !main) return;
+    const saved = historyScroll.get(source);
+    if (saved?.key === key) main.scrollTop = saved.top;
+    return (): void => {
+      historyScroll.set(source, {key, top: main.scrollTop});
+    };
+  }, [source, key, data]);
   const pending = (!kind || kind === 'transfer') && (!direction || direction === 'outgoing')
     ? source.transfers.pendingTransfer(botId) : undefined;
   return <>
     {pending && <PendingDebitNotice source={source} debit={pending} kind="transfer" />}
-    <Pagination local cursor={cursor} next={data?.nextCursor} scope={botId + '/' + kind + '/' + direction}
-      loading={loading} onChange={setCursor} />
+    <Pagination next={data?.nextCursor} scope={botId + '/' + kind + '/' + direction} loading={loading} />
     {data && !data.items.length && !pending && <p>Операций пока нет</p>}
     {data?.items.map((item: WalletEntry): ReactElement => {
       const title = (historyLabels[item.kind] ?? 'Операция') + ' · №' + item.operationId;
@@ -64,7 +75,7 @@ function WalletEntries({source, botId, kind, direction}: {
       const amount = (incoming ? '+' : '') + bc(item.amountMinor);
       const time = new Date(item.createdAt).toLocaleString('ru-RU');
       if (item.transfer) return <button type="button" className={styles.row} key={item.operationId}
-        onClick={(): void => {void navigate('/operations/' + item.operationId + search, {state: {fromWallet: true}});}}>
+        onClick={(): void => {void navigate('/operations/' + item.operationId + search, {state: {fromWallet: true, fromWalletHistory: true}});}}>
         <span>{title}<Icon name="chevron-right" /></span>
         <span>{amount} · {incoming ? 'Отправитель' : 'Получатель'} · {walletName(incoming ? item.transfer.sender : item.transfer.recipient)}</span>
         <small className={styles.caption}>{time}{item.refundOperationId && ' · Возврат №' + item.refundOperationId}</small>
@@ -73,7 +84,7 @@ function WalletEntries({source, botId, kind, direction}: {
         <h2>{title}</h2>
         <p>{amount} · Остаток {bc(item.afterMinor)}</p>
         <small>{time}</small>
-        {item.dividend && <p><Link to={'/operations/' + item.operationId + search} state={{fromWallet: true}}>
+        {item.dividend && <p><Link to={'/operations/' + item.operationId + search} state={{fromWallet: true, fromWalletHistory: true}}>
           {item.dividend.ticker} · за {period(item.dividend.day)} · Чек №{item.operationId}
         </Link></p>}
         {(item.kind === 'buy' || item.kind === 'sell') && <p>
@@ -96,10 +107,12 @@ export function ConnectedHistory({source, botId}: {source: ServerSource; botId: 
   const kind = params.get('kind') ?? '';
   const direction = params.get('direction') ?? '';
   const select = (name: string, value: string): void => {
+    if (value === (params.get(name) ?? '')) return;
     const next = new URLSearchParams(params);
+    next.delete('cursor');
     if (value) next.set(name, value);
     else next.delete(name);
-    void setParams(next, {replace: true, state});
+    void setParams(next, {replace: true, state: {...state, pagination: undefined}});
   };
   return <WalletScreen back={(): void => {void navigate(botId ? '/owner/bots/' + botId + '/wallet' : walletHome);}}>
     <h1>История операций</h1>
@@ -129,7 +142,10 @@ export function ConnectedOperation({source, operationId, botId}: {
   const terms = data?.transfer;
   const relatedId = data?.originalOperationId ?? data?.refundOperationId;
   const rewards = botId && data?.kind === 'reward' ? '/owner/bots/' + botId + '/rewards' : undefined;
-  const history = (): void => {void navigate('/wallet/history' + search, {replace: true});};
+  const history = (): void => {
+    if (state?.fromWalletHistory) void navigate(-1);
+    else void navigate('/wallet/history' + search, {replace: true});
+  };
   const back = (): void => {
     if (state?.fromWallet) void navigate(-1);
     else if (rewards) void navigate(rewards, {replace: true});

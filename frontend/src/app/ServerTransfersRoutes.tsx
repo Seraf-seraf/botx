@@ -92,7 +92,11 @@ export function ServerTransfersRoutes({source, admin}: {source: ServerSource; ad
   useBlocker((): boolean => Boolean(source.snapshot().transferBusy));
   if (params.has('botId') && (!validId(botId) || params.getAll('botId').length !== 1)) return <Navigate to="/balance" replace />;
   if (pathname === '/wallet') return <ConnectedWallet source={source} />;
-  if (pathname === '/wallet/history') return <ConnectedHistory source={source} botId={botId} />;
+  if (pathname === '/wallet/history') {
+    if (params.has('cursor') && (!validId(params.get('cursor')) || params.getAll('cursor').length !== 1))
+      return <Navigate to="/balance" replace />;
+    return <ConnectedHistory source={source} botId={botId} />;
+  }
   if (operation && validId(operation.params.id)) {
     return <ConnectedOperation source={source} operationId={operation.params.id} botId={botId} />;
   }

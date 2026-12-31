@@ -606,6 +606,18 @@ it('returns from the reward journal entry to the same page of the bot’s reward
   expect(await screen.findByText('За практику')).toBeVisible();
 });
 
+it('distinguishes the bot wallet history from the reward journal on its receipt', async (): Promise<void> => {
+  start(ownerPath + '/rewards/history', ({path}: Call): Response => {
+    if (path === ownerPath + '/rewards') return Response.json(rewardPage);
+    if (path === '/operations/8?botId=31') return Response.json(rewardEntry);
+    return Response.json({items: []});
+  });
+  await click(/За урок/);
+  await click('История операций');
+  await screen.findByRole('heading', {name: 'История операций'});
+  expect(window.location.hash).toBe('#/wallet/history?botId=31');
+});
+
 it('opens the source bot reward journal after losing both the reply and the status check', async (): Promise<void> => {
   const calls = start(ownerPath + '/rewards/new', ({path, method}: Call): Response => {
     if (path === '/recipients?q=%40student') return Response.json({items: [customer]});
