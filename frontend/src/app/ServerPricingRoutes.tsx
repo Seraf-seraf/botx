@@ -28,6 +28,7 @@ interface Result<T> {
   requestedAt: number;
   viewedAt: number;
   error?: string;
+  retrying?: boolean;
 }
 
 export function useLiveData<T>(request: Request<T> | undefined): {
@@ -79,8 +80,12 @@ export function useLiveData<T>(request: Request<T> | undefined): {
     };
   }, [active, request, retry]);
   const current = result?.request === request ? result : undefined;
-  const refresh = (): void => setRetry((value: number): number => value + 1);
-  const notice = !request ? null : !current ? <LoadingState /> : current.error ? <div className={styles.section}>
+  const refresh = (): void => {
+    if (current?.error) setResult(current.data ? {...current, retrying: true} : undefined);
+    setRetry((value: number): number => value + 1);
+  };
+  const notice = !request ? null : !current ? <LoadingState /> : current.retrying ?
+    <p role="status">Обновляем данные…</p> : current.error ? <div className={styles.section}>
     <p role="alert">{current.error}{current.data ? ' Показаны последние полученные значения.' : ''}</p>
     <Button variant="secondary" onClick={refresh}>Повторить</Button>
   </div> : null;

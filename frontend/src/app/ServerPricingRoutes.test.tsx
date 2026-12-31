@@ -160,6 +160,41 @@ it('does not present malformed values as zero and replaces the chart on retry', 
   await waitFor((): void => {expect(document.querySelector('polyline')?.getAttribute('points')?.split(' ')).toHaveLength(2);});
 });
 
+it.each([false, true])('shows one pending market retry and restores the list (cached: %s)', async (cached: boolean): Promise<void> => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve): void => {finish = resolve;});
+  let fail = !cached;
+  const calls = start('/markets', (): Promise<Response> | Response => {
+    if (!fail) return Response.json({items: [{...quote, ticker: 'FIRST'}]});
+    if (calls.length === (cached ? 2 : 1)) throw new TypeError('Failed to fetch');
+    return pending;
+  });
+  if (cached) {
+    await screen.findByText('FIRST');
+    fail = true;
+    fireEvent.focus(window);
+  }
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось обновить данные.');
+  const beforeRetry = calls.length;
+  const retry = screen.getByRole('button', {name: 'Повторить'});
+  fireEvent.click(retry);
+  fireEvent.click(retry);
+  expect(calls).toHaveLength(beforeRetry + 1);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('button', {name: 'Повторить'})).toBeNull();
+  if (cached) {
+    expect(screen.getByText('FIRST')).toBeVisible();
+    expect(screen.getByText('Обновляем данные…')).toBeVisible();
+  } else {
+    expect(screen.getByRole('status', {name: 'Загрузка котировок'})).toBeVisible();
+  }
+  await act(async (): Promise<void> => {finish(Response.json({items: [quote]}));});
+  expect(await screen.findByRole('link', {name: /REAL/})).toBeVisible();
+  expect(screen.queryByText('FIRST')).toBeNull();
+  expect(screen.queryByText('Обновляем данные…')).toBeNull();
+  expect(screen.queryByRole('status', {name: 'Загрузка котировок'})).toBeNull();
+});
+
 it('pauses market requests for long searches until the query fits the limit', async (): Promise<void> => {
   const calls = start('/markets', () => Response.json({items: [quote]}));
   await screen.findByRole('link', {name: /REAL/});
