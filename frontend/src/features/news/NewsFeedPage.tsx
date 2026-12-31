@@ -146,13 +146,15 @@ export function ConnectedFeed({items, system = false, botName, children}: {
     </button>}
     {!botName && filter}
     {items.map((item: NewsArticle): ReactElement => <PublicationCard key={item.publicationId} publication={item} />)}
-    {!items.length && <EmptyState icon="briefcase" title="Публикаций пока нет"
-      description={feed === 'subscriptions' && !botName ? 'Подпишись на ботов, чтобы видеть их новости.' : undefined}>
+    {!items.length && (category && !botName ? <EmptyState icon="briefcase" title="В этой категории нет публикаций">
+      <Button onClick={(): void => set('category', '')}>Сбросить категорию</Button>
+    </EmptyState> : <EmptyState icon="briefcase" title="Публикаций пока нет"
+      description={feed === 'subscriptions' && !botName ? 'Здесь появятся новости ботов из ваших подписок.' : undefined}>
       {!system && !botName && <Button onClick={(): void => {
         void navigate('/news/bots?find=1&' + origin, {state: {newsBack: true}});
       }}>Найти ботов</Button>}
       <Button variant={system || botName ? 'primary' : 'secondary'} onClick={allNews}>Все новости</Button>
-    </EmptyState>}
+    </EmptyState>)}
     {children}
     {botName && <>
       <button className={styles.navigation} type="button" onClick={(): void => {

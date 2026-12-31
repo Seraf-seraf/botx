@@ -246,6 +246,20 @@ it.each(['Подписки', 'Портфель'])('returns from %s to all news, 
   await screen.findByRole('heading', {name: 'Профиль'});
 });
 
+it('clears only the empty news category without changing subscriptions', async (): Promise<void> => {
+  const calls: string[] = [];
+  start('/news?feed=subscriptions&category=incident', (path: string, method: string): Response => {
+    calls.push(method + ' ' + path);
+    return Response.json({items: path === '/news?feed=subscriptions' ? [article] : []});
+  });
+  await screen.findByText('В этой категории нет публикаций');
+  expect(screen.queryByText(/Подпишись/)).toBeNull();
+  await click('Сбросить категорию');
+  expect(await screen.findByText('Уроки')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Подписки'})).toHaveAttribute('aria-pressed', 'true');
+  expect(calls).toEqual(['GET /news?feed=subscriptions&category=incident', 'GET /news?feed=subscriptions']);
+});
+
 it('keeps the news tabs operable during loading and after a failed request', async (): Promise<void> => {
   let finish: (value: Response) => void;
   const pending = new Promise<Response>((resolve): void => {finish = resolve;});
