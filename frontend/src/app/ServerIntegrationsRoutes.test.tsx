@@ -498,7 +498,7 @@ it('reviews the selected bot, exact changes and reset before confirming its divi
   expect(link).not.toHaveTextContent('№');
   fireEvent.click(link);
   expect(await screen.findByRole('heading', {name: 'Изменить дивиденды @study_bot'})).toBeVisible();
-  expect(screen.getByText('С 00:00 03.01.2027 UTC')).toBeVisible();
+  expect(screen.getByRole('time')).toHaveAttribute('datetime', '2027-01-03T00:00:00Z');
   expect(screen.getByText('Включено по умолчанию → Выключено')).toBeVisible();
   expect(screen.getByText('1% по умолчанию → 0%')).toBeVisible();
   expect(screen.getByText('3,5% → 2% по умолчанию')).toBeVisible();

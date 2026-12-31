@@ -100,7 +100,7 @@ it('reviews the next UTC policy, resets a rate and catches a stale revision', as
   fireEvent.change(screen.getByLabelText('Максимальный бонус, %'), {target: {value: '1,5'}});
   fireEvent.change(screen.getByLabelText('Причина'), {target: {value: 'Смена ставок'}});
   fireEvent.click(screen.getByText('Проверить изменения'));
-  expect(screen.getByText(/06.03.2026 UTC/)).toBeVisible();
+  expect(screen.getByRole('time')).toHaveAttribute('datetime', '2026-03-06T00:00:00Z');
   expect(screen.getByText('0% → 1% по умолчанию')).toBeVisible();
   fireEvent.click(screen.getByText('Подтвердить'));
   expect(await screen.findByText(/Данные изменились/)).toBeVisible();
@@ -130,11 +130,11 @@ it('separates active rates from the draft and renews the review at UTC midnight'
     fireEvent.change(screen.getByLabelText('Причина'), {target: {value: 'Смена ставок'}});
     fireEvent.click(screen.getByText('Проверить изменения'));
     expect(screen.getByText('3% → 4%')).toBeVisible();
-    expect(screen.getByText(/06.03.2026 UTC/)).toBeVisible();
+    expect(screen.getByRole('time')).toHaveAttribute('datetime', '2026-03-06T00:00:00Z');
     await act(async () => {await vi.advanceTimersByTimeAsync(1000);});
     expect(send).not.toHaveBeenCalled();
     expect(screen.queryByText('Подтвердить')).toBeNull();
-    expect(screen.getByText(/07.03.2026 UTC/)).toBeVisible();
+    expect(screen.getByRole('time')).toHaveAttribute('datetime', '2026-03-07T00:00:00Z');
     expect(screen.getByLabelText('Базовая ставка, %')).toHaveValue('4');
     expect(screen.getByText(/База 3%/)).toBeVisible();
     fireEvent.click(screen.getByText('Проверить изменения'));

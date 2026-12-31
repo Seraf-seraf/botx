@@ -6,7 +6,7 @@ import {agentLabel, isBotDividendIntent} from '../../shared/data/integrations-cl
 import type {AgentIntent, IntegrationsClient, SubmitIntegration} from '../../shared/data/integrations-client';
 import {Button} from '../../shared/ui/Button';
 import {groups} from '../admin/EconomySettingsForm';
-import {period} from '../dividends/DividendViews';
+import {DividendStart} from '../dividends/DividendViews';
 import {ArticleByline, ArticleText} from '../news/PublicationPage';
 import {ConnectedTradeReceipt} from '../trading/TradeReceipt';
 import {Calculation} from '../trading/TradeSheet';
@@ -124,7 +124,7 @@ function AdminTerms({item}: {item: Extract<AgentIntent, {audience: 'admin'}>}): 
   if (isBotDividendIntent(item)) {
     const {before, resetValues, values, clear, reason, expectedDividendDay} = item.terms;
     return <div className={styles.card}>
-      <strong>С 00:00 {period(expectedDividendDay)}</strong>
+      <strong>С <DividendStart day={expectedDividendDay} /></strong>
       {groups.dividends.fields.map(([name, label]): ReactElement | null => {
         if (values?.[name] === undefined && !clear?.includes(name)) return null;
         const fallback = resetValues[name]!;

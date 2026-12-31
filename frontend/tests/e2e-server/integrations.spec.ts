@@ -239,7 +239,9 @@ async function manageBotDividends(owner: Account, admin: Account, moderator: Age
   await page.getByRole('link', {name: title}).click();
   await expect(page.getByRole('heading', {name: title})).toBeVisible();
   await expect(page.getByText(reason, {exact: true})).toBeVisible();
-  await expect(page.getByText('С 00:00 ' + custom.effectiveDay.split('-').reverse().join('.') + ' UTC')).toBeVisible();
+  const start = page.getByRole('time');
+  await expect(start).toHaveAttribute('datetime', custom.effectiveDay + 'T00:00:00Z');
+  await expect(start).toBeVisible();
   await expect(page.getByText('1,25% → 1,5%')).toBeVisible();
   await expect(page.getByText('5% → 2% по умолчанию')).toBeVisible();
   await capture(page, 'bot-dividends');

@@ -25,7 +25,7 @@ function query(sql: string): string {
 }
 
 async function open(browser: Browser, id: number, path: string): Promise<Page> {
-  const page = await browser.newPage({viewport: {width: 390, height: 844}});
+  const page = await browser.newPage({viewport: {width: 390, height: 844}, timezoneId: 'Asia/Omsk'});
   const fields = new URLSearchParams({
     auth_date: String(Math.floor(Date.now() / 1000)), query_id: randomUUID(), user: JSON.stringify({id}),
   });
@@ -69,8 +69,9 @@ async function openSettings(page: Page, role: 'button' | 'link'): Promise<BotDiv
   const settings = await readSettings(reply);
   await expect(page.getByRole('heading', {name: 'Дивиденды @example_bot', exact: true})).toBeVisible();
   await expect(page.getByText(/из кошелька бота.*только его выплаты/)).toBeVisible();
-  await expect(page.getByText(settings.effectiveDay.split('-').reverse().join('.') + ' UTC')).toBeVisible();
-  await expect(page.getByText(/00:00/)).toBeVisible();
+  const start = page.getByRole('time');
+  await expect(start).toHaveAttribute('datetime', settings.effectiveDay + 'T00:00:00Z');
+  await expect(start).toHaveText(/, 06:00$/);
   await expect(page.getByText(/В плане/)).toHaveCount(0);
   return settings;
 }

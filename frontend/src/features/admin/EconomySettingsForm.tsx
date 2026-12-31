@@ -2,7 +2,7 @@ import {botDividendSettingsPath} from '../../shared/data/dividends-client';
 import type {BotDividendSettings} from '../../shared/data/dividends-client';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {ReactElement} from 'react';
-import {period} from '../dividends/DividendViews';
+import {DividendStart} from '../dividends/DividendViews';
 import {Button} from '../../shared/ui/Button';
 import {Card} from '../../shared/ui/Card';
 import {useWalletData} from '../wallet/WalletPage';
@@ -273,11 +273,11 @@ function SettingsForm({source, group, botId}: SettingsProps): ReactElement {
         </p>
         <p className={styles.caption}>
           {currentPolicy.enabled ? <>
-            Сегодня начисление включено. База {readable('rate', currentPolicy.baseRate)},
+            Сейчас начисление включено. База {readable('rate', currentPolicy.baseRate)},
             бонус до {readable('rate', currentPolicy.maxBonusRate)}, доля издержек {readable('rate', currentPolicy.costShareRate)}.
-          </> : 'Сегодня начисление отключено.'}
+          </> : 'Сейчас начисление отключено.'}
         </p>
-        <strong>Настройки с 00:00 {period(effectiveDay)}</strong>
+        <strong>Настройки с <DividendStart day={effectiveDay} /></strong>
       </div>}
       {group === 'start' && <p className={styles.caption}>Новая сумма действует со следующего начисления.</p>}
       {group === 'issuance' && <p className={styles.caption}>Каждый выпуск BC нужно подтвердить отдельно.</p>}

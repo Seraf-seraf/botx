@@ -19,6 +19,14 @@ export function period(day: string): string {
   return day.split('-').reverse().join('.') + ' UTC';
 }
 
+export function DividendStart({day}: {day: string}): ReactElement {
+  const start = day + 'T00:00:00Z';
+  const local = new Date(start).toLocaleString('ru-RU', {
+    day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+  });
+  return <time dateTime={start}>{local.replace(' в ', ', ')}</time>;
+}
+
 function percent(value: string): string {
   return value.replace('.', ',') + '%';
 }

@@ -37,6 +37,10 @@ it('reads only the selected bot and submits explicit zero rates with both initia
   expect(read.mock.calls.map(([url]) => url)).toEqual([path]);
   expect(screen.getByRole('heading', {name: 'Дивиденды @market_bot'})).toBeVisible();
   expect(screen.getByText(/из кошелька бота.*только его выплаты/)).toBeVisible();
+  expect(screen.getByText('Сейчас начисление отключено.')).toBeVisible();
+  const midnight = new Date('2026-03-06T00:00:00Z');
+  const localTime = midnight.toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+  expect(screen.getByRole('time')).toHaveTextContent(`${midnight.getDate()} марта, ${localTime}`);
   expect(base).toHaveValue('');
   expect(base).toHaveAttribute('placeholder', '1');
   expect(screen.getByLabelText('Доля издержек на бонус, %')).toHaveAttribute('placeholder', '66,67');
@@ -48,7 +52,7 @@ it('reads only the selected bot and submits explicit zero rates with both initia
   fireEvent.change(screen.getByLabelText('Начисление дивидендов'), {target: {value: 'false'}});
   expect(screen.queryByText(/В плане/)).toBeNull();
   review();
-  expect(screen.getByText(/06.03.2026 UTC/)).toBeVisible();
+  expect(screen.getByRole('time')).toHaveAttribute('datetime', '2026-03-06T00:00:00Z');
   expect(screen.getByText(/1% .*→ 0%/)).toBeVisible();
   expect(screen.getByText('Включено по умолчанию → Выключено')).toBeVisible();
   expect(send).not.toHaveBeenCalled();
@@ -193,8 +197,8 @@ it('reloads a response that arrived after the UTC day changed', async () => {
   }).mockResolvedValue({...settings, effectiveDay: '2026-03-07',
     current: {...settings.current, day: '2026-03-06', enabled: true}});
   render(<EconomySettingsForm source={source} group="dividends" botId="17" />);
-  expect(await screen.findByText(/07.03.2026 UTC/)).toBeVisible();
-  expect(screen.getByText(/Сегодня начисление включено/)).toBeVisible();
+  expect(await screen.findByText(/Сейчас начисление включено/)).toBeVisible();
+  expect(screen.getByRole('time')).toHaveAttribute('datetime', '2026-03-07T00:00:00Z');
   expect(read).toHaveBeenCalledTimes(2);
 });
 
