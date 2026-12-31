@@ -6,7 +6,9 @@ import styles from './Integrations.module.css';
 const demoFields = {
   quotes: 'Котировки', history: 'Своя история', rewards: 'Награды', payments: 'Запросы оплаты', transfers: 'Переводы',
 };
-export const apiFields: Record<ApiScope, string> = {...demoFields, refunds: 'Возвраты', publications: 'Публикации'};
+export const apiFields: Record<ApiScope, string> = {
+  ...demoFields, refunds: 'Возвраты', publications: 'Публикации', dividends: 'Управление дивидендами',
+};
 
 export function ScopeFields({scopes, onChange, scopeSet}: {
   scopes: readonly ApiScope[]; onChange: (scopes: readonly ApiScope[]) => void;
@@ -31,6 +33,7 @@ export function AgentRights({admin = false}: {admin?: boolean}): ReactElement {
   const rights = admin ? [
     ['Чтение данных', 'Доступные администратору сводки, аудит, заявки и рынки'],
     ['Управление биржей', 'Листинг, торги, настройки и комиссии с вашим подтверждением'],
+    ['Дивиденды ботов', 'Изменение настроек любого бота с вашим подтверждением'],
     ['Эмиссия и корректировки BC', 'Только после вашего подтверждения каждой операции'],
   ] : [
     ['Чтение данных', 'Всё, что доступно вашему аккаунту игрока'],

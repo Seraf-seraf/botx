@@ -112,7 +112,11 @@ func (c *BotTools) Operation(ctx context.Context, a AgentAccess, q BotOperationQ
 	case q.ID != nil && q.PaymentID == nil && q.RequestID == "":
 		return c.Money.BotReceipt(ctx, p, *q.ID)
 	case q.RequestID != "" && q.ID == nil && q.PaymentID == nil:
-		return c.Money.BotRequest(ctx, p, q.RequestID)
+		result, err := c.Money.BotRequest(ctx, p, q.RequestID)
+		if errors.Is(err, payments.ErrOtherRequest) {
+			return c.dividendRequest(ctx, a, q.RequestID)
+		}
+		return result, err
 	}
 	return nil, economy.ErrInvalid
 }

@@ -11,7 +11,8 @@ import (
 
 type Event struct {
 	ID         int64           `json:"id,string"`
-	Actor      int64           `json:"actorId,string"`
+	Actor      int64           `json:"actorId,string,omitempty"`
+	ActorBotID int64           `json:"actorBotId,string,omitempty"`
 	Kind       string          `json:"kind"`
 	Reason     string          `json:"reason"`
 	Parameters json.RawMessage `json:"parameters"`
@@ -23,7 +24,7 @@ func (s *Service) Audit(ctx context.Context, p identity.Principal, cursor, id, o
 	if !identity.Can(p, identity.ReadAudit) {
 		return nil, identity.ErrForbidden
 	}
-	rows, err := s.db.Query(ctx, `SELECT id,actor_id,kind,reason,parameters,result,created_at FROM admin_audit
+	rows, err := s.db.Query(ctx, `SELECT id,COALESCE(actor_id,0),COALESCE(actor_bot_id,0),kind,reason,parameters,result,created_at FROM admin_audit
  WHERE ($1::bigint=0 OR id<$1) AND ($2::bigint=0 OR id=$2) AND ($3::bigint=0 OR result->>'operationId'=$3::bigint::text) ORDER BY id DESC LIMIT 20`, cursor, id, operationID)
 	if err != nil {
 		return nil, err

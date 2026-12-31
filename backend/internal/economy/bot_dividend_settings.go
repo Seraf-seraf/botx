@@ -12,6 +12,25 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+var ErrDividendSettingsChanged = errors.New("bot dividend settings changed")
+
+// DividendBot carries a connection's live permission check into the same
+// transaction as the policy read, write or replay.
+type DividendBot struct {
+	ID      int64
+	CheckTx func(context.Context, pgx.Tx) error
+}
+
+func (b DividendBot) authorize(ctx context.Context, tx pgx.Tx) (string, error) {
+	if b.ID <= 0 || b.CheckTx == nil {
+		return "", identity.ErrForbidden
+	}
+	if err := b.CheckTx(ctx, tx); err != nil {
+		return "", err
+	}
+	return (Actor{BotID: b.ID}).AuthorizeBotTx(ctx, tx, b.ID)
+}
+
 type BotDividendPolicy struct {
 	Day           string `json:"day"`
 	Enabled       bool   `json:"enabled"`
@@ -84,6 +103,18 @@ func readBotDividendDay(ctx context.Context, tx pgx.Tx, botID int64, day string)
 }
 
 func (s *Service) BotDividendSettings(ctx context.Context, p identity.Principal, botID int64) (BotDividendSettings, error) {
+	return s.botDividendSettings(ctx, botID, func(tx pgx.Tx) (string, error) {
+		return authorizeBotDividends(ctx, tx, p, botID)
+	})
+}
+
+func (s *Service) OwnBotDividendSettings(ctx context.Context, bot DividendBot) (BotDividendSettings, error) {
+	return s.botDividendSettings(ctx, bot.ID, func(tx pgx.Tx) (string, error) {
+		return bot.authorize(ctx, tx)
+	})
+}
+
+func (s *Service) botDividendSettings(ctx context.Context, botID int64, authorize func(pgx.Tx) (string, error)) (BotDividendSettings, error) {
 	if botID <= 0 {
 		return BotDividendSettings{}, ErrInvalid
 	}
@@ -92,7 +123,7 @@ func (s *Service) BotDividendSettings(ctx context.Context, p identity.Principal,
 		return BotDividendSettings{}, err
 	}
 	defer tx.Rollback(ctx)
-	username, err := authorizeBotDividends(ctx, tx, p, botID)
+	username, err := authorize(tx)
 	if err != nil {
 		return BotDividendSettings{}, err
 	}
@@ -129,7 +160,7 @@ func botDividendField(key string) bool {
 }
 
 func (c BotDividendChange) valid() bool {
-	if !c.Confirmed || strings.TrimSpace(c.Reason) == "" || strings.ContainsRune(c.Reason, 0) ||
+	if strings.TrimSpace(c.Reason) == "" || strings.ContainsRune(c.Reason, 0) ||
 		c.Revision == nil || *c.Revision < 0 || c.ExpectedDefaultRevision == nil || *c.ExpectedDefaultRevision < 0 ||
 		len(c.Values)+len(c.Clear) == 0 {
 		return false
@@ -150,41 +181,89 @@ func (c BotDividendChange) valid() bool {
 	return true
 }
 
-func (s *Service) ChangeBotDividends(ctx context.Context, p identity.Principal, botID int64, c BotDividendChange) (Result, error) {
+func (c BotDividendChange) patch(draft BotDividendSettings) (map[string]string, error) {
+	if *c.Revision != draft.Revision || *c.ExpectedDefaultRevision != draft.DefaultRevision || c.ExpectedDividendDay != draft.EffectiveDay {
+		return nil, ErrDividendSettingsChanged
+	}
+	v := maps.Clone(draft.Values)
+	for _, k := range c.Clear {
+		if v[k] == "" {
+			return nil, ErrInvalid
+		}
+		delete(v, k)
+	}
+	maps.Copy(v, c.Values)
+	return v, nil
+}
+
+// PreviewBotDividendsTx binds a new admin proposal to the exact settings
+// shown in the Mini App. Confirmation checks both revisions and UTC day again.
+func (s *Service) PreviewBotDividendsTx(ctx context.Context, tx pgx.Tx, p identity.Principal, botID int64, c BotDividendChange) (BotDividendSettings, error) {
+	if !identity.Can(p, identity.WriteSettings) {
+		return BotDividendSettings{}, identity.ErrForbidden
+	}
 	if botID <= 0 || !c.valid() {
+		return BotDividendSettings{}, ErrInvalid
+	}
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM economy_settings WHERE singleton FOR SHARE"); err != nil {
+		return BotDividendSettings{}, err
+	}
+	username, err := authorizeBotDividends(ctx, tx, p, botID)
+	if err != nil {
+		return BotDividendSettings{}, err
+	}
+	draft, err := readBotDividendDay(ctx, tx, botID, s.instant().AddDate(0, 0, 1).Format(time.DateOnly))
+	if err != nil {
+		return BotDividendSettings{}, err
+	}
+	if _, err = c.patch(draft); err != nil {
+		return BotDividendSettings{}, err
+	}
+	draft.Username = username
+	return draft, nil
+}
+
+func (s *Service) ChangeBotDividends(ctx context.Context, p identity.Principal, botID int64, c BotDividendChange) (Result, error) {
+	return s.changeBotDividends(ctx, Actor{UserID: p.ID}, botID, c, func(tx pgx.Tx) error {
+		_, err := authorizeBotDividends(ctx, tx, p, botID)
+		return err
+	})
+}
+
+func (s *Service) ChangeOwnBotDividends(ctx context.Context, bot DividendBot, c BotDividendChange) (Result, error) {
+	return s.changeBotDividends(ctx, Actor{BotID: bot.ID}, bot.ID, c, func(tx pgx.Tx) error {
+		_, err := bot.authorize(ctx, tx)
+		return err
+	})
+}
+
+func (s *Service) changeBotDividends(ctx context.Context, actor Actor, botID int64, c BotDividendChange, authorize func(pgx.Tx) error) (Result, error) {
+	if botID <= 0 || !c.Confirmed || !c.valid() {
 		return Result{}, ErrInvalid
 	}
 	input := struct {
 		BotID int64 `json:"botId,string"`
 		BotDividendChange
 	}{botID, c}
-	authorize := func(tx pgx.Tx) error {
-		_, err := authorizeBotDividends(ctx, tx, p, botID)
-		return err
-	}
-	return s.executeAuthorized(ctx, p, c.RequestID, "settings", input, authorize, func(l *ledger) (Result, error) {
+	return s.executeAuthorized(ctx, actor, c.RequestID, "settings", input, authorize, func(l *ledger) (Result, error) {
 		l.reason = c.Reason
 		draft, err := readBotDividendDay(ctx, l.tx, botID, l.dividendDay())
 		if err != nil {
 			return Result{}, err
 		}
 		r := Result{BotID: botID, Revision: draft.Revision, Created: l.at}
-		if *c.Revision != draft.Revision || *c.ExpectedDefaultRevision != draft.DefaultRevision || c.ExpectedDividendDay != draft.EffectiveDay {
+		v, err := c.patch(draft)
+		if errors.Is(err, ErrDividendSettingsChanged) {
 			r.Status, r.Code = "rejected", "stale"
 			return r, nil
 		}
-		v := draft.Values
-		r.Before, err = json.Marshal(v)
 		if err != nil {
 			return Result{}, err
 		}
-		for _, k := range c.Clear {
-			if v[k] == "" {
-				return Result{}, ErrInvalid
-			}
-			delete(v, k)
+		r.Before, err = json.Marshal(draft.Values)
+		if err != nil {
+			return Result{}, err
 		}
-		maps.Copy(v, c.Values)
 		r.After, err = json.Marshal(v)
 		if err != nil {
 			return Result{}, err

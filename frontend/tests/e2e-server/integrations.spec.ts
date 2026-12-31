@@ -4,6 +4,7 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {expect, test} from '@playwright/test';
 import type {Browser, Page, Request, Response, Route} from '@playwright/test';
 import type {ExecutionQuote, PersonalReceipt, TradeResult} from '../../src/shared/data/contracts';
+import type {BotDividendSettings} from '../../src/shared/data/dividends-client';
 import type {Session} from '../../src/shared/data/economy-client';
 import type {AgentIntent, BotConnection} from '../../src/shared/data/integrations-client';
 import type {RegisteredBot} from '../../src/shared/data/owner-contracts';
@@ -181,12 +182,17 @@ async function connectBot(owner: Account, botId: string): Promise<{mask: string;
   await page.getByRole('checkbox', {name: /Запросы оплаты/}).check();
   await page.getByRole('checkbox', {name: /Своя история/}).check();
   await page.getByRole('checkbox', {name: /Публикации/}).check();
+  const dividends = page.getByRole('checkbox', {name: /Управление дивидендами/});
+  await expect(dividends).not.toBeChecked();
+  await dividends.check();
   await capture(page, 'key-permissions');
   await click(page, 'Сохранить доступ');
+  await expect(page.getByText('Управление дивидендами', {exact: true})).toBeVisible();
   const issued = response(page, '/owner/bots/' + botId + '/keys');
   await click(page, 'Подтвердить');
   const result: {connection: BotConnection; key: string} = await (await issued).json();
   expect(result.connection.botId).toBe(botId);
+  expect(result.connection.scopes).toContain('dividends');
   expect(await page.locator('code').textContent() === result.key).toBe(true);
   const wallet = await page.request.get('/api/bot/v1/wallet', {headers: {authorization: 'Bearer ' + result.key}});
   expect(wallet.status()).toBe(200);
@@ -200,6 +206,52 @@ async function connectBot(owner: Account, botId: string): Promise<{mask: string;
   expect(await page.evaluate((): string => JSON.stringify(sessionStorage) + JSON.stringify(localStorage))
     .then((storage: string): boolean => storage.includes(result.key))).toBe(false);
   return {mask: result.connection.mask, key: result.key};
+}
+
+async function manageBotDividends(owner: Account, admin: Account, moderator: Agent, botId: string, key: string): Promise<void> {
+  const bot: Agent = {audience: 'bot', token: key};
+  const read = 'get_bot_dividend_settings';
+  const write = 'set_bot_dividend_settings';
+  const path = '/bots/' + botId + '/dividends/settings';
+  const initial = tool<BotDividendSettings>(bot, read);
+  expect(initial).toEqual(await api<BotDividendSettings>(owner, path));
+  expect(initial).toMatchObject({botId, username: 'study_news_bot', revision: '0'});
+  const values = {dividendBaseRate: '1.25', dividendMaxBonusRate: '5'};
+  const saved = tool<{revision: string}>(bot, write, {
+    requestId: randomUUID(), reason: 'Ставки StudyBot', values,
+    expectedRevision: initial.revision, expectedDefaultRevision: initial.defaultRevision, expectedDividendDay: initial.effectiveDay,
+  });
+  expect(saved).toMatchObject({status: 'confirmed', botId});
+  expect(saved.revision).not.toBe(initial.revision);
+  const custom = tool<BotDividendSettings>(moderator, read, {botId});
+  expect(custom).toEqual({...initial, revision: saved.revision, values});
+
+  const requestId = randomUUID();
+  const reason = 'Изменить базовую ставку и вернуть общий бонус';
+  const proposal = tool<Proposal>(moderator, write, {
+    botId, requestId, reason, values: {dividendBaseRate: '1.5'}, clear: ['dividendMaxBonusRate'],
+    expectedRevision: custom.revision, expectedDefaultRevision: custom.defaultRevision, expectedDividendDay: custom.effectiveDay,
+  });
+  expect(proposal).toMatchObject({requestId, kind: write, status: 'pending_confirmation'});
+  const page = admin.page;
+  await page.goto(mcp);
+  const title = 'Изменить дивиденды @study_news_bot';
+  await page.getByRole('link', {name: title}).click();
+  await expect(page.getByRole('heading', {name: title})).toBeVisible();
+  await expect(page.getByText(reason, {exact: true})).toBeVisible();
+  await expect(page.getByText('С 00:00 ' + custom.effectiveDay.split('-').reverse().join('.') + ' UTC')).toBeVisible();
+  await expect(page.getByText('1,25% → 1,5%')).toBeVisible();
+  await expect(page.getByText('5% → 2% по умолчанию')).toBeVisible();
+  await capture(page, 'bot-dividends');
+  expect(await api<BotDividendSettings>(owner, path)).toEqual(custom);
+  await click(page, 'Подтвердить');
+  await expect(page.getByRole('heading', {name: 'Поручение выполнено'})).toBeVisible();
+  const confirmed = tool<Proposal & {result: {revision: string}}>(moderator, 'get_operation', {requestId});
+  expect(confirmed).toMatchObject({intentId: proposal.intentId, kind: write, status: 'confirmed'});
+  expect(confirmed.result.revision).not.toBe(custom.revision);
+  const updated = {...custom, revision: confirmed.result.revision, values: {dividendBaseRate: '1.5'}};
+  expect(tool<BotDividendSettings>(bot, read)).toEqual(updated);
+  expect(await api<BotDividendSettings>(owner, path)).toEqual(updated);
 }
 
 async function publishBotNews(owner: Account, reader: Account, admin: Account, moderator: Agent, botId: string, key: string): Promise<void> {
@@ -474,6 +526,7 @@ test('integrations initial', async ({browser}: {browser: Browser}): Promise<void
   const botConnection = await connectBot(owner, bot.botId);
   const moderator = await consent(admin.page, 'admin');
   await publishBotNews(owner, player, admin, moderator, bot.botId, botConnection.key);
+  await manageBotDividends(owner, admin, moderator, bot.botId, botConnection.key);
   const agent = await consent(player.page, 'client');
   const before = operations().split('|').map(Number);
   const trade = await tradeOnce(player, owner, agent, market.marketId);

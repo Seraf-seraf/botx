@@ -2,7 +2,7 @@ import {Pagination} from '../../shared/ui/Pagination';
 import {useEffect, useRef, useState} from 'react';
 import type {ChangeEvent, FormEvent, ReactElement, RefObject} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
-import {activeFor, agentLabel, AgentLoginError, finishAgentLogin} from '../../shared/data/integrations-client';
+import {activeFor, agentLabel, AgentLoginError, finishAgentLogin, isBotDividendIntent} from '../../shared/data/integrations-client';
 import type {AgentConnection, AgentIntent, Authorization, IntegrationsClient, SubmitIntegration} from '../../shared/data/integrations-client';
 import {intentExpiresAtMs, intentName, tradeDeadlineMs, useExpired, useTradeClock} from './AgentConfirmationPage';
 import type {AppDataSource, AppSnapshot} from '../../shared/data/contracts';
@@ -307,7 +307,7 @@ export function ConnectedAgentAccess({userId, admin, client, submit, agents, int
 
   const link = (i: AgentIntent): ReactElement => <Link className={styles.intent} key={i.id} to={'/integrations/mcp/intents/' + i.id}>
     <strong>{intentName(i)}</strong>
-    <small>{agentLabel(i.clientId)} · №{i.id} · {i.status === 'pending' ? 'до ' + new Date(intentExpiresAtMs(i)).toLocaleTimeString('ru-RU') :
+    <small>{agentLabel(i.clientId)}{!isBotDividendIntent(i) && ' · №' + i.id} · {i.status === 'pending' ? 'до ' + new Date(intentExpiresAtMs(i)).toLocaleTimeString('ru-RU') :
       {confirmed: 'Выполнено', declined: 'Отклонено', rejected: 'Отказ', expired: 'Срок истёк'}[i.status]}</small>
   </Link>;
   return <section className={styles.page}>

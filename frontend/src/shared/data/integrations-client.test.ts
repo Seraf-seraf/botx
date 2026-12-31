@@ -44,6 +44,51 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
+describe('bot dividend proposals', () => {
+  const terms = {
+    requestId: intentRequestId, botId: '23', username: 'market_bot', reason: 'Смена ставок',
+    expectedRevision: '0', expectedDefaultRevision: '0', expectedDividendDay: '2027-01-03', before: {},
+    resetValues: {dividendEnabled: 'true', dividendBaseRate: '1', dividendMaxBonusRate: '2', dividendCostShareRate: '66.67'},
+    values: {dividendEnabled: 'false', dividendBaseRate: '100'},
+  };
+  const proposal = {
+    id: '71', requestId: intentRequestId, connectionId: '2', clientId: 'chatgpt', userId: '1',
+    target: '23', revision: '1', expiresAt: '2027-01-02T00:00:00Z', audience: 'admin',
+    kind: 'set_bot_dividend_settings', status: 'pending', terms,
+  };
+
+  function read(changes: Record<string, unknown>, admin = true): Promise<{item: AgentIntent; active: boolean}> {
+    const api = new EconomyClient(vi.fn());
+    vi.spyOn(api, 'request').mockResolvedValueOnce({...proposal, terms: {...terms, ...changes}})
+      .mockResolvedValueOnce({items: [{id: '2', ownerId: '1', revision: '1', clientId: 'chatgpt', audience: 'admin'}]});
+    const client = new IntegrationsClient(api, vi.fn());
+    client.open({id: '1', roles: admin ? ['admin'] : ['player']});
+    return client.intent('71', new AbortController().signal);
+  }
+
+  it('accepts both initial revisions and a reset without replacements', async (): Promise<void> => {
+    await expect(read({})).resolves.toMatchObject({active: true, item: proposal});
+    await expect(read({expectedRevision: '1', before: {dividendBaseRate: '0'},
+      values: undefined, clear: ['dividendBaseRate']})).resolves.toMatchObject({active: true});
+  });
+
+  it('denies a player the same proposal', async (): Promise<void> => {
+    await expect(read({}, false)).rejects.toThrow('Invalid integration response');
+  });
+
+  it.each([
+    {botId: '24'}, {username: '@invalid'}, {requestId: 'different'}, {expectedDefaultRevision: -1},
+    {expectedRevision: '-1'}, {expectedDividendDay: '2027-02-29'}, {reason: ' '},
+    {values: {}}, {before: null}, {resetValues: {dividendBaseRate: '1'}},
+    {values: {sellRate: '1'}}, {values: {dividendEnabled: 'yes'}}, {values: {dividendCostShareRate: '100.0001'}},
+    {clear: ['dividendMaxBonusRate']}, {before: {dividendBaseRate: '0'}, clear: ['dividendBaseRate']},
+    {before: {dividendMaxBonusRate: '2'}, clear: ['dividendMaxBonusRate', 'dividendMaxBonusRate']},
+    {publication: {}},
+  ])('does not present malformed terms %j', async (changes: Record<string, unknown>): Promise<void> => {
+    await expect(read(changes)).rejects.toThrow('Invalid integration response');
+  });
+});
+
 describe('IntegrationsClient trade intent consent', () => {
   it('includes the connection lookup delay in the client-side intent age', async () => {
     vi.stubGlobal('fetch', async (input: string): Promise<Response> => {

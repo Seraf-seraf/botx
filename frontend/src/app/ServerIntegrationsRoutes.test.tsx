@@ -279,6 +279,7 @@ it('manages the selected unlisted bot and only reveals the new key on first deli
   expect(screen.getByText(/StudyBot/)).toBeInTheDocument();
   expect(screen.getByRole('checkbox', {name: /Возвраты/})).not.toBeChecked();
   expect(screen.getByRole('checkbox', {name: /Публикации/})).not.toBeChecked();
+  expect(screen.getByRole('checkbox', {name: /Управление дивидендами/})).not.toBeChecked();
   fireEvent.click(screen.getByRole('checkbox', {name: /Запросы оплаты/}));
   fireEvent.click(screen.getByRole('checkbox', {name: /Публикации/}));
   await click('Сохранить доступ');
@@ -471,6 +472,59 @@ it('shows the signed-in administrator the exact economic proposal and receipt', 
     body: {expectedRevision: '1', requestId: expect.any(String)}}]);
 });
 
+const dividendIntent = {
+  id: '21', connectionId: '10', clientId: 'Portfolio', userId: '7', audience: 'admin',
+  kind: 'set_bot_dividend_settings', target: id, requestId: 'bot-dividends', status: 'pending', revision: '1',
+  expiresAt: new Date(Date.now() + 300_000).toISOString(),
+  terms: {
+    requestId: 'bot-dividends', botId: id, username: bot.username, expectedRevision: '4', expectedDefaultRevision: '0',
+    expectedDividendDay: '2027-01-03', reason: 'Смена ставок по заявке владельца',
+    before: {dividendMaxBonusRate: '3.5'},
+    resetValues: {dividendEnabled: 'true', dividendBaseRate: '1', dividendMaxBonusRate: '2', dividendCostShareRate: '66.67'},
+    values: {dividendEnabled: 'false', dividendBaseRate: '0'}, clear: ['dividendMaxBonusRate'],
+  },
+};
+
+it('reviews the selected bot, exact changes and reset before confirming its dividend settings', async (): Promise<void> => {
+  const calls: unknown[] = [];
+  start(mcp, (path, method, body): Response => {
+    if (path === agents) return Response.json({items: [{...agent, audience: 'admin'}]});
+    if (path === intents) return Response.json({items: [dividendIntent]});
+    if (path === intents + '/21') return Response.json(dividendIntent);
+    calls.push({path, method, body});
+    return Response.json({...dividendIntent, status: 'confirmed', revision: '2', result: {revision: '5'}});
+  }, '7', true);
+  const link = await screen.findByRole('link', {name: /Изменить дивиденды @study_bot/});
+  expect(link).not.toHaveTextContent('№');
+  fireEvent.click(link);
+  expect(await screen.findByRole('heading', {name: 'Изменить дивиденды @study_bot'})).toBeVisible();
+  expect(screen.getByText('С 00:00 03.01.2027 UTC')).toBeVisible();
+  expect(screen.getByText('Включено по умолчанию → Выключено')).toBeVisible();
+  expect(screen.getByText('1% по умолчанию → 0%')).toBeVisible();
+  expect(screen.getByText('3,5% → 2% по умолчанию')).toBeVisible();
+  expect(screen.queryByText(/Доля издержек/)).toBeNull();
+  expect(screen.getByText(dividendIntent.terms.reason)).toBeVisible();
+  expect(document.body).not.toHaveTextContent(/№|Версия|Ревизия|bot-dividends|9007199254740993/);
+  expect(screen.getByRole('button', {name: 'Отклонить'})).toBeEnabled();
+  expect(calls).toEqual([]);
+  await click('Подтвердить');
+  expect(await screen.findByText('Поручение выполнено')).toBeVisible();
+  expect(document.body).not.toHaveTextContent(/№|[Вв]ерсия|[Рр]евизия/);
+  expect(calls).toEqual([{path: intents + '/21/confirm', method: 'POST',
+    body: {expectedRevision: '1', requestId: expect.any(String)}}]);
+});
+
+it('asks for a fresh dividend proposal after a stale decision', async (): Promise<void> => {
+  start(card, (path, method): Response => {
+    if (path === agents) return Response.json({items: [{...agent, audience: 'admin'}]});
+    if (method === 'GET') return Response.json(dividendIntent);
+    return Response.json({...dividendIntent, status: 'rejected', revision: '2', result: {code: 'stale'}}, {status: 422});
+  }, '7', true);
+  await click('Подтвердить');
+  expect(await screen.findByText(/Настройки или дата изменились/)).toBeVisible();
+  expect(screen.queryByRole('button', {name: 'Подтвердить'})).toBeNull();
+});
+
 function financialProposal() {
   const terms = {requestId: 'mint', reason: 'Итоги конкурса', target: 'user', ownerId: '8',
     expectedRevision: '3', amountMinor: '500'};
@@ -508,12 +562,15 @@ it('shows the selected bot’s delivery and edits its scopes using the displayed
   await click('Настроить доступ');
   fireEvent.click(screen.getByRole('checkbox', {name: /Переводы/}));
   fireEvent.click(screen.getByRole('checkbox', {name: /Возвраты/}));
+  fireEvent.click(screen.getByRole('checkbox', {name: /Управление дивидендами/}));
   await click('Сохранить доступ');
   expect(screen.getByText('Возвраты')).toBeInTheDocument();
+  expect(screen.getByText('Управление дивидендами')).toBeVisible();
+  expect(screen.getByText(/Bot2Bot MCP.*только этого бота/)).toBeVisible();
   await click('Подтвердить');
   expect(await screen.findByText('Доступ сохранён')).toBeInTheDocument();
   expect(calls).toEqual([{path: connections + '/22', method: 'PATCH',
-    body: {expectedRevision: '1', requestId: expect.any(String), scopes: ['payments', 'transfers', 'refunds']}}]);
+    body: {expectedRevision: '1', requestId: expect.any(String), scopes: ['payments', 'transfers', 'refunds', 'dividends']}}]);
 });
 
 it('keeps revocation available while the list of proposals is down', async (): Promise<void> => {

@@ -88,14 +88,14 @@ type ledger struct {
 // Lock the policy first, then wallets in id order. READ COMMITTED gives a waiting
 // request a fresh snapshot for the replay check after acquiring this lock.
 func (s *Service) execute(ctx context.Context, p identity.Principal, key, kind string, input any, apply func(*ledger) (Result, error)) (Result, error) {
-	return s.executeAuthorized(ctx, p, key, kind, input, nil, apply)
+	return s.executeAuthorized(ctx, Actor{UserID: p.ID}, key, kind, input, nil, apply)
 }
 
 // Mutable access, such as bot ownership, must be checked before even an
 // exact replay. Keep the authorization lock until the receipt is committed.
-func (s *Service) executeAuthorized(ctx context.Context, p identity.Principal, key, kind string, input any, authorize func(pgx.Tx) error, apply func(*ledger) (Result, error)) (Result, error) {
+func (s *Service) executeAuthorized(ctx context.Context, a Actor, key, kind string, input any, authorize func(pgx.Tx) error, apply func(*ledger) (Result, error)) (Result, error) {
 	var r Result
-	if !requestKey.MatchString(key) {
+	if !a.valid() || !requestKey.MatchString(key) {
 		return r, ErrInvalid
 	}
 	params, err := json.Marshal(input)
@@ -108,7 +108,7 @@ func (s *Service) executeAuthorized(ctx context.Context, p identity.Principal, k
 		return r, err
 	}
 	defer tx.Rollback(ctx)
-	l := &ledger{ctx: ctx, tx: tx, actor: p.ID, key: key, kind: kind}
+	l := &ledger{ctx: ctx, tx: tx, actor: a.UserID, actorBot: a.BotID, key: key, kind: kind}
 	err = tx.QueryRow(ctx, "SELECT revision,values_json FROM economy_settings WHERE singleton FOR UPDATE").Scan(&l.revision, &l.settings)
 	if err != nil {
 		return r, err
@@ -119,7 +119,6 @@ func (s *Service) executeAuthorized(ctx context.Context, p identity.Principal, k
 		}
 	}
 	l.at = s.instant()
-	a := Actor{UserID: p.ID}
 	raw, old, err := a.Request(ctx, tx, key)
 	if err == nil {
 		if !bytes.Equal(old, hash[:]) {
@@ -158,7 +157,8 @@ func (s *Service) executeAuthorized(ctx context.Context, p identity.Principal, k
 		}
 	}
 	if kind != "grant" {
-		_, err = tx.Exec(ctx, `INSERT INTO admin_audit(actor_id,request_id,kind,reason,parameters,result) VALUES($1,$2,$3,$4,$5,$6)`, p.ID, key, kind, l.reason, params, r)
+		_, err = tx.Exec(ctx, `INSERT INTO admin_audit(actor_id,actor_bot_id,request_id,kind,reason,parameters,result)
+ VALUES(NULLIF($1::bigint,0),NULLIF($2::bigint,0),$3,$4,$5,$6,$7)`, a.UserID, a.BotID, key, kind, l.reason, params, r)
 		if err != nil {
 			return Result{}, err
 		}

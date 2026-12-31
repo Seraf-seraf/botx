@@ -106,7 +106,7 @@ func adminAllowed(p identity.Principal, kind string) bool {
 		return identity.Can(p, identity.ModerateListings)
 	case "open_market", "suspend_market", "resume_market", "delist_market":
 		return identity.Can(p, identity.ManageMarkets)
-	case "set_fee_rules", "set_platform_settings":
+	case "set_fee_rules", "set_platform_settings", SetBotDividendSettings:
 		return identity.Can(p, identity.WriteSettings)
 	case "issue_bc":
 		return identity.Can(p, identity.Issue)
@@ -120,7 +120,9 @@ func (c *AdminTools) propose(ctx context.Context, a AgentAccess, cmd AdminComman
 	if a.Audience != "admin" || !adminAllowed(a.Principal, input.Kind) {
 		return AgentAction{}, identity.ErrForbidden
 	}
-	if cmd.Reason == "" || strings.ContainsRune(cmd.Reason, 0) || cmd.ExpectedRevision < 1 {
+	// A bot without overrides has revision zero.
+	if cmd.Reason == "" || strings.ContainsRune(cmd.Reason, 0) || cmd.ExpectedRevision < 0 ||
+		cmd.ExpectedRevision == 0 && input.Kind != SetBotDividendSettings {
 		return AgentAction{}, economy.ErrInvalid
 	}
 	input.RequestID = cmd.RequestID
@@ -302,6 +304,15 @@ func (s *Service) applyAdminTx(ctx context.Context, tx pgx.Tx, p identity.Princi
 		}
 		markets := s.services.Trades.WithMarketTx(tx)
 		r, err := in.apply(ctx, markets, p, i.Kind)
+		return r.Status, r, err
+	case SetBotDividendSettings:
+		var in AdminDividendSettingsAction
+		if err := json.Unmarshal(i.Terms, &in); err != nil {
+			return "", nil, err
+		}
+		change := in.change()
+		change.Confirmed = true
+		r, err := s.services.Wallet.WithCommandTx(tx).ChangeBotDividends(ctx, p, in.BotID, change)
 		return r.Status, r, err
 	case "set_fee_rules", "set_platform_settings":
 		var in SettingsAction

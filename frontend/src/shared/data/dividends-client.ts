@@ -43,7 +43,7 @@ export function botDividendSettingsPath(botId: string): string {
 
 const dividendRates = ['dividendBaseRate', 'dividendMaxBonusRate', 'dividendCostShareRate'];
 
-function settingsValues(values: unknown, defaults: boolean): boolean {
+export function settingsValues(values: unknown, defaults: boolean): values is Record<string, string> {
   if (!record(values)) return false;
   if (defaults && !['dividendEnabled', ...dividendRates].every((key) => key in values)) return false;
   return Object.entries(values).every(([key, value]) => key === 'dividendEnabled' ?

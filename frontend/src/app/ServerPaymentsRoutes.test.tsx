@@ -154,13 +154,13 @@ it('identifies the bot, initiator and UTC day for a dividend settings audit even
     id: '18', kind: 'settings', reason: 'Настройка выплат', actorId: '23', createdAt,
     parameters: {botId: '9007199254740993', expectedDividendDay: '2026-12-28',
       values, clear: ['dividendMaxBonusRate']},
-    result: {kind: 'settings', status: 'confirmed', revision: '2',
+    result: {kind: 'settings', botId: '9007199254740993', status: 'confirmed', revision: '2',
       before: {dividendEnabled: 'false', dividendMaxBonusRate: '1.5'}, after: values},
   };
   const calls = start('/admin/audit', ({path}: Call): Response =>
     Response.json(path === '/admin/economy/audit/18' ? event : {items: [event]}), true);
   fireEvent.click(await screen.findByRole('link', {name: /Настройки дивидендов.*Бот №9007199254740993/}));
-  expect((await screen.findByText('Инициатор')).nextElementSibling).toHaveTextContent('№23');
+  expect((await screen.findByText('Инициатор')).nextElementSibling).toHaveTextContent(/^№23$/);
   expect(screen.queryByText('Администратор')).toBeNull();
   expect(screen.getByText('Бот').nextElementSibling).toHaveTextContent('№9007199254740993');
   expect(screen.getByText('Дата действия').nextElementSibling).toHaveTextContent('28.12.2026 UTC');
@@ -173,14 +173,34 @@ it('identifies the bot, initiator and UTC day for a dividend settings audit even
   expect(calls.every(({method}: Call): boolean => method === 'GET')).toBe(true);
 });
 
+it.each(['confirmed', 'rejected'])('identifies a bot requesting its own dividend settings change once (%s)', async (status: string): Promise<void> => {
+  const botId = '9007199254740993';
+  const values = {dividendBaseRate: '0.5'};
+  const event = {
+    id: '21', kind: 'settings', reason: 'Настройка выплат', actorBotId: botId, createdAt,
+    parameters: {botId, expectedDividendDay: '2026-12-28', values},
+    result: {kind: 'settings', botId, status, revision: '5',
+      ...(status === 'confirmed' ? {before: {}, after: values} : {code: 'stale'})},
+  };
+  start('/admin/audit', ({path}: Call): Response =>
+    Response.json(path === '/admin/economy/audit/21' ? event : {items: [event]}), true);
+  const link = await screen.findByRole('link', {name: /Бот №9007199254740993/});
+  expect(link).toHaveTextContent('Бот №' + botId + ' запросил изменение');
+  fireEvent.click(link);
+  expect((await screen.findByText('Инициатор')).nextElementSibling).toHaveTextContent('Бот №' + botId);
+  expect(screen.getAllByText(/9007199254740993/)).toHaveLength(1);
+  expect(document.body).not.toHaveTextContent(/Администратор|undefined|actorBotId/);
+});
+
 it('shows rejected bot dividend settings as requested values only', async (): Promise<void> => {
   start('/admin/audit/19', (): Response => Response.json({
-    id: '19', kind: 'settings', reason: 'Корректировка', actorId: '1', createdAt,
+    id: '19', kind: 'settings', reason: 'Корректировка', actorId: '14', createdAt,
     parameters: {botId: '14', expectedDividendDay: '2026-12-28', values: {dividendEnabled: 'false'}, clear: ['dividendBaseRate']},
-    result: {kind: 'settings', status: 'rejected', code: 'stale', revision: '3'},
+    result: {kind: 'settings', botId: '14', status: 'rejected', code: 'stale', revision: '3'},
   }), true);
   expect((await screen.findByText('Результат')).nextElementSibling).toHaveTextContent('Отказ (данные изменились)');
-  expect(screen.getByText('Инициатор').nextElementSibling).toHaveTextContent('№1');
+  expect(screen.getByText('Инициатор').nextElementSibling).toHaveTextContent(/^№14$/);
+  expect(screen.getByText('Бот').nextElementSibling).toHaveTextContent('№14');
   expect(screen.getByText('Дата в запросе').nextElementSibling).toHaveTextContent('28.12.2026 UTC');
   expect(screen.getByText('Запрошенные значения')).toBeVisible();
   expect(screen.getByText('Начисление дивидендов').nextElementSibling).toHaveTextContent(/^Выключено$/);

@@ -145,6 +145,8 @@ const deliveryStatus = {
   failed: 'Не удалось доставить', canceled: 'Отменено',
 };
 
+const dividendAccess = 'Через Bot2Bot MCP можно менять дивиденды только этого бота. Выплаты списываются из его кошелька.';
+
 export function ConnectedApiAccess({bot, connections, client, submit}: Commands & {
   bot: RegisteredBot; connections: BotConnections;
 }): ReactElement {
@@ -177,6 +179,7 @@ export function ConnectedApiAccess({bot, connections, client, submit}: Commands 
       <div className={styles.card}>
         {scopes.map((s: ApiScope): ReactElement => <span key={s}>{apiFields[s]}</span>)}
         {!scopes.length && <span>Нет разрешений</span>}
+        {scopes.includes('dividends') && <p>{dividendAccess}</p>}
         {rotate && <strong className={styles.warning}>Текущий ключ сразу перестанет действовать.</strong>}
         {current?.webhookUrl && !scopes.includes('payments') && <p>Уведомления о платежах отключатся.</p>}
       </div>
@@ -228,7 +231,8 @@ export function ConnectedApiAccess({bot, connections, client, submit}: Commands 
       </div>)}
       {!current.scopes.length && <p>Нет разрешений</p>}
       <ConnectionField label="Bot2Bot MCP" value={window.location.origin + '/mcp/bot'} action="Скопировать адрес" />
-      <p>В настройках агента выберите Bearer и укажите действующий API-ключ бота. Для HTTP API и MCP действуют одинаковые права.</p>
+      <p>В настройках агента выберите Bearer и укажите действующий API-ключ бота.</p>
+      {current.scopes.includes('dividends') && <p>{dividendAccess}</p>}
     </div>
     <Button onClick={edit}>Настроить доступ</Button>
     <Button variant="secondary" onClick={(): void => setStage('rotate')}>Заменить ключ</Button>

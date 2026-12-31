@@ -163,6 +163,8 @@ func toolFailure(err error) *mcp.CallToolResult {
 	switch {
 	case errors.Is(err, identity.ErrForbidden), errors.Is(err, identity.ErrUnauthorized):
 		code, message = "forbidden", "Для этого действия нет доступа."
+	case errors.Is(err, economy.ErrDividendSettingsChanged):
+		code, message = "stale", "Условия или дата изменились. Получите актуальные настройки через get_bot_dividend_settings."
 	case errors.Is(err, economy.ErrSettingsChanged):
 		code, message = "stale", "Настройки изменились. Запросите актуальную версию через get_platform_settings."
 	case errors.Is(err, economy.ErrRequiredSetting):
@@ -567,6 +569,12 @@ func registerAdminMarkets(srv *mcp.Server, c *integrations.AdminTools, markets *
 }
 
 func registerAdminEconomy(srv *mcp.Server, c *integrations.AdminTools) {
+	addTool(srv, toolRead, "get_bot_dividend_settings", "Настройки дивидендов выбранного бота на сегодня и следующие сутки UTC. Укажите botId в BOTX.", func(ctx context.Context, a integrations.AgentAccess, in botInput) (any, error) {
+		return c.DividendSettings(ctx, a, in.BotID)
+	})
+	addTool(srv, toolChange, integrations.SetBotDividendSettings, "Запросить изменение дивидендов выбранного бота с подтверждением администратора в Mini App. "+dividendSettingsHelp, func(ctx context.Context, a integrations.AgentAccess, in integrations.AdminDividendSettingsAction) (any, error) {
+		return c.RequestDividendSettings(ctx, a, in)
+	})
 	addTool(srv, toolRead, "list_dividend_days", "Правила и расчёты дивидендов по рынкам за закрытые сутки UTC.", func(ctx context.Context, a integrations.AgentAccess, in textPageInput) (any, error) {
 		return c.Dividends.Admin(ctx, a.Principal, in.Cursor)
 	})
@@ -630,7 +638,15 @@ func (v optionalPositive) pointer() *int64 {
 	return new(int64(v))
 }
 
+const dividendSettingsHelp = "Из get_bot_dividend_settings передайте revision, defaultRevision и effectiveDay в expectedRevision, expectedDefaultRevision и expectedDividendDay. Укажите значения в values или перечислите в clear поля для возврата к общим настройкам. Выплаты списываются с кошелька бота."
+
 func registerBotTools(srv *mcp.Server, c *integrations.BotTools) {
+	addTool(srv, toolRead, "get_bot_dividend_settings", "Настройки дивидендов своего бота на сегодня и следующие сутки UTC. Требуется право dividends.", func(ctx context.Context, a integrations.AgentAccess, _ struct{}) (any, error) {
+		return c.DividendSettings(ctx, a)
+	})
+	addTool(srv, toolChange, integrations.SetBotDividendSettings, "Сохранить настройки только своего бота без дополнительного подтверждения в Mini App. Требуется право dividends. "+dividendSettingsHelp, func(ctx context.Context, a integrations.AgentAccess, in integrations.DividendSettingsAction) (any, error) {
+		return c.ChangeDividendSettings(ctx, a, in)
+	})
 	addTool(srv, toolRead, "list_bots", "Подключённые боты, включая ботов без торгов.", func(ctx context.Context, a integrations.AgentAccess, in pageInput) (any, error) {
 		return c.ListBots(ctx, a, in.Cursor)
 	})

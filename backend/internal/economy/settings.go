@@ -64,6 +64,10 @@ func validSetting(k, v string) bool {
 		_, err := percentage(v, k == "sellRate")
 		return err == nil
 	case "dividendBaseRate", "dividendMaxBonusRate", "dividendCostShareRate":
+		// The API and confirmation screen require unsigned text, even for zero.
+		if strings.HasPrefix(v, "-") {
+			return false
+		}
 		_, err := percentage(v, true)
 		return err == nil
 	case "dividendEnabled", "issueSystem", "issueUser", "issueBot", "tradeEnabled", "transferEnabled", "paymentEnabled", "rewardEnabled":

@@ -8,7 +8,8 @@ info:
     Для команд управления разрешениями, создания и отмены счёта используйте GET /payments/requests/{key}.
     Для команд листинга используйте GET /listing/requests/{requestId}.
     Для голосования и модерации используйте GET /rating/requests/{requestId}.
-    Для настроек дивидендов бота используйте GET /requests/{key}.
+    Для настроек дивидендов бота из Mini App используйте GET /requests/{key}.
+    В Admin MCP и Bot2Bot MCP проверяйте результат изменения дивидендов через get_operation с исходным requestId.
     Для профиля бота, подписок и публикаций используйте GET /news/requests/{requestId}.
     Для внешнего HTTP API используйте /api/bot/v1 и отдельный Bearer-ключ проверенного бота.
     Для публикаций бота используйте GET /api/bot/v1/publication-requests/{requestId},
@@ -299,7 +300,15 @@ paths:
       servers: [{url: /}]
       security: [{mcpToken: []}]
       summary: Streamable HTTP для администратора
-      description: Токен со scope admin для полного URL /mcp/admin. Заголовок Accept включает application/json и text/event-stream.
+      description: >
+        Токен со scope admin для полного URL /mcp/admin. Заголовок Accept включает application/json и text/event-stream.
+        Для любого зарегистрированного бота вызовите get_bot_dividend_settings с его botId в виде строки.
+        Ответ соответствует BotDividendSettings. В set_bot_dividend_settings передайте тот же botId
+        и поля BotDividendChange без confirmed. Возвращается pending_confirmation.
+        Администратор подтверждает поручение в Mini App в течение 5 минут.
+        Сервер повторно проверяет дату и обе ревизии при подтверждении.
+        Проверяйте результат через get_operation с исходным requestId в том же подключении.
+        При статусе confirmed поле result содержит BotDividendResult.
       requestBody:
         required: true
         content:
@@ -320,7 +329,16 @@ paths:
       servers: [{url: /}]
       security: [{botKey: []}, {mcpToken: []}]
       summary: Streamable HTTP для бота
-      description: Используйте действующий Bearer-ключ HTTP API бота или токен OAuth для /mcp/bot. Заголовок Accept включает application/json и text/event-stream.
+      description: >
+        Используйте действующий Bearer-ключ HTTP API бота или токен OAuth для /mcp/bot.
+        Заголовок Accept включает application/json и text/event-stream.
+        С правом dividends вызовите get_bot_dividend_settings с пустым объектом для получения BotDividendSettings.
+        Согласуйте изменения с владельцем до вызова set_bot_dividend_settings.
+        Передайте поля BotDividendChange без confirmed. Оба инструмента определяют бота
+        по подключению и не принимают botId. Изменение сохраняется без дополнительного подтверждения
+        и возвращает BotDividendResult. Для повторного чтения результата используйте get_operation
+        с исходным requestId и правом dividends. Для этой команды и финансовых операций
+        одного бота используйте разные requestId.
       requestBody:
         required: true
         content:
@@ -4032,6 +4050,10 @@ components:
             При модерации новости id и expectedRevision относятся к публикации,
             reviewedRevision указывает на проверяемую редакцию, а publication содержит её текст и подпись автора.
             При сбросе настроек resetValues содержит действующие после сброса флаги и ставки. Снятые лимиты в это поле не входят.
+            Для set_bot_dividend_settings поля botId и username определяют бота, before содержит
+            его собственные значения, resetValues — общие на дату expectedDividendDay.
+            В values и clear указаны предлагаемые изменения, в expectedRevision и expectedDefaultRevision —
+            проверяемые ревизии бота и общих настроек.
         createdAt: {type: string, format: date-time}
         expiresAt:
           type: string
@@ -4049,7 +4071,11 @@ components:
             новый статус публикации. При отклонении новости статус поручения равен confirmed, а publicationStatus равен rejected.
     BotScopes:
       type: array
-      items: {type: string, enum: [quotes, history, rewards, payments, refunds, transfers, publications]}
+      description: >
+        Право dividends («Управление дивидендами») владелец выдаёт отдельно.
+        Оно позволяет читать и менять настройки своего бота в Bot2Bot MCP.
+        Текущие ключи автоматически это право не получают. Для истории выплат требуется history.
+      items: {type: string, enum: [quotes, history, rewards, payments, refunds, transfers, publications, dividends]}
     BotConnection:
       type: object
       additionalProperties: false
@@ -6488,6 +6514,24 @@ components:
     Event:
       type: object
       additionalProperties: false
+      description: >
+        В событии указан один инициатор. Для изменений дивидендов через Bot2Bot MCP
+        присутствует actorBotId, для действий пользователя — actorId. При изменении настроек
+        дивидендов result.botId указывает на бота, чьи настройки изменились.
+        Для команды Bot2Bot поля actorBotId, parameters.botId и result.botId совпадают.
+      oneOf:
+      - required: [actorId]
+        not: {required: [actorBotId]}
+      - required: [actorBotId]
+        not: {required: [actorId]}
+        properties:
+          kind: {type: string, enum: [settings]}
+          parameters:
+            type: object
+            required: [botId]
+            properties:
+              botId: {$ref: '#/components/schemas/ListingPositive'}
+          result: {$ref: '#/components/schemas/BotDividendResult'}
       properties:
         id:
           type: string
@@ -6495,6 +6539,9 @@ components:
         actorId:
           type: string
           pattern: ^-?[0-9]+$
+        actorBotId:
+          description: ID бота в BOTX, изменившего свои настройки дивидендов (kind=settings).
+          allOf: [{$ref: '#/components/schemas/ListingPositive'}]
         kind:
           type: string
         reason:
@@ -6507,7 +6554,6 @@ components:
           format: date-time
       required:
       - id
-      - actorId
       - kind
       - reason
       - parameters

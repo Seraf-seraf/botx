@@ -73,6 +73,12 @@ function eventName(event: EconomyEvent): string {
   return isBotSettings(event) ? 'Настройки дивидендов' : names[event.kind] ?? 'Операция';
 }
 
+function AuditInitiator({event}: {event: EconomyEvent}): ReactElement {
+  if (positiveInt64(event.actorBotId)) return <Pair label="Инициатор" value={'Бот №' + event.actorBotId} />;
+  return <Pair label={isBotSettings(event) ? 'Инициатор' : 'Администратор'}
+    value={event.actorId ? '№' + event.actorId : 'Не указан'} />;
+}
+
 function dividendValue(value?: string): string {
   if (!value) return 'По умолчанию';
   if (value === 'true') return 'Включено';
@@ -92,8 +98,8 @@ function EventDetail({event}: {event: EconomyEvent}): ReactElement {
   const changed = [...Object.keys(p.values ?? {}), ...(p.clear ?? [])];
   return <div className={styles.details}>
     <strong>{eventName(event)} · №{event.id}</strong>
-    <Pair label={botSettings ? 'Инициатор' : 'Администратор'} value={'№' + event.actorId} />
-    {botSettings && <Pair label="Бот" value={'№' + p.botId} />}
+    <AuditInitiator event={event} />
+    {botSettings && event.actorBotId !== p.botId && <Pair label="Бот" value={'№' + p.botId} />}
     {botSettings && typeof p.expectedDividendDay === 'string' &&
       <Pair label={requestedOnly ? 'Дата в запросе' : 'Дата действия'} value={period(p.expectedDividendDay)} />}
     <Pair label="Время" value={new Date(event.createdAt).toLocaleString('ru-RU')} />
@@ -136,7 +142,7 @@ function RecordedReceipt({event}: {event: EconomyEvent}): ReactElement {
         <Pair label={parameters.target === 'bot' ? 'Бот' : 'Игрок'} value={'№' + parameters.ownerId} />}
       {Array.isArray(result.after) && result.after.map((balance) =>
         <Pair key={balance.walletId} label={'Кошелёк №' + balance.walletId} value={bc(balance.availableMinor)} />)}
-      <Pair label="Администратор" value={'№' + event.actorId} />
+      <AuditInitiator event={event} />
       <Pair label="Причина" value={event.reason} />
       <Pair label="Время" value={new Date(result.createdAt ?? event.createdAt).toLocaleString('ru-RU')} />
     </div>
@@ -213,7 +219,7 @@ export function ConnectedAudit({source}: {source: ServerSource}): ReactElement {
       {items.map((e) => (
         <Link className={styles.row} key={e.id} to={'/admin/audit/' + e.id} state={{fromAuditList: true}}>
           <strong>{eventName(e)} · №{e.id}</strong>
-          {isBotSettings(e) && <span>Бот №{e.parameters.botId}</span>}
+          {isBotSettings(e) && <span>Бот №{e.parameters.botId}{e.actorBotId === e.parameters.botId && ' запросил изменение'}</span>}
           {e.reason && <span>{e.reason}</span>}
           <span className={styles.meta}>
             <time dateTime={e.createdAt}>{new Date(e.createdAt).toLocaleString('ru-RU')}</time>

@@ -6,7 +6,7 @@
 
 Пакет `botx-client` для [Python](../sdk/python/README.md#подключение) и [JavaScript](../sdk/js/README.md#подключение) принимает и возвращает платежи, переводит BC, выдаёт награды и отправляет новости на модерацию. Форматы HTTP-запросов и ответов приведены в [OpenAPI](../backend/openapi.yaml).
 
-[Публикации](#publications) · [Счета](#invoice) · [Возвраты](#refunds) · [Повтор запроса](#recovery) · [Награды и переводы](#transfers) · [Ошибки](#errors) · [Уведомления](#webhook) · [Bot2Bot MCP](#mcp)
+[Дивиденды](#dividends) · [Публикации](#publications) · [Счета](#invoice) · [Возвраты](#refunds) · [Повтор запроса](#recovery) · [Награды и переводы](#transfers) · [Ошибки](#errors) · [Уведомления](#webhook) · [Bot2Bot MCP](#mcp)
 
 ## Доступ к API
 
@@ -42,7 +42,7 @@
 | `POST /publications/{id}/submit` | `publications` | Отправка на модерацию |
 | `GET /publication-requests/{requestId}` | `publications` | Исходный результат команды публикации |
 
-В «Подключениях» праву `rewards` соответствует пункт «Награды», `transfers` — «Переводы», `history` — «Своя история», `quotes` — «Котировки».
+В «Подключениях» праву `rewards` соответствует пункт «Награды», `transfers` — «Переводы», `history` — «Своя история», `quotes` — «Котировки». Право [«Управление дивидендами»](#dividends) (`dividends`) используется только в Bot2Bot MCP.
 
 В ответах со списками записи находятся в `items`. Для следующей страницы передайте `nextCursor` в параметре `cursor` и сохраните прежние фильтры.
 
@@ -345,7 +345,7 @@ check_invoice_42 created-42.json
 
 ## Повтор запроса
 
-У каждого бота отдельные наборы `requestId` для финансовых команд и для [публикаций](#publications). Внутри каждого набора HTTP, SDK и MCP используют общие ключи. Если отправить одну команду дважды с тем же `requestId`, BOTX вернёт первый результат. Если изменить сумму, срок или другие условия, сервер вернёт `409 idempotency_conflict`.
+У бота один набор `requestId` для финансовых команд через HTTP, SDK и MCP и для [изменения дивидендов через MCP](#dividends). Для [публикаций](#publications) набор отдельный. При точном повторе BOTX вернёт первый результат. Использование того же ключа для другой команды или новых условий вызовет `idempotency_conflict`.
 
 | Что проверить | Запрос | Результат для занятия № 42 после оплаты |
 | --- | --- | --- |
@@ -531,7 +531,7 @@ jq . club-result.json
 
 ## Bot2Bot MCP
 
-Подключитесь к `https://botx.charm-by-sylora.ru/mcp/bot` по Streamable HTTP. В MCP-клиенте выберите Bearer и укажите API-ключ бота. Права и результаты команд общие для HTTP и MCP.
+Подключитесь к `https://botx.charm-by-sylora.ru/mcp/bot` по Streamable HTTP. В MCP-клиенте выберите Bearer и укажите API-ключ бота. Вызовите `list_capabilities` и проверьте, какому боту принадлежит ключ и какие права дал владелец.
 
 | Инструмент | Параметры и результат |
 | --- | --- |
@@ -544,6 +544,8 @@ jq . club-result.json
 | `submit_publication` | Для отправки на модерацию укажите `publicationId`, `requestId` и `expectedRevision`. |
 | `get_publication_request` | Проверьте результат команды публикации по `requestId`. |
 | `get_bot_balance` | Передайте `{}` для чтения кошелька бота с правом `history`. |
+| `get_bot_dividend_settings` | Передайте `{}` для чтения собственных [настроек дивидендов](#dividends) с правом `dividends`. |
+| `set_bot_dividend_settings` | С правом `dividends` передайте [изменения](#dividends) без `botId` и `confirmed`. Сервер сразу сохраняет настройки. |
 | `create_payment_request` | Передайте [запрос на создание счёта](#invoice). |
 | `reward_user` | Передайте [запрос на награду](#transfers) без `confirmed`. Вызов инструмента подтверждает выплату. |
 | `transfer_bc` | Передайте [запрос на перевод](#transfers) из кошелька бота или игрока. |
@@ -554,6 +556,35 @@ jq . club-result.json
 Перед вызовом `pay_request` прочитайте счёт через `get_operation` с `paymentId`. Проверьте статус `open`, плательщика и расчёт `quote`. После согласования передайте `paymentId`, новый `requestId` для оплаты, `expectedRevision` из `revision` счёта и `confirmation` из `quote.confirmation`.
 
 При `stale`, `quote_changed`, `payment_paid`, `payment_canceled` или `payment_expired` запросите счёт заново. Проверяйте `isError` и `structuredContent.status`. В результате инструмента может быть сохранённый отказ. Если потерялся ответ на финансовую команду, вызовите `get_operation` с исходным `requestId`.
+
+<a id="dividends"></a>
+
+### Управление дивидендами своего бота
+
+Владелец открывает «Мои боты» → кабинет бота → «Подключения» → «Настроить доступ», включает «Управление дивидендами» и нажимает «Сохранить доступ» → «Подтвердить». Действующие ключи автоматически это право не получают. Проверьте, что в `scopes` ответа `list_capabilities` есть `dividends`. Для [истории списаний](#дивиденды-по-акциям-бота) отдельно требуется `history`.
+
+1. Вызовите `get_bot_dividend_settings` с `{}`. В обоих инструментах сервер определяет бота по ключу. Поле `botId` в запросах запрещено. В ответе сверьте `botId` и `username`.
+2. Проверьте действующие сегодня условия в `current`. На дату `effectiveDay` собственные значения указаны в `values`, остальные берутся из общих настроек `resetValues`.
+3. Согласуйте с владельцем изменения и дату. При достаточном балансе дивиденды будут списываться с кошелька бота. Вызов `set_bot_dividend_settings` сразу сохраняет изменения без дополнительного подтверждения в Mini App. Поле `confirmed` не передавайте.
+
+Укажите новый `requestId` и причину в `reason`. Скопируйте `revision`, `defaultRevision` и `effectiveDay` из ответа на чтение в `expectedRevision`, `expectedDefaultRevision` и `expectedDividendDay`. Обе ревизии передавайте строками, включая `"0"`, дату — в формате `YYYY-MM-DD`. В примере бот включает начисления и задаёт базовую ставку 1,5 % с ближайшей полуночи UTC.
+
+```json
+{
+  "requestId": "bot-dividends-1",
+  "expectedRevision": "0",
+  "expectedDefaultRevision": "8",
+  "expectedDividendDay": "2027-01-02",
+  "values": {"dividendEnabled": "true", "dividendBaseRate": "1.5"},
+  "reason": "Включить дивиденды со ставкой 1,5 %"
+}
+```
+
+Для `dividendEnabled` используйте строки `"true"` и `"false"`. Ставки `dividendBaseRate`, `dividendMaxBonusRate` и `dividendCostShareRate` задаются строками от `"0"` до `"100"` процентов с точкой в дробной части. Чтобы вернуть общую ставку, передайте `"clear": ["dividendBaseRate"]`, если это поле уже есть в `values` ответа на чтение. В команде укажите `values`, `clear` или оба параметра для разных полей.
+
+При `status: "confirmed"` сверьте `botId` и новую `revision`. При `stale` перечитайте настройки, проверьте дату и обе ревизии, согласуйте новые условия и используйте новый `requestId`.
+
+Если ответ потерялся, вызовите `get_operation` с `{"requestId":"bot-dividends-1"}`. Для проверки требуется то же право `dividends`. Повторяйте исходную команду только с прежними параметрами и ключом. Внешний HTTP API бота не предоставляет управление дивидендами и не возвращает результат этой команды через `GET /requests/{key}`.
 
 ## Проверка перед запуском
 

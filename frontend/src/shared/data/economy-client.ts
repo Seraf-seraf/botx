@@ -249,9 +249,12 @@ interface AuditBalance {
 
 type AuditValues = Record<string, string> | AuditBalance[];
 
-export interface EconomyEvent {
+type AuditActor =
+  | {actorId: string; actorBotId?: never}
+  | {actorBotId: string; actorId?: never};
+
+export type EconomyEvent = AuditActor & {
   id: string;
-  actorId: string;
   reason: string;
   createdAt: string;
   kind: string;
@@ -264,5 +267,5 @@ export interface EconomyEvent {
     values?: Record<string, string>;
     clear?: string[];
   };
-  result: Receipt & {before?: AuditValues; after?: AuditValues};
-}
+  result: Receipt & {botId?: string; before?: AuditValues; after?: AuditValues};
+};

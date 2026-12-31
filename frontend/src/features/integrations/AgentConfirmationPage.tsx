@@ -2,10 +2,11 @@ import {useCallback, useEffect, useState} from 'react';
 import type {ReactElement} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {bc} from '../../shared/data/economy-client';
-import {agentLabel} from '../../shared/data/integrations-client';
+import {agentLabel, isBotDividendIntent} from '../../shared/data/integrations-client';
 import type {AgentIntent, IntegrationsClient, SubmitIntegration} from '../../shared/data/integrations-client';
 import {Button} from '../../shared/ui/Button';
 import {groups} from '../admin/EconomySettingsForm';
+import {period} from '../dividends/DividendViews';
 import {ArticleByline, ArticleText} from '../news/PublicationPage';
 import {ConnectedTradeReceipt} from '../trading/TradeReceipt';
 import {Calculation} from '../trading/TradeSheet';
@@ -34,6 +35,7 @@ export function intentName(item: AgentIntent): string {
       lastDigit === 1n ? 'акция' : lastDigit >= 2n && lastDigit <= 4n ? 'акции' : 'акций';
     return (q.side === 'buy' ? 'Покупка' : 'Продажа') + ' ' + q.ticker + ', ' + q.quantity + ' ' + noun;
   }
+  if (isBotDividendIntent(item)) return 'Изменить дивиденды @' + item.terms.username;
   const post = item.terms.publication;
   if (post) return publicationActions[item.kind]!.button + ' «' + post.draft.title + '»';
   const [target, owner] = item.target.split('/');
@@ -112,7 +114,28 @@ function Setting({name, value}: {name: string; value: string | undefined}): Reac
   </div>;
 }
 
+function dividendValue(value: string | undefined, fallback: string): string {
+  const raw = value ?? fallback;
+  const label = raw === 'true' ? 'Включено' : raw === 'false' ? 'Выключено' : raw.replace('.', ',') + '%';
+  return value === undefined ? label + ' по умолчанию' : label;
+}
+
 function AdminTerms({item}: {item: Extract<AgentIntent, {audience: 'admin'}>}): ReactElement {
+  if (isBotDividendIntent(item)) {
+    const {before, resetValues, values, clear, reason, expectedDividendDay} = item.terms;
+    return <div className={styles.card}>
+      <strong>С 00:00 {period(expectedDividendDay)}</strong>
+      {groups.dividends.fields.map(([name, label]): ReactElement | null => {
+        if (values?.[name] === undefined && !clear?.includes(name)) return null;
+        const fallback = resetValues[name]!;
+        return <div key={name}>
+          <p>{label.replace(', %', '')}</p>
+          <strong>{dividendValue(before[name], fallback)} → {dividendValue(values?.[name], fallback)}</strong>
+        </div>;
+      })}
+      <div><p>Причина</p><strong>{reason}</strong></div>
+    </div>;
+  }
   const t = item.terms;
   const post = t.publication;
   if (post) return <>
@@ -155,6 +178,7 @@ interface Decision {
 export function AgentConfirmationPage({item, decision}: {item: AgentIntent; decision?: Decision}): ReactElement {
   const navigate = useNavigate();
   const trade = item.audience === 'client';
+  const dividends = isBotDividendIntent(item);
   const adminExpired = useExpired(trade ? undefined : item.expiresAt);
   const deadlineMs = tradeDeadlineMs(item);
   const {now, refresh} = useTradeClock([deadlineMs]);
@@ -180,7 +204,7 @@ export function AgentConfirmationPage({item, decision}: {item: AgentIntent; deci
   return <section className={`${styles.page} ${styles.confirm}`}>
     <header>
       <h1>{title}</h1>
-      {!trade && review ? <>
+      {dividends ? <p>{agentLabel(item.clientId)}</p> : !trade && review ? <>
         <p>Поручение №{item.id} от {agentLabel(item.clientId)}</p>
         <p>Редакция {item.terms.reviewedRevision}</p>
       </> : <>
@@ -204,14 +228,15 @@ export function AgentConfirmationPage({item, decision}: {item: AgentIntent; deci
     {pending && decision ? <>
       {!trade && <strong className={styles.warning}>Действует до {new Date(item.expiresAt).toLocaleString('ru-RU')}</strong>}
       {(trade || !item.terms.preview?.code) && <Button onClick={(): void => decide('confirm')}>
-        {trade ? 'Подтвердить сделку' : review?.button ?? 'Подтвердить действие'}
+        {trade ? 'Подтвердить сделку' : dividends ? 'Подтвердить' : review?.button ?? 'Подтвердить действие'}
       </Button>}
       <Button variant="secondary" onClick={(): void => decide('decline')}>
         {review ? 'Отменить поручение' : 'Отклонить'}
       </Button>
     </> : <>
       {(status === 'rejected' || status === 'expired') && <div role="status" className={styles.card}>
-        {review ? <p>{item.result?.code === 'stale' ? 'Публикация изменилась.' : 'Запросите новое поручение.'}</p> : <>
+        {dividends ? <p>{item.result?.code === 'stale' && 'Настройки или дата изменились. '}Запросите новое поручение.</p> :
+        review ? <p>{item.result?.code === 'stale' ? 'Публикация изменилась.' : 'Запросите новое поручение.'}</p> : <>
           {item.result?.code && <p>Код отказа {item.result.code}</p>}
           {item.result?.code === 'quote_changed' && <strong>Условия сделки изменились.</strong>}
           <p>Нужно новое поручение. Проверьте его условия перед подтверждением.</p>

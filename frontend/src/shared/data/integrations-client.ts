@@ -1,4 +1,5 @@
 import type {ApiScope, ExecutionQuote, TradeResult} from './contracts';
+import {settingsValues as dividendSettingsValues} from './dividends-client';
 import {ApiError} from './economy-client';
 import type {EconomyClient, Preview, Session} from './economy-client';
 import type {PublicationRecord} from './news-contracts';
@@ -8,6 +9,8 @@ import {validQuote, validResult as validTradingResult} from './trading-client';
 const agentPath = '/me/agent-connections';
 const intentPath = '/me/agent-intents';
 const storagePrefix = 'botx.pending.integration.';
+const setBotDividends = 'set_bot_dividend_settings';
+const maxDividendRatePercent = 100;
 type Audience = 'client' | 'admin';
 
 // The signed public client ID contains the name supplied by the app. It is
@@ -106,6 +109,15 @@ interface AdminResult {
   revision?: string;
   applicationStatus?: string;
 }
+
+interface BotDividendTerms extends AdminTerms {
+  botId: string;
+  username: string;
+  expectedDefaultRevision: string;
+  expectedDividendDay: string;
+  before: Record<string, string>;
+  resetValues: Record<string, string>;
+}
 export type AgentIntent = {
   id: string;
   requestId: string;
@@ -122,6 +134,13 @@ export type AgentIntent = {
   {audience: 'client'; kind: 'buy_shares' | 'sell_shares'; quoteId: string; terms: ExecutionQuote; result?: TradeResult} |
   {audience: 'admin'; kind: string; terms: AdminTerms; result?: AdminResult}
 );
+
+export function isBotDividendIntent(item: AgentIntent): item is AgentIntent & {
+  audience: 'admin'; kind: typeof setBotDividends; terms: BotDividendTerms;
+} {
+  return item.audience === 'admin' && item.kind === setBotDividends;
+}
+
 export type ConnectionKind = 'key_issue' | 'key_rotate' | 'key_revoke' | 'key_scopes' | 'webhook_set' |
   'webhook_disable' | 'agent_consent' | 'agent_revoke';
 export interface ConnectionResult {
@@ -182,7 +201,8 @@ function agent(value: unknown): value is AgentConnection {
 function bot(value: unknown): value is BotConnection {
   return record(value) && connection(value) && value.audience === 'http' && positive(value.botId) &&
     text(value.mask) && /^bxk\.••••[A-Za-z0-9_-]{6}$/.test(value.mask) && Array.isArray(value.scopes) &&
-    value.scopes.every((scope: string): boolean => ['history', 'payments', 'publications', 'quotes', 'refunds', 'rewards', 'transfers'].includes(scope)) &&
+    value.scopes.every((scope: string): boolean =>
+      ['dividends', 'history', 'payments', 'publications', 'quotes', 'refunds', 'rewards', 'transfers'].includes(scope)) &&
     (value.webhookUrl === undefined || text(value.webhookUrl)) &&
     (value.lastDelivery === undefined || record(value.lastDelivery) && positive(value.lastDelivery.paymentId) &&
       instant(value.lastDelivery.updatedAt) && text(value.lastDelivery.status) && Number.isInteger(value.lastDelivery.attempts));
@@ -192,8 +212,34 @@ function page<T extends {id: string}>(value: Page<T>, cursor: string, valid: (it
     positive(value.nextCursor) && value.nextCursor === value.items.at(-1)?.id && (!cursor || BigInt(value.nextCursor) < BigInt(cursor)));
 }
 
+function dividendValues(values: unknown, defaults = false): values is Record<string, string> {
+  if (!dividendSettingsValues(values, defaults)) return false;
+  return Object.entries(values).every(([name, value]): boolean => {
+    if (name === 'dividendEnabled') return true;
+    const [whole, fraction = ''] = value.split('.');
+    return Number(whole) < maxDividendRatePercent ||
+      Number(whole) === maxDividendRatePercent && !/[1-9]/.test(fraction);
+  });
+}
+
+function dividendTerms(target: string, terms: Record<string, unknown>): boolean {
+  const {expectedDividendDay: day, before, resetValues, values = {}, clear = []} = terms;
+  if (!positive(target) || terms.botId !== target || !text(terms.username) || !/^[a-zA-Z0-9_]+$/.test(terms.username) ||
+    !count(terms.expectedRevision) || !count(terms.expectedDefaultRevision) ||
+    !text(day) || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) ||
+    new Date(day).toISOString() !== day + 'T00:00:00.000Z' ||
+    terms.publication !== undefined || terms.preview !== undefined ||
+    !dividendValues(before) || !dividendValues(resetValues, true) || !dividendValues(values) || !Array.isArray(clear)) {
+    return false;
+  }
+  return Object.keys(values).length + clear.length > 0 && new Set(clear).size === clear.length &&
+    clear.every((name: unknown): boolean => text(name) && Object.hasOwn(before, name) && !Object.hasOwn(values, name));
+}
+
 function adminTerms(kind: string, target: string, v: Record<string, unknown>): boolean {
-  if (!positive(v.expectedRevision) || !text(v.reason)) return false;
+  if (!text(v.reason)) return false;
+  if (kind === setBotDividends) return dividendTerms(target, v);
+  if (!positive(v.expectedRevision)) return false;
   switch (kind) {
     case 'approve_publication': case 'return_publication': case 'reject_publication': {
       const post = v.publication;

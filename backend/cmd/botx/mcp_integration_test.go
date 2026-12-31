@@ -71,7 +71,7 @@ func checkToolCatalog(t *testing.T, issuer, audience, token string, status int) 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]int{"client": 41, "admin": 33, "bot": 16}
+	expected := map[string]int{"client": 41, "admin": 35, "bot": 18}
 	if len(result.Result.Tools) != expected[audience] || result.Result.NextCursor != "" {
 		t.Fatalf("unexpected %s catalog size: %d", audience, len(result.Result.Tools))
 	}
@@ -94,7 +94,7 @@ func checkToolCatalog(t *testing.T, issuer, audience, token string, status int) 
 			"update_publication", "submit_publication",
 			"approve_publication", "return_publication", "reject_publication",
 			"approve_listing", "reject_listing", "return_listing", "open_market", "suspend_market", "resume_market",
-			"delist_market", "set_fee_rules", "set_platform_settings", "issue_bc", "adjust_bc":
+			"delist_market", "set_fee_rules", "set_platform_settings", "set_bot_dividend_settings", "issue_bc", "adjust_bc":
 			read, destructive = false, true
 		case "get_operation":
 			read, destructive = audience != "bot", audience == "bot"
@@ -110,6 +110,11 @@ func checkToolCatalog(t *testing.T, issuer, audience, token string, status int) 
 	}
 	for name, owner := range map[string]string{"get_market_dividends": "client", "list_my_dividends": "client", "list_dividend_days": "admin"} {
 		if slices.Contains(names, name) != (audience == owner) {
+			t.Fatalf("unexpected visibility for %s in %s", name, audience)
+		}
+	}
+	for _, name := range []string{"get_bot_dividend_settings", "set_bot_dividend_settings"} {
+		if slices.Contains(names, name) != (audience == "admin" || audience == "bot") {
 			t.Fatalf("unexpected visibility for %s in %s", name, audience)
 		}
 	}
