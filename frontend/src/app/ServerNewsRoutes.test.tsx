@@ -234,9 +234,11 @@ it.each(['Сбросить выбор', 'Все новости', 'Назад', '
     await click('Показать публикации');
     await click('Бот · StudyBot');
     await screen.findByLabelText('Поиск');
+    expect(screen.getByRole('heading', {name: 'Выбрать бота'})).toBeVisible();
     await click('Назад');
     await click('Бот · StudyBot');
     await click(/TestBot.*@test_bot/);
+    expect(screen.getByRole('button', {pressed: true})).toHaveTextContent('TestBot');
     await click('Показать публикации');
     await screen.findByRole('heading', {name: 'Новости TestBot'});
     if (action === 'Сбросить в каталоге') {

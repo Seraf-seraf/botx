@@ -262,7 +262,7 @@ function ChannelPicker({client}: {client: NewsClient}): ReactElement {
     void navigate('/news' + (filters.size ? '?' + filters : ''), {replace: true, state});
   };
   return <section className={feedStyles.filterSheet}>
-    <h1>Выбрать ботов</h1>
+    <h1>Выбрать бота</h1>
     <label>Поиск<input type="search" aria-invalid={tooLong} value={query} placeholder="Имя, @username, тикер или ID"
       onChange={(event): void => setQuery(event.target.value)} /></label>
     {tooLong ? <p role="alert">Введите не больше {maxChannelSearchCharacters} символов.</p> :
