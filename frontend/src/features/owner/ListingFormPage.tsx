@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import type {MutableRefObject, ReactElement} from 'react';
-import {useBlocker, useNavigate} from 'react-router-dom';
+import {useBlocker, useLocation, useNavigate} from 'react-router-dom';
 import type {OwnerApplication, OwnerListingSource} from '../../shared/data/listing-contracts';
 import {draftLengthErrors} from '../../shared/data/listing-contracts';
 import {listingMessage} from '../../shared/data/listing-client';
@@ -16,6 +16,7 @@ type View = 'form' | 'unsaved' | 'error' | 'saved' | 'duplicate';
 
 export function ListingFormPage({source, application, applicationId, initialDraft, backRef, onHeaderChange}: {source: OwnerListingSource; initialDraft?: ListingDraftInput | undefined; application?: OwnerApplication | undefined; applicationId?: string | undefined; backRef: MutableRefObject<(() => void) | undefined>; onHeaderChange: (title: string) => void}): ReactElement {
   const navigate = useNavigate();
+  const {state} = useLocation();
   const initial = application?.draft ?? initialDraft ?? empty;
   const [input, setInput] = useState<ListingDraftInput>(initial);
   const [persisted, setPersisted] = useState<ListingDraftInput>(application?.draft ?? empty);
@@ -40,7 +41,8 @@ export function ListingFormPage({source, application, applicationId, initialDraf
   const goList = (): void => {
     if (pending.current) return;
     allowExit.current = true;
-    void navigate('/owner/bots');
+    if (state?.ownerBack) void navigate(-1);
+    else void navigate('/owner/bots', {replace: true});
   };
   const refreshDraft = (): void => {
     if (id && !applicationId) {
@@ -95,7 +97,7 @@ export function ListingFormPage({source, application, applicationId, initialDraf
   };
   const blur = (field: keyof ListingDraftInput): void => { const error = source.validate(input)[field]; setErrors((previous) => error ? {...previous, [field]: error} : previous); };
   if (applicationId && !application) return <section className={styles.page}><h1>Заявка не найдена</h1><Button onClick={goList}>К моим ботам</Button></section>;
-  if (view === 'form') return <section className={styles.page}><h1>{id || input.name ? 'Заявка на листинг' : 'Добавить бота'}</h1><ListingFields disabled={busy} input={input} errors={{...errors, ...lengthErrors}} onChange={change} onBlur={blur} /><div className={styles.actions}><Button busy={busy} disabled={Object.keys(source.validate(input)).length > 0} onClick={() => { void save(true); }}>Продолжить</Button><Button variant="secondary" busy={busy} disabled={Boolean(firstLengthError)} onClick={() => { void save(); }}>Сохранить черновик</Button></div></section>;
+  if (view === 'form') return <section className={styles.page}><h1>{id ? 'Заявка на листинг' : 'Добавить бота'}</h1><ListingFields disabled={busy} input={input} errors={{...errors, ...lengthErrors}} onChange={change} onBlur={blur} /><div className={styles.actions}><Button busy={busy} disabled={Object.keys(source.validate(input)).length > 0} onClick={() => { void save(true); }}>Продолжить</Button><Button variant="secondary" busy={busy} disabled={Boolean(firstLengthError)} onClick={() => { void save(); }}>Сохранить черновик</Button></div></section>;
   if (view === 'unsaved') return <section className={styles.page}><h1>Сохранить изменения?</h1><EmptyState icon="help-circle" description={firstLengthError ?? 'Сохрани заявку, чтобы продолжить позже.'}><Button busy={busy} disabled={Boolean(firstLengthError)} onClick={() => { void save(); }}>Сохранить и выйти</Button><Button disabled={busy} variant="secondary" onClick={() => setView('form')}>Продолжить</Button><Button disabled={busy} variant="secondary" onClick={goList}>Выйти без сохранения</Button></EmptyState></section>;
   if (view === 'error') return <section className={styles.page}><h1>Не удалось сохранить</h1><EmptyState icon="x" tone="negative" title={message || 'Проверь соединение'} description="Введённые данные остались в форме.">{source.server && id ? <Button onClick={refreshDraft}>Обновить заявку</Button> : <Button busy={busy} onClick={() => { void save(); }}>Повторить</Button>}<Button disabled={busy} variant="secondary" onClick={() => setView('form')}>Вернуться к заявке</Button></EmptyState></section>;
   if (view === 'duplicate' && duplicate) return <section className={styles.page}><h1>Бот уже размещён</h1><EmptyState icon="help-circle" title="Заявка не создана" description="Для этого бота уже есть действующий листинг."><div className={styles.details}><strong>{duplicate.bot.name}</strong><p>Username <span>{duplicate.bot.username}</span></p><p>Telegram ID <span>{duplicate.telegramId}</span></p><p>Тикер <span>{duplicate.bot.symbol}</span></p></div><p className={styles.duplicateHint}>Смена username не создаёт новый листинг.</p><Button disabled>Открыть своего бота</Button><Button disabled={busy} variant="secondary" onClick={() => setView('form')}>Вернуться к заявке</Button></EmptyState></section>;

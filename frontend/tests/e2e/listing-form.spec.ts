@@ -106,7 +106,7 @@ for (const fail of [false, true]) {
     await page.getByRole('button', {name: 'Сохранить черновик'}).click();
     await expect(page.getByLabel('Название', {exact: true})).toBeDisabled();
     await expect(page.getByRole('button', {name: 'Назад'})).toBeDisabled();
-    await expect(page.getByRole('heading', {name: 'Заявка на листинг'})).toBeVisible();
+    await expect(page.getByRole('heading', {name: 'Добавить бота'})).toBeVisible();
     if (fail) await page.evaluate(() => {
       const original = Storage.prototype.setItem;
       (window as unknown as {restoreStorage: () => void}).restoreStorage = () => { Storage.prototype.setItem = original; };
@@ -197,9 +197,12 @@ for (const fail of [false, true]) {
 }
 
 test('browser Back asks before leaving unsaved input and allows continuing or discarding', async ({page}) => {
-  await page.goto('/?scenario=listing-draft-empty&session=browser-unsaved#/owner/bots');
-  await page.getByRole('button', {name: 'Добавить бота'}).click();
+  await page.setViewportSize({width: 320, height: 568});
+  await page.goto('/?scenario=owner-empty&session=browser-unsaved#/profile');
+  await page.getByRole('link', {name: 'Мои боты'}).press('Enter');
+  await page.getByRole('button', {name: 'Подать заявку'}).press('Enter');
   await page.getByLabel('Название', {exact: true}).fill('Несохранённое имя');
+  await expect(page.getByRole('heading', {name: 'Добавить бота'})).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', {name: 'Сохранить изменения?'})).toBeVisible();
   await page.getByRole('button', {name: 'Продолжить', exact: true}).click();
@@ -209,4 +212,6 @@ test('browser Back asks before leaving unsaved input and allows continuing or di
   await page.getByRole('button', {name: 'Выйти без сохранения'}).click();
   await expect(page.getByRole('heading', {name: 'Мои боты'})).toBeVisible();
   await expect(page.getByText('Несохранённое имя')).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole('heading', {name: 'Профиль'})).toBeVisible();
 });

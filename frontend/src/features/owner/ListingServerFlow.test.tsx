@@ -54,6 +54,35 @@ function fill(label: string | RegExp, value: string): void {
   fireEvent.change(screen.getByLabelText(label), {target: {value}});
 }
 
+it.each(['browser', 'screen'])('returns through the original owner list after discarding via %s Back', async (via: string): Promise<void> => {
+  const goBack = async (): Promise<void> => {
+    if (via === 'browser') act((): void => window.history.back());
+    else await click('Назад');
+  };
+  open('/profile', (): Response => Response.json({items: []}));
+  fireEvent.click(await screen.findByRole('link', {name: 'Мои боты'}));
+  await click('Подать заявку');
+  await screen.findByRole('heading', {name: 'Добавить бота'});
+  fill('Telegram username', '@trialprofile_bot');
+  await goBack();
+  await click('Выйти без сохранения');
+  await screen.findByRole('heading', {name: 'Мои боты'});
+  await goBack();
+  await screen.findByRole('heading', {name: 'Профиль'});
+  expect(window.location.hash).toBe('#/profile');
+});
+
+it('keeps the creation heading while typing and exits a direct link to the owner list', async (): Promise<void> => {
+  open('/owner/applications/new', (): Response => Response.json({items: []}));
+  await screen.findByRole('heading', {name: 'Добавить бота'});
+  fill('Название', draft.name);
+  expect(screen.getByRole('heading', {name: 'Добавить бота'})).toBeVisible();
+  await click('Назад');
+  await click('Выйти без сохранения');
+  await screen.findByRole('heading', {name: 'Мои боты'});
+  expect(window.location.hash).toBe('#/owner/bots');
+});
+
 it('uses Telegram Back and a data-router blocker to protect a new draft and return to owner list', async () => {
   let back: (() => void) | undefined;
   const backButton = {
@@ -132,6 +161,7 @@ it('creates a draft, saves a contact, waits for manual decisions, retries a fail
   fill('Название', draft.name);
   await click('Сохранить черновик');
   await click('Продолжить заполнение');
+  expect(screen.getByRole('heading', {name: 'Заявка на листинг'})).toBeVisible();
   fill(/Telegram username/, draft.username);
   fill('Описание', draft.description);
   fill('Категория', draft.category);

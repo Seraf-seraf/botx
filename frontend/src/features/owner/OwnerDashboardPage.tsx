@@ -14,7 +14,7 @@ import styles from './OwnerDashboard.module.css';
 
 export function OwnerDashboardPage({owner, source, now, readOnly}: {owner: ListingDashboard; source: Pick<OwnerListingSource, 'server' | 'reloadOwner'>; now: number; readOnly?: boolean}): ReactElement {
   const navigate = useNavigate();
-  const add = (): void => { void navigate('/owner/applications/new'); };
+  const add = (): void => { void navigate('/owner/applications/new', {state: {ownerBack: true}}); };
   const retry = (): void => { void source.reloadOwner(); };
   if (owner.status === 'loading') return <section className={styles.page}><h1>Мои боты</h1><div className={styles.skeletons} role="status" aria-label="Загрузка ботов"><div><i /><i /><i /></div><div><i /><i /><i /></div><div><i /><i /><i /></div></div></section>;
   if (owner.status === 'error' || owner.status === 'denied') {
@@ -56,7 +56,7 @@ export function ApplicationLink({item, symbol, children}: {
 
 export function ConnectedOwnerDashboard({bots, listingPending}: {bots: OwnedBot[]; listingPending: boolean}): ReactElement {
   const navigate = useNavigate();
-  const add = (): void => {void navigate('/owner/applications/new');};
+  const add = (): void => { void navigate('/owner/applications/new', {state: {ownerBack: true}}); };
   if (!bots.length) return <section className={styles.page}><h1>Мои боты</h1>
     <div className={styles.feedback}><EmptyState icon="briefcase" title="Добавь своего бота"
       description="Подтверди управление, чтобы публиковать новости и выдавать награды.">
