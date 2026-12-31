@@ -108,6 +108,15 @@ test('rapid typing preserves every character and survives returning from an asse
   await expect(page).toHaveURL(/scenario=market-loading&session=rapid-search/);
 });
 
+test('shows the full trading status in a narrow market row', async ({page}) => {
+  await page.setViewportSize({width: 320, height: 568});
+  await page.goto('/?scenario=market-paused&session=paused-row#/');
+  const status = page.getByRole('link', {name: /QuestBot/}).getByText(/Торги приостановлены/);
+  await expect(status).toBeVisible();
+  expect(await status.evaluate((node: HTMLElement): boolean =>
+    node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+});
+
 test('paused trading shows the notice and never opens direct buy or sell forms', async ({page}) => {
   for (const path of ['/asset/QST', '/asset/QST/buy', '/asset/QST/sell']) {
     await page.goto(`/?scenario=market-paused&session=paused-check#${path}`);

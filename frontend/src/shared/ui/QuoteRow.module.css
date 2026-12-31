@@ -6,7 +6,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
   align-items: center;
-  gap: 12px;
+  gap: 4px 12px;
   min-block-size: 58px;
   padding-block: 6px;
   text-decoration: none;
@@ -63,6 +63,13 @@
 .name {
   overflow-wrap: anywhere;
   font: var(--botx-font-body-bold);
+}
+
+.status {
+  grid-column: 1 / -1;
+  padding-inline-start: calc(42px + var(--botx-space-8));
+  color: #ffc55b;
+  font: var(--botx-font-tiny);
 }
 
 .caption, .value {
