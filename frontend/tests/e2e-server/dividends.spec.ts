@@ -5,7 +5,7 @@ import type {Browser, Page} from '@playwright/test';
 import {bc} from '../../src/shared/data/economy-client';
 import {mobileScreens} from './mobile-layout';
 
-const capture = mobileScreens('be11-');
+const capture = mobileScreens('dividends-');
 const player = 20;
 const admin = 10;
 
@@ -34,7 +34,7 @@ const operations = "SELECT count(DISTINCT o.id),count(*),sum(p.delta_minor) FROM
   "JOIN postings p ON p.operation_id=o.id WHERE o.kind='dividend' AND o.initiator='BOTX'";
 const balance = 'SELECT available_minor FROM wallets WHERE user_id=2';
 
-test('be11 initial: existing holder, closed position and pending reserve', async ({browser}) => {
+test('dividends initial: existing holder, closed position and pending reserve', async ({browser}) => {
   // 10 × 11080 minor for 24h. Next day 10 × 11080 for 6h, 5 × 10519 for 6h, then zero.
   expect(query(days)).toBe('1108|0|paid|0\n408|816|pending_reserve|1124');
   expect(query(operations)).toBe('1|2|0');
@@ -62,7 +62,7 @@ test('be11 initial: existing holder, closed position and pending reserve', async
   expect(query(operations)).toBe('1|2|0');
 });
 
-test('be11 restart: top-up releases the exact frozen credit once', async ({browser}) => {
+test('dividends restart: top-up releases the exact frozen credit once', async ({browser}) => {
   await expect.poll(() => query(days)).toBe('1108|0|paid|0\n408|816|paid|0');
   expect(query(operations)).toBe('2|4|0');
   const before = query('SELECT balance_minor FROM trade_receipts WHERE player_id=2 ORDER BY id DESC LIMIT 1');

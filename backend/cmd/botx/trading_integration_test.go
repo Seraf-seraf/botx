@@ -156,7 +156,7 @@ func TestTradingAPI(t *testing.T) {
 	call(admin, "PATCH", "admin/economy/settings", `{"requestId":"enable","expectedRevision":"1","reason":"launch","confirmed":true,"values":{"tradeEnabled":"true","startMinor":"9007199255000001"}}`, 200)
 	grant := post(player, "wallet/initial-grant", `{"requestId":"grant"}`, 200)
 	if !reflect.DeepEqual(grant, get(player, "requests/grant", 200)) {
-		t.Fatal("missing BE03 result")
+		t.Fatal("request lookup returned a different initial grant result")
 	}
 	if v := get(player, "markets/1", 200); v["marketRevision"] != "2" || v["availableToBuy"] != "42" || v["buyEnabled"] != true || v["tradingEnabled"] != true {
 		t.Fatal(v)

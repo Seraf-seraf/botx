@@ -35,6 +35,7 @@ test('recovers unknown reward from wallet and history after reload', async ({pag
 
 for (const width of [320, 390, 1440]) {
   test(`reward views fit ${width}px and recipient sheet returns focus`, async ({page}) => {
+    const testInfo = test.info();
     await page.setViewportSize({width, height: 844});
     await page.goto(`/?scenario=reward-next&session=reward-viewport-${width}#/owner/bots/telegram-1001/rewards/new`);
     await expect(page.getByRole('heading', {name: 'Новая награда'})).toBeVisible();
@@ -47,7 +48,7 @@ for (const width of [320, 390, 1440]) {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('heading', {name: 'Выбрать получателя'})).toHaveCount(0);
     await expect(picker).toBeFocused();
-    await page.screenshot({path: `/tmp/botx-fe19-form-${width}.png`});
+    await page.screenshot({path: testInfo.outputPath(`reward-form-${width}.png`)});
   });
 }
 

@@ -3,7 +3,7 @@ import {createDemoFixtures} from './demo-fixtures';
 import {DemoDataSource} from './demo-source';
 import {writeAccount} from './storage';
 
-it('uses v0.10 defaults for a new session without changing the seeded trader balance', () => {
+it('sets default fees and initial balance for a new session without changing the seeded trader balance', () => {
   const storage = {getItem: (): null => null, setItem: (): void => {}};
   const source = new DemoDataSource({storage, initial: createDemoFixtures, now: () => 0, random: () => 0.5, schedule: () => () => {}});
   expect(source.getSnapshot().fees).toMatchObject({buyBps: 1000, sellBps: 1000, transferBps: 50, serviceBps: 50});

@@ -29,7 +29,7 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-it('scopes bearer listing reads, preserves BE03 on listing 403 and expires BE03 by default', async () => {
+it('scopes listing reads to the owner and expires the session on wallet 403 but not listing 403', async () => {
   const {mock, api, client, expired} = await setup();
   mock.mockResolvedValueOnce(Response.json({items: [record], nextCursor: '36'}));
   expect(await client.list('39')).toMatchObject({nextCursor: '36', items: [{revision: record.revision}]});

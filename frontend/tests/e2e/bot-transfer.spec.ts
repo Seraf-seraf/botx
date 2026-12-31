@@ -32,6 +32,7 @@ test('transfers to QuestBot and follows the receipt and history after reload', a
 });
 
 test('bot transfer supports back, focus and responsive layouts', async ({page}) => {
+  const testInfo = test.info();
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await page.goto('/?scenario=transfer-to-bot&session=bot-layout-e2e#/transfers/new');
   await page.getByLabel('Username или ID').fill('QuestBot');
@@ -41,7 +42,7 @@ test('bot transfer supports back, focus and responsive layouts', async ({page}) 
   for (const width of [390, 320, 1440]) {
     await page.setViewportSize({width, height: 844});
     await expect(page.locator('body')).toHaveJSProperty('scrollWidth', width);
-    await page.screenshot({animations: 'disabled', path: `/tmp/fe21-form-${width}.png`});
+    await page.screenshot({animations: 'disabled', path: testInfo.outputPath(`bot-transfer-form-${width}.png`)});
   }
   await page.getByRole('button', {name: 'Продолжить'}).focus();
   await page.keyboard.press('Enter');
@@ -49,37 +50,38 @@ test('bot transfer supports back, focus and responsive layouts', async ({page}) 
   for (const width of [390, 320, 1440]) {
     await page.setViewportSize({width, height: 844});
     await expect(page.locator('body')).toHaveJSProperty('scrollWidth', width);
-    await page.screenshot({animations: 'disabled', path: `/tmp/fe21-confirm-${width}.png`});
+    await page.screenshot({animations: 'disabled', path: testInfo.outputPath(`bot-transfer-confirmation-${width}.png`)});
   }
   await page.getByRole('button', {name: 'Отменить'}).click();
   await expect(page.getByLabel('Получатель получит')).toHaveValue('250');
   await page.getByRole('button', {name: 'Продолжить'}).click();
   await page.getByRole('button', {name: 'Перевести 251,25 BC'}).click();
   await expect(page.getByRole('heading', {name: 'Отправляем перевод'})).toBeVisible();
-  await page.screenshot({animations: 'disabled', path: '/tmp/fe21-pending-1440.png'});
+  await page.screenshot({animations: 'disabled', path: testInfo.outputPath('bot-transfer-pending-1440.png')});
   await expect(page.getByRole('heading', {name: 'Перевод выполнен'})).toBeVisible();
   for (const width of [390, 320, 1440]) {
     await page.setViewportSize({width, height: 844});
     await expect(page.locator('body')).toHaveJSProperty('scrollWidth', width);
-    await page.screenshot({animations: 'disabled', path: `/tmp/fe21-receipt-${width}.png`});
+    await page.screenshot({animations: 'disabled', path: testInfo.outputPath(`bot-transfer-receipt-${width}.png`)});
   }
   await page.getByRole('button', {name: 'К балансу'}).click();
   for (const width of [390, 320, 1440]) {
     await page.setViewportSize({width, height: 844});
     await expect(page.locator('body')).toHaveJSProperty('scrollWidth', width);
-    await page.screenshot({animations: 'disabled', path: `/tmp/fe21-wallet-${width}.png`});
+    await page.screenshot({animations: 'disabled', path: testInfo.outputPath(`bot-transfer-wallet-${width}.png`)});
   }
   await page.getByRole('button', {name: /История операций/}).click();
   for (const width of [390, 320, 1440]) {
     await page.setViewportSize({width, height: 844});
     await expect(page.locator('body')).toHaveJSProperty('scrollWidth', width);
-    await page.screenshot({animations: 'disabled', path: `/tmp/fe21-history-${width}.png`});
+    await page.screenshot({animations: 'disabled', path: testInfo.outputPath(`bot-transfer-history-${width}.png`)});
   }
   await page.emulateMedia({reducedMotion: 'reduce'});
   await expect(page.locator('main')).toHaveCSS('animation-name', 'none');
 });
 
 test('processing layout fits both phone widths', async ({page}) => {
+  const testInfo = test.info();
   for (const width of [320, 390]) {
     await page.setViewportSize({width, height: 844});
     await page.goto(`/?scenario=transfer-to-bot&session=bot-pending-${width}#/transfers/new`);
@@ -90,7 +92,7 @@ test('processing layout fits both phone widths', async ({page}) => {
     await page.getByRole('button', {name: 'Перевести 251,25 BC'}).click();
     await expect(page.getByRole('heading', {name: 'Отправляем перевод'})).toBeVisible();
     await expect(page.locator('body')).toHaveJSProperty('scrollWidth', width);
-    await page.screenshot({animations: 'disabled', path: `/tmp/fe21-pending-${width}.png`});
+    await page.screenshot({animations: 'disabled', path: testInfo.outputPath(`bot-transfer-pending-${width}.png`)});
     await expect(page.getByRole('heading', {name: 'Перевод выполнен'})).toBeVisible();
   }
 });

@@ -24,7 +24,7 @@ function query(sql: string): string {
   return execFileSync('psql', ['-XAt', '-v', 'ON_ERROR_STOP=1', '-c', sql], {encoding: 'utf8'}).trim();
 }
 
-// Use BE03's signed WebAppData fixture with a fresh query ID on each document load.
+// Sign WebAppData with a fresh query ID on each document load.
 function initData(id: number): string {
   const fields = new URLSearchParams({
     auth_date: String(Math.floor(Date.now() / 1000)),
@@ -65,10 +65,10 @@ async function click(page: Page, name: string): Promise<void> {
   await page.getByRole('button', {name, exact: true}).click();
 }
 
-const capture = mobileScreens();
+const capture = mobileScreens('listing-');
 
 function economySnapshot(grants: ReadonlySet<string> = new Set()): string {
-  // The extra admin tab logs in twice. With the BE03 reserve exhausted,
+  // The extra admin tab logs in twice. With the reserve exhausted,
   // each login persists a rejected grant. Match only observed grant requests.
   const excluded = new Set<string>();
   const operations = query(`SELECT to_jsonb(o) || jsonb_build_object('telegramId',u.telegram_id)
@@ -121,7 +121,7 @@ async function requestCheck(owner: Page, first: boolean): Promise<string> {
   await click(owner, first ? 'Подать заявку' : 'Добавить бота');
   await heading(owner, 'Добавить бота');
   if (first) {
-    await capture(owner, 'O05-new');
+    await capture(owner, 'owner-new');
     await owner.getByLabel('Описание').fill('я'.repeat(maxDescriptionCodePoints + 1));
     await expect(owner.getByText('Сократите описание до 4096 символов')).toBeVisible();
     await expect(owner.getByRole('button', {name: 'Сохранить черновик'})).toBeDisabled();
@@ -133,19 +133,19 @@ async function requestCheck(owner: Page, first: boolean): Promise<string> {
   await owner.getByLabel('Категория').selectOption({label: 'Сервисы'});
   await owner.getByLabel(/Ссылка/).fill('https://t.me/' + username);
   if (first) {
-    await capture(owner, 'O06-filled');
+    await capture(owner, 'owner-filled');
     await owner.goBack();
     await heading(owner, 'Сохранить изменения?');
-    await capture(owner, 'O24-unsaved');
+    await capture(owner, 'owner-unsaved');
     await click(owner, 'Продолжить');
     await expect(owner.getByLabel('Название')).toHaveValue(botName);
     await click(owner, 'Сохранить черновик');
     await heading(owner, 'Черновик сохранён');
-    await capture(owner, 'O26-saved');
+    await capture(owner, 'owner-saved');
     await click(owner, 'К моим ботам');
     await owner.reload();
     await expect(owner.getByRole('link', {name: /Черновик заявки/})).toBeVisible();
-    await capture(owner, 'O01-draft');
+    await capture(owner, 'owner-draft');
     await owner.getByRole('link', {name: /Черновик заявки/}).click();
     await expect(owner.getByLabel('Название')).toHaveValue(botName);
   }
@@ -153,10 +153,10 @@ async function requestCheck(owner: Page, first: boolean): Promise<string> {
   await heading(owner, 'Подтверди управление');
   await owner.getByLabel('Контакт в Telegram').fill(contact);
   await owner.getByLabel('Комментарий').fill('Можно связаться вечером.');
-  if (first) await capture(owner, 'O09-verification');
+  if (first) await capture(owner, 'owner-verification');
   await click(owner, 'Запросить проверку');
   await heading(owner, 'Проверяем управление');
-  if (first) await capture(owner, 'O10-check-pending');
+  if (first) await capture(owner, 'owner-check-pending');
   const id = owner.url().match(/applications\/(\d+)\/verification/)?.[1];
   if (!id) throw Error('Missing application ID');
   return id;
@@ -168,7 +168,7 @@ async function review(admin: Page, id: string, filter: string): Promise<void> {
   await click(admin, filter);
   const card = admin.locator('a[href="#/admin/listings/' + id + '"]');
   await expect(card).toContainText(botName);
-  await capture(admin, filter === 'Модерация' ? 'A01-moderation' : 'A01-verification');
+  await capture(admin, filter === 'Модерация' ? 'admin-moderation' : 'admin-verification');
   await card.click();
 }
 
@@ -189,7 +189,7 @@ async function verify(owner: Page, admin: Page, id: string, accept: boolean): Pr
   await heading(owner, accept ? 'Управление подтверждено' : 'Нужно подтверждение');
   if (accept) {
     await expect(owner.getByText(verificationNote)).toHaveCount(0);
-    await capture(owner, 'O31-verified');
+    await capture(owner, 'owner-verified');
     const actions = owner.getByRole('button', {name: /^(Открыть кошелёк бота|Проверить заявку|В кабинет бота)$/});
     await expect(actions).toHaveCount(3);
     const aligned = await actions.evaluateAll((buttons: Element[]): boolean => {
@@ -202,7 +202,7 @@ async function verify(owner: Page, admin: Page, id: string, accept: boolean): Pr
     expect(aligned).toBe(true);
   } else {
     await expect(owner.getByText(failedCheck)).toBeVisible();
-    await capture(owner, 'O11-check-failed');
+    await capture(owner, 'owner-check-failed');
     await click(owner, 'Дополнить данные');
     await click(owner, 'Запросить проверку');
     await heading(owner, 'Проверяем управление');
@@ -213,10 +213,10 @@ async function submit(owner: Page, corrected: boolean = false): Promise<void> {
   if (!corrected) await click(owner, 'Проверить заявку');
   await heading(owner, 'Проверь заявку');
   if (corrected) await expect(owner.getByText(correctedDescription)).toBeVisible();
-  await capture(owner, 'O12-review');
+  await capture(owner, 'owner-review');
   await click(owner, 'Отправить заявку');
   await heading(owner, 'Заявка отправлена');
-  await capture(owner, 'O14-submitted');
+  await capture(owner, 'owner-submitted');
 }
 
 async function expectPrivate(other: Page, id: string): Promise<void> {
@@ -284,7 +284,7 @@ async function expectReadOnlyRecovery(browser: Browser, id: string, otherId: str
   return grants;
 }
 
-test('BE04 initial listing', async ({browser}) => {
+test('listing initial', async ({browser}) => {
   const owner = await open(browser, ownerTelegramId);
   const admin = await open(browser, adminTelegramId);
   const other = await open(browser, otherTelegramId);
@@ -301,14 +301,14 @@ test('BE04 initial listing', async ({browser}) => {
   await review(admin, rejectedId, 'Модерация');
   await click(admin, 'Отклонить заявку');
   await admin.getByLabel('Причина отказа').fill(rejectionReason);
-  await capture(admin, 'A06-reject');
+  await capture(admin, 'admin-reject');
   await click(admin, 'Отклонить заявку');
   await heading(admin, 'Заявка отклонена');
-  await capture(admin, 'A07-rejected');
+  await capture(admin, 'admin-rejected');
   await click(owner, 'Проверить статус');
   await heading(owner, 'Заявка отклонена');
   await expect(owner.getByText(rejectionReason)).toBeVisible();
-  await capture(owner, 'O16-rejected');
+  await capture(owner, 'owner-rejected');
   expect(query('SELECT count(*) FROM markets')).toBe('0');
 
   await click(owner, 'К моим ботам');
@@ -324,17 +324,17 @@ test('BE04 initial listing', async ({browser}) => {
   await review(admin, id, 'Модерация');
   await click(admin, 'Вернуть на доработку');
   await admin.getByLabel('Причина', {exact: true}).fill(returnReason);
-  await capture(admin, 'E50-return');
+  await capture(admin, 'admin-return');
   await click(admin, 'Продолжить');
-  await capture(admin, 'E51-confirm');
+  await capture(admin, 'admin-confirm-return');
   await click(admin, 'Вернуть заявку');
   await heading(admin, 'Заявка возвращена');
   await expect(admin.getByText(/ UTC$/).first()).toBeVisible();
-  await capture(admin, 'E52-returned');
+  await capture(admin, 'admin-returned');
   await click(owner, 'Проверить статус');
   await heading(owner, 'Заявку нужно дополнить');
   await expect(owner.getByText(returnReason)).toBeVisible();
-  await capture(owner, 'O15-revision');
+  await capture(owner, 'owner-revision');
   await click(owner, 'Исправить заявку');
   await owner.getByLabel('Описание').fill(correctedDescription);
   await click(owner, 'Продолжить');
@@ -344,9 +344,9 @@ test('BE04 initial listing', async ({browser}) => {
   await admin.getByLabel('Тикер').fill('navi');
   await admin.getByLabel(/Базовая цена акции/).fill('100');
   await admin.getByLabel(/Количество акций/).fill('10000');
-  await capture(admin, 'A02-approve');
+  await capture(admin, 'admin-approve');
   await click(admin, 'Одобрить листинг');
-  await capture(admin, 'A03-confirm');
+  await capture(admin, 'admin-confirm-approval');
   let posts = 0;
   let receipts = 0;
   admin.on('response', (response) => {
@@ -365,10 +365,10 @@ test('BE04 initial listing', async ({browser}) => {
   await expect(admin.getByText(/Торги ещё не открыты/)).toBeVisible();
   await admin.getByText('История действий').click();
   await expect(admin.getByText('Акции выпущены в резерв')).toBeVisible();
-  await capture(admin, 'A05-reserve');
+  await capture(admin, 'admin-reserve');
   await click(owner, 'Проверить статус');
   await expectApproved(owner);
-  await capture(owner, 'O17-approved');
+  await capture(owner, 'owner-approved');
   await owner.reload();
   await expectApproved(owner);
   expectListingDatabase();
@@ -376,13 +376,13 @@ test('BE04 initial listing', async ({browser}) => {
   for (const page of [owner, admin, other]) await page.close();
 });
 
-test('BE04 persisted listing', async ({browser}) => {
+test('listing restart', async ({browser}) => {
   const owner = await open(browser, ownerTelegramId);
   const admin = await open(browser, adminTelegramId);
   const before = economySnapshot();
   await click(owner, 'Мои боты');
   await expect(owner.getByRole('link', {name: /Одобрен.*NAVI/})).toBeVisible();
-  await capture(owner, 'O33-approved-and-rejected');
+  await capture(owner, 'owner-approved-and-rejected');
   await owner.getByRole('link', {name: /Одобрен.*NAVI/}).click();
   await expectApproved(owner);
   await click(owner, 'К моим ботам');

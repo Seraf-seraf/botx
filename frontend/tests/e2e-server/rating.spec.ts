@@ -73,7 +73,7 @@ async function open(browser: Browser, id: number): Promise<Account> {
   return {page, session: await (await login).json()};
 }
 
-const capture = mobileScreens('be07-');
+const capture = mobileScreens('rating-');
 
 async function click(page: Page, name: string): Promise<void> {
   await page.getByRole('button', {name, exact: true}).click();
@@ -177,7 +177,7 @@ async function moderate(page: Page, action: string, reason: string, path: string
   return result;
 }
 
-test('be07 initial', async ({browser}: {browser: Browser}): Promise<void> => {
+test('rating initial', async ({browser}: {browser: Browser}): Promise<void> => {
   const [admin, owner, player, third] = await Promise.all([
     open(browser, adminId), open(browser, ownerId), open(browser, playerId), open(browser, thirdId),
   ]);
@@ -254,7 +254,7 @@ function tickers(rows: RankedMarket[]): string[] {
   return rows.map((row: RankedMarket): string => row.ticker);
 }
 
-test('be07 restart', async ({browser}: {browser: Browser}): Promise<void> => {
+test('rating restart', async ({browser}: {browser: Browser}): Promise<void> => {
   const saved: Checkpoint = JSON.parse(readFileSync(checkpoint, 'utf8'));
   const [admin, player, third] = await Promise.all([open(browser, adminId), open(browser, playerId), open(browser, thirdId)]);
   const {page, session} = player;

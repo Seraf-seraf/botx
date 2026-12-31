@@ -111,14 +111,14 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
   expect(query(`SELECT count(*) FROM markets m LEFT JOIN market_price_state s ON s.market_id=m.id
     WHERE ticker='NAVI' AND status='awaiting_open' AND s.revision IS NULL`)).toBe('1');
   const [player, admin] = await Promise.all([open(browser, playerId), open(browser, adminId)]);
-  if (!previous) await capture(player, 'be05-T06');
+  if (!previous) await capture(player, 'pricing-balance');
   const marketsResponse = player.waitForResponse((response: Response): boolean =>
     new URL(response.url()).pathname.endsWith('/api/v1/markets') && response.request().method() === 'GET');
   await player.getByRole('link', {name: 'Биржа', exact: true}).click();
   const markets = await marketsResponse;
   expect(markets.status(), await markets.text()).toBe(200);
   await expect(player.getByRole('link', {name: /ORBIT/})).toBeVisible();
-  if (!previous) await capture(player, 'be05-T01');
+  if (!previous) await capture(player, 'pricing-markets');
   await expect(player.getByText('NAVI')).toHaveCount(0);
   await admin.getByRole('button', {name: 'Администрирование'}).click();
   await admin.getByRole('link', {name: 'Рынки'}).click();
@@ -162,7 +162,7 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
   await expect(admin.getByText('1,0005')).toBeVisible();
   await expect(admin.getByText('PriceStrategyV3')).toBeVisible();
   await expect(admin.getByText('Разница цен покупки и продажи')).toBeVisible();
-  if (!previous) await Promise.all([capture(player, 'be05-asset'), capture(admin, 'be05-metrics')]);
+  if (!previous) await Promise.all([capture(player, 'pricing-asset'), capture(admin, 'pricing-metrics')]);
   const [provider] = await Promise.all([
     response<QuoteSourceInfo>(admin, '/admin/quote-source'),
     admin.getByRole('link', {name: /Криптокотировки/}).click(),
@@ -176,7 +176,7 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
 
   let points = series.points;
   if (!previous) {
-    await capture(admin, 'be05-bybit');
+    await capture(admin, 'pricing-bybit');
     const newer = await player.waitForResponse(async (result: Response): Promise<boolean> => {
       if (!result.url().endsWith('/markets/' + id + '/history?range=1d') || !result.ok()) return false;
       const next: MarketSeries = await result.json();
@@ -191,7 +191,7 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
     await player.getByRole('link', {name: 'Показатели рынка'}).click();
     await expect(player.getByText('Разница цен покупки и продажи')).toBeVisible();
     await expect(player.getByText('10%', {exact: true})).toBeVisible();
-    await capture(player, 'be05-player-metrics');
+    await capture(player, 'pricing-player-metrics');
   }
   const openedAt = query('SELECT opened_at FROM market_price_state');
   expect(Date.parse(openedAt)).toBe(Date.parse(points[0]!.asOf));
@@ -204,11 +204,11 @@ async function inspect(browser: Browser, previous?: Checkpoint): Promise<Checkpo
   return {points, openedAt, lastGrowthAt: metrics.lastGrowthAt, source, finances};
 }
 
-test('be05 initial', async ({browser}): Promise<void> => {
+test('pricing initial', async ({browser}): Promise<void> => {
   writeFileSync(checkpoint, JSON.stringify(await inspect(browser)), {flag: 'wx'});
 });
 
-test('be05 restart', async ({browser}): Promise<void> => {
+test('pricing restart', async ({browser}): Promise<void> => {
   const previous: Checkpoint = JSON.parse(readFileSync(checkpoint, 'utf8'));
   const current = await inspect(browser, previous);
   expect({...current, points: current.points.slice(0, previous.points.length)}).toEqual(previous);

@@ -121,7 +121,7 @@ test('newly listed StudyBot retains submitted metadata and original issuance', a
   await expect(page.getByLabel('Название')).toHaveValue('StudyBot');
 });
 
-test('FE12 transitions follow the specified direction and honour reduced motion', async ({page}) => {
+test('owner bot profile transitions follow navigation direction and honour reduced motion', async ({page}) => {
   await page.emulateMedia({reducedMotion: 'no-preference'});
   await page.goto('/?scenario=owner-bot-active&session=motion-review#/owner/bots/telegram-1001');
   await page.getByRole('button', {name: 'Изменить сведения'}).click();

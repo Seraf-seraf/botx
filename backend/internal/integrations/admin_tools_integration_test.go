@@ -137,7 +137,7 @@ func TestAdminMCPStaleAndRollback(t *testing.T) {
 	if e.call(t, "issue_bc", in)["status"] != "rejected" {
 		t.Fatal("lost original rejection")
 	}
-	// BE03 retains the rejected issuance receipt for the actor and key.
+	// The ledger retains the rejected issuance receipt for the actor and key.
 	e.count(t, "issuance", 1)
 	var status, code string
 	check(t, e.db.QueryRow(t.Context(), "SELECT status,code FROM operations WHERE kind='issuance' AND request_id='mint'").Scan(&status, &code))

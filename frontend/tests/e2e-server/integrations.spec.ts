@@ -11,7 +11,7 @@ import type {Invoice, InvoiceResult, WalletReceipt} from '../../src/shared/data/
 import type {NewsArticle, NewsPage, NewsReceipt, PublicationRecord} from '../../src/shared/data/news-contracts';
 import {mobileScreens} from './mobile-layout';
 
-const capture = mobileScreens('be10-');
+const capture = mobileScreens('integrations-');
 const playerTelegramId = 300;
 const quoteLifetimeMs = 3_000;
 
@@ -86,7 +86,7 @@ async function consent(page: Page, audience: 'client' | 'admin'): Promise<Agent>
   const verifier = randomBytes(32).toString('base64url');
   const state = randomUUID();
   const dynamic = audience === 'client';
-  let client = 'be10-' + audience;
+  let client = 'integrations-' + audience;
   if (dynamic) {
     const meta = await (await external.request.get('/.well-known/oauth-authorization-server')).json();
     expect(meta.registration_endpoint).toBe(issuer + '/oauth/register');
@@ -148,7 +148,7 @@ async function consent(page: Page, audience: 'client' | 'admin'): Promise<Agent>
 }
 
 async function merchant(page: Page): Promise<Agent> {
-  const basic = Buffer.from('be10-merchant:' + process.env.BOTX_CLIENT_E2E).toString('base64');
+  const basic = Buffer.from('integrations-merchant:' + process.env.BOTX_CLIENT_E2E).toString('base64');
   const res = await page.request.post('/oauth/token', {
     headers: {authorization: 'Basic ' + basic}, form: {grant_type: 'client_credentials', resource: issuer + '/mcp/bot'},
   });
@@ -159,7 +159,7 @@ async function merchant(page: Page): Promise<Agent> {
 // Only the process running the official Go client sees the bearer. stdout starts
 // with its structured result, followed by the Go test runner's PASS line.
 function tool<T>(agent: Agent, name: string, args: object = {}): T {
-  const output = execFileSync(process.env.BOTX_E2E_MCP!, ['-test.run', '^TestBE10Agent$', '-test.timeout=10s'], {
+  const output = execFileSync(process.env.BOTX_E2E_MCP!, ['-test.run', '^TestIntegrationsAgent$', '-test.timeout=10s'], {
     input: JSON.stringify({...agent, tool: name, args}), encoding: 'utf8',
   });
   return JSON.parse(output.split('\n')[0]!);
@@ -181,7 +181,7 @@ async function connectBot(owner: Account, botId: string): Promise<{mask: string;
   await page.getByRole('checkbox', {name: /Запросы оплаты/}).check();
   await page.getByRole('checkbox', {name: /Своя история/}).check();
   await page.getByRole('checkbox', {name: /Публикации/}).check();
-  await capture(page, 'I02');
+  await capture(page, 'key-permissions');
   await click(page, 'Сохранить доступ');
   const issued = response(page, '/owner/bots/' + botId + '/keys');
   await click(page, 'Подтвердить');
@@ -262,7 +262,7 @@ async function publishBotNews(owner: Account, reader: Account, admin: Account, m
   await admin.page.goto(mcp);
   await admin.page.getByRole('link', {name: new RegExp('Опубликовать.*' + title)}).click();
   await expect(admin.page.getByRole('heading', {name: title})).toBeVisible();
-  await expect(admin.page.getByText('@study_be09_bot', {exact: true})).toBeVisible();
+  await expect(admin.page.getByText('@study_news_bot', {exact: true})).toBeVisible();
   await expect(admin.page.getByText(editedText, {exact: true})).toBeVisible();
   await expect(admin.page.getByText('Проверил текст', {exact: true})).toBeVisible();
   await capture(admin.page, 'approve-publication');
@@ -279,7 +279,7 @@ async function publishBotNews(owner: Account, reader: Account, admin: Account, m
   expect(feed.items.filter((item: NewsArticle): boolean => item.publicationId === publicationId)).toHaveLength(1);
   await reader.page.goto('/#/news/posts/' + publicationId);
   await expect(reader.page.getByRole('heading', {name: title})).toBeVisible();
-  await expect(reader.page.getByText('@study_be09_bot', {exact: true})).toBeVisible();
+  await expect(reader.page.getByText('@study_news_bot', {exact: true})).toBeVisible();
   await expect(reader.page.getByText(editedText, {exact: true})).toBeVisible();
   await expect(reader.page.getByText('StudyBot', {exact: true})).toHaveCount(1);
   await capture(reader.page, 'bot-publication');
@@ -409,7 +409,7 @@ async function tradeOnce(player: Account, mover: Account, agent: Agent, marketId
   await click(page, 'Отозвать доступ');
   await click(page, 'Отозвать доступ');
   await expect(page.getByRole('heading', {name: 'Доступ отозван'})).toBeVisible();
-  await capture(page, 'I10');
+  await capture(page, 'agent-access-revoked');
   const refused = await page.request.post('/mcp/client', {headers: {authorization: 'Bearer ' + agent.token}});
   expect(refused.status()).toBe(401);
   await api(player, intents + '/' + pending.intentId + '/confirm', {requestId: randomUUID(), expectedRevision: '1'}, 409);
@@ -461,14 +461,14 @@ async function charge(owner: Account, player: Account, botId: string): Promise<P
   return {paymentId: payment.id, paymentOperation: receipt.operationId!};
 }
 
-test('be10 initial', async ({browser}: {browser: Browser}): Promise<void> => {
+test('integrations initial', async ({browser}: {browser: Browser}): Promise<void> => {
   const owner = await open(browser, 200);
   const player = await open(browser, playerTelegramId);
   const admin = await open(browser, 100);
   const bots = await api<{items: RegisteredBot[]}>(owner, '/owner/bots');
-  const bot = bots.items.find((b: RegisteredBot): boolean => b.username === 'study_be09_bot')!;
+  const bot = bots.items.find((b: RegisteredBot): boolean => b.username === 'study_news_bot')!;
   expect(bot.issue).toBeUndefined();
-  // BE09 traded ZEN. Use the other open market so price decay from
+  // The news test traded ZEN. Use the other open market so price decay from
   // that fill cannot change the approved terms during UI navigation.
   const market = bots.items.find((b: RegisteredBot): boolean => b.issue?.symbol === 'ALTO')!.issue!;
   const botConnection = await connectBot(owner, bot.botId);
@@ -488,7 +488,7 @@ test('be10 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   writeFileSync(checkpoint, JSON.stringify(state), {mode: 0o600});
 });
 
-test('be10 restart', async ({browser}: {browser: Browser}): Promise<void> => {
+test('integrations restart', async ({browser}: {browser: Browser}): Promise<void> => {
   const state: Checkpoint = JSON.parse(readFileSync(checkpoint, 'utf8'));
   const player = await open(browser, playerTelegramId);
   const admin = await open(browser, 100);
@@ -522,7 +522,7 @@ test('be10 restart', async ({browser}: {browser: Browser}): Promise<void> => {
   await click(owner.page, 'Отозвать ключ');
   await click(owner.page, 'Отозвать ключ');
   await expect(owner.page.getByRole('heading', {name: 'Ключ отозван'})).toBeVisible();
-  await capture(owner.page, 'I05');
+  await capture(owner.page, 'key-revoked');
   const denied = await owner.page.request.post('/mcp/bot', {headers: {authorization: 'Bearer ' + bot.token}});
   expect(denied.status()).toBe(401);
   expect(operations()).toBe(state.operations);

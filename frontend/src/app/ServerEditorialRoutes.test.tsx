@@ -211,7 +211,7 @@ it('compares edited and approved profiles and binds a rejection to the version s
     decision: 'reject', reason});
 });
 
-it('publishes from E81–E85 once after editing a preview, with the team as the only public credit', async (): Promise<void> => {
+it('publishes edited system news once after preview and credits only the team', async (): Promise<void> => {
   const title = 'Новый перевод';
   const content = {title, category: 'update', body: 'Доступен сегодня'};
   const publication = {publicationId: '83', source: 'system', authorId: '22', authorName: 'Редактор', revision: '1',

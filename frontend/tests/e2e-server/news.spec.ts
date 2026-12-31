@@ -13,7 +13,7 @@ import type {RegisteredBot} from '../../src/shared/data/owner-contracts';
 const checkpoint = process.env.BOTX_E2E_NEWS!;
 const editor = 'study_editor';
 const moderator = 'botx_moderator';
-const username = 'study_be09_bot';
+const username = 'study_news_bot';
 const title = 'Произношение слов';
 const first = 'В уроках появился звук. Выберите слово и нажмите на динамик.';
 const latest = 'Теперь можно повторить фразу и сравнить своё произношение с образцом.';
@@ -91,7 +91,7 @@ async function open(browser: Browser, id: number, name: string): Promise<Account
     body: 'window.Telegram = ' + JSON.stringify({WebApp: {initData: initData(id, name), platform: 'web'}}),
   }));
   const login = response(page, '/auth/telegram', 'POST');
-  // The BE03 reserve cannot fund the administrator. Every login records one rejected grant.
+  // The depleted reserve cannot fund the administrator. Every login records one rejected grant.
   const grant = id === 100 ? response(page, '/wallet/initial-grant', 'POST') : undefined;
   await page.goto('/#/balance');
   await heading(page, 'Баланс');
@@ -111,7 +111,7 @@ async function api<T>({page, session}: Account, path: string, data?: object, sta
   return reply.json();
 }
 
-const capture = mobileScreens('be09-');
+const capture = mobileScreens('news-');
 
 async function verifyBot(owner: Account, admin: Account): Promise<string> {
   const draft = {name: 'StudyBot', username, description: 'Карточки слов', category: 'Образование', links: ''};
@@ -131,7 +131,7 @@ async function verifyBot(owner: Account, admin: Account): Promise<string> {
   return id;
 }
 
-// The position belongs to the separate BE07 market. StudyBot is never submitted for listing.
+// The position belongs to the ZEN market from the rating test. StudyBot is never submitted for listing.
 async function portfolioFixture(owner: Account, player: Account): Promise<RegisteredBot> {
   const bots = await api<NewsPage<RegisteredBot>>(owner, '/owner/bots');
   const bot = bots.items.find((item: RegisteredBot): boolean => item.issue?.symbol === 'ZEN')!;
@@ -216,7 +216,7 @@ async function createPost(page: Page, botId: string): Promise<string> {
   await capture(page, 'editor');
   await click(page, 'Назад');
   await heading(page, 'Сохранить черновик?');
-  await capture(page, 'N23');
+  await capture(page, 'confirm-save-draft');
   const saved = response(page, ownerRoute + botId + '/publications', 'POST');
   await click(page, 'Сохранить и выйти');
   const result: NewsReceipt = await (await saved).json();
@@ -280,7 +280,7 @@ async function systemNews(page: Page): Promise<string> {
   await page.goto('/#/admin');
   await page.getByRole('link', {name: 'Новости BOTX'}).click();
   await heading(page, 'Новости BOTX');
-  await capture(page, 'E81');
+  await capture(page, 'system-list');
   await click(page, 'Написать новость');
   await heading(page, 'Новость BOTX');
   await page.getByLabel('Заголовок').fill(systemTitle);
@@ -290,25 +290,25 @@ async function systemNews(page: Page): Promise<string> {
   await click(page, 'Редактировать');
   await expect(page.getByLabel('Заголовок')).toHaveValue(systemTitle);
   await page.getByLabel('Текст').fill(systemText);
-  await capture(page, 'E82');
+  await capture(page, 'system-editor');
   await page.setViewportSize({width: 320, height: 480});
   await page.getByRole('button', {name: 'Предпросмотр'}).focus();
   await page.keyboard.press('Enter');
   await heading(page, 'Предпросмотр');
   await expect(page.getByText(systemText)).toBeVisible();
   await page.getByLabel('Причина публикации').fill(systemReason);
-  await capture(page, 'E83');
+  await capture(page, 'system-preview');
   const published = response(page, '/admin/system-news', 'POST');
   await click(page, 'Опубликовать');
   const result: NewsReceipt = await (await published).json();
   expect(result.publication).toMatchObject({source: 'system', authorName: moderator, status: 'published'});
   await expect(page.getByText('Новость опубликована')).toBeVisible();
-  await capture(page, 'E84');
+  await capture(page, 'system-published');
   await page.getByRole('button', {name: new RegExp(systemTitle)}).click();
   await heading(page, systemTitle);
   await expect(page.getByText('Команда BOTX')).toBeVisible();
   await expect(page.getByText(moderator)).toHaveCount(0);
-  await capture(page, 'E85');
+  await capture(page, 'system-article');
   return result.publication!.publicationId;
 }
 
@@ -344,7 +344,7 @@ async function subscribe(player: Page, id: string): Promise<void> {
   await click(player, 'Подписаться на StudyBot');
   await expect(player.getByText('Отписаться от StudyBot')).toBeVisible();
   await expect(player.getByText('Ты подписан')).toBeVisible();
-  await capture(player, 'N28');
+  await capture(player, 'subscribed');
   await click(player, 'К подпискам');
   await heading(player, 'Подписки');
   await expect(player.locator('article[data-publication-id="' + id + '"]')).toBeVisible();
@@ -466,7 +466,7 @@ async function histories(owner: Account, reader: Account, state: State): Promise
   expect(query('SELECT count(*) FROM operations JOIN news_requests USING(actor_id,request_id)')).toBe('0');
 }
 
-test('be09 initial', async ({browser}: {browser: Browser}): Promise<void> => {
+test('news initial', async ({browser}: {browser: Browser}): Promise<void> => {
   const [owner, reader, admin] = await Promise.all([open(browser, 200, editor), open(browser, 300, 'study_reader'),
     open(browser, 100, moderator)]);
   const botId = await verifyBot(owner, admin);
@@ -486,7 +486,7 @@ test('be09 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   await edit(owner.page, publicationId, false);
   await decide(admin.page, publicationId, true);
   await expect(admin.page.getByText('Инструкция проверена', {exact: true})).toBeVisible();
-  await capture(admin.page, 'E45');
+  await capture(admin.page, 'moderation-approved');
   await click(admin.page, 'Открыть публикацию');
   await expect(admin.page.getByText(first)).toBeVisible();
   await expect(admin.page.getByText('Инструкция проверена')).toHaveCount(0);
@@ -497,7 +497,7 @@ test('be09 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   await click(owner.page, 'Открыть в ленте');
   await expect(owner.page.getByText('Все новости бота')).toBeVisible();
   await expect(owner.page.getByText('Инструкция проверена')).toHaveCount(0);
-  await capture(owner.page, 'N52');
+  await capture(owner.page, 'published-article');
   await click(owner.page, 'К новостям');
   await heading(owner.page, 'Новости');
   await expect(owner.page).toHaveURL(/#\/news$/);
@@ -521,7 +521,7 @@ test('be09 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   await Promise.all([owner.page.close(), reader.page.close(), admin.page.close()]);
 });
 
-test('be09 restart', async ({browser}: {browser: Browser}): Promise<void> => {
+test('news restart', async ({browser}: {browser: Browser}): Promise<void> => {
   const state: State = JSON.parse(readFileSync(checkpoint, 'utf8'));
   const [owner, reader, admin] = await Promise.all([open(browser, 200, editor), open(browser, 300, 'study_reader'),
     open(browser, 100, moderator)]);
@@ -547,11 +547,11 @@ test('be09 restart', async ({browser}: {browser: Browser}): Promise<void> => {
   const published = admin.page.getByRole('button', {name: new RegExp(title + '.*Опубликовано')});
   await expect(published).toBeVisible();
   await expect(admin.page.getByText(systemTitle)).toHaveCount(0);
-  await capture(admin.page, 'E69');
+  await capture(admin.page, 'moderation-published-list');
   await published.click();
   await expect(admin.page.getByText(latest)).toBeVisible();
   await expect(admin.page.getByText(privateReason)).toHaveCount(0);
-  await capture(admin.page, 'E79');
+  await capture(admin.page, 'moderation-published-detail');
   await click(admin.page, 'История изменений');
   await expect(admin.page.getByText(first)).toBeVisible();
   await expect(admin.page.getByText(latest)).toBeVisible();

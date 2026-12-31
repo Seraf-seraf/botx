@@ -29,7 +29,7 @@ it('provides market totals from one source and rejects unknown markets', () => {
   expect(data.getAdminMarketMetrics('STUDY')).toEqual({ok: false, reason: 'not-found'});
 });
 
-it('provides the specified X16 example only for QST', () => {
+it('provides a sample price calculation only for QST', () => {
   const data = source('admin-quotes-fresh');
   expect(data.getAdminMarketMetrics('QST')).toMatchObject({ok: true, metrics: {priceFixture: {holders: '0,5806', activity: '1,3846', crypto: '1,0000', accumulatedDemand: '0,0880', demand: '1,0440', strategy: 'V1'}}});
   const other = data.getAdminMarketMetrics('NEKO');
@@ -57,7 +57,7 @@ it('does not present a future fixture operation as the last completed purchase',
 });
 
 
-it('keeps X16 as its own fixed snapshot after the live quote changes', () => {
+it('keeps the sample QST price calculation unchanged when the live quote changes', () => {
   let tick = (): void => {};
   let current = now;
   const values = new Map<string, string>();

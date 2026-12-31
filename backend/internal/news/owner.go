@@ -142,7 +142,7 @@ func parseCursor(cursor string) (int64, error) {
 	return n, nil
 }
 
-// ListOwnedBots shows registered bots first, then BE04 applications that
+// ListOwnedBots shows registered bots first, then listing applications that
 // have not yet received a verified bot identity. The IDs are independent.
 func (s *Service) ListOwnedBots(ctx context.Context, p identity.Principal, cursor string) (Page[OwnedBot], error) {
 	if !identity.Can(p, identity.ReadOwnerBots) {

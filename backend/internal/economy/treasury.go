@@ -76,7 +76,7 @@ type queryer interface {
 }
 
 // Read both balances and the applicable policy in one statement, including
-// the case of an existing BE02 account with no wallet yet.
+// the case of a registered user who has no wallet yet.
 func snapshot(ctx context.Context, q queryer, o Order) (Preview, error) {
 	return snapshotAt(ctx, q, o, time.Now().UTC().Truncate(time.Microsecond))
 }

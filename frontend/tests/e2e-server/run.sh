@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Restrict all database commands to the disposable cluster used for BE03.
-if [[ ! "${PGHOST:-}" =~ ^/tmp/botx-be03\.[[:alnum:]]+$ || ! -O "$PGHOST" ||
+# Restrict all database commands to the private cluster for server tests.
+if [[ ! "${PGHOST:-}" =~ ^/tmp/botx-e2e\.[[:alnum:]]+$ || ! -O "$PGHOST" ||
       ! -S "$PGHOST/.s.PGSQL.5432" || ! -f "$PGHOST/data/PG_VERSION" ]]; then
-  echo 'Start the private BE03 test cluster first (README.md).' >&2
+  echo 'Start the private server test cluster first (README.md).' >&2
   exit 1
 fi
 unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS PGPASSWORD
 unset BOTX_OAUTH_SECRET BOTX_WEBHOOK_KEY BOTX_CLIENT_E2E
 export PGUSER=botx_test PGPORT=5432 PGDATABASE=postgres
 tmp="$(mktemp -d "$PGHOST/e2e.XXXXXXXX")"
-database="be03_${BASHPID}_${RANDOM}"
+database="botx_e2e_${BASHPID}_${RANDOM}"
 server=''
 provider=''
 created=''
@@ -88,10 +88,10 @@ link="-X=github.com/Seraf-seraf/botx/backend/internal/pricing.bybitURL=$endpoint
 # supplies the helper from this run's private directory, outside the checkout.
 cat > "$tmp/overlay.json" <<JSON
 {"Replace":{
-  "internal/dividends/be11_e2e_test.go":"$tmp/dividends_test.go",
-  "internal/pricing/be05_e2e_test.go":"$tmp/fixture_test.go",
-  "internal/pricing/be07_e2e_test.go":"$tmp/rating_test.go",
-  "cmd/botx/be10_e2e_test.go":"$tmp/agent_test.go"
+  "internal/dividends/dividends_e2e_test.go":"$tmp/dividends_test.go",
+  "internal/pricing/pricing_e2e_test.go":"$tmp/fixture_test.go",
+  "internal/pricing/rating_e2e_test.go":"$tmp/rating_test.go",
+  "cmd/botx/integrations_e2e_test.go":"$tmp/agent_test.go"
 }}
 JSON
 # Run the same official SDK client as TestMCPAudiences. Tokens travel only on stdin.
@@ -104,7 +104,7 @@ import (
 	"testing"
 )
 
-func TestBE10Agent(t *testing.T) {
+func TestIntegrationsAgent(t *testing.T) {
 	var request struct {
 		Audience, Token, Tool string
 		Args                  map[string]any
@@ -140,7 +140,7 @@ func FixturePool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-func TestBE05Snapshot(t *testing.T) {
+func TestPricingSnapshot(t *testing.T) {
 	at := time.Now().UTC().Truncate(15 * time.Minute).Add(-5 * time.Minute)
 	source := NewSource(FixturePool(t), func() time.Time { return at })
 	source.endpoint += "/" + strconv.FormatInt(at.UnixMilli(), 10)
@@ -149,7 +149,7 @@ func TestBE05Snapshot(t *testing.T) {
 	}
 }
 
-func TestBE05Open(t *testing.T) {
+func TestPricingOpen(t *testing.T) {
 	ctx := t.Context()
 	pool := FixturePool(t)
 	tx, err := pool.Begin(ctx)
@@ -188,7 +188,7 @@ func TestBE05Open(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fill := Fill{Order: order, EventID: "be05-fixture", GrossMinor: gross,
+	fill := Fill{Order: order, EventID: "pricing-fixture", GrossMinor: gross,
 		AgreedBefore: projection.Before.Input, AgreedAfter: projection.After.Input}
 	if _, err := service.ApplyFillTx(ctx, tx, fill, projection); err != nil {
 		t.Fatal(err)
@@ -211,7 +211,7 @@ import (
 	"github.com/Seraf-seraf/botx/backend/internal/rating"
 )
 
-func TestBE07Snapshot(t *testing.T) {
+func TestRatingSnapshot(t *testing.T) {
 	const period = 15 * time.Minute
 	at := time.Now().UTC().Truncate(period).Add(period)
 	service := rating.NewService(pricing.FixturePool(t), func() time.Time { return at })
@@ -234,15 +234,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func TestBE11Days(t *testing.T) {
+func TestDividendDays(t *testing.T) {
 	ctx := t.Context()
 	db, err := pgxpool.New(ctx, os.Getenv("BOTX_DATABASE_URL"))
 	check(t, err)
 	defer db.Close()
-	if !strings.HasPrefix(db.Config().ConnConfig.Database, "be11_") {
-		t.Fatal("expected disposable BE11 database")
+	if !strings.HasPrefix(db.Config().ConnConfig.Database, "dividends_") {
+		t.Fatal("expected disposable dividend database")
 	}
-	if os.Getenv("BE11_PHASE") == "restart" {
+	if os.Getenv("BOTX_E2E_DIVIDEND_PHASE") == "restart" {
 		// Restore the shortfall. Only the next real serve process may pay it.
 		f := &fixture{money: economy.NewService(db, time.Now)}
 		f.adjust(t, -1124, "top-up")
@@ -272,42 +272,42 @@ GO
   go test -c -tags=integration -overlay "$tmp/overlay.json" -o "$tmp/dividends" ./internal/dividends &&
   go test -c -tags=integration -overlay "$tmp/overlay.json" -o "$BOTX_E2E_MCP" ./cmd/botx)
 "$tmp/botx" migrate -config "$tmp/config.yaml"
-"$tmp/fixture" -test.run '^TestBE05Snapshot$'
+"$tmp/fixture" -test.run '^TestPricingSnapshot$'
 # This output belongs to the current mktemp directory, outside the Vite root.
 VITE_DATA_SOURCE=server npm run build -- --outDir "$BOTX_TEST_DIST" --emptyOutDir
-for scenario in 'initial economy' 'after restart' 'BE04 initial listing' 'BE04 persisted listing' \
-    'be05 initial' 'be05 restart' 'be06 initial' 'be06 restart' 'be07 initial' 'be07 restart' \
-    'be08 initial' 'be08 restart' 'be09 initial' 'be09 restart' 'be10 initial' 'be10 restart' \
-    'be11 initial' 'be11 restart'; do
+for scenario in 'economy initial' 'economy restart' 'listing initial' 'listing restart' \
+    'pricing initial' 'pricing restart' 'trading initial' 'trading restart' 'rating initial' 'rating restart' \
+    'payments initial' 'payments restart' 'news initial' 'news restart' 'integrations initial' 'integrations restart' \
+    'dividends initial' 'dividends restart'; do
   kill -0 "$provider"
-  if [[ "$scenario" == 'be11 initial' ]]; then
-    name="be11_${BASHPID}_${RANDOM}"
+  if [[ "$scenario" == 'dividends initial' ]]; then
+    name="dividends_${BASHPID}_${RANDOM}"
     createdb "$name"
     dividend_db=$name
     export PGDATABASE="$name" BOTX_DATABASE_URL="host=$PGHOST port=5432 dbname=$name user=botx_test sslmode=disable"
     sed -e 's/127.0.0.1:8090/127.0.0.1:18093/' -e 's/admin_telegram_ids: \[\]/admin_telegram_ids: [10]/' \
       ../backend/config.example.yaml > "$tmp/config.yaml"
     "$tmp/botx" migrate -config "$tmp/config.yaml"
-    BE11_PHASE=initial "$tmp/dividends" -test.run '^TestBE11Days$'
-  elif [[ "$scenario" == 'be11 restart' ]]; then
-    BE11_PHASE=restart "$tmp/dividends" -test.run '^TestBE11Days$'
-  elif [[ "$scenario" == 'be05 initial' ]]; then
+    BOTX_E2E_DIVIDEND_PHASE=initial "$tmp/dividends" -test.run '^TestDividendDays$'
+  elif [[ "$scenario" == 'dividends restart' ]]; then
+    BOTX_E2E_DIVIDEND_PHASE=restart "$tmp/dividends" -test.run '^TestDividendDays$'
+  elif [[ "$scenario" == 'pricing initial' ]]; then
     postings_before=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
-    "$tmp/fixture" -test.run '^TestBE05Open$'
-  elif [[ "$scenario" == 'be06 initial' ]]; then
+    "$tmp/fixture" -test.run '^TestPricingOpen$'
+  elif [[ "$scenario" == 'trading initial' ]]; then
     postings_after=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM postings')
     if [[ "$postings_before" != "$postings_after" ]]; then
       echo 'Unexpected BC postings in the pricing scenarios.' >&2
       exit 1
     fi
-  elif [[ "$scenario" == 'be06 restart' ]]; then
+  elif [[ "$scenario" == 'trading restart' ]]; then
     # Move only the scheduled NAVI job across its deadline while serve is
     # stopped. The real worker must detect and settle it on the next launch.
     psql -X -v ON_ERROR_STOP=1 <<'SQL'
 UPDATE delisting_runs SET started_at=started_at-interval '336 hours',deadline=deadline-interval '336 hours'
 WHERE status='scheduled' AND market_id=(SELECT id FROM markets WHERE ticker='NAVI');
 SQL
-  elif [[ "$scenario" == 'be07 initial' ]]; then
+  elif [[ "$scenario" == 'rating initial' ]]; then
     # Prepare two approved issues. The administrator opens them over HTTP.
     psql -X -v ON_ERROR_STOP=1 <<'SQL'
 WITH fixtures(telegram_id,ticker,price) AS (
@@ -330,12 +330,12 @@ WITH fixtures(telegram_id,ticker,price) AS (
 )
 INSERT INTO trading_markets(market_id,reserve_quantity) SELECT id,reserve_quantity FROM issued;
 SQL
-  elif [[ "$scenario" == 'be07 restart' ]]; then
-    "$tmp/fixture" -test.v -test.run '^TestBE07Snapshot$'
-  elif [[ "$scenario" == 'be10 initial' ]]; then
-    # Bind the confidential client to the verified bot from BE09. The new
+  elif [[ "$scenario" == 'rating restart' ]]; then
+    "$tmp/fixture" -test.v -test.run '^TestRatingSnapshot$'
+  elif [[ "$scenario" == 'integrations initial' ]]; then
+    # Bind the confidential client to the verified bot from the news scenario. The new
     # process in the restart phase reads the same configuration and secrets.
-    bot_id=$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT id FROM bots WHERE username='study_be09_bot'")
+    bot_id=$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT id FROM bots WHERE username='study_news_bot'")
     BOTX_OAUTH_SECRET=$(node -p "require('node:crypto').randomBytes(32).toString('base64url')")
     BOTX_CLIENT_E2E=$(node -p "require('node:crypto').randomBytes(32).toString('base64url')")
     export BOTX_OAUTH_SECRET BOTX_CLIENT_E2E BOTX_E2E_CALLBACK="$endpoint/callback"
@@ -344,9 +344,9 @@ integrations:
   issuer: http://127.0.0.1:4176
   origins: [http://127.0.0.1:4176]
   clients:
-    - {id: be10-client, audience: client, redirect_uri: "$BOTX_E2E_CALLBACK"}
-    - {id: be10-admin, audience: admin, redirect_uri: "$BOTX_E2E_CALLBACK"}
-    - {id: be10-merchant, audience: bot, bot_id: ${bot_id:?Missing BE09 bot}, secret_env: BOTX_CLIENT_E2E}
+    - {id: integrations-client, audience: client, redirect_uri: "$BOTX_E2E_CALLBACK"}
+    - {id: integrations-admin, audience: admin, redirect_uri: "$BOTX_E2E_CALLBACK"}
+    - {id: integrations-merchant, audience: bot, bot_id: ${bot_id:?Missing news publisher}, secret_env: BOTX_CLIENT_E2E}
 YAML
   fi
   "$tmp/botx" serve -config "$tmp/config.yaml" &

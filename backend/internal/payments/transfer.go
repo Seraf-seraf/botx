@@ -140,8 +140,8 @@ type commandTx struct {
 	at       time.Time
 }
 
-// Serialize with BE03 and BE06 at the shared policy row. Read-only quotes
-// take a shared lock, commands re-read the terms under the write lock.
+// The policy row serializes payments with wallet operations and trades.
+// Quotes take a shared lock. Commands re-read the terms under the write lock.
 func (s *Service) begin(ctx context.Context, a economy.Actor, key string) (commandTx, error) {
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {

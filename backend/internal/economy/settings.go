@@ -188,5 +188,5 @@ func LockTradePolicyTx(ctx context.Context, tx pgx.Tx) (TradePolicy, error) {
 	return p, err
 }
 
-// ValidRequestID reports whether the key belongs to the BE03 request namespace.
+// ValidRequestID reports whether the key matches the request ID format.
 func ValidRequestID(key string) bool { return requestKey.MatchString(key) }

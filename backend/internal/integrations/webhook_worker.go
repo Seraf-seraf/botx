@@ -59,8 +59,8 @@ func (s *Service) RunWebhooks(ctx context.Context) {
 	}
 }
 
-// Enqueue only committed BE08 events. Holding the connection through this
-// statement lets a concurrent owner change cancel all its outstanding rows.
+// Enqueue only committed payment events with status paid. Locking the connection
+// lets a concurrent owner change cancel all its outstanding deliveries.
 func (s *Service) enqueueWebhooks(ctx context.Context, now time.Time) error {
 	_, err := s.db.Exec(ctx, `INSERT INTO webhook_deliveries(connection_id,payment_event_id,webhook_revision,next_attempt_at,updated_at)
  SELECT c.id,e.id,c.webhook_revision,$1,$1 FROM connections c

@@ -103,7 +103,7 @@ async function open(browser: Browser, id: number): Promise<Account> {
   return {page, session: await (await login).json()};
 }
 
-const capture = mobileScreens('be06-');
+const capture = mobileScreens('trading-');
 
 async function click(page: Page, name: string): Promise<void> {
   await page.getByRole('button', {name, exact: true}).click();
@@ -508,7 +508,7 @@ async function portfolio(page: Page): Promise<Portfolio> {
   return result;
 }
 
-test('be06 initial', async ({browser}): Promise<void> => {
+test('trading initial', async ({browser}): Promise<void> => {
   const [adminAccount, playerAccount, ownerAccount] = await Promise.all([
     open(browser, adminId),
     open(browser, playerId),
@@ -634,7 +634,7 @@ async function ownReceipt(account: Account, paid: Delisting): Promise<void> {
   await expect(page.getByText('Пока нет акций')).toBeVisible();
 }
 
-test('be06 restart', async ({browser}): Promise<void> => {
+test('trading restart', async ({browser}): Promise<void> => {
   const saved: Checkpoint = JSON.parse(readFileSync(checkpoint, 'utf8'));
   const [{page: admin}, player, owner] = await Promise.all([
     open(browser, adminId),

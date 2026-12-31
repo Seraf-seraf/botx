@@ -95,7 +95,7 @@ test('supports narrow and wide screens, keyboard and Telegram back', async ({pag
   }
 });
 
-test('adjusts the selected owner wallet without changing Seraf’s balance', async ({page}) => {
+test('adjusts the selected owner wallet without changing the current player balance', async ({page}) => {
   await page.goto('/?scenario=admin-adjustment&session=adjust-owner#/admin/users/U-208');
   await page.getByRole('button', {name: 'Корректировка баланса'}).click();
   await expect(page.getByLabel('Получатель')).toHaveValue('Алексей Морозов');

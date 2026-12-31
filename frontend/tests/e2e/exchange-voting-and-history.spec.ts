@@ -2,11 +2,11 @@ import {expect, test} from '@playwright/test';
 
 test('a saved player vote is reflected in the administrator view after reload', async ({page}) => {
   await page.route('https://telegram.org/js/**', (route) => route.fulfill({body: ''}));
-  await page.goto('/?session=v010-vote-journey#/asset/QST/vote');
+  await page.goto('/?session=vote-admin-review#/asset/QST/vote');
   await page.getByRole('button', {name: '4', exact: true}).click();
   await page.getByRole('button', {name: 'Оценить'}).click();
   await expect(page.getByRole('heading', {name: 'Оценка сохранена'})).toBeVisible();
-  await page.goto('/?session=v010-vote-journey#/admin/votes/QST');
+  await page.goto('/?session=vote-admin-review#/admin/votes/QST');
   const ownVote = page.getByRole('link', {name: /@seraf/});
   await expect(ownVote).toContainText('4');
   await page.reload();

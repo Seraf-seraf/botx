@@ -30,7 +30,7 @@ test('filters and finds assets, supports keyboard clearing and opening the detai
   await expect(page.getByRole('heading', {name: 'Биржа'})).toBeVisible();
 });
 
-test('S02: empty search explains the result and restores the search field', async ({page}) => {
+test('resetting a search with no matches restores the market list and focuses the search field', async ({page}) => {
   await page.goto('/#/');
   const search = page.getByRole('searchbox');
   const chips = page.getByRole('group', {name: 'Рейтинг биржи'});
@@ -45,7 +45,7 @@ test('S02: empty search explains the result and restores the search field', asyn
   await expect(page.getByRole('link', {name: /QuestBot/})).toBeVisible();
 });
 
-test('S01 and S03: loading and retry recover the market', async ({page}) => {
+test('retrying a failed market load restores the list of bot shares', async ({page}) => {
   await page.goto('/#/?demo=error');
   await expect(page.getByRole('heading', {name: 'Не удалось загрузить биржу'})).toBeVisible();
   await expect(page.getByRole('navigation')).toBeVisible();

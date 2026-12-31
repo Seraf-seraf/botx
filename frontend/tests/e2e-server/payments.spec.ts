@@ -9,7 +9,7 @@ import type {ListingRecord} from '../../src/shared/data/listing-contracts';
 import type {BotBalance, BotPermissions, Invoice, InvoiceResult, RewardPage, WalletReceipt} from '../../src/shared/data/wallet-contracts';
 
 const checkpoint = process.env.BOTX_E2E_PAYMENTS!;
-const username = 'lingua_be08_bot';
+const username = 'lingua_payments_bot';
 const purpose = 'Урок английского языка';
 const botPath = '/owner/bots/';
 const ownerTelegramId = 200;
@@ -108,7 +108,7 @@ async function api<T>({page, session}: Account, path: string, data?: object, met
   return reply.json();
 }
 
-const capture = mobileScreens('be08-');
+const capture = mobileScreens('payments-');
 
 async function configure(admin: Account): Promise<void> {
   const path = '/admin/economy/settings';
@@ -168,7 +168,7 @@ async function checkPlayerWallet({page}: Account): Promise<void> {
   await expect(page.getByRole('button', {name: 'Перевести BC'})).toBeEnabled();
   await expect(page.getByText(/Заблокировано/)).toHaveCount(0);
   await expect(page).toHaveURL(/#\/wallet$/);
-  await capture(page, 'R01');
+  await capture(page, 'player-balance');
   await click(page, 'История операций');
   await heading(page, 'История операций');
   await click(page, 'Переводы');
@@ -220,7 +220,7 @@ async function fundBot({page}: Account, botId: string): Promise<void> {
   await click(page, 'Подтвердить перевод');
   await heading(page, 'Проверяем перевод');
   await expect(page.getByText('12 160,50 BC', {exact: true})).toBeVisible();
-  await capture(page, 'R10');
+  await capture(page, 'transfer-pending');
   await click(page, 'К балансу');
   await expect(page.getByText('Последний подтверждённый баланс')).toBeVisible();
   await expect(page.getByText('Доступно', {exact: true})).toHaveCount(0);
@@ -234,11 +234,11 @@ async function fundBot({page}: Account, botId: string): Promise<void> {
   await heading(page, 'Проверяем перевод');
   await click(page, 'Назад');
   await expect(page.getByText('Последний подтверждённый баланс')).toBeVisible();
-  await capture(page, 'R44');
+  await capture(page, 'balance-transfer-pending');
   await click(page, 'История операций');
   await expect(page.getByText('Проверяем перевод', {exact: true})).toBeVisible();
   await expect(page.getByRole('button', {name: /Перевод · №/})).toHaveCount(1);
-  await capture(page, 'R45');
+  await capture(page, 'history-transfer-pending');
   await click(page, 'К проверке статуса');
   await heading(page, 'Проверяем перевод');
   const pending = response(page, '/requests/' + posted!.requestId, 'GET');
@@ -297,7 +297,7 @@ async function manageGrant(player: Account, owner: Account, botId: string): Prom
   };
   const delegate = (requestId: string): Promise<APIResponse> =>
     page.request.post('/api/bot/v1/transfers', {headers, data: {...transfer, requestId}});
-  const sent = await delegate('be08-granted');
+  const sent = await delegate('payments-granted');
   expect(sent.status()).toBe(200);
   expect(await sent.json()).toMatchObject({status: 'confirmed', quote: {totalMinor: '30150', feeMinor: '150'}});
   await click(page, 'К разрешениям');
@@ -311,10 +311,10 @@ async function manageGrant(player: Account, owner: Account, botId: string): Prom
   await expect(page.getByText('698,50 BC', {exact: true})).toBeVisible();
   await capture(page, 'grant-paused');
   const held = ledger();
-  const pauseResponse = await delegate('be08-paused');
+  const pauseResponse = await delegate('payments-paused');
   expect(pauseResponse.status()).toBe(422);
   const refusal = await pauseResponse.json();
-  expect(refusal).toMatchObject({status: 'rejected', code: 'permission_denied', requestId: 'be08-paused'});
+  expect(refusal).toMatchObject({status: 'rejected', code: 'permission_denied', requestId: 'payments-paused'});
   expect(refusal.quote).toBeUndefined();
   expect(ledger()).toBe(held);
   await page.getByText('Разрешить автоматические списания', {exact: true}).click();
@@ -322,7 +322,7 @@ async function manageGrant(player: Account, owner: Account, botId: string): Prom
   await expect(automatic).toBeChecked();
   await expect(page.getByText('698,50 BC', {exact: true})).toBeVisible();
   const resumed = ledger();
-  const replay = await delegate('be08-paused');
+  const replay = await delegate('payments-paused');
   expect(replay.status()).toBe(422);
   expect(await replay.json()).toEqual(refusal);
   expect(ledger()).toBe(resumed);
@@ -337,7 +337,7 @@ async function manageGrant(player: Account, owner: Account, botId: string): Prom
   await click(page, 'Подтвердить отзыв');
   await heading(page, 'Разрешение отозвано');
   const before = ledger();
-  const denied = await delegate('be08-revoked');
+  const denied = await delegate('payments-revoked');
   expect(denied.status()).toBe(422);
   const rejected = await denied.json();
   expect(rejected).toMatchObject({status: 'rejected', code: 'permission_denied'});
@@ -497,17 +497,17 @@ async function issueRewards(owner: Account, player: Account, botId: string): Pro
     if (index === 0) {
       await heading(page, 'Проверяем награду');
       await expect(page.getByText('Игрок №' + player.session.user.id, {exact: true})).toBeVisible();
-      await capture(page, 'R29');
+      await capture(page, 'reward-pending');
       await click(page, 'История наград');
       await heading(page, 'История наград');
       await expect(page.getByText(/Результат уточняется/)).toBeVisible();
       await expect(page.getByText(reason, {exact: true})).toBeVisible();
-      await capture(page, 'R47');
+      await capture(page, 'reward-history-pending');
       await click(page, 'Назад');
       await heading(page, 'Награды');
       await expect(page.getByRole('button', {name: 'К проверке статуса'})).toBeVisible();
       await expect(page.getByRole('button', {name: 'Выдать награду'})).toHaveCount(0);
-      await capture(page, 'R46');
+      await capture(page, 'reward-status-pending');
       await click(page, 'К проверке статуса');
       await heading(page, 'Проверяем награду');
       await click(page, 'Проверить статус');
@@ -582,7 +582,7 @@ async function checkBalances(owner: Account, player: Account, state: Checkpoint)
   expect(ledger()).toEqual(state.journal);
 }
 
-test('be08 initial', async ({browser}: {browser: Browser}): Promise<void> => {
+test('payments initial', async ({browser}: {browser: Browser}): Promise<void> => {
   const [admin, owner, player] = await Promise.all([
     open(browser, 100), open(browser, ownerTelegramId), open(browser, playerTelegramId),
   ]);
@@ -608,7 +608,7 @@ test('be08 initial', async ({browser}: {browser: Browser}): Promise<void> => {
   await Promise.all([admin.page.close(), owner.page.close(), player.page.close()]);
 });
 
-test('be08 restart', async ({browser}: {browser: Browser}): Promise<void> => {
+test('payments restart', async ({browser}: {browser: Browser}): Promise<void> => {
   const state: Checkpoint = JSON.parse(readFileSync(checkpoint, 'utf8'));
   const [owner, player] = await Promise.all([open(browser, ownerTelegramId), open(browser, playerTelegramId)]);
   const path = '/payments/' + state.invoice.id;

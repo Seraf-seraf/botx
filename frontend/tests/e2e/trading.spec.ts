@@ -101,7 +101,7 @@ test('repriced and ordinary scenarios keep independent persisted results', async
   await expect(page.getByRole('link', {name: /QuestBot.*20 акций.*4\s960 BC/})).toBeVisible();
 });
 
-test('S05–S06: market → asset → buy → receipt → portfolio → sell → balance', async ({page}) => {
+test('buying and selling shares updates the portfolio, trade history and balance', async ({page}) => {
   await page.goto('/#/');
   await page.getByRole('link', {name: /QuestBot/}).click();
   await page.getByRole('button', {name: 'Купить', exact: true}).click();
@@ -132,7 +132,7 @@ test('S05–S06: market → asset → buy → receipt → portfolio → sell →
   await expect(page.getByText('Продажа QST')).toBeVisible();
 });
 
-test('S07: exact BC shortfall blocks the order, quantity controls allow recovery', async ({page}) => {
+test('shows the exact BC shortfall and lets the player reduce the order quantity', async ({page}) => {
   await page.goto('/#/asset/QST/buy');
   const sheet = page.getByRole('dialog', {name: 'Покупка акций'});
   const input = sheet.getByRole('spinbutton');
@@ -169,7 +169,7 @@ test('S07: exact BC shortfall blocks the order, quantity controls allow recovery
   await expect(open).toBeFocused();
 });
 
-test('S04: selling all positions leads to the empty portfolio with a market link', async ({page}) => {
+test('selling all positions leads to the empty portfolio with a market link', async ({page}) => {
   for (const {symbol, quantity} of [
     {symbol: 'QST', quantity: '20'},
     {symbol: 'NEKO', quantity: '15'},
@@ -188,7 +188,7 @@ test('S04: selling all positions leads to the empty portfolio with a market link
   await expect(page.getByRole('heading', {name: 'Биржа'})).toBeVisible();
 });
 
-test('S08: rapid bonus clicks yield one credit, and claimed state survives reload', async ({page}) => {
+test('rapid bonus clicks yield one credit and the claimed state survives reload', async ({page}) => {
   await page.goto('/#/balance');
   const action = page.getByRole('button', {name: /Ежедневный бонус/});
   await action.evaluate(clickTwice);

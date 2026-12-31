@@ -4,7 +4,7 @@ import {test, expect} from '@playwright/test';
 import type {Browser, Page} from '@playwright/test';
 import {mobileScreens} from './mobile-layout';
 
-const capture = mobileScreens('be03-');
+const capture = mobileScreens('economy-');
 
 function query(sql: string): string {
   return execFileSync('psql', ['-XAt', '-v', 'ON_ERROR_STOP=1', '-c', sql], {encoding: 'utf8'}).trim();
@@ -51,18 +51,18 @@ async function submit(page: Page, amount: string, reason: string): Promise<void>
   await click(page, 'Подтвердить');
   await expect(page.getByRole('heading', {name: /Операция №.*выполнена/})).toBeVisible();
 }
-test('initial economy', async ({browser}) => {
+test('economy initial', async ({browser}) => {
   const admin = await open(browser, 100);
   await expect(admin.getByText(/начисление пока недоступно/)).toBeVisible();
   await capture(admin, 'balance');
   await click(admin, 'Администрирование');
   await click(admin, 'Экономика и резерв');
   await expect(admin.getByText('За последние 24 часа')).toBeVisible();
-  await capture(admin, 'E20');
+  await capture(admin, 'overview');
   await click(admin, 'Оборот и комиссии');
   await expect(admin.getByText('Оборот торгов за 24 часа')).toBeVisible();
   await expect(admin.getByText('Комиссии торгов')).toBeVisible();
-  await capture(admin, 'E56');
+  await capture(admin, 'turnover-and-fees');
   await back(admin);
   await click(admin, 'Настроить резерв');
   await submit(admin, '92000', 'Подготовка');
@@ -82,7 +82,7 @@ test('initial economy', async ({browser}) => {
   await admin.getByLabel('Оплата, %', {exact: true}).fill('2,5');
   await admin.getByLabel('Награды, %', {exact: true}).fill('2,5');
   await admin.getByLabel('Административные начисления, %', {exact: true}).fill('2,5');
-  await capture(admin, 'A08');
+  await capture(admin, 'fee-settings');
   await configure(admin, 'Проверка нуля');
   await click(admin, 'Лимиты и бюджеты');
   await admin.getByRole('combobox', {name: 'Торговля', exact: true}).selectOption('false');
@@ -135,7 +135,7 @@ test('initial economy', async ({browser}) => {
   const reserveReceipt = await admin.getByText(/^Системный кошелёк ·/).innerText();
   await admin.getByRole('link', {name: 'Событие аудита'}).click();
   await expect(admin.getByText('Причина', {exact: true}).locator('..')).toContainText('Пополнение после отказа');
-  await capture(admin, 'E71');
+  await capture(admin, 'reserve-audit');
   await click(c, 'Проверить начисление');
   await expect(c.getByText(/42\s000,00 BC/)).toBeVisible();
   await click(admin, 'К квитанции');
@@ -148,7 +148,7 @@ test('initial economy', async ({browser}) => {
   await submit(admin, '1', 'Корректировка игроку');
   await admin.getByRole('link', {name: 'Событие аудита'}).click();
   await expect(admin.getByText('Причина', {exact: true}).locator('..')).toContainText('Корректировка игроку');
-  await capture(admin, 'E72');
+  await capture(admin, 'player-adjustment-audit');
   await back(admin);
   await expect(admin.getByRole('heading', {name: /Операция №.*выполнена/})).toBeVisible();
   await click(admin, 'Журнал аудита');
@@ -171,7 +171,7 @@ test('initial economy', async ({browser}) => {
   expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   for (const page of [a, b, b2, c, admin]) await page.close();
 });
-test('after restart', async ({browser}) => {
+test('economy restart', async ({browser}) => {
   const a = await open(browser, 200);
   await expect(a.getByText(/50\s000,00 BC/)).toBeVisible();
   const c = await open(browser, 400);

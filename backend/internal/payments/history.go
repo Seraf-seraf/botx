@@ -83,7 +83,7 @@ func receipt(page HistoryPage, err error) (Entry, error) {
 	return page.Items[0], nil
 }
 
-// Keep the BE03 signed posting and the individual trade fee. Only the two
+// Keep the signed wallet posting and the individual trade fee. Only the two
 // transfer parties see its terms, never the counterparty's resulting balance.
 const entriesSQL = `SELECT o.id,o.kind,p.delta_minor,COALESCE(t.fee_minor,o.fee_minor),p.after_minor,o.created_at,
  r.operation_id IS NOT NULL,COALESCE(src.kind,''),COALESCE(src.owner_id,0),COALESCE(dst.kind,''),COALESCE(dst.owner_id,0),
