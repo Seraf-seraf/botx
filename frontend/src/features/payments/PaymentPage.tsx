@@ -371,7 +371,10 @@ export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource;
     setConfirm(undefined);
     refresh();
   }, [expired, data, busy, result, refresh]);
-  const leave = (path: string): void => {void navigate(path, {replace: true});};
+  const leave = (path: string): void => {
+    if (path.startsWith('/operations/')) void navigate(path, {state: {fromWallet: true}});
+    else void navigate(path, {replace: true});
+  };
   const back = (): void => {
     if (confirm && !result) setConfirm(undefined);
     else leave('/balance');

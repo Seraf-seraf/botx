@@ -1,6 +1,7 @@
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {App} from './App';
+import type {TelegramApp} from '../shared/telegram/bridge';
 
 const scroll = HTMLElement.prototype.scrollTo;
 const createdAt = '2026-12-27T13:16:00Z';
@@ -13,13 +14,14 @@ type Reply = (call: Call) => Response | Promise<Response>;
 interface Launch {
   url: string;
   initData: string;
+  back?: TelegramApp['BackButton'];
 }
 function start(path: string | Launch, reply: Reply, admin = false, userId = '1'): Call[] {
   const calls: Call[] = [];
-  const {url, initData} = typeof path === 'string' ? {url: '/#' + path, initData: 'signed'} : path;
+  const {url, initData, back}: Launch = typeof path === 'string' ? {url: '/#' + path, initData: 'signed'} : path;
   HTMLElement.prototype.scrollTo = vi.fn();
   vi.stubEnv('VITE_DATA_SOURCE', 'server');
-  vi.stubGlobal('Telegram', {WebApp: {initData, platform: 'web'}});
+  vi.stubGlobal('Telegram', {WebApp: {initData, platform: 'web', BackButton: back}});
   vi.stubGlobal('fetch', async (input: string, init: RequestInit): Promise<Response> => {
     if (input.endsWith('/auth/telegram')) {
       expect(JSON.parse(String(init.body))).toEqual({initData});
@@ -368,7 +370,7 @@ it('uses the Telegram query parameter when initData omits start_param', async ()
   expect(window.location.hash).toBe('#/payments/3');
 });
 
-it.each(['', 'pay_3/pay', 'other_3'])(
+it.each(['', 'pay_', 'pay_abc', 'pay_3/pay', 'other_3'])(
   'keeps the normal launch for missing or invalid Telegram parameter %s', async (param: string): Promise<void> => {
     const initData = param ? 'hash=signed&start_param=' + encodeURIComponent(param) : 'hash=signed';
     const calls = start({initData, url: '/'}, (): Response => Response.json({}));
@@ -734,6 +736,38 @@ it('does not invent a payment command after reload when the original key is miss
   expect(screen.queryByRole('button', {name: 'Оплатить'})).toBeNull();
 });
 
+it.each([false, true])('returns from a receipt to the invoice and keeps history separate, Telegram %s',
+  async (telegram: boolean): Promise<void> => {
+    let press: (() => void) | undefined;
+    const back = {
+      show: vi.fn(), hide: vi.fn(),
+      onClick: (handler: () => void): void => {press = handler;},
+      offClick: (): void => {press = undefined;},
+    };
+    const calls = start({url: '/#/balance', initData: 'signed', back: telegram ? back : undefined}, ({path}: Call): Response => {
+      if (path === '/payments/3') return Response.json(paid);
+      if (path === '/operations/7') return Response.json({operationId: paid.operationId, createdAt, amountMinor: '-5025',
+        afterMinor: quote.afterMinor, kind: 'payment', transfer: quote});
+      if (path === '/wallet/history') return Response.json({items: []});
+      throw Error(path);
+    });
+    await click('Открыть счёт');
+    await enter(/Номер или ссылка/, invoice.id);
+    await click('Проверить счёт');
+    await click('Открыть чек');
+    await screen.findByRole('heading', {name: 'Чек №7'});
+    if (telegram) act((): void => press!());
+    else await click('Назад');
+    await waitFor((): void => expect(window.location.hash).toBe('#/payments/3'));
+    expect(await screen.findByRole('heading', {name: 'Услуга оплачена'})).toBeVisible();
+    expect(calls.some(({path}: Call): boolean => path === '/wallet/history')).toBe(false);
+    await click('Открыть чек');
+    await click('История операций');
+    expect(await screen.findByRole('heading', {name: 'История операций'})).toBeVisible();
+    expect(window.location.hash).toBe('#/wallet/history');
+    expect(calls.every(({method}: Call): boolean => method === 'GET')).toBe(true);
+  });
+
 it('discards another account’s marker and opens the provider receipt in its own wallet', async (): Promise<void> => {
   sessionStorage.setItem('botx.pending.payments', JSON.stringify({userId: '1', requestId: crypto.randomUUID(), kind: 'payment'}));
   const calls = start('/payments/3', ({path}: Call): Response => {
@@ -770,6 +804,8 @@ it('shows a refunded invoice and links the full player credit to the original pa
   await click('Исходный чек №7');
   expect(await screen.findByText('Чек №7')).toBeVisible();
   expect(screen.getByRole('button', {name: 'Чек возврата №8'})).toBeVisible();
+  await click('Назад');
+  expect(await screen.findByRole('heading', {name: 'Платёж возвращён'})).toBeVisible();
   expect(calls.every((call: Call): boolean => call.method === 'GET')).toBe(true);
 });
 
