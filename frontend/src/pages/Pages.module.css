@@ -294,7 +294,7 @@
 .portfolioOverview > div,
 .positionDetails > div {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 62%);
+  grid-template-columns: minmax(min-content, 1fr) fit-content(62%);
   align-items: baseline;
   gap: var(--botx-space-8);
   padding-block: 9px;
@@ -308,6 +308,7 @@
 .portfolioOverview dt,
 .positionDetails dt {
   min-inline-size: 0;
+  overflow-wrap: normal;
   color: var(--botx-muted);
 }
 
@@ -318,7 +319,7 @@
   text-align: end;
   font: var(--botx-font-caption-bold);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .portfolioValue {
