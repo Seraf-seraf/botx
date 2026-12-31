@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {App} from './App';
 
@@ -36,6 +36,7 @@ function start(path: string | Launch, reply: Reply, admin = false, userId = '1')
   return calls;
 }
 afterEach((): void => {
+  vi.useRealTimers();
   HTMLElement.prototype.scrollTo = scroll;
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -259,7 +260,7 @@ const bot = {kind: 'bot', id: '31'};
 const payer = {kind: 'user', id: '1'};
 const invoice = {
   id: '3', providerBotId: bot.id, providerUsername: 'service_bot', payer, amountMinor: '5000', purpose: 'Занятие',
-  createdAt, expiresAt: '2027-01-01T10:00:00Z', status: 'open', revision: '1', feeMinor: '0', totalMinor: '0', eventId: '4',
+  createdAt, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), status: 'open', revision: '1', feeMinor: '0', totalMinor: '0', eventId: '4',
 };
 const price = {rate: '0.5', feeMinor: '25', totalMinor: '5025'};
 const quote = {
@@ -670,6 +671,23 @@ it('marks a personal balance as last confirmed until the payment result is known
   expect(screen.queryByText('Доступно')).toBeNull();
   expect(screen.getByText('Последний подтверждённый баланс')).toBeVisible();
   expect(calls.filter((c: Call): boolean => c.method === 'POST')).toHaveLength(1);
+});
+
+it.each(['open', 'confirmation', 'late click'])('stops payment when an invoice expires at %s', async (step): Promise<void> => {
+  vi.useFakeTimers({toFake: ['Date']});
+  const now = Date.now();
+  const expiresAt = new Date(now + 60_000).toISOString();
+  const calls = start('/payments/3', (): Response => Date.now() < Date.parse(expiresAt)
+    ? Response.json({...invoice, expiresAt, quote}) : Response.json({...invoice, expiresAt, status: 'expired'}));
+  await screen.findByRole('button', {name: 'Оплатить'});
+  if (step !== 'open') await click('Оплатить');
+  vi.setSystemTime(Date.parse(expiresAt));
+  if (step === 'late click') fireEvent.click(screen.getByRole('button', {name: 'Подтвердить оплату'}));
+  else act((): void => {document.dispatchEvent(new Event('visibilitychange'));});
+  expect(await screen.findByRole('heading', {name: 'Срок действия истёк'})).toBeVisible();
+  expect(screen.queryByRole('button', {name: /Оплатить|Подтвердить|Отменить счёт/})).toBeNull();
+  expect(calls.every(({method}) => method === 'GET')).toBe(true);
+  expect(calls.filter(({path}) => path === '/payments/3')).toHaveLength(2);
 });
 
 it('replays the exact payment only after an authoritative 404 for its key', async (): Promise<void> => {

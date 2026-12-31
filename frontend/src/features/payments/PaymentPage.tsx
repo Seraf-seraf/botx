@@ -16,6 +16,7 @@ import {Feedback} from '../../shared/ui/Feedback';
 import {Icon} from '../../shared/ui/Icon';
 import {Sheet} from '../../shared/ui/Sheet';
 import {formatBc} from '../../shared/ui/market';
+import {useInvoiceExpired} from './useInvoiceExpired';
 import styles from './PaymentPage.module.css';
 
 function money(amount: number): string { return formatBc(amount).replace(/,(\d) BC$/, ',$10 BC'); }
@@ -360,6 +361,14 @@ export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource;
   const read = useCallback((signal: AbortSignal): Promise<Invoice> =>
     source.payments.invoice(paymentId, signal), [source, paymentId]);
   const {data, notice, refresh} = useWalletData(read);
+  const expired = useInvoiceExpired(data?.status === 'open' ? data.expiresAt : undefined);
+  const checkedExpiry = useRef('');
+  useEffect((): void => {
+    if (!expired || !data || busy || result || checkedExpiry.current === data.expiresAt) return;
+    checkedExpiry.current = data.expiresAt;
+    setConfirm(undefined);
+    refresh();
+  }, [expired, data, busy, result, refresh]);
   const leave = (path: string): void => {void navigate(path, {replace: true});};
   const back = (): void => {
     if (confirm && !result) setConfirm(undefined);
@@ -367,6 +376,12 @@ export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource;
   };
   const submit = async (): Promise<void> => {
     if (!confirm || !data || busy) return;
+    if (data.status !== 'open' || Date.parse(data.expiresAt) <= Date.now()) {
+      checkedExpiry.current = data.expiresAt;
+      setConfirm(undefined);
+      refresh();
+      return;
+    }
     try {
       const outcome = await source.payment({kind: confirm, invoice: data});
       if (outcome.status === 'confirmed') {
@@ -383,15 +398,18 @@ export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource;
 
   if (result) return <WalletScreen back={back}><ConnectedPaymentResult result={result} leave={leave} /></WalletScreen>;
   const paying = confirm === 'payment';
-  const open = data?.status === 'open';
+  const open = data?.status === 'open' && !expired;
   const quote = data?.quote;
   const receiptId = data?.refundOperationId ?? data?.operationId;
   return <WalletScreen back={back} busy={busy}>
     {notice}
     {data && <>
-      <h1>{confirm ? paying ? 'Проверьте оплату' : 'Отменить счёт?' : invoiceTitles[data.status]}</h1>
+      <h1>{expired ? invoiceTitles.expired : open && confirm ? paying ? 'Проверьте оплату' : 'Отменить счёт?' : invoiceTitles[data.status]}</h1>
       <InvoiceDetails invoice={data} />
-      {open && source.payments.unresolved && !busy ? <>
+      {expired ? <>
+        <Button variant="secondary" onClick={refresh}>Обновить</Button>
+        <Button variant="secondary" onClick={(): void => leave('/balance')}>К балансу</Button>
+      </> : open && source.payments.unresolved && !busy ? <>
         <p>Перед новой командой проверьте результат предыдущей операции.</p>
         <Button onClick={(): void => source.showPaymentRecovery(true)}>Проверить статус</Button>
         <Button variant="secondary" onClick={refresh}>Обновить</Button>
