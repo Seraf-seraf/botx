@@ -11,6 +11,7 @@ import {AmountField, useWalletData, WalletChooser, walletError, walletName, Wall
 import fields from '../wallet/TransferEntry.module.css';
 import type {BotBalance, Invoice, PaymentOutcome, WalletResult} from '../../shared/data/wallet-contracts';
 import {Button} from '../../shared/ui/Button';
+import {useRepeatPressGuard} from '../../shared/ui/useRepeatPressGuard';
 import {Card} from '../../shared/ui/Card';
 import {Feedback} from '../../shared/ui/Feedback';
 import {Icon} from '../../shared/ui/Icon';
@@ -355,6 +356,7 @@ const invoiceTitles = {
 export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource; paymentId: string}): ReactElement {
   const navigate = useNavigate();
   const [confirm, setConfirm] = useState<'payment' | 'payment_cancel'>();
+  const [guarded, guard] = useRepeatPressGuard();
   const [error, setError] = useState('');
   const [result, setResult] = useState<PaymentOutcome>();
   const busy = Boolean(source.snapshot().paymentBusy);
@@ -375,7 +377,7 @@ export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource;
     else leave('/balance');
   };
   const submit = async (): Promise<void> => {
-    if (!confirm || !data || busy) return;
+    if (!confirm || !data || busy || guarded) return;
     if (data.status !== 'open' || Date.parse(data.expiresAt) <= Date.now()) {
       checkedExpiry.current = data.expiresAt;
       setConfirm(undefined);
@@ -416,15 +418,15 @@ export function ConnectedPaymentPage({source, paymentId}: {source: ServerSource;
       </> : open && confirm ? <>
         <p className={styles.note}>{paying ? 'Разовая оплата не даёт боту права на другие списания.' :
           'После отмены оплатить этот счёт будет нельзя.'}</p>
-        <Button busy={busy} onClick={(): void => {void submit();}}>{paying ? 'Подтвердить оплату' : 'Подтвердить отмену'}</Button>
-        <Button variant="secondary" disabled={busy} onClick={back}>Вернуться к счёту</Button>
+        <Button busy={busy} disabled={guarded} onClick={(): void => {void submit();}}>{paying ? 'Подтвердить оплату' : 'Подтвердить отмену'}</Button>
+        <Button variant="secondary" disabled={busy || guarded} onClick={back}>Вернуться к счёту</Button>
       </> : open ? <>
         {error && <p role="alert">{error}</p>}
         {!quote ? <p className={styles.note}>Ожидаем подтверждения плательщика.</p> : quote.code ? <>
           <p role="alert">{invoiceMessage(quote.code)}</p>
           {quote.shortfallMinor && <p>Не хватает {bc(quote.shortfallMinor)}</p>}
-        </> : <Button onClick={(): void => setConfirm('payment')}>Оплатить</Button>}
-        <Button variant="secondary" onClick={(): void => setConfirm('payment_cancel')}>Отменить счёт</Button>
+        </> : <Button onClick={(event): void => {guard(event); setConfirm('payment');}}>Оплатить</Button>}
+        <Button variant="secondary" onClick={(event): void => {guard(event); setConfirm('payment_cancel');}}>Отменить счёт</Button>
         <Button variant="secondary" onClick={(): void => {setError(''); refresh();}}>Обновить</Button>
       </> : <>
         {receiptId ? <Button onClick={(): void => leave(receiptPath(receiptId,

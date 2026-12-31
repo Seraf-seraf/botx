@@ -12,6 +12,7 @@ import {minorUnits} from '../../shared/data/wallet-values';
 import {AmountField, LockedBalance, WalletChooser, WalletScreen, balanceLabel, useWalletData, useWalletHome, walletError, walletName} from './WalletPage';
 import {ConnectedTransferResult, QuoteDetails, TransferRefusal} from './TransferResultPage';
 import {Button} from '../../shared/ui/Button';
+import {useRepeatPressGuard} from '../../shared/ui/useRepeatPressGuard';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc} from '../../shared/ui/market';
@@ -128,6 +129,7 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
     if (correction) source.showTransferRecovery(false);
   }, [source, correction]);
   const [draft, setDraft] = useState<ServerDraft>();
+  const [guarded, guard] = useRepeatPressGuard();
   const [result, setResult] = useState<WalletReceipt>();
   const [error, setError] = useState(correction ? walletError(correction.reason) : '');
   const amountMinor = minorUnits(amount);
@@ -167,7 +169,7 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
     else leave(bot.data ? '/owner/bots/' + botId + '/wallet' : walletHome);
   };
   const send = async (): Promise<void> => {
-    if (busy || !quote?.confirmation || quote.code) return;
+    if (busy || guarded || !quote?.confirmation || quote.code) return;
     setError('');
     try {
       const completed = await source.transfer({kind: 'transfer', quote});
@@ -188,18 +190,18 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
         </p>}
         {quote?.code ? <>
           <TransferRefusal quote={quote} code={quote.code} />
-          {quote.code === 'self_transfer' ? <Button onClick={(): void => {
+          {quote.code === 'self_transfer' ? <Button disabled={guarded} onClick={(): void => {
             back();
             setRecipient(undefined);
-          }}>Изменить получателя</Button> : <Button onClick={back}>Изменить сумму</Button>}
+          }}>Изменить получателя</Button> : <Button disabled={guarded} onClick={back}>Изменить сумму</Button>}
         </> : quote && <>
           {draft.recipient.username && <strong>@{draft.recipient.username}</strong>}
           <QuoteDetails quote={quote} />
           {error && <p role="alert">{error}</p>}
-          <Button onClick={(): void => {void send();}}>
+          <Button disabled={guarded} onClick={(event): void => {guard(event); void send();}}>
             {changed ? 'Подтвердить новые условия' : 'Подтвердить перевод'}
           </Button>
-          <Button variant="secondary" onClick={back}>Изменить</Button>
+          <Button variant="secondary" disabled={guarded} onClick={back}>Изменить</Button>
         </>}
       </> : <>
         <h1>Новый перевод</h1>
@@ -230,8 +232,10 @@ export function ConnectedTransferForm({source, botId}: {source: ServerSource; bo
             <label className={styles.field}>Сообщение · необязательно
               <span className={styles.inputWrap}><input value={message} onChange={(event): void => setMessage(event.target.value)} /></span>
             </label>
-            <Button disabled={!amountMinor} onClick={(): void => {
-              if (amountMinor) setDraft({recipient, amountMinor, message});
+            <Button disabled={!amountMinor} onClick={(event): void => {
+              if (!amountMinor) return;
+              guard(event);
+              setDraft({recipient, amountMinor, message});
             }}>Рассчитать</Button>
           </> : <>
             <h2>Получатель</h2>

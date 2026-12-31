@@ -11,6 +11,7 @@ import {positiveInt64 as validId} from '../shared/data/wire-values';
 import type {ServerSource} from '../shared/data/server-source';
 import type {TransferOutcome} from '../shared/data/wallet-contracts';
 import {Button} from '../shared/ui/Button';
+import {useRepeatPressGuard} from '../shared/ui/useRepeatPressGuard';
 
 export function isTransferRoute(path: string): boolean {
   return ['/transfers/new', '/wallet', '/wallet/history', '/wallet/permissions', '/admin/permissions'].includes(path) ||
@@ -30,6 +31,7 @@ const repeatLabels: Record<string, string> = {
 export function TransferRecovery({source}: {source: ServerSource}): ReactElement {
   const navigate = useNavigate();
   const [result, setResult] = useState<TransferOutcome>();
+  const [guarded, guard] = useRepeatPressGuard();
   const started = useRef(false);
   const busy = Boolean(source.snapshot().transferBusy);
   useBlocker((): boolean => Boolean(source.snapshot().transferBusy));
@@ -67,11 +69,11 @@ export function TransferRecovery({source}: {source: ServerSource}): ReactElement
         <p>Проверьте статус перед новой командой.</p>
       </>}
       {pending.length > 1 ? pending.map(({kind, requestId}, index) =>
-        <Button key={requestId} onClick={(): void => {void check(requestId);}}>
+        <Button key={requestId} disabled={guarded} onClick={(event): void => {guard(event); void check(requestId);}}>
           {kind === 'transfer' ? 'Проверить перевод' : 'Проверить изменение разрешения №' + (index + 1)}
-        </Button>) : <Button onClick={(): void => {void check();}}>Проверить статус</Button>}
+        </Button>) : <Button disabled={guarded} onClick={(event): void => {guard(event); void check();}}>Проверить статус</Button>}
       {pending.map(({kind, requestId, retryable}, index) => retryable &&
-        <Button key={'retry-' + requestId} variant="secondary"
+        <Button key={'retry-' + requestId} disabled={guarded} variant="secondary"
           onClick={(): void => {void check(undefined, {retryId: requestId});}}>
           {repeatLabels[kind]}{pending.length > 1 && kind !== 'transfer' && ' №' + (index + 1)}
         </Button>)}

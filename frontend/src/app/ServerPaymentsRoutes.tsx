@@ -12,6 +12,7 @@ import {positiveInt64 as validId} from '../shared/data/wire-values';
 import type {ServerSource} from '../shared/data/server-source';
 import type {PaymentOutcome} from '../shared/data/wallet-contracts';
 import {Button} from '../shared/ui/Button';
+import {useRepeatPressGuard} from '../shared/ui/useRepeatPressGuard';
 
 export function isPaymentRoute(path: string): boolean {
   return path.startsWith('/payments/') || /^\/owner\/bots\/[^/]+(?:\/(wallet|rewards(?:\/new|\/history)?|payment-requests\/new))?$/.test(path);
@@ -20,6 +21,7 @@ export function isPaymentRoute(path: string): boolean {
 export function PaymentRecovery({source}: {source: ServerSource}): ReactElement {
   const navigate = useNavigate();
   const [result, setResult] = useState<PaymentOutcome>();
+  const [guarded, guard] = useRepeatPressGuard();
   const started = useRef(false);
   const busy = Boolean(source.snapshot().paymentBusy);
   useBlocker((): boolean => Boolean(source.snapshot().paymentBusy));
@@ -56,9 +58,9 @@ export function PaymentRecovery({source}: {source: ServerSource}): ReactElement 
         <h1>Результат пока неизвестен</h1>
         <p>Проверьте статус перед новой командой.</p>
       </>}
-      <Button onClick={(): void => {void check();}}>Проверить статус</Button>
+      <Button disabled={guarded} onClick={(event): void => {guard(event); void check();}}>Проверить статус</Button>
       {expired && <p>Срок оплаты истёк. Доступна только проверка исходного платежа.</p>}
-      {pending && retryable && <Button variant="secondary" onClick={(): void => {void check({retryId: pending.requestId});}}>
+      {pending && retryable && <Button disabled={guarded} variant="secondary" onClick={(): void => {void check({retryId: pending.requestId});}}>
         {reward ? 'Повторить выдачу награды' : pending.kind === 'payment' ? 'Повторить оплату' :
           pending.kind === 'payment_create' ? 'Повторить создание счёта' : 'Повторить отмену счёта'}
       </Button>}

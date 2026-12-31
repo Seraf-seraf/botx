@@ -5,6 +5,7 @@ import type {AppDataSource, AppSnapshot, WalletRecipient} from '../../shared/dat
 import type {Recipient, RewardPreviewResult, RewardPage, WalletReceipt} from '../../shared/data/wallet-contracts';
 import {parseTransferAmount} from '../../shared/data/wallet-operations';
 import {Button} from '../../shared/ui/Button';
+import {useRepeatPressGuard} from '../../shared/ui/useRepeatPressGuard';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {formatBc} from '../../shared/ui/market';
@@ -100,6 +101,7 @@ export function ConnectedRewardForm({source, botId}: {source: ServerSource; botI
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [confirm, setConfirm] = useState(false);
+  const [guarded, guard] = useRepeatPressGuard();
   const [receipt, setReceipt] = useState<WalletReceipt>();
   const [error, setError] = useState('');
   const busy = Boolean(source.snapshot().paymentBusy);
@@ -128,7 +130,7 @@ export function ConnectedRewardForm({source, botId}: {source: ServerSource; botI
   const normalizedReason = trimWalletText(reason);
   const valid = recipient && amountMinor && normalizedReason && positiveInt64(String(total)) && after >= 0n;
   const submit = async (): Promise<void> => {
-    if (!confirm || !valid || !recipient || !amountMinor || busy) return;
+    if (!confirm || !valid || !recipient || !amountMinor || busy || guarded) return;
     try {
       const result = await source.payment({kind: 'reward', botId, amountMinor, recipientId: recipient.id,
         reason, expectedRate: data.rewardRate});
@@ -163,8 +165,8 @@ export function ConnectedRewardForm({source, botId}: {source: ServerSource; botI
         <RewardPair label="Спишется у бота" value={bc(String(total))} />
         <RewardPair label="Останется" value={bc(String(after))} />
       </Card>
-      <Button busy={busy} onClick={(): void => {void submit();}}>Подтвердить награду</Button>
-      <Button variant="secondary" disabled={busy} onClick={back}>Изменить</Button>
+      <Button busy={busy} disabled={guarded} onClick={(): void => {void submit();}}>Подтвердить награду</Button>
+      <Button variant="secondary" disabled={busy || guarded} onClick={back}>Изменить</Button>
     </> : <>
       <strong>Получатель</strong>
       {recipient ? <button className={styles.row} type="button" onClick={(): void => setRecipient(undefined)}>
@@ -183,7 +185,7 @@ export function ConnectedRewardForm({source, botId}: {source: ServerSource; botI
         <p role="alert">Не хватает {bc(String(-after))}</p>
         <Button variant="secondary" onClick={refresh}>Обновить баланс</Button>
       </>}
-      <Button disabled={!valid} onClick={(): void => {setError(''); setConfirm(true);}}>Продолжить</Button>
+      <Button disabled={!valid} onClick={(event): void => {guard(event); setError(''); setConfirm(true);}}>Продолжить</Button>
     </>}
   </WalletScreen>;
 }

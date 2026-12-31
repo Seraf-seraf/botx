@@ -7,6 +7,7 @@ import type {ServerSource} from '../../shared/data/server-source';
 import {minorUnits, walletFee} from '../../shared/data/wallet-values';
 import type {BotPermission, BotPermissions, PermissionReceipt, TransferAction} from '../../shared/data/wallet-contracts';
 import {Button} from '../../shared/ui/Button';
+import {useRepeatPressGuard} from '../../shared/ui/useRepeatPressGuard';
 import {Card} from '../../shared/ui/Card';
 import {Icon} from '../../shared/ui/Icon';
 import {Pagination} from '../../shared/ui/Pagination';
@@ -119,6 +120,7 @@ export function TransferPermissionsPage({source, audit}: {
   const pending = source.transfers.unresolved && !busy;
   const [cursor, setCursor] = useState('');
   const [step, setStep] = useState<Step>('list');
+  const [guarded, guard] = useRepeatPressGuard();
   const [current, setCurrent] = useState<BotPermission>();
   const [bot, setBot] = useState<WalletRecipient>();
   const [budget, setBudget] = useState('');
@@ -203,7 +205,7 @@ export function TransferPermissionsPage({source, audit}: {
     {admin && <label className={adminStyles.label}>Причина
       <textarea value={reason} onChange={(event): void => setReason(event.target.value)} />
     </label>}
-    <Button disabled={admin && !reason.trim()} busy={busy} onClick={(): void => {
+    <Button disabled={guarded || (admin && !reason.trim())} busy={busy} onClick={(): void => {
       const expectedRevision = current.revision;
       void submit(admin ? {kind: 'permission_admin_revoke', id: current.id, expectedRevision, reason: reason.trim()} :
         {kind: 'permission_revoke', botId: current.botId, expectedRevision});
@@ -223,7 +225,7 @@ export function TransferPermissionsPage({source, audit}: {
     {!admin && !pending && <Button disabled={busy} onClick={(): void => edit(current)}>
       {granting ? 'Выдать заново' : 'Изменить лимиты'}
     </Button>}
-    {!granting && <Button disabled={busy} variant="secondary" onClick={(): void => setStep('revoke')}>Отозвать</Button>}
+    {!granting && <Button disabled={busy} variant="secondary" onClick={(event): void => {guard(event); setStep('revoke');}}>Отозвать</Button>}
     {audit?.(current)}
   </>;
   else if (!admin && step === 'choose') content = <>
@@ -253,7 +255,7 @@ export function TransferPermissionsPage({source, audit}: {
       <TransferExample amount={perTransferMinor} policy={data} remaining={remaining} />}
     {!granting && <WalletPair label="Уже потрачено" value={bc(current.spentMinor)} />}
     {belowSpent && <p role="alert">{failures.budget_below_spent}</p>}
-    <Button disabled={!budgetMinor || !perTransferMinor || belowSpent} onClick={(): void => setStep('confirm')}>Продолжить</Button>
+    <Button disabled={!budgetMinor || !perTransferMinor || belowSpent} onClick={(event): void => {guard(event); setStep('confirm');}}>Продолжить</Button>
   </>;
   else if (!admin && step === 'confirm' && bot && budgetMinor && perTransferMinor) content = <>
     <h1>{granting ? 'Подтвердите выдачу разрешения' : 'Проверьте новые лимиты'}</h1>
@@ -268,8 +270,8 @@ export function TransferPermissionsPage({source, audit}: {
       отдельное подтверждение не требуется. Комиссия рассчитывается на момент перевода.</p>
     {current?.status === 'paused' && <p>После изменения лимитов списания останутся на паузе.</p>}
     <p className={styles.caption}>Оплату услуг вы подтверждаете отдельно.</p>
-    {granting && <AutomaticDebits checked={consent} disabled={busy} change={setConsent} />}
-    <Button busy={busy} disabled={granting && !consent} onClick={(): void => {
+    {granting && <AutomaticDebits checked={consent} disabled={busy || guarded} change={setConsent} />}
+    <Button busy={busy} disabled={guarded || (granting && !consent)} onClick={(): void => {
       void submit({kind: granting ? 'permission_grant' : 'permission_update', botId: bot.id,
         expectedRevision: current?.revision ?? '0', budgetMinor, perTransferMinor});
     }}>{granting ? 'Подтвердить выдачу' : 'Подтвердить изменение'}</Button>

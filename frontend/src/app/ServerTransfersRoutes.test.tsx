@@ -83,6 +83,27 @@ async function draft(): Promise<void> {
   await click('Рассчитать');
 }
 
+it('does not let a second tap on the calculation commit or dismiss the transfer', async (): Promise<void> => {
+  const calls = start('/balance', ({path}: Call): Response =>
+    path === '/transfers/quote' ? Response.json(quote) : missing());
+  await click('Перевести BC');
+  await choose();
+  await enter(/Сумма получателю/, '250');
+  await enter(/Сообщение/, 'Урок');
+  fireEvent.click(await screen.findByRole('button', {name: 'Рассчитать'}), {detail: 1});
+  const confirm = await screen.findByRole('button', {name: 'Подтвердить перевод'});
+  const change = screen.getByRole('button', {name: 'Изменить'});
+  expect(confirm).toBeDisabled();
+  expect(change).toBeDisabled();
+  fireEvent.click(confirm, {detail: 2});
+  fireEvent.click(change, {detail: 2});
+  expect(calls.some((call: Call): boolean => call.path === '/transfers')).toBe(false);
+  await waitFor((): void => expect(confirm).toBeEnabled());
+  expect(change).toBeEnabled();
+  fireEvent.click(change);
+  expect(await screen.findByLabelText(/Сумма получателю/)).toHaveValue('250');
+});
+
 it('requires new consent for a changed quote and checks the original key on a lost response', async (): Promise<void> => {
   let key = '';
   const calls = start('/balance', ({path, body}: Call): Response => {

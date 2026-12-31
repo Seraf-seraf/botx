@@ -12,6 +12,7 @@ import type {FeeSettings, Operation, OperationResult, PaymentResult, PendingFina
 import type {WalletResult} from '../../shared/data/wallet-contracts';
 import {tradePreview} from '../../shared/data/trade-preview';
 import {Button} from '../../shared/ui/Button';
+import {useRepeatPressGuard} from '../../shared/ui/useRepeatPressGuard';
 import {Feedback} from '../../shared/ui/Feedback';
 import {QuantityInput} from '../../shared/ui/QuantityInput';
 import {Sheet, SheetClose} from '../../shared/ui/Sheet';
@@ -19,7 +20,6 @@ import {formatBc, shares} from '../../shared/ui/market';
 import styles from './TradeSheet.module.css';
 
 const START_QUANTITY = 3;
-const REPEAT_PRESS_GUARD_MS = 350;
 function money(amount: number): string { return formatBc(amount).replace(/,(\d) BC$/, ',$10 BC'); }
 
 const errorMessages = {
@@ -324,7 +324,7 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
   const [now, setNow] = useState((): number => performance.now());
   const [busy, setBusy] = useState(false);
   const [canceling, setCanceling] = useState(false);
-  const [fixingGuard, setFixingGuard] = useState(false);
+  const [fixingGuard, guardFix] = useRepeatPressGuard();
   const unknown = source.trading.unresolved && !busy;
   const [error, setError] = useState('');
   const actionLock = useRef(false);
@@ -335,13 +335,6 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
   const expired = Boolean(q?.quoteId) && (remaining === 0 || q?.state !== 'active');
 
   const quantityLocked = busy || unknown || q?.agent;
-
-  // A second tap on the fix button can land on the newly rendered confirmation.
-  useEffect((): (() => void) | undefined => {
-    if (!fixingGuard) return;
-    const timer = window.setTimeout((): void => setFixingGuard(false), REPEAT_PRESS_GUARD_MS);
-    return (): void => window.clearTimeout(timer);
-  }, [fixingGuard]);
 
   useLayoutEffect((): void => {
     if (q?.quoteId && !q.agent) confirmation.current?.scrollIntoView?.({block: 'nearest', behavior: 'instant'});
@@ -468,7 +461,7 @@ export function ConnectedTradeSheet({source, id, side, recalculationQuantity}: {
     actionLock.current = true;
     setBusy(true);
     setError('');
-    setFixingGuard(true);
+    guardFix();
     const dispatched = performance.now();
     const requestId = crypto.randomUUID();
     try {
