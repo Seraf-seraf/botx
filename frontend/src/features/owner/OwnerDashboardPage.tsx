@@ -1,8 +1,9 @@
-import type {BotApplication, OwnedBot} from '../../shared/data/owner-contracts';
+import type {BotApplication, OwnedBot, RegisteredBot} from '../../shared/data/owner-contracts';
+import {BotAvatar} from '../../shared/ui/BotAvatar';
 import {Card} from '../../shared/ui/Card';
 import formStyles from './ListingForm.module.css';
 import {Fragment} from 'react';
-import {positiveId} from '../../shared/data/listing-contracts';
+import {botUsernameError, positiveId} from '../../shared/data/listing-contracts';
 import type {ReactElement} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
 import type {ListingDashboard, OwnerListingSource} from '../../shared/data/listing-contracts';
@@ -54,6 +55,12 @@ export function ApplicationLink({item, symbol, children}: {
   </Link>;
 }
 
+export function OwnerAvatar({bot}: {bot: RegisteredBot | undefined}): ReactElement {
+  const username = bot?.username;
+  const valid = typeof username === 'string' && username === username.trim() && !username.startsWith('@') && !botUsernameError(username);
+  return <span className={styles.avatar}>{valid ? <BotAvatar username={username} /> : <Icon name="robot" />}</span>;
+}
+
 export function ConnectedOwnerDashboard({bots, listingPending}: {bots: OwnedBot[]; listingPending: boolean}): ReactElement {
   const navigate = useNavigate();
   const add = (): void => { void navigate('/owner/applications/new', {state: {ownerBack: true}}); };
@@ -69,7 +76,7 @@ export function ConnectedOwnerDashboard({bots, listingPending}: {bots: OwnedBot[
       const account = 'botId' in bot ? bot : undefined;
       const path = '/owner/bots/' + account?.botId;
       const name = <div className={styles.identity}>
-        <span className={styles.robot}><Icon name="robot" size={32} /></span>
+        <OwnerAvatar bot={account} />
         <div><strong>{bot.name || 'Новый бот'}</strong>{bot.username && <span>@{bot.username}</span>}</div>
       </div>;
       return <Card className={styles.botCard ?? ''} key={account ? path : 'application-' + bot.application?.id}>

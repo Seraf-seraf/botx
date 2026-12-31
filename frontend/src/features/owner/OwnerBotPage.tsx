@@ -1,4 +1,4 @@
-import {ApplicationLink} from './OwnerDashboardPage';
+import {ApplicationLink, OwnerAvatar} from './OwnerDashboardPage';
 import type {RegisteredBot} from '../../shared/data/owner-contracts';
 import type {ReactElement} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
@@ -50,23 +50,28 @@ export function ConnectedOwnerBot({bot}: {bot: RegisteredBot}): ReactElement {
   const status = issue ? {awaiting_open: 'Ожидает открытия', listed: 'Торги открыты', suspended: 'Торги приостановлены',
     sell_only: 'Только продажа', settled: 'Расчёты завершены', delisted: 'Снят с торгов'}[issue.status] : 'Без торгов';
   return <section className={styles.page}>
-    <h1>{bot.name}</h1>
-    <p className={styles.muted}>@{bot.username}</p>
-    <div className={styles.info}><strong>{status}{issue && ' · ' + issue.symbol}</strong>
-      {bot.profile.description && <p>{bot.profile.description}</p>}
-      {bot.application && <ApplicationLink item={bot.application} symbol={issue?.symbol} />}
+    <div className={styles.identity}>
+      <OwnerAvatar bot={bot} />
+      <div><h1>{bot.name}</h1><p className={styles.muted}>@{bot.username}</p></div>
     </div>
-    {review && <div className={styles.warning}>
+    <Card className={styles.overview ?? ''}>
+      <strong data-status={issue?.status}>{status}{issue && ' · ' + issue.symbol}</strong>
+      {bot.profile.description && <p>{bot.profile.description}</p>}
+      {bot.application && <ApplicationLink item={bot.application} />}
+    </Card>
+    {review && <div className={`${styles.warning} ${styles.review}`}>
       <strong>{reviewLabels[review.status]}</strong>{review.reason && <p>{review.reason}</p>}
     </div>}
-    {row('Публикации', path + '/publications')}
-    {row('Профиль бота', path + '/profile')}
-    {row('Кошелёк бота', path + '/wallet')}
-    {row('Награды', path + '/rewards')}
-    {row('Подключения', path + '/connections')}
-    {row('История операций', '/wallet/history?botId=' + bot.botId)}
-    {issue && row('Параметры листинга', path + '/listing')}
-    {issue && marketAvailable(issue.status) && row('На бирже', '/asset/' + issue.marketId)}
+    <div className={styles.menu}>
+      {row('Публикации', path + '/publications')}
+      {row('Профиль бота', path + '/profile')}
+      {row('Кошелёк бота', path + '/wallet')}
+      {row('Награды', path + '/rewards')}
+      {row('Подключения', path + '/connections')}
+      {row('История операций', '/wallet/history?botId=' + bot.botId)}
+      {issue && row('Параметры листинга', path + '/listing')}
+      {issue && marketAvailable(issue.status) && row('На бирже', '/asset/' + issue.marketId)}
+    </div>
     <Button variant="secondary" onClick={(): void => {void navigate(path, {replace: true, state});}}>Обновить</Button>
   </section>;
 }

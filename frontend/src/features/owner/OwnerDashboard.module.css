@@ -6,6 +6,7 @@
 .identity strong { font: var(--botx-font-section); }
 .robot { display: flex; width: 40px; height: 40px; align-items: center; justify-content: center; flex: none; }
 .robot > span { transform: scale(1.25); }
+.avatar { display: grid; width: 40px; height: 40px; place-items: center; flex: none; border-radius: 50%; background: var(--botx-bluebg); color: var(--botx-accent); }
 .status { color: var(--botx-green); font: var(--botx-font-caption-bold); }
 .application {
   display: grid;

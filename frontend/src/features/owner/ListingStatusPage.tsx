@@ -83,7 +83,6 @@ export function ListingStatusPage({source, application, backRef, onHeaderChange}
         <Link className={styles.linkRow} to={'/asset/' + item.marketId} state={{fromPricing: true}}>
           Текущий статус на бирже
         </Link>}
-      {!waiting && <p className={styles.muted}>Параметры размещения сохранены в истории.</p>}
       {error && <p className={styles.error} role="alert">{error}</p>}
       <div className={styles.actions}>
         {waiting && <Button busy={busy} onClick={() => { void check(); }}>Проверить статус</Button>}

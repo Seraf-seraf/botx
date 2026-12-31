@@ -211,6 +211,24 @@ it('creates a draft, saves a contact, waits for manual decisions, retries a fail
   expect(sessionStorage.length).toBe(0);
 });
 
+it('loads a photo only for registered bots with a valid username and keeps the cabinet usable on failure', async (): Promise<void> => {
+  const bot = {name: draft.name, username: draft.username, botId: '57', telegramBotId: '17', revision: '1', profile: draft};
+  const {view} = open('/owner/bots', (path: string): Response => path === botsPath ? Response.json({items: [
+    bot, {...bot, botId: '58', username: '../invalid', name: 'Другой бот'},
+    {name: 'Черновик', username: 'draft_bot', application: {id: '35', status: 'draft', verification: 'unverified'}},
+  ]}) : Response.json(bot));
+  const entry = await screen.findByRole('link', {name: /Реальный бот/});
+  expect(view.container.querySelectorAll('img')).toHaveLength(1);
+  expect(entry.querySelector('img')).toHaveAttribute('src', 'https://t.me/i/userpic/320/real_bot.jpg');
+  fireEvent.click(entry);
+  await screen.findByRole('heading', {name: draft.name});
+  const photo = view.container.querySelector('img');
+  expect(photo).toHaveAttribute('src', 'https://t.me/i/userpic/320/real_bot.jpg');
+  fireEvent.error(photo!);
+  expect(view.container.querySelector('[data-icon="robot"]')).toBeVisible();
+  expect(screen.getByRole('button', {name: 'Профиль бота'})).toBeEnabled();
+});
+
 it('paginates without per-card reads, retries list errors and loads the selected detail separately', async () => {
   let count = 0;
   const bot = {name: draft.name, username: draft.username, application: {id: record.id, status: 'draft', verification: 'unverified'}};
