@@ -120,6 +120,23 @@ it.each([true, false])('saves an unfinished draft on exit and returns to the lis
     {requestId: expect.any(String), content: saved.draft, ...creating ? {} : {expectedRevision: draft.revision}});
 });
 
+it('labels preview by whether it saves and reuses an unchanged draft without writing', async (): Promise<void> => {
+  const draft = {...post, status: 'draft', activeRevision: undefined, publishedAt: undefined};
+  const write = vi.fn();
+  start(posts + '/11/edit', (path, method): Response => {
+    if (method !== 'GET') write(path);
+    return Response.json(draft);
+  });
+  const title = await screen.findByLabelText('Заголовок');
+  expect(screen.getByRole('button', {name: 'Предпросмотр'})).toBeEnabled();
+  fireEvent.change(title, {target: {value: 'Диалоги'}});
+  expect(screen.getByRole('button', {name: 'Сохранить и посмотреть'})).toBeEnabled();
+  fireEvent.change(title, {target: {value: draft.draft.title}});
+  await click('Предпросмотр');
+  expect(await screen.findByRole('heading', {name: draft.draft.title})).toBeVisible();
+  expect(write).not.toHaveBeenCalled();
+});
+
 it('keeps an invalid link in the editor without saving it on exit', async (): Promise<void> => {
   const write = vi.fn();
   start(posts + '/new', (path, method, body): Response => {
@@ -131,7 +148,7 @@ it('keeps an invalid link in the editor without saving it on exit', async (): Pr
   fireEvent.change(screen.getByLabelText('Текст'), {target: {value: 'Описание переводов'}});
   fireEvent.change(screen.getByLabelText('Ссылка'), {target: {value: 'example.org'}});
   expect(screen.getByRole('alert')).toHaveTextContent('https://example.org');
-  expect(screen.getByText('Предпросмотр')).toBeDisabled();
+  expect(screen.getByText('Сохранить и посмотреть')).toBeDisabled();
   expect(screen.getByText('Сохранить черновик')).toBeDisabled();
   await click('Назад');
   expect(await screen.findByText('Сохранить и выйти')).toBeDisabled();
@@ -139,7 +156,7 @@ it('keeps an invalid link in the editor without saving it on exit', async (): Pr
   expect(screen.getByLabelText('Заголовок')).toHaveValue('Переводы');
   expect(screen.getByLabelText('Ссылка')).toHaveValue('example.org');
   fireEvent.change(screen.getByLabelText('Ссылка'), {target: {value: 't.me/example_bot'}});
-  expect(screen.getByText('Предпросмотр')).toBeEnabled();
+  expect(screen.getByText('Сохранить и посмотреть')).toBeEnabled();
   expect(write).not.toHaveBeenCalled();
 });
 
@@ -461,7 +478,7 @@ it('saves a returned revision and submits the previewed text once even if the an
   expect(await screen.findByText('Уточните тему')).toBeInTheDocument();
   await click('Исправить');
   fireEvent.change(await screen.findByLabelText('Заголовок'), {target: {value: 'Диалоги'}});
-  await click('Предпросмотр');
+  await click('Сохранить и посмотреть');
   expect(await screen.findByRole('heading', {name: 'Диалоги'})).toBeInTheDocument();
   await click('Отправить изменения');
   expect(await screen.findByText('На проверке')).toBeInTheDocument();
@@ -519,9 +536,9 @@ it('resends only the exact saved patchnote after a missing receipt and handles a
   fireEvent.change(await screen.findByLabelText('Категория'), {target: {value: 'patchnote'}});
   fireEvent.change(screen.getByLabelText('Заголовок'), {target: {value: draft.title}});
   fireEvent.change(screen.getByLabelText('Текст'), {target: {value: draft.body}});
-  expect(screen.getByText('Предпросмотр')).toBeDisabled();
+  expect(screen.getByText('Сохранить и посмотреть')).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Версия'), {target: {value: draft.version}});
-  await click('Предпросмотр');
+  await click('Сохранить и посмотреть');
   expect(await screen.findByRole('heading', {name: draft.title})).toBeInTheDocument();
   expect(writes).toEqual([{requestId: expect.any(String), content: draft}, writes[0]]);
   expect(lookup).toBe('/news/requests/' + writes[0]?.requestId);

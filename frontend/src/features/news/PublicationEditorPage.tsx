@@ -112,6 +112,7 @@ export function ConnectedEditor({botId, name, username, author, post, action}: E
   const [draft, setDraft] = useState<PublicationDraft>(initial);
   const allow = useRef(false);
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
+  const unchangedDraft = post?.status === 'draft' && !changed ? post : undefined;
   const blocker = useBlocker((): boolean => !allow.current && (action.busy || changed));
   const invalidLink = linkError(draft.link ?? '');
   const canSave = !invalidLink && Boolean(draft.title.trim() || draft.body.trim());
@@ -121,7 +122,7 @@ export function ConnectedEditor({botId, name, username, author, post, action}: E
       const path = destination === 'list' ? base : base + '/' + id + (destination === 'preview' ? '/preview' : '');
       void navigate(path, {replace: true});
     };
-    if (post?.status === 'draft' && !changed) open(post.publicationId);
+    if (unchangedDraft) open(unchangedDraft.publicationId);
     else action.run(() => action.client.save(botId, draft, post), (result): void => {
       if (result.publication) open(result.publication.publicationId);
     });
@@ -152,10 +153,11 @@ export function ConnectedEditor({botId, name, username, author, post, action}: E
       {!draft.title.trim() || !draft.body.trim() ? 'Заполните заголовок и текст.' : 'Укажите версию патчноута.'}
     </p>}
     <div className={styles.actions}>
-      <Button busy={action.busy} disabled={!complete} onClick={(): void => save('preview')}>Предпросмотр</Button>
+      <Button busy={action.busy} disabled={!complete} onClick={(): void => save('preview')}>
+        {unchangedDraft ? 'Предпросмотр' : 'Сохранить и посмотреть'}
+      </Button>
       <Button variant="secondary" disabled={action.busy || !canSave}
         onClick={(): void => save('status')}>Сохранить черновик</Button>
     </div>
-    <p className={styles.muted}>Перед предпросмотром черновик сохранится на сервере.</p>
   </section>;
 }

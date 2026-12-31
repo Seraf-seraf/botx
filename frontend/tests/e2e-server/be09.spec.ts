@@ -210,7 +210,7 @@ async function createPost(page: Page, botId: string): Promise<string> {
   await page.getByLabel('Категория').selectOption('patchnote');
   await page.getByLabel('Заголовок').fill(title);
   await page.getByLabel('Текст').fill('Новое задание');
-  await expect(page.getByRole('button', {name: 'Предпросмотр'})).toBeDisabled();
+  await expect(page.getByRole('button', {name: 'Сохранить и посмотреть'})).toBeDisabled();
   await page.getByLabel('Версия').fill('1.0');
   await page.getByLabel('Список изменений').fill('Улучшили звук в наушниках.');
   await capture(page, 'editor');
@@ -243,7 +243,7 @@ async function edit(page: Page, id: string, revision: boolean): Promise<void> {
   await page.getByLabel('Текст').fill(revision ? latest : first);
   if (revision) await page.getByLabel('Версия').fill('1.1');
   const saved = response(page, publications + id, 'PATCH');
-  await click(page, 'Предпросмотр');
+  await click(page, 'Сохранить и посмотреть');
   const result: NewsReceipt = await (await saved).json();
   expect(result.publication?.publicationId).toBe(id);
   await expect(page.getByText(revision ? latest : first)).toBeVisible();
